@@ -40,6 +40,19 @@ jobs:
           const outdated = JSON.parse(fs.readFileSync(path.join(process.env.RUNNER_TEMP, 'dependency-outdated.json'), 'utf8'));
           if (outdated.error) throw new Error('Outdated query failed');
           for (const [name, entry] of Object.entries(outdated)) console.log('DRASIL_OUTDATED ' + JSON.stringify({ name, ...entry }));
+          const cp = require('node:child_process');
+          const pinned = new Map();
+          for (const file of ['package.json', 'apps/web/package.json']) {
+            const pkg = JSON.parse(fs.readFileSync(file, 'utf8'));
+            for (const [name, version] of Object.entries({ ...pkg.dependencies, ...pkg.devDependencies })) if (/^\\d+\\.\\d+\\.\\d+$/.test(version)) pinned.set(name, version);
+            for (const [name, version] of Object.entries(pkg.overrides || {})) if (typeof version === 'string' && /^\\d+\\.\\d+\\.\\d+$/.test(version)) pinned.set(name, version);
+          }
+          pinned.set('effect', '3.22.1');
+          for (const [name, current] of pinned) {
+            const latest = JSON.parse(cp.execFileSync('npm', ['view', name, 'dist-tags.latest', '--json'], {encoding:'utf8'}));
+            const patches = JSON.parse(cp.execFileSync('npm', ['view', name + '@~' + current, 'version', '--json'], {encoding:'utf8'}));
+            console.log('DRASIL_PINNED ' + JSON.stringify({name,current,latest,patch: Array.isArray(patches) ? patches.at(-1) : patches}));
+          }
           let changes = 0;
           for (const [entry, value] of Object.entries(after.packages)) {
             if (value.resolved && /^https?:/.test(value.resolved) && !value.resolved.startsWith('https://registry.npmjs.org/')) throw new Error('Unexpected registry: ' + entry);
