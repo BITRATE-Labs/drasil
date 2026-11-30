@@ -44,8 +44,8 @@ jobs:
           const pinned = new Map();
           for (const file of ['package.json', 'apps/web/package.json']) {
             const pkg = JSON.parse(fs.readFileSync(file, 'utf8'));
-            for (const [name, version] of Object.entries({ ...pkg.dependencies, ...pkg.devDependencies })) if (/^\\d+\\.\\d+\\.\\d+$/.test(version)) pinned.set(name, version);
-            for (const [name, version] of Object.entries(pkg.overrides || {})) if (typeof version === 'string' && /^\\d+\\.\\d+\\.\\d+$/.test(version)) pinned.set(name, version);
+            for (const [name, version] of Object.entries({ ...pkg.dependencies, ...pkg.devDependencies })) if (/^\d+\.\d+\.\d+$/.test(version)) pinned.set(name, version);
+            for (const [name, version] of Object.entries(pkg.overrides || {})) if (typeof version === 'string' && /^\d+\.\d+\.\d+$/.test(version)) pinned.set(name, version);
           }
           pinned.set('effect', '3.22.1');
           for (const [name, current] of pinned) {
