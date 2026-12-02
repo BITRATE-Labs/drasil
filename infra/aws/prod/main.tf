@@ -6,7 +6,8 @@ data "aws_availability_zones" "available" {
 data "aws_caller_identity" "current" {}
 
 locals {
-  name_prefix = "${var.project_name}-${var.environment}"
+  name_prefix      = "${var.project_name}-${var.environment}"
+  bot_service_name = "${local.name_prefix}-bot"
 
   secrets_prefix = "${var.project_name}/${var.environment}"
 
@@ -291,6 +292,7 @@ resource "aws_iam_role" "ecs_task" {
 }
 
 resource "aws_ecs_cluster" "main" {
+  #checkov:skip=CKV_AWS_65:Standard ECS metrics and CloudWatch alarms cover service monitoring without paid per-container metrics.
   name = local.name_prefix
 
   setting {
@@ -422,7 +424,7 @@ resource "aws_ecs_task_definition" "bot" {
 
 resource "aws_ecs_service" "bot" {
   #checkov:skip=CKV_AWS_333:Public IP assignment is intentional while using public subnets in the initial deployment.
-  name            = "${local.name_prefix}-bot"
+  name            = local.bot_service_name
   cluster         = aws_ecs_cluster.main.id
   task_definition = aws_ecs_task_definition.bot.arn
   desired_count   = var.desired_count
