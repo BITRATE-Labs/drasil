@@ -292,6 +292,7 @@ resource "aws_iam_role" "ecs_task" {
 }
 
 resource "aws_ecs_cluster" "main" {
+  #checkov:skip=CKV_AWS_65:Standard ECS metrics and CloudWatch alarms cover service monitoring without paid per-container metrics.
   name = local.name_prefix
 
   setting {
