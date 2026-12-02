@@ -34,6 +34,7 @@ locals {
     }
   )
 
+  ops_alerts_topic_name = "${local.name_prefix}-ops-alerts"
   notifications_enabled = length(var.alert_email_addresses) > 0
   observability_enabled = var.enable_observability
   cost_controls_enabled = var.enable_cost_controls
@@ -751,9 +752,9 @@ data "aws_iam_policy_document" "kms" {
     }
 
     condition {
-      test     = "ArnLike"
-      variable = "aws:SourceArn"
-      values   = ["arn:aws:cloudwatch:${var.aws_region}:${data.aws_caller_identity.current.account_id}:alarm:${local.name_prefix}-*"]
+      test     = "StringEquals"
+      variable = "kms:EncryptionContext:aws:sns:topicArn"
+      values   = ["arn:aws:sns:${var.aws_region}:${data.aws_caller_identity.current.account_id}:${local.ops_alerts_topic_name}"]
     }
   }
 

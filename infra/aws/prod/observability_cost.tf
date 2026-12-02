@@ -20,7 +20,7 @@ resource "aws_resourcegroups_group" "project" {
 
 resource "aws_sns_topic" "ops_alerts" {
   count             = local.observability_enabled ? 1 : 0
-  name              = "${local.name_prefix}-ops-alerts"
+  name              = local.ops_alerts_topic_name
   kms_master_key_id = aws_kms_key.prod.arn
 }
 
@@ -132,10 +132,10 @@ resource "aws_cloudwatch_metric_alarm" "ecs_running_tasks_low" {
   metric_name         = "LiveTaskCount"
   namespace           = "AWS/ECS"
   period              = 300
-  statistic           = "Average"
+  statistic           = "Maximum"
   threshold           = var.desired_count
   treat_missing_data  = "breaching"
-  alarm_description   = "ECS active task count is low or ECS stopped reporting it."
+  alarm_description   = "ECS active task count stayed below its baseline, or ECS stopped reporting it."
 
   dimensions = {
     ClusterName = aws_ecs_cluster.main.name
