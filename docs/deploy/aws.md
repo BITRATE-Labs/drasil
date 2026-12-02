@@ -282,7 +282,9 @@ can tag both resources. The workflow ignores the earlier boolean
 5. At the next authorized tagged deploy, verify both tags on the new revision,
    standalone migration task, and service task after ECS reaches stability. If
    a tag-on-create call fails, inspect the deploy and ECS task state before any
-   retry. A manual retry can run with the tagging input off.
+   retry. A manual retry can run with the tagging input off. Clear
+   `DRASIL_ECS_RELEASE_TAGS_JSON` to restore untagged merge deploys while
+   investigating.
 
 Terraform owns the public DNS hosted zone. The registrar keeps the domain
 registration tags, ECS owns the retained Container Insights performance log
