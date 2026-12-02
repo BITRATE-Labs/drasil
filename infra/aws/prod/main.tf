@@ -726,6 +726,46 @@ resource "aws_iam_role_policy_attachment" "github_deploy" {
   policy_arn = aws_iam_policy.github_deploy.arn
 }
 
+data "aws_iam_policy_document" "github_deploy_ecs_release_tags" {
+  statement {
+    actions = ["ecs:TagResource"]
+    resources = [
+      "arn:aws:ecs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:task-definition/${local.name_prefix}:*",
+      "arn:aws:ecs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:task/${local.name_prefix}/*"
+    ]
+
+    condition {
+      test     = "StringEquals"
+      variable = "ecs:CreateAction"
+      values   = ["RegisterTaskDefinition", "RunTask"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestTag/Project"
+      values   = [var.project_name]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestTag/Environment"
+      values   = [var.environment]
+    }
+
+    condition {
+      test     = "ForAllValues:StringEquals"
+      variable = "aws:TagKeys"
+      values   = ["Project", "Environment"]
+    }
+  }
+}
+
+resource "aws_iam_role_policy" "github_deploy_ecs_release_tags" {
+  name   = "${local.name_prefix}-ecs-release-tags"
+  role   = aws_iam_role.github_deploy.name
+  policy = data.aws_iam_policy_document.github_deploy_ecs_release_tags.json
+}
+
 data "aws_iam_policy_document" "kms" {
   #checkov:skip=CKV_AWS_109:KMS key policies require wildcard resources; access is constrained by principals and service usage.
   #checkov:skip=CKV_AWS_111:KMS key policies require wildcard resources; access is constrained by principals and service usage.
