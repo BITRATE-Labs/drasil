@@ -16,6 +16,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  ECS_RELEASE_TAGS: ${{ vars.DRASIL_ECS_RELEASE_TAGS == 'true' && '[{"key":"Project","value":"drasil"},{"key":"Environment","value":"prod"}]' || '' }}
   GIT_CONFIG_COUNT: 1
   GIT_CONFIG_KEY_0: init.defaultBranch
   GIT_CONFIG_VALUE_0: main
@@ -143,12 +144,13 @@ jobs:
           echo "Using task definition baseline: $BASE_TD_ARN"
           aws ecs describe-task-definition --task-definition "$BASE_TD_ARN" --query 'taskDefinition' > taskdef.json
 
-          jq --arg IMAGE "$IMAGE" --arg RELEASE "$IMAGE_SHA" '
+          jq --arg IMAGE "$IMAGE" --arg RELEASE "$IMAGE_SHA" --argjson costTags "${ECS_RELEASE_TAGS:-null}" '
             .containerDefinitions |= map(if .name == "drasil" then
               .image = $IMAGE
               | .environment = ((.environment // []) | map(select(.name != "LANGFUSE_RELEASE")) + [{name: "LANGFUSE_RELEASE", value: $RELEASE}])
             else . end)
             | del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities, .registeredAt, .registeredBy)
+            | if $costTags == null then . else .tags = $costTags end
           ' taskdef.json > taskdef.new.json
 
           NEW_TD_ARN="$(aws ecs register-task-definition --cli-input-json file://taskdef.new.json --query 'taskDefinition.taskDefinitionArn' --output text)"
@@ -203,6 +205,10 @@ jobs:
 
           if [ "$LAUNCH_TYPE" != "EC2" ]; then
             RUN_ARGS+=(--platform-version "$PLATFORM_VERSION")
+          fi
+
+          if [ -n "$ECS_RELEASE_TAGS" ]; then
+            RUN_ARGS+=(--tags "$ECS_RELEASE_TAGS")
           fi
 
           RUN_TASK_JSON="$(aws ecs run-task "${RUN_ARGS[@]}" --output json)"

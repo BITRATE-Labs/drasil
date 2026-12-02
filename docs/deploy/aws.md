@@ -252,6 +252,38 @@ It will:
   - activate at least `Project` and `Environment` as cost allocation tags
   - allow up to 24 hours for billing views to reflect newly activated tags
 
+### ECS release cost tags
+
+Production service tasks inherit `Project` and `Environment` from the ECS
+service. The release workflow can add the same tags to the task definition it
+registers and to its standalone migration task. Keep the
+`DRASIL_ECS_RELEASE_TAGS` GitHub repository variable unset until the deploy role
+can tag both resources.
+
+1. Merge the source with the variable unset. The merge-triggered deployment
+   uses the existing untagged release workflow behavior.
+2. With separate approval, review a production Terraform plan for the inline policy
+   `aws_iam_role_policy.github_deploy_ecs_release_tags`. Apply only
+   the scoped IAM change. Resolve unrelated IAM, task definition or secret
+   drift separately.
+3. Use IAM policy simulation for `ecs:TagResource` with the configured deploy
+   role. Set `ecs:CreateAction` to `RegisterTaskDefinition` or `RunTask`, and check the respective task definition and
+   task ARNs with `Project=drasil` and `Environment=prod`. Also check that
+   direct tagging, unrelated resources, and other tag keys are denied.
+4. With separate approval, set `DRASIL_ECS_RELEASE_TAGS=true`. At the next
+   authorized deploy, verify the new revision and the standalone migration task
+   have both tags. Verify that the service task still inherits its tags after
+   ECS reaches stability. Unset the variable before retrying a deployment if
+   tag-on-create fails. Existing tagged resources keep their tags.
+
+Terraform owns the public DNS hosted zone. The registrar keeps the domain
+registration tags, ECS owns the retained Container Insights performance log
+group, and the local development credential setup owns the dev secrets.
+Maintain ownership tags on those three surfaces through their existing AWS
+operations. Importing or recreating them for tagging alone is unnecessary.
+Check settled Fargate billing before filtering the Drasil budget by
+`Project=drasil`.
+
 ### Message scam comparison pilot
 
 Leave the pilot disabled until the selected server permits sending eligible
