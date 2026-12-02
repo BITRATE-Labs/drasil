@@ -10,13 +10,17 @@ on:
         description: 'Git ref (branch, tag, or commit SHA) to deploy'
         required: false
         default: 'main'
+      apply_ecs_release_tags:
+        description: 'Add ECS cost tags to this manual deploy'
+        type: boolean
+        default: false
 
 concurrency:
   group: deploy-prod
   cancel-in-progress: false
 
 env:
-  ECS_RELEASE_TAGS: ${{ vars.DRASIL_ECS_RELEASE_TAGS == 'true' && '[{"key":"Project","value":"drasil"},{"key":"Environment","value":"prod"}]' || '' }}
+  ECS_RELEASE_TAGS: ${{ (github.event_name == 'push' || inputs.apply_ecs_release_tags) && vars.DRASIL_ECS_RELEASE_TAGS || '' }}
   GIT_CONFIG_COUNT: 1
   GIT_CONFIG_KEY_0: init.defaultBranch
   GIT_CONFIG_VALUE_0: main
@@ -207,7 +211,7 @@ jobs:
             RUN_ARGS+=(--platform-version "$PLATFORM_VERSION")
           fi
 
-          if [ -n "$ECS_RELEASE_TAGS" ]; then
+          if [ -n "${ECS_RELEASE_TAGS:-}" ]; then
             RUN_ARGS+=(--tags "$ECS_RELEASE_TAGS")
           fi
 

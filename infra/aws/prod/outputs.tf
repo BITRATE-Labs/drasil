@@ -75,3 +75,11 @@ output "cost_anomaly_monitor_arn" {
   value       = try(aws_ce_anomaly_monitor.service_costs[0].arn, null)
   description = "Cost Anomaly Detection monitor ARN (null when notifications are not configured or cost controls are disabled)."
 }
+
+output "ecs_release_cost_tags" {
+  value = jsonencode([
+    for key, value in local.ecs_release_cost_tags : { key = key, value = value }
+  ])
+  description = "Tag JSON for the GitHub DRASIL_ECS_RELEASE_TAGS variable. Leave unset until the deploy role is verified."
+  depends_on  = [aws_iam_role_policy.github_deploy_ecs_release_tags]
+}

@@ -11,6 +11,11 @@ locals {
 
   secrets_prefix = "${var.project_name}/${var.environment}"
 
+  ecs_release_cost_tags = {
+    Project     = var.project_name
+    Environment = var.environment
+  }
+
   github_repo_owner = split("/", var.github_repo)[0]
   github_repo_name  = split("/", var.github_repo)[1]
 
@@ -743,19 +748,19 @@ data "aws_iam_policy_document" "github_deploy_ecs_release_tags" {
     condition {
       test     = "StringEquals"
       variable = "aws:RequestTag/Project"
-      values   = [var.project_name]
+      values   = [local.ecs_release_cost_tags.Project]
     }
 
     condition {
       test     = "StringEquals"
       variable = "aws:RequestTag/Environment"
-      values   = [var.environment]
+      values   = [local.ecs_release_cost_tags.Environment]
     }
 
     condition {
       test     = "ForAllValues:StringEquals"
       variable = "aws:TagKeys"
-      values   = ["Project", "Environment"]
+      values   = keys(local.ecs_release_cost_tags)
     }
   }
 }

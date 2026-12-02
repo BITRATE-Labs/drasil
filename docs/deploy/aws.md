@@ -225,6 +225,8 @@ The deploy workflow runs on pushes to `main` (and supports manual `workflow_disp
 - `ECR_REPOSITORY` (Terraform output: `ecr_repository_name`)
 - `ECS_CLUSTER` (Terraform output: `ecs_cluster_name`)
 - `ECS_SERVICE` (Terraform output: `ecs_service_name`)
+- `DRASIL_ECS_RELEASE_TAGS` (optional JSON from the Terraform output
+  `ecs_release_cost_tags` after completing the [release tag rollout](#ecs-release-cost-tags))
 
 ## 5) Deploy
 
@@ -267,14 +269,18 @@ can tag both resources.
    the scoped IAM change. Resolve unrelated IAM, task definition or secret
    drift separately.
 3. Use IAM policy simulation for `ecs:TagResource` with the configured deploy
-   role. Set `ecs:CreateAction` to `RegisterTaskDefinition` or `RunTask`, and check the respective task definition and
-   task ARNs with `Project=drasil` and `Environment=prod`. Also check that
-   direct tagging, unrelated resources, and other tag keys are denied.
-4. With separate approval, set `DRASIL_ECS_RELEASE_TAGS=true`. At the next
-   authorized deploy, verify the new revision and the standalone migration task
-   have both tags. Verify that the service task still inherits its tags after
-   ECS reaches stability. Unset the variable before retrying a deployment if
-   tag-on-create fails. Existing tagged resources keep their tags.
+   role. Set `ecs:CreateAction` to `RegisterTaskDefinition` or `RunTask` and
+   use the respective task definition and task ARNs with the tags from the
+   Terraform output. Also check that direct tagging, unrelated resources, and
+   other tag keys are denied.
+4. With separate approval, set `DRASIL_ECS_RELEASE_TAGS` to the JSON from
+   `terraform output -raw ecs_release_cost_tags`. The next merge deploy uses
+   that payload. Manual deploys, including rollbacks, skip release tagging
+   unless the operator selects `apply_ecs_release_tags`.
+5. At the next authorized tagged deploy, verify both tags on the new revision,
+   standalone migration task, and service task after ECS reaches stability. If
+   a tag-on-create call fails, inspect the deploy and ECS task state before any
+   retry. A manual retry can run with the tagging input off.
 
 Terraform owns the public DNS hosted zone. The registrar keeps the domain
 registration tags, ECS owns the retained Container Insights performance log
