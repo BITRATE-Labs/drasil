@@ -81,5 +81,7 @@ output "ecs_release_cost_tags" {
     for key, value in local.ecs_release_cost_tags : { key = key, value = value }
   ])
   description = "Tag JSON for the GitHub DRASIL_ECS_RELEASE_TAGS_JSON variable. Leave unset until the deploy role is verified."
-  depends_on  = [aws_iam_role_policy.github_deploy_ecs_release_tags]
+
+  # Include this output in the targeted plan for the inline policy.
+  depends_on = [aws_iam_role_policy.github_deploy_ecs_release_tags]
 }

@@ -274,8 +274,9 @@ can tag both resources. The workflow ignores the earlier boolean
    use the respective task definition and task ARNs with the tags from the
    Terraform output. Also check that direct tagging, unrelated resources, and
    other tag keys are denied.
-4. With separate approval, set `DRASIL_ECS_RELEASE_TAGS_JSON` to the JSON from
-   `terraform output -raw ecs_release_cost_tags`. The next merge deploy uses
+4. After applying the policy and verifying the live role in steps 2 and 3,
+   obtain separate approval to set `DRASIL_ECS_RELEASE_TAGS_JSON` to the output
+   of `terraform output -raw ecs_release_cost_tags`. The next merge deploy uses
    that payload. Manual deploys, including rollbacks, skip release tagging
    unless the operator selects `apply_ecs_release_tags`.
 5. At the next authorized tagged deploy, verify both tags on the new revision,

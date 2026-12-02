@@ -70,11 +70,14 @@ jobs:
       - name: Validate ECS release tags
         shell: bash
         run: |
-          if [ -n "${ECS_RELEASE_TAGS:-}" ] && ! jq -e '
-            type == "array" and length == 2
-            and all(.[]; type == "object" and keys == ["key", "value"] and (.value | type == "string" and length > 0))
-            and ([.[].key] | sort) == ["Environment", "Project"]
-          ' <<<"$ECS_RELEASE_TAGS" >/dev/null 2>&1; then
+          if [ -n "${ECS_RELEASE_TAGS:-}" ] && ! jq -es '
+            length == 1 and (.[0] |
+              type == "array" and length > 0
+              and all(.[]; type == "object" and keys == ["key", "value"]
+                and (.key | type == "string" and length > 0)
+                and (.value | type == "string" and length > 0))
+              and ([.[].key] | unique | length) == length)
+          ' <<<"$ECS_RELEASE_TAGS" >/dev/null; then
             echo "::error::DRASIL_ECS_RELEASE_TAGS_JSON must be the JSON array from terraform output -raw ecs_release_cost_tags."
             exit 1
           fi
