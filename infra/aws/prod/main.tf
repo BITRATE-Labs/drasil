@@ -745,16 +745,14 @@ data "aws_iam_policy_document" "github_deploy_ecs_release_tags" {
       values   = ["RegisterTaskDefinition", "RunTask"]
     }
 
-    condition {
-      test     = "StringEquals"
-      variable = "aws:RequestTag/Project"
-      values   = [local.ecs_release_cost_tags.Project]
-    }
+    dynamic "condition" {
+      for_each = local.ecs_release_cost_tags
 
-    condition {
-      test     = "StringEquals"
-      variable = "aws:RequestTag/Environment"
-      values   = [local.ecs_release_cost_tags.Environment]
+      content {
+        test     = "StringEquals"
+        variable = "aws:RequestTag/${condition.key}"
+        values   = [condition.value]
+      }
     }
 
     condition {
