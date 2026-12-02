@@ -93,7 +93,7 @@ resource "aws_cloudwatch_metric_alarm" "ecs_cpu_high" {
 
   dimensions = {
     ClusterName = aws_ecs_cluster.main.name
-    ServiceName = aws_ecs_service.bot.name
+    ServiceName = local.bot_service_name
   }
 
   alarm_actions = [aws_sns_topic.ops_alerts[0].arn]
@@ -116,7 +116,7 @@ resource "aws_cloudwatch_metric_alarm" "ecs_memory_high" {
 
   dimensions = {
     ClusterName = aws_ecs_cluster.main.name
-    ServiceName = aws_ecs_service.bot.name
+    ServiceName = local.bot_service_name
   }
 
   alarm_actions = [aws_sns_topic.ops_alerts[0].arn]
@@ -139,7 +139,7 @@ resource "aws_cloudwatch_metric_alarm" "ecs_running_tasks_low" {
 
   dimensions = {
     ClusterName = aws_ecs_cluster.main.name
-    ServiceName = aws_ecs_service.bot.name
+    ServiceName = local.bot_service_name
   }
 
   alarm_actions = [aws_sns_topic.ops_alerts[0].arn]
@@ -181,7 +181,7 @@ resource "aws_cloudwatch_dashboard" "operations" {
           region = var.aws_region
           view   = "timeSeries"
           metrics = [
-            ["AWS/ECS", "CPUUtilization", "ClusterName", aws_ecs_cluster.main.name, "ServiceName", aws_ecs_service.bot.name]
+            ["AWS/ECS", "CPUUtilization", "ClusterName", aws_ecs_cluster.main.name, "ServiceName", local.bot_service_name]
           ]
           stat   = "Average"
           period = 300
@@ -198,7 +198,7 @@ resource "aws_cloudwatch_dashboard" "operations" {
           region = var.aws_region
           view   = "timeSeries"
           metrics = [
-            ["AWS/ECS", "MemoryUtilization", "ClusterName", aws_ecs_cluster.main.name, "ServiceName", aws_ecs_service.bot.name]
+            ["AWS/ECS", "MemoryUtilization", "ClusterName", aws_ecs_cluster.main.name, "ServiceName", local.bot_service_name]
           ]
           stat   = "Average"
           period = 300
@@ -215,7 +215,7 @@ resource "aws_cloudwatch_dashboard" "operations" {
           region = var.aws_region
           view   = "timeSeries"
           metrics = [
-            ["AWS/ECS", "LiveTaskCount", "ClusterName", aws_ecs_cluster.main.name, "ServiceName", aws_ecs_service.bot.name]
+            ["AWS/ECS", "LiveTaskCount", "ClusterName", aws_ecs_cluster.main.name, "ServiceName", local.bot_service_name]
           ]
           stat   = "Average"
           period = 300

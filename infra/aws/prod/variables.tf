@@ -49,7 +49,7 @@ variable "log_retention_days" {
 variable "container_insights" {
   type        = bool
   description = "Enable ECS Container Insights."
-  default     = true
+  default     = false
 }
 
 variable "posthog_host" {
