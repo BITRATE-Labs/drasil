@@ -10,13 +10,17 @@ on:
         description: 'Git ref (branch, tag, or commit SHA) to deploy'
         required: false
         default: 'main'
+      apply_ecs_release_tags:
+        description: 'Add ECS cost tags to this manual deploy'
+        type: boolean
+        default: false
 
 concurrency:
   group: deploy-prod
   cancel-in-progress: false
 
 env:
-  ECS_RELEASE_TAGS: ${{ vars.DRASIL_ECS_RELEASE_TAGS == 'true' && '[{"key":"Project","value":"drasil"},{"key":"Environment","value":"prod"}]' || '' }}
+  ECS_RELEASE_TAGS: ${{ (github.event_name == 'push' || inputs.apply_ecs_release_tags) && vars.DRASIL_ECS_RELEASE_TAGS_JSON || '' }}
   GIT_CONFIG_COUNT: 1
   GIT_CONFIG_KEY_0: init.defaultBranch
   GIT_CONFIG_VALUE_0: main
@@ -62,6 +66,28 @@ jobs:
       - name: Install jq
         shell: bash
         run: sudo apt-get update && sudo apt-get install -y jq
+
+      - name: Validate ECS release tags
+        shell: bash
+        env:
+          TAGGING_REQUESTED: ${{ inputs.apply_ecs_release_tags && 'true' || 'false' }}
+        run: |
+          if [ "$TAGGING_REQUESTED" = true ] && [ -z "${ECS_RELEASE_TAGS:-}" ]; then
+            echo "::error::ECS release tagging was requested but DRASIL_ECS_RELEASE_TAGS_JSON is unset."
+            exit 1
+          fi
+
+          if [ -n "${ECS_RELEASE_TAGS:-}" ] && ! jq -es '
+            length == 1 and (.[0] |
+              type == "array" and length > 0
+              and all(.[]; type == "object" and keys == ["key", "value"]
+                and (.key | type == "string" and length > 0)
+                and (.value | type == "string" and length > 0))
+              and ([.[].key] | unique | length) == length)
+          ' <<<"$ECS_RELEASE_TAGS" >/dev/null; then
+            echo "::error::DRASIL_ECS_RELEASE_TAGS_JSON must be the JSON array from terraform output -raw ecs_release_cost_tags."
+            exit 1
+          fi
 
       - name: Resolve deploy image
         id: resolve_image
@@ -207,7 +233,7 @@ jobs:
             RUN_ARGS+=(--platform-version "$PLATFORM_VERSION")
           fi
 
-          if [ -n "$ECS_RELEASE_TAGS" ]; then
+          if [ -n "${ECS_RELEASE_TAGS:-}" ]; then
             RUN_ARGS+=(--tags "$ECS_RELEASE_TAGS")
           fi
 
@@ -286,4 +312,9 @@ jobs:
             echo "- Resolved commit SHA: $IMAGE_SHA"
             echo "- Image: $IMAGE"
             echo "- Image reused from ECR: $IMAGE_EXISTS"
+            if [ -n "${ECS_RELEASE_TAGS:-}" ]; then
+              echo "- ECS release tags: requested"
+            else
+              echo "- ECS release tags: off"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"

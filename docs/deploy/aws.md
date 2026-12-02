@@ -225,6 +225,8 @@ The deploy workflow runs on pushes to `main` (and supports manual `workflow_disp
 - `ECR_REPOSITORY` (Terraform output: `ecr_repository_name`)
 - `ECS_CLUSTER` (Terraform output: `ecs_cluster_name`)
 - `ECS_SERVICE` (Terraform output: `ecs_service_name`)
+- `DRASIL_ECS_RELEASE_TAGS_JSON` (optional JSON from the Terraform output
+  `ecs_release_cost_tags` after completing the [release tag rollout](#ecs-release-cost-tags))
 
 ## 5) Deploy
 
@@ -257,8 +259,9 @@ It will:
 Production service tasks inherit `Project` and `Environment` from the ECS
 service. The release workflow can add the same tags to the task definition it
 registers and to its standalone migration task. Keep the
-`DRASIL_ECS_RELEASE_TAGS` GitHub repository variable unset until the deploy role
-can tag both resources.
+`DRASIL_ECS_RELEASE_TAGS_JSON` GitHub repository variable unset until the deploy role
+can tag both resources. The workflow ignores the earlier boolean
+`DRASIL_ECS_RELEASE_TAGS` variable. Leave it unset.
 
 1. Merge the source with the variable unset. The merge-triggered deployment
    uses the existing untagged release workflow behavior.
@@ -267,14 +270,21 @@ can tag both resources.
    the scoped IAM change. Resolve unrelated IAM, task definition or secret
    drift separately.
 3. Use IAM policy simulation for `ecs:TagResource` with the configured deploy
-   role. Set `ecs:CreateAction` to `RegisterTaskDefinition` or `RunTask`, and check the respective task definition and
-   task ARNs with `Project=drasil` and `Environment=prod`. Also check that
-   direct tagging, unrelated resources, and other tag keys are denied.
-4. With separate approval, set `DRASIL_ECS_RELEASE_TAGS=true`. At the next
-   authorized deploy, verify the new revision and the standalone migration task
-   have both tags. Verify that the service task still inherits its tags after
-   ECS reaches stability. Unset the variable before retrying a deployment if
-   tag-on-create fails. Existing tagged resources keep their tags.
+   role. Set `ecs:CreateAction` to `RegisterTaskDefinition` or `RunTask` and
+   use the respective task definition and task ARNs with the tags from the
+   Terraform output. Also check that direct tagging, unrelated resources, and
+   other tag keys are denied.
+4. After applying the policy and verifying the live role in steps 2 and 3,
+   obtain separate approval to set `DRASIL_ECS_RELEASE_TAGS_JSON` to the output
+   of `terraform output -raw ecs_release_cost_tags`. The next merge deploy uses
+   that payload. Manual deploys, including rollbacks, skip release tagging
+   unless the operator selects `apply_ecs_release_tags`.
+5. At the next authorized tagged deploy, verify both tags on the new revision,
+   standalone migration task, and service task after ECS reaches stability. If
+   a tag-on-create call fails, inspect the deploy and ECS task state before any
+   retry. A manual retry can run with the tagging input off. Clear
+   `DRASIL_ECS_RELEASE_TAGS_JSON` to restore untagged merge deploys while
+   investigating.
 
 Terraform owns the public DNS hosted zone. The registrar keeps the domain
 registration tags, ECS owns the retained Container Insights performance log
