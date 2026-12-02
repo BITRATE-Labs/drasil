@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  ECS_RELEASE_TAGS: ${{ (github.event_name == 'push' || inputs.apply_ecs_release_tags) && vars.DRASIL_ECS_RELEASE_TAGS || '' }}
+  ECS_RELEASE_TAGS: ${{ (github.event_name == 'push' || inputs.apply_ecs_release_tags) && vars.DRASIL_ECS_RELEASE_TAGS_JSON || '' }}
   GIT_CONFIG_COUNT: 1
   GIT_CONFIG_KEY_0: init.defaultBranch
   GIT_CONFIG_VALUE_0: main
@@ -66,6 +66,18 @@ jobs:
       - name: Install jq
         shell: bash
         run: sudo apt-get update && sudo apt-get install -y jq
+
+      - name: Validate ECS release tags
+        shell: bash
+        run: |
+          if [ -n "${ECS_RELEASE_TAGS:-}" ] && ! jq -e '
+            type == "array" and length == 2
+            and all(.[]; type == "object" and keys == ["key", "value"] and (.value | type == "string" and length > 0))
+            and ([.[].key] | sort) == ["Environment", "Project"]
+          ' <<<"$ECS_RELEASE_TAGS" >/dev/null 2>&1; then
+            echo "::error::DRASIL_ECS_RELEASE_TAGS_JSON must be the JSON array from terraform output -raw ecs_release_cost_tags."
+            exit 1
+          fi
 
       - name: Resolve deploy image
         id: resolve_image
