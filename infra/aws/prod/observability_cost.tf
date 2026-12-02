@@ -20,7 +20,7 @@ resource "aws_resourcegroups_group" "project" {
 
 resource "aws_sns_topic" "ops_alerts" {
   count             = local.observability_enabled ? 1 : 0
-  name              = "${local.name_prefix}-ops-alerts"
+  name              = local.ops_alerts_topic_name
   kms_master_key_id = aws_kms_key.prod.arn
 }
 
@@ -129,13 +129,13 @@ resource "aws_cloudwatch_metric_alarm" "ecs_running_tasks_low" {
   alarm_name          = "${local.name_prefix}-ecs-running-tasks-low"
   comparison_operator = "LessThanThreshold"
   evaluation_periods  = 2
-  metric_name         = "RunningTaskCount"
+  metric_name         = "LiveTaskCount"
   namespace           = "AWS/ECS"
   period              = 300
-  statistic           = "Average"
+  statistic           = "Maximum"
   threshold           = var.desired_count
-  treat_missing_data  = "notBreaching"
-  alarm_description   = "ECS running task count dropped below the expected baseline."
+  treat_missing_data  = "breaching"
+  alarm_description   = "ECS active task count stayed below its baseline, or ECS stopped reporting it."
 
   dimensions = {
     ClusterName = aws_ecs_cluster.main.name
@@ -211,11 +211,11 @@ resource "aws_cloudwatch_dashboard" "operations" {
         width  = 12
         height = 6
         properties = {
-          title  = "ECS Running Tasks"
+          title  = "ECS Active Tasks"
           region = var.aws_region
           view   = "timeSeries"
           metrics = [
-            ["AWS/ECS", "RunningTaskCount", "ClusterName", aws_ecs_cluster.main.name, "ServiceName", aws_ecs_service.bot.name]
+            ["AWS/ECS", "LiveTaskCount", "ClusterName", aws_ecs_cluster.main.name, "ServiceName", aws_ecs_service.bot.name]
           ]
           stat   = "Average"
           period = 300

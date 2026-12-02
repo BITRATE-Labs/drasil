@@ -34,6 +34,7 @@ locals {
     }
   )
 
+  ops_alerts_topic_name = "${local.name_prefix}-ops-alerts"
   notifications_enabled = length(var.alert_email_addresses) > 0
   observability_enabled = var.enable_observability
   cost_controls_enabled = var.enable_cost_controls
@@ -426,6 +427,7 @@ resource "aws_ecs_service" "bot" {
   task_definition = aws_ecs_task_definition.bot.arn
   desired_count   = var.desired_count
   launch_type     = "FARGATE"
+  propagate_tags  = "SERVICE"
 
   # Discord bots should generally run a single active instance unless sharding/leader election is implemented.
   # These settings avoid overlapping tasks during deployments.
@@ -735,6 +737,24 @@ data "aws_iam_policy_document" "kms" {
     principals {
       type        = "AWS"
       identifiers = ["arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"]
+    }
+  }
+
+  statement {
+    sid = "AllowCloudWatchAlarmEncryption"
+
+    actions   = ["kms:Decrypt", "kms:GenerateDataKey*"]
+    resources = ["*"]
+
+    principals {
+      type        = "Service"
+      identifiers = ["cloudwatch.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "kms:EncryptionContext:aws:sns:topicArn"
+      values   = ["arn:aws:sns:${var.aws_region}:${data.aws_caller_identity.current.account_id}:${local.ops_alerts_topic_name}"]
     }
   }
 
