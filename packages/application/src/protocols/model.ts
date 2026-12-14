@@ -1,0 +1,182 @@
+import { z } from 'zod';
+
+export const PROTOCOL_HISTORY_LIMIT = 10;
+export const PROTOCOL_GUIDANCE_LIMIT = 500;
+export const PROTOCOL_REPEAT_LIMITS = {
+  minCount: 2,
+  maxCount: 20,
+  minMinutes: 1,
+  maxMinutes: 30 * 24 * 60,
+} as const;
+
+export const protocolId = z.string().regex(/^[1-9]\d{16,19}$/);
+export const revisionNumber = z.number().int().nonnegative();
+export const repeatSchema = z.strictObject({
+  count: z.number().int().min(PROTOCOL_REPEAT_LIMITS.minCount).max(PROTOCOL_REPEAT_LIMITS.maxCount),
+  windowMinutes: z
+    .number()
+    .int()
+    .min(PROTOCOL_REPEAT_LIMITS.minMinutes)
+    .max(PROTOCOL_REPEAT_LIMITS.maxMinutes),
+});
+export const invitedRepliesSchema = z.enum(['allow', 'review']);
+const advertisingSchema = z.strictObject({
+  channelId: protocolId,
+  invitedReplies: invitedRepliesSchema,
+  repeat: repeatSchema,
+});
+const trapMode = z.enum(['manual', 'staff', 'restore']);
+const guidance = z.string().max(PROTOCOL_GUIDANCE_LIMIT);
+const ruleSchema = z.strictObject({
+  trap: trapMode,
+  advertising: advertisingSchema.nullable(),
+  guidance,
+});
+export type ProtocolRule = z.infer<typeof ruleSchema>;
+
+export const protocolEditSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('trap'), mode: trapMode }),
+  z.strictObject({ kind: z.literal('advertising'), ...advertisingSchema.shape }),
+  z.strictObject({ kind: z.literal('repeat'), ...repeatSchema.shape }),
+  z.strictObject({ kind: z.literal('manualAdvertising') }),
+  z.strictObject({ kind: z.literal('guidance'), text: guidance }),
+  z.strictObject({ kind: z.literal('rollback'), revision: revisionNumber }),
+]);
+export type ProtocolEdit = z.infer<typeof protocolEditSchema>;
+
+const recorded = {
+  authorId: protocolId,
+  edit: protocolEditSchema,
+  rule: ruleSchema,
+  // Version the fixed scenarios independently of storage so future edits can replay them.
+  exampleSet: z.literal('v1'),
+};
+const revisionSchema = z.strictObject({
+  ...recorded,
+  revision: revisionNumber.positive(),
+  rehearsedBy: protocolId,
+  activatedBy: protocolId,
+});
+export type ProtocolRevision = z.infer<typeof revisionSchema>;
+
+export function applyEdit(
+  rule: ProtocolRule,
+  edit: ProtocolEdit,
+  target?: ProtocolRule
+): ProtocolRule | null {
+  switch (edit.kind) {
+    case 'trap':
+      return { ...rule, trap: edit.mode };
+    case 'advertising':
+      return {
+        ...rule,
+        advertising: {
+          channelId: edit.channelId,
+          invitedReplies: edit.invitedReplies,
+          repeat: edit.repeat,
+        },
+      };
+    case 'repeat':
+      return (
+        rule.advertising && {
+          ...rule,
+          advertising: {
+            ...rule.advertising,
+            repeat: { count: edit.count, windowMinutes: edit.windowMinutes },
+          },
+        }
+      );
+    case 'manualAdvertising':
+      return { ...rule, advertising: null };
+    case 'guidance':
+      return { ...rule, guidance: edit.text };
+    case 'rollback':
+      return edit.revision === 0 ? manualRule() : (target ?? null);
+  }
+}
+
+// Keep the predecessor of the oldest retained revision for exact before/after replay.
+export const protocolStateSchema = z
+  .strictObject({
+    version: z.literal(1),
+    guildId: protocolId,
+    base: ruleSchema.nullable(),
+    history: z.array(revisionSchema).max(PROTOCOL_HISTORY_LIMIT),
+  })
+  .refine(({ history, base }) => {
+    const first = history[0]?.revision ?? 1;
+    if ((first === 1) !== (base === null) || (base && history.length !== PROTOCOL_HISTORY_LIMIT))
+      return false;
+    return history.every(({ revision, edit, rule }, i) => {
+      if (revision !== first + i || (edit.kind === 'rollback' && edit.revision >= revision))
+        return false;
+      const previous = history[i - 1]?.rule ?? base ?? manualRule();
+      const rollback =
+        edit.kind === 'rollback'
+          ? history.find((item) => item.revision === edit.revision)
+          : undefined;
+      // A retained rollback can outlive its original target.
+      const target =
+        rollback?.rule ?? (edit.kind === 'rollback' && edit.revision < first ? rule : undefined);
+      return JSON.stringify(applyEdit(previous, edit, target)) === JSON.stringify(rule);
+    });
+  }, 'Invalid protocol revision history.');
+export type ProtocolState = z.infer<typeof protocolStateSchema>;
+
+const draftFields = { ...recorded, guildId: protocolId, expectedRevision: revisionNumber };
+export const protocolDraftSchema = z.strictObject({ ...draftFields, stage: z.literal('draft') });
+export type ProtocolDraft = z.infer<typeof protocolDraftSchema>;
+export const protocolRehearsalSchema = z.strictObject({
+  ...draftFields,
+  stage: z.literal('rehearsed'),
+  rehearsedBy: protocolId,
+  outcomes: z
+    .array(
+      z.strictObject({
+        id: z.string().max(32),
+        before: z.string().max(16),
+        after: z.string().max(16),
+      })
+    )
+    .min(1)
+    .max(9),
+});
+export type ProtocolRehearsal = z.infer<typeof protocolRehearsalSchema>;
+
+export interface ProtocolChannel {
+  readonly id: string;
+  readonly name: string;
+}
+export interface ProtocolActor {
+  readonly guildId: string;
+  readonly userId: string;
+  readonly authority: 'none' | 'staff' | 'admin';
+  readonly channels: readonly ProtocolChannel[];
+  readonly trapReady: boolean;
+}
+export interface ActiveProtocol {
+  readonly guildId: string;
+  readonly revision: number;
+  readonly rule: ProtocolRule;
+}
+
+export function emptyProtocolState(guildId: string): ProtocolState {
+  return protocolStateSchema.parse({ version: 1, guildId, base: null, history: [] });
+}
+
+export function manualRule(): ProtocolRule {
+  return { trap: 'manual', advertising: null, guidance: '' };
+}
+
+export function activeRule(state: ProtocolState): ActiveProtocol {
+  const last = state.history[state.history.length - 1];
+  return {
+    guildId: state.guildId,
+    revision: last?.revision ?? 0,
+    rule: last?.rule ?? manualRule(),
+  };
+}
+
+export function currentProtocol(state: ProtocolState): ActiveProtocol {
+  return activeRule(protocolStateSchema.parse(state));
+}
