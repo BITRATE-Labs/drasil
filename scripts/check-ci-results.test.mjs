@@ -1,10 +1,37 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { assertCiResults } from './check-ci-results.mjs';
 
 const jobs = ['static-unit', 'database-acceptance', 'browser-smoke', 'package-smoke'];
 const successful = () => Object.fromEntries(jobs.map((job) => [job, { result: 'success' }]));
+
+test('only workspace and MCP are optional and pushes require successful direct deploy gates', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  const matrix = workflow.slice(
+    workflow.indexOf('  database-acceptance:'),
+    workflow.indexOf('    services:')
+  );
+  assert.match(matrix, /needs: select-ci\s+if: \$\{\{ !cancelled\(\) \}\}/);
+  assert.ok(matrix.includes('lane: [native-database, workspace, mcp]'));
+  assert.ok(matrix.includes('part: [1, 2]'));
+  assert.deepEqual(
+    [...matrix.matchAll(/contains\(needs\.select-ci\.outputs\.skip-list, ',([^,]+),'/g)].map(
+      (match) => match[1]
+    ),
+    ['workspace', 'mcp']
+  );
+  const deploy = workflow.slice(workflow.indexOf('  deploy-web-prod:'));
+  assert.ok(
+    deploy.includes(
+      "!cancelled() && !failure() && github.ref == 'refs/heads/main' && github.event_name == 'push'"
+    )
+  );
+  for (const gate of deploy.match(/needs: \[(.+?)\]/)[1].split(', ')) {
+    assert.ok(deploy.includes(`needs.${gate}.result == 'success'`));
+  }
+});
 
 test('accepts success from every required execution job', () => {
   assert.doesNotThrow(() => assertCiResults(successful()));

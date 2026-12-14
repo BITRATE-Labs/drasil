@@ -44,23 +44,43 @@ jobs:
       - name: Static and unit checks
         run: npm --ignore-scripts run ci:static:prepared
 
+  select-ci:
+    if: >-
+      github.event_name == 'pull_request' && github.run_attempt == 1 &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
+      !contains(github.event.pull_request.labels.*.name, 'ci:full') &&
+      !contains(github.event.pull_request.labels.*.name, 'ci:visuals')
+    permissions:
+      contents: read
+    uses: BITRATE-Labs/ci-select/.github/workflows/select-ci.yml@v1
+    with:
+      checks: |
+        {
+          "workspace": "Build the web workspace, validate packaging and module graph, and run both Playwright shards against real PostgreSQL. Keep web code, fixtures, test configuration, shared application and contracts, persistence, authorization, dependency or build inputs and this workflow. Isolated infrastructure, deployment scripts or Discord-only operations can be unrelated.",
+          "mcp": "End-to-end MCP browser and worker acceptance against PostgreSQL. Keep MCP, bot and worker integration, authentication, case operations, shared application services and contracts, database, dependencies, harness and CI wiring. Unrelated infrastructure, documentation or display styling can be outside this scope."
+        }
+    secrets:
+      decisions-api-key: ${{ secrets.CI_DECISIONS_API_KEY }}
+
   database-acceptance:
-    name: ${{ matrix.name }}
+    needs: select-ci
+    if: ${{ !cancelled() }}
+    name: ${{ matrix.lane == 'workspace' && format('Workspace ({0} of 2)', matrix.part) || matrix.lane == 'mcp' && 'MCP' || 'Native integration' }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        include:
+        lane: [native-database, workspace, mcp]
+        part: [1, 2]
+        exclude:
           - lane: native-database
-            name: Native integration
-          - lane: workspace
-            name: Workspace (1 of 2)
-            shard: 1/2
-          - lane: workspace
-            name: Workspace (2 of 2)
-            shard: 2/2
+            part: 2
           - lane: mcp
-            name: MCP
+            part: 2
+          # A non-matching value keeps the lane. Both workspace shards share one decision.
+          - lane: ${{ needs.select-ci.result == 'success' && contains(needs.select-ci.outputs.skip-list, ',workspace,') && 'workspace' || 'none' }}
+          - lane: ${{ needs.select-ci.result == 'success' && contains(needs.select-ci.outputs.skip-list, ',mcp,') && 'mcp' || 'none' }}
     services:
       postgres:
         image: postgres:16
@@ -120,7 +140,7 @@ jobs:
         run: npm --ignore-scripts run ci:${{ matrix.lane }}:prepared
       - name: Workspace acceptance
         if: matrix.lane == 'workspace'
-        run: npm --ignore-scripts run ci:workspace:build && npm --ignore-scripts run web:e2e:workspace -- --fully-parallel --workers=1 --shard=${{ matrix.shard }} && npm --ignore-scripts run db:check:rls
+        run: npm --ignore-scripts run ci:workspace:build && npm --ignore-scripts run web:e2e:workspace -- --fully-parallel --workers=1 --shard=${{ matrix.part }}/2 && npm --ignore-scripts run db:check:rls
       - name: Log workspace screenshot differences on failure
         if: failure()
         run: node scripts/log-workspace-screenshot-diffs.mjs
@@ -128,7 +148,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7.0.1
         with:
-          name: ${{ matrix.name }}-playwright-artifacts
+          name: ${{ matrix.lane }}-${{ matrix.part }}-playwright-artifacts
           if-no-files-found: ignore
           retention-days: 7
           path: |
@@ -424,7 +444,10 @@ jobs:
             }
 
   deploy-web-prod:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    # The PR-only selector is a skipped ancestor on pushes. Require both direct gates.
+    if: >-
+      !cancelled() && !failure() && github.ref == 'refs/heads/main' && github.event_name == 'push' &&
+      needs.build-test.result == 'success' && needs.metrics.result == 'success'
     needs: [build-test, metrics]
     runs-on: ubuntu-latest
     environment: Deploy - web-prod
