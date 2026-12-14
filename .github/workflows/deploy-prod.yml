@@ -10,6 +10,11 @@ on:
         description: 'Git ref (branch, tag, or commit SHA) to deploy'
         required: false
         default: 'main'
+      cpu_architecture:
+        description: 'Bot and migration CPU (historical SHA tags use X86_64)'
+        type: choice
+        options: [X86_64, ARM64]
+        default: X86_64
       apply_ecs_release_tags:
         description: 'Add ECS cost tags to this manual deploy'
         type: boolean
@@ -20,6 +25,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  # Manual recovery always has an x86 path, even when push releases use ARM.
+  ECS_CPU_ARCHITECTURE: ${{ github.event_name == 'push' && vars.DRASIL_ECS_CPU_ARCHITECTURE || inputs.cpu_architecture || 'X86_64' }}
   ECS_RELEASE_TAGS: ${{ (github.event_name == 'push' || inputs.apply_ecs_release_tags) && vars.DRASIL_ECS_RELEASE_TAGS_JSON || '' }}
   GIT_CONFIG_COUNT: 1
   GIT_CONFIG_KEY_0: init.defaultBranch
@@ -27,7 +34,7 @@ env:
 
 jobs:
   deploy:
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name == 'push' && vars.DRASIL_ECS_CPU_ARCHITECTURE || inputs.cpu_architecture) == 'ARM64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     permissions:
       id-token: write
       contents: read
@@ -106,11 +113,18 @@ jobs:
 
           IMAGE_SHA="$(git rev-parse HEAD)"
           IMAGE_URI="$ECR_REGISTRY/$ECR_REPOSITORY"
-          IMAGE="$IMAGE_URI:$IMAGE_SHA"
+          case "$ECS_CPU_ARCHITECTURE" in
+            X86_64) PLATFORM="linux/amd64"; TAG="$IMAGE_SHA" ;;
+            ARM64) PLATFORM="linux/arm64"; TAG="$IMAGE_SHA-arm64" ;;
+            *) echo "::error::Unsupported ECS CPU architecture"; exit 1 ;;
+          esac
+          IMAGE="$IMAGE_URI:$TAG"
 
           {
             echo "requested_ref=$REQUESTED_REF"
             echo "image_sha=$IMAGE_SHA"
+            echo "image_tag=$TAG"
+            echo "platform=$PLATFORM"
             echo "image=$IMAGE"
           } >> "$GITHUB_OUTPUT"
 
@@ -119,38 +133,39 @@ jobs:
         shell: bash
         env:
           ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
-          IMAGE_SHA: ${{ steps.resolve_image.outputs.image_sha }}
+          IMAGE_TAG: ${{ steps.resolve_image.outputs.image_tag }}
         run: |
           set -euo pipefail
 
-          if aws ecr describe-images --repository-name "$ECR_REPOSITORY" --image-ids imageTag="$IMAGE_SHA" >/dev/null 2>&1; then
+          if aws ecr describe-images --repository-name "$ECR_REPOSITORY" --image-ids imageTag="$IMAGE_TAG" >/dev/null 2>&1; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Build and push image
-        if: steps.image_exists.outputs.exists != 'true'
+      - name: Build or reuse the matching Linux image
         shell: bash
         env:
           IMAGE: ${{ steps.resolve_image.outputs.image }}
+          PLATFORM: ${{ steps.resolve_image.outputs.platform }}
+          IMAGE_EXISTS: ${{ steps.image_exists.outputs.exists }}
         run: |
           set -euo pipefail
 
-          docker build \
-            -t "$IMAGE" \
-            .
+          if [ "$IMAGE_EXISTS" = true ]; then
+            docker pull --platform "$PLATFORM" "$IMAGE"
+          else
+            docker build --platform "$PLATFORM" -t "$IMAGE" .
+          fi
 
-          docker push "$IMAGE"
+          if [ "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE")" != "$PLATFORM" ]; then
+            echo "::error::Image platform does not match the ECS CPU architecture."
+            exit 1
+          fi
 
-      - name: Reuse existing image tag
-        if: steps.image_exists.outputs.exists == 'true'
-        shell: bash
-        env:
-          IMAGE: ${{ steps.resolve_image.outputs.image }}
-        run: |
-          set -euo pipefail
-          echo "Image already exists in ECR, skipping build/push: $IMAGE"
+          if [ "$IMAGE_EXISTS" != true ]; then
+            docker push "$IMAGE"
+          fi
 
       - name: Register new task definition revision
         id: register_task_definition
@@ -170,8 +185,12 @@ jobs:
           echo "Using task definition baseline: $BASE_TD_ARN"
           aws ecs describe-task-definition --task-definition "$BASE_TD_ARN" --query 'taskDefinition' > taskdef.json
 
-          jq --arg IMAGE "$IMAGE" --arg RELEASE "$IMAGE_SHA" --argjson costTags "${ECS_RELEASE_TAGS:-null}" '
-            .containerDefinitions |= map(if .name == "drasil" then
+          jq -e --arg IMAGE "$IMAGE" --arg RELEASE "$IMAGE_SHA" --arg CPU "$ECS_CPU_ARCHITECTURE" --argjson costTags "${ECS_RELEASE_TAGS:-null}" '
+            if ([.containerDefinitions[] | select(.name == "drasil")] | length) != 1 then
+              error("Expected exactly one bot container")
+            else . end
+            | .runtimePlatform.cpuArchitecture = $CPU
+            | .containerDefinitions |= map(if .name == "drasil" then
               .image = $IMAGE
               | .environment = ((.environment // []) | map(select(.name != "LANGFUSE_RELEASE")) + [{name: "LANGFUSE_RELEASE", value: $RELEASE}])
             else . end)
@@ -296,6 +315,11 @@ jobs:
 
           aws ecs update-service --cluster "$ECS_CLUSTER" --service "$ECS_SERVICE" --task-definition "$NEW_TD_ARN"
           aws ecs wait services-stable --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE"
+          ACTIVE_TD_ARN="$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE" --query 'services[0].taskDefinition' --output text)"
+          if [ "$ACTIVE_TD_ARN" != "$NEW_TD_ARN" ]; then
+            echo "::error::The service stabilized on a different revision. Check for a deployment rollback."
+            exit 1
+          fi
 
       - name: Deployment summary
         shell: bash
@@ -311,6 +335,7 @@ jobs:
             echo "- Requested ref: $REQUESTED_REF"
             echo "- Resolved commit SHA: $IMAGE_SHA"
             echo "- Image: $IMAGE"
+            echo "- CPU: $ECS_CPU_ARCHITECTURE"
             echo "- Image reused from ECR: $IMAGE_EXISTS"
             if [ -n "${ECS_RELEASE_TAGS:-}" ]; then
               echo "- ECS release tags: requested"

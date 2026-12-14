@@ -94,8 +94,8 @@ The Terraform-managed ECS task definition declares `DRASIL_WEB_PUBLIC_URL` from 
 `drasil_web_public_url` variable so bot-authored CAPTCHA and dashboard links use the same public
 origin.
 Verify this value in the running task before browser-check rollout. The image deploy
-workflow copies a task definition and changes its image/release marker; it does not
-reconcile missing environment configuration. IaC validation alone does not apply it.
+workflow copies a task definition and changes its image, CPU and release marker.
+It leaves environment configuration in place. IaC validation alone does not apply it.
 
 Add both web callback URLs to the Discord OAuth redirect list:
 
@@ -216,6 +216,51 @@ The default `POSTHOG_HOST` is the US ingestion endpoint; set `posthog_host` to
 for the environment so anonymous analytics identifiers remain stable across task
 restarts.
 
+### Stage individual bot secrets in Parameter Store
+
+Keep `bot_parameter_store = {}` to use Secrets Manager throughout. The first
+plan moves seven existing metadata addresses to `aws_secretsmanager_secret.bot`
+by name. Check the moves against state and stop if any secret would be created,
+replaced or destroyed unexpectedly. Resolve unrelated drift first.
+
+Only a confirmed static, whole-string value of at most 4 KiB can move. Check
+every reader and writer, rotation settings and version selectors first. Keep any
+rotated values, values shared with unverified readers, JSON selections and
+application-written values in Secrets Manager. The database URL and coordinated
+CAPTCHA key also remain there. The allowlist in [bot_secrets.tf](../../infra/aws/prod/bot_secrets.tf) covers
+the remaining bot inputs. Langfuse keys are injected only when tracing is enabled.
+
+1. With separate authorization, stage one Standard `SecureString` under
+   `/<project>/<environment>/<KEY>` in the same account and region using the
+   original customer-managed key. Verify type, tier, key, tags and value equality
+   privately. Never put the value in Terraform inputs, state, logs or command arguments.
+2. Set that entry to `"grant"` in the environment's persistent Terraform inputs,
+   for example `bot_parameter_store = { OPENAI_API_KEY = "grant" }`. Review the
+   plan and apply the approved execution-role policy first. Verify the selected
+   parameter is readable and unselected parameters and direct key use are denied.
+   The running task still reads its original secret.
+3. Set the entry to `"use"` and review the new task definition against the
+   running configuration. Coordinate with image deploys as described above.
+   Apply only the approved task-definition changes. Verify that the latest
+   family revision contains the intended reference before an
+   approved release. The migration and service share that revision's references.
+   Verify migration success, the running revision, bot readiness, alarms and a
+   subsequent release before retiring anything.
+4. For rollback, restore `"grant"` and deploy the restored reference. Keep
+   both stores readable until every running task and rollback target has
+   switched back. Then remove the entry if abandoning the migration.
+5. After all readers have switched and the rollback window has closed, obtain
+   separate approval to detach only that old metadata address from Terraform
+   state, persist `"retired"` for that key, and review the next plan together.
+   `prevent_destroy` blocks Terraform deletion while the source remains in state.
+   Keep the retired entry in every future plan to prevent recreation. Confirm
+   the old read grant is gone and the parameter remains selected before any
+   separately approved source cleanup. Copying a value alone saves no storage fees.
+
+Run the offline contract checks from `infra/aws/prod` using Terraform 1.12 or
+later with `terraform init -backend=false` and
+`terraform test -test-directory=runtime-tests`.
+
 ## 4) Configure GitHub Actions deploy variables
 
 The deploy workflow runs on pushes to `main` (and supports manual `workflow_dispatch`) and expects repository variables:
@@ -227,6 +272,27 @@ The deploy workflow runs on pushes to `main` (and supports manual `workflow_disp
 - `ECS_SERVICE` (Terraform output: `ecs_service_name`)
 - `DRASIL_ECS_RELEASE_TAGS_JSON` (optional JSON from the Terraform output
   `ecs_release_cost_tags` after completing the [release tag rollout](#ecs-release-cost-tags))
+
+### Choose the bot CPU architecture
+
+Push releases default to `X86_64`. Keep `DRASIL_ECS_CPU_ARCHITECTURE` unset until
+an approved ARM trial passes. Terraform's bootstrap task stays x86. The workflow
+sets the CPU when registering each release and uses the same revision for
+migrations and the service. Existing CPU and memory limits stay unchanged.
+
+1. Check [Fargate ARM requirements](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs-arm64.html)
+   for every service subnet, including the `use1-az3` exclusion. Use Linux
+   platform 1.4.0 or newer. Require successful native image checks for both CPUs.
+2. For a controlled trial, dispatch the current workflow from `main`, select
+   `ARM64` and supply the approved commit. A native runner builds or verifies
+   `<sha>-arm64`. The release marker remains the commit SHA. Watch the migration,
+   exact service revision, single bot login, alarms and CPU and memory use.
+   The single-bot deployment policy can interrupt service briefly.
+3. With approval, set `DRASIL_ECS_CPU_ARCHITECTURE=ARM64` for subsequent pushes.
+   Manual runs still default to x86. To roll back, clear that variable and
+   dispatch the current workflow with `X86_64` and a known good ref. Verify
+   the restored service and alarm state. An image rollback keeps the latest
+   task configuration, so undo a parameter switch separately.
 
 ## 5) Deploy
 
@@ -241,7 +307,7 @@ Run the workflow:
 It will:
 
 - build and push the container image to ECR
-- tag it with the commit SHA
+- use the immutable commit SHA tag for x86 or `<sha>-arm64` for ARM
 - register a new ECS task definition revision pinned to that image, using the latest active task definition in the service family as the baseline
 - update the ECS service to the new task definition and wait for it to stabilize
 
@@ -317,11 +383,11 @@ verdicts on approved test messages before leaving the pilot enabled.
 
 ## Rollback
 
-Re-run the deploy workflow and set the `ref` input to an older commit SHA. The workflow resolves that commit SHA and reuses the existing immutable ECR tag if it already exists (or builds/pushes it if missing), then updates ECS to a new task definition revision referencing that image.
+Re-run the deploy workflow and set the `ref` input to an older commit SHA. The workflow resolves that commit SHA and reuses the matching immutable ECR tag if it already exists (or builds/pushes it if missing), then updates ECS to a new task definition revision referencing that image.
 
 ## Notes
 
-- The Terraform-managed task definition uses a placeholder image tag (`:bootstrap`). The deploy workflow registers task definitions using immutable commit SHA tags.
+- The Terraform-managed task definition uses a placeholder image tag (`:bootstrap`). The deploy workflow registers task definitions using immutable architecture-specific tags.
 - `desired_count` defaults to `1` for production uptime. If you are bootstrapping before the first image push, set `desired_count=0` temporarily and switch back to `1` after the first deploy.
 - The ECS service task definition is updated by the deploy workflow; Terraform intentionally ignores `task_definition` drift to avoid fighting deploys.
 - After Terraform changes task definition environment variables or secrets, run `terraform apply`, then run the deploy workflow so the service adopts a new image revision based on Terraform's latest task definition revision.

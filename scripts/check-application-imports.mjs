@@ -42,3 +42,7 @@ assert.equal(
 );
 require.resolve('prisma/build/index.js');
 console.log('Bot runtime imports and migration CLI resolution passed without starting services.');
+
+const { createCaptchaImageRenderer } = require('../dist/src/services/captcha/imageRenderer.js');
+await createCaptchaImageRenderer().render('ABC234');
+console.log(`Native CAPTCHA rendering passed on ${process.arch}.`);
