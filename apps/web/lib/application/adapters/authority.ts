@@ -20,6 +20,8 @@ export type FreshGuildAuthorityResult =
       readonly value: {
         readonly guild: { readonly id: string; readonly name?: string };
         readonly actor: AuthorityFacts;
+        readonly memberId?: string;
+        readonly roles: readonly { readonly id: string; readonly managed?: boolean }[];
       };
     }
   | { readonly kind: 'missing'; readonly source: GuildAuthoritySource };
@@ -33,7 +35,11 @@ const memberSchema = z.object({
   user: z.object({ id: z.string().min(1) }).optional(),
 });
 const rolesSchema = z.array(
-  z.object({ id: z.string().min(1), permissions: z.string().regex(/^\d+$/) })
+  z.object({
+    id: z.string().min(1),
+    permissions: z.string().regex(/^\d+$/),
+    managed: z.boolean().optional(),
+  })
 );
 
 async function endpoint<T>(source: GuildAuthoritySource, read: () => Promise<T>): Promise<T> {
@@ -84,6 +90,8 @@ export async function loadFreshGuildAuthority(
     kind: 'available',
     value: {
       guild: { id: guild.data.id, name: guild.data.name },
+      memberId: member.data.user?.id,
+      roles: roles.data.map(({ id, managed }) => ({ id, managed })),
       actor: {
         guildId: guild.data.id,
         userId: member.data.user?.id ?? userId,

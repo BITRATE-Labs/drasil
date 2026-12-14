@@ -338,9 +338,38 @@ model server_members {
   @@index([user_id, server_id, case_role_active], map: "idx_server_members_user_server_case_role")
 }
 
+model moderation_protocols {
+  server_id  String   @id
+  revision   Int
+  state      Json
+  updated_at DateTime @default(now()) @db.Timestamptz(6)
+  servers    servers  @relation(fields: [server_id], references: [guild_id], onDelete: Cascade, onUpdate: NoAction)
+}
+
+model moderation_protocol_proposals {
+  id                  String               @id @default(dbgenerated("extensions.uuid_generate_v4()")) @db.Uuid
+  server_id           String
+  case_id             String?              @db.Uuid
+  expected_revision   Int
+  reviewer_id         String
+  as_admin            Boolean
+  draft               Json
+  review_digest       String
+  rehearsal           Json?
+  rehearsal_id        String?              @unique @db.Uuid
+  created_at          DateTime             @default(now()) @db.Timestamptz(6)
+  servers             servers              @relation(fields: [server_id], references: [guild_id], onDelete: Cascade, onUpdate: NoAction)
+  verification_events verification_events? @relation(fields: [case_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([server_id, expected_revision, created_at], map: "moderation_protocol_proposals_pending_idx")
+  @@index([case_id], map: "moderation_protocol_proposals_case_idx")
+}
+
 /// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model servers {
+  moderation_protocols                moderation_protocols?
+  moderation_protocol_proposals       moderation_protocol_proposals[]
   welcome_message_candidates          welcome_message_candidates[]
   guild_id                            String                       @id
   case_role_id                        String?
@@ -447,6 +476,7 @@ model report_intake_evidence {
 /// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model verification_events {
+  moderation_protocol_proposals                                                       moderation_protocol_proposals[]
   id                                                                                  String                       @id @default(dbgenerated("extensions.uuid_generate_v4()")) @db.Uuid
   server_id                                                                           String?
   user_id                                                                             String?

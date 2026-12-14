@@ -6,6 +6,16 @@ export type { NativeEnforcementStore } from './nativeEnforcement';
 export { createReportReviewReferenceStore } from './reportReview';
 export { createReportResources } from './reports';
 export { persistSetupChange } from './setup';
+export {
+  loadPublishedProtocol,
+  loadProtocolSource,
+  loadProtocolSuggestionScope,
+  ProtocolReviewError,
+  withProtocolReview,
+  type ProtocolReview,
+  type ProtocolScope,
+  type ProtocolSource,
+} from './protocols';
 
 export { createContainmentResources } from './containment';
 export { createActorApprovalStore } from './delegation';
