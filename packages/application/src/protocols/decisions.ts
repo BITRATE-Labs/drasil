@@ -141,12 +141,6 @@ export function decideAdvertising(
     return staff('The pitch assessment is unavailable.', evidenceIds);
   if (assessment.messageId !== message.id || assessment.kind === 'uncertain')
     return staff('The message or invitation is unclear.', evidenceIds);
-  if (assessment.kind === 'unrelated')
-    return {
-      outcome: 'unchanged',
-      reason: 'This message is unrelated to advertising.',
-      evidenceIds,
-    };
   const prior = new Map([[message.id, message]]);
   for (const item of context) {
     const existing = prior.get(item.id);
@@ -159,6 +153,12 @@ export function decideAdvertising(
       return staff('The same message has conflicting evidence.', evidenceIds);
     prior.set(item.id, item);
   }
+  if (assessment.kind === 'unrelated')
+    return {
+      outcome: 'unchanged',
+      reason: 'This message is unrelated to advertising.',
+      evidenceIds,
+    };
   const windowStart = message.at - rule.repeat.windowMinutes * 60_000;
   for (const id of new Set(assessment.priorPitchIds)) {
     if (id === message.id) continue;

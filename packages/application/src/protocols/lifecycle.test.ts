@@ -131,6 +131,65 @@ describe('protocol lifecycle', () => {
     const state = emptyProtocolState(guildId);
     expect(() => draftProtocol(state, edit as ProtocolEdit, staff)).toThrow();
   });
+  function fullHistory(): ProtocolState {
+    let state = publish(emptyProtocolState(guildId), trap);
+    for (let revision = 2; revision <= 10; revision++) {
+      state = publish(state, { kind: 'guidance', text: 'Example ' + revision });
+    }
+    return state;
+  }
+
+  it('checks the first evicted rollback target against the retained base', () => {
+    const rolled = publish(fullHistory(), { kind: 'rollback', revision: 1 });
+    expect(currentProtocol(rolled)).toMatchObject({
+      revision: 11,
+      rule: { trap: 'staff', guidance: '' },
+    });
+    const corrupted = structuredClone(rolled);
+    corrupted.history[9].rule.trap = 'restore';
+    expect(protocolStateSchema.safeParse(corrupted).success).toBe(false);
+  });
+
+  it('replays a genuine rollback after its target ages out but rejects impossible distances', () => {
+    const rolled = publish(fullHistory(), { kind: 'rollback', revision: 1 });
+    const original = replayProtocol(rolled, 11);
+    const next = publish(rolled, { kind: 'guidance', text: 'Later guidance' });
+    expect(replayProtocol(next, 11)).toEqual(original);
+    const reset = publish(next, { kind: 'rollback', revision: 0 });
+    expect(currentProtocol(reset)).toMatchObject({
+      revision: 13,
+      rule: { trap: 'manual', guidance: '' },
+    });
+
+    const corrupted = structuredClone(next);
+    corrupted.history[9].edit = { kind: 'rollback', revision: 1 };
+    expect(protocolStateSchema.safeParse(corrupted).success).toBe(false);
+  });
+
+  it('rejects a no-op rollback even after its target has aged out', () => {
+    const rolled = publish(fullHistory(), { kind: 'rollback', revision: 1 });
+    const next = publish(rolled, { kind: 'guidance', text: 'Later guidance' });
+    const corrupted = structuredClone(next);
+    corrupted.history[8].rule = corrupted.history[7].rule;
+    expect(protocolStateSchema.safeParse(corrupted).success).toBe(false);
+  });
+  it('keeps rollbacks to the same expired revision consistent', () => {
+    let state = publish(emptyProtocolState(guildId), trap);
+    for (let revision = 2; revision <= 12; revision++) {
+      state = publish(
+        state,
+        revision === 4 || revision === 6
+          ? { kind: 'rollback', revision: 1 }
+          : { kind: 'guidance', text: 'Example ' + revision }
+      );
+    }
+    expect(replayProtocol(state, 6).changes).toEqual([
+      { field: 'guidance', before: 'Example 5', after: '' },
+    ]);
+    const corrupted = structuredClone(state);
+    corrupted.history[3].rule.guidance = 'Different version';
+    expect(protocolStateSchema.safeParse(corrupted).success).toBe(false);
+  });
   it('bounds retained revisions without reusing numbers or reviving evicted versions', () => {
     let state = emptyProtocolState(guildId);
     for (let i = 0; i < 25; i++)

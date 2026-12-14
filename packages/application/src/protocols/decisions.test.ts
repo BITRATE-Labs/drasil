@@ -129,12 +129,22 @@ function advertising(): ProtocolState {
 }
 
 describe('advertising', () => {
-  it('rejects conflicting identity facts for the current message and keeps a verified invitation for explicit review', () => {
+  it.each([{ authorId: invitation.authorId }, { channelId: elsewhere }, { at: message.at + 1 }])(
+    'holds conflicting current message facts for staff regardless of classification %p',
+    (change) => {
+      const state = advertising();
+      const context = [prior, { ...message, ...change }];
+      expect(evaluateAdvertising(state, { ...ad, context }).outcome).toBe('staff');
+      const assessment = { kind: 'unrelated' as const, messageId: message.id };
+      expect(evaluateAdvertising(state, { ...ad, context, assessment }).outcome).toBe('staff');
+      expect(
+        evaluateAdvertising(state, { ...ad, context: [prior, message], assessment }).outcome
+      ).toBe('unchanged');
+    }
+  );
+
+  it('keeps a verified invitation for explicit review', () => {
     const state = advertising();
-    const contradiction = { ...message, authorId: invitation.authorId };
-    expect(evaluateAdvertising(state, { ...ad, context: [prior, contradiction] }).outcome).toBe(
-      'staff'
-    );
     const review = publish(state, {
       kind: 'advertising',
       channelId,

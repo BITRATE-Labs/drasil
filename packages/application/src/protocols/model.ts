@@ -107,18 +107,24 @@ export const protocolStateSchema = z
     const first = history[0]?.revision ?? 1;
     if ((first === 1) !== (base === null) || (base && history.length !== PROTOCOL_HISTORY_LIMIT))
       return false;
+    const predecessor = base ?? manualRule();
+    const snapshots = new Map([[first - 1, JSON.stringify(predecessor)]]);
     return history.every(({ revision, edit, rule }, i) => {
-      if (revision !== first + i || (edit.kind === 'rollback' && edit.revision >= revision))
-        return false;
-      const previous = history[i - 1]?.rule ?? base ?? manualRule();
-      const rollback =
-        edit.kind === 'rollback'
-          ? history.find((item) => item.revision === edit.revision)
-          : undefined;
-      // A retained rollback can outlive its original target.
-      const target =
-        rollback?.rule ?? (edit.kind === 'rollback' && edit.revision < first ? rule : undefined);
-      return JSON.stringify(applyEdit(previous, edit, target)) === JSON.stringify(rule);
+      const result = JSON.stringify(rule);
+      if (revision !== first + i || result === snapshots.get(revision - 1)) return false;
+      if (edit.kind === 'rollback' && edit.revision > 0) {
+        const distance = revision - edit.revision;
+        if (distance < 1 || distance > PROTOCOL_HISTORY_LIMIT) return false;
+        const target = snapshots.get(edit.revision);
+        if (target !== undefined && target !== result) return false;
+        // After the target and its base age out, surviving rollbacks must still agree.
+        snapshots.set(edit.revision, result);
+      } else {
+        const previous = history[i - 1]?.rule ?? predecessor;
+        if (JSON.stringify(applyEdit(previous, edit)) !== result) return false;
+      }
+      snapshots.set(revision, result);
+      return true;
     });
   }, 'Invalid protocol revision history.');
 export type ProtocolState = z.infer<typeof protocolStateSchema>;
