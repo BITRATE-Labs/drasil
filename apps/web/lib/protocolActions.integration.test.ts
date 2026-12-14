@@ -70,6 +70,39 @@ const channel = {
   permission_overwrites: [],
 };
 const otherChannel = { ...channel, id: '912000000000000011' };
+const staffChannel = {
+  ...otherChannel,
+  name: 'staff-private',
+  permission_overwrites: [{ id: staff, type: 1, deny: String(P.ViewChannel), allow: '0' }],
+};
+const botRole = '912000000000000014';
+const accessRole = '912000000000000015';
+const authorityRole = '912000000000000016';
+const botPermissions =
+  P.ManageRoles |
+  P.SendMessages |
+  P.EmbedLinks |
+  P.CreatePrivateThreads |
+  P.SendMessagesInThreads |
+  P.ManageThreads;
+function guildRoles(id: string) {
+  return [id, staffRole, caseRole, trapRole, accessRole, authorityRole, botRole].map(
+    (roleId, position) => ({
+      id: roleId,
+      position,
+      permissions: String(
+        roleId === id
+          ? P.ViewChannel | P.ReadMessageHistory
+          : roleId === botRole
+            ? botPermissions
+            : roleId === authorityRole
+              ? P.Administrator
+              : 0n
+      ),
+      managed: roleId === botRole,
+    })
+  );
+}
 const settings = {
   role_gate_enabled: true,
   honeypot_role_id: trapRole,
@@ -125,16 +158,10 @@ beforeEach(async () => {
   api.guild.mockImplementation((id: string) => ({ id, owner_id: admin }));
   api.member.mockImplementation((_guild: string, id: string) => ({
     user: { id },
-    roles: id === staff ? [staffRole] : [],
+    roles: id === staff ? [staffRole] : id === bot ? [botRole] : [],
   }));
-  api.roles.mockImplementation((id: string) =>
-    [id, staffRole, caseRole, trapRole].map((roleId) => ({
-      id: roleId,
-      permissions: String(P.ViewChannel | P.ReadMessageHistory),
-      managed: false,
-    }))
-  );
-  api.channels.mockResolvedValue([channel]);
+  api.roles.mockImplementation(guildRoles);
+  api.channels.mockResolvedValue([channel, staffChannel]);
   api.channel.mockImplementation((id: string) =>
     id === threadId ? { ...channel, id, type: 11, parent_id: channel.id } : channel
   );
@@ -494,3 +521,157 @@ it('checks provider readiness again and still permits turning off an unavailable
   expect((await activateProtocolEdit(scope, stop, 1)).ok).toBe(true);
   expect(await active()).toMatchObject({ revision: 2, rule: { trap: 'manual' } });
 });
+
+it.each([
+  ['missing staff channel', [channel]],
+  ['missing verification channel', [staffChannel]],
+  ['staff channel in another server', [channel, { ...staffChannel, guild_id: otherGuild }]],
+  ['verification channel in another server', [{ ...channel, guild_id: otherGuild }, staffChannel]],
+  ['staff channel is a forum', [channel, { ...staffChannel, type: 15 }]],
+  ['verification channel is an announcement channel', [{ ...channel, type: 5 }, staffChannel]],
+  [
+    'staff embeds denied',
+    [
+      channel,
+      {
+        ...staffChannel,
+        permission_overwrites: [{ id: bot, type: 1, deny: String(P.EmbedLinks), allow: '0' }],
+      },
+    ],
+  ],
+  [
+    'private thread creation denied',
+    [
+      {
+        ...channel,
+        permission_overwrites: [
+          { id: botRole, type: 0, deny: String(P.CreatePrivateThreads), allow: '0' },
+        ],
+      },
+      staffChannel,
+    ],
+  ],
+  [
+    'thread messages denied',
+    [
+      {
+        ...channel,
+        permission_overwrites: [
+          { id: guildId, type: 0, deny: String(P.SendMessagesInThreads), allow: '0' },
+        ],
+      },
+      staffChannel,
+    ],
+  ],
+  [
+    'missing verification permission facts',
+    [{ ...channel, permission_overwrites: undefined }, staffChannel],
+  ],
+] as const)(
+  'blocks activation when case delivery becomes unavailable after rehearsal: %s',
+  async (_label, resources) => {
+    const id = await rehearse();
+    api.channels.mockResolvedValue(resources);
+    expect(await activateProtocolEdit(scope, id, 0)).toMatchObject({
+      ok: false,
+      code: 'setup_required',
+    });
+    expect((await active()).revision).toBe(0);
+  }
+);
+
+it('checks private staff channel reachability without sharing its identity with responders', async () => {
+  currentUser = staff;
+  const available = result(await loadProtocolEditor(scope));
+  expect(available.prerequisites).toEqual([]);
+  expect(JSON.stringify(available)).not.toContain(staffChannel.id);
+  expect(JSON.stringify(available)).not.toContain(staffChannel.name);
+  api.channels.mockResolvedValue([
+    channel,
+    {
+      ...staffChannel,
+      permission_overwrites: [
+        ...staffChannel.permission_overwrites,
+        { id: bot, type: 1, deny: String(P.SendMessages), allow: '0' },
+      ],
+    },
+  ]);
+  const blocked = result(await loadProtocolEditor(scope));
+  expect(blocked.prerequisites.length).toBeGreaterThan(0);
+  expect(JSON.stringify(blocked)).not.toContain(staffChannel.id);
+  expect(JSON.stringify(blocked)).not.toContain(staffChannel.name);
+});
+
+it.each([
+  ['Manage Roles revoked', botRole, { permissions: String(botPermissions & ~P.ManageRoles) }],
+  ['case role moved above bot', caseRole, { position: 8 }],
+  ['trap role tied with bot', trapRole, { position: 6 }],
+  ['member access role above bot', accessRole, { position: 9 }],
+  ['managed member access role', accessRole, { managed: true }],
+  ['missing role hierarchy', botRole, { position: undefined }],
+] as const)('rejects an unusable role after rehearsal: %s', async (_label, roleId, patch) => {
+  await updateSettings({ member_access_role_id: accessRole });
+  expect(result(await loadProtocolEditor(scope)).prerequisites).toEqual([]);
+  const id = await rehearse();
+  api.roles.mockResolvedValue(
+    guildRoles(guildId).map((role) => (role.id === roleId ? { ...role, ...patch } : role))
+  );
+  expect(await activateProtocolEdit(scope, id, 0)).toMatchObject({
+    ok: false,
+    code: 'setup_required',
+  });
+  expect((await active()).revision).toBe(0);
+});
+
+it.each([caseRole, trapRole, guildId, '912000000000000017'])(
+  'rejects a conflicting or unavailable member access role %s',
+  async (memberAccess) => {
+    await updateSettings({ member_access_role_id: memberAccess });
+    const id = await rehearse();
+    expect(await activateProtocolEdit(scope, id, 0)).toMatchObject({
+      ok: false,
+      code: 'setup_required',
+    });
+  }
+);
+
+it('still permits stopping a published rule when delivery and role management are unavailable', async () => {
+  const id = await rehearse();
+  expect((await activateProtocolEdit(scope, id, 0)).ok).toBe(true);
+  api.channels.mockResolvedValue([]);
+  api.roles.mockResolvedValue(
+    guildRoles(guildId).map((role) => (role.id === botRole ? { ...role, permissions: '0' } : role))
+  );
+  const draft = await draftFor(scope, { text: 'Disable trap role checks.' }, 1);
+  const stop = result(await rehearseProtocolEdit(scope, draft));
+  expect((await activateProtocolEdit(scope, stop, 1)).ok).toBe(true);
+  expect((await active()).rule.trap).toBe('manual');
+});
+
+it.each(['administrator', 'responder'] as const)(
+  'rejects a %s losing authority on the later case visibility read',
+  async (kind) => {
+    currentUser = staff;
+    const assigned = kind === 'administrator' ? authorityRole : staffRole;
+    let revoked = false;
+    api.member.mockImplementation((_guild: string, id: string) => ({
+      user: { id },
+      roles: id === bot ? [botRole] : revoked ? [] : [assigned],
+    }));
+    const draft = await draftFor(fromCase);
+    const rehearsal =
+      kind === 'administrator' ? result(await rehearseProtocolEdit(fromCase, draft)) : null;
+    let reads = 0;
+    api.member.mockImplementation((_guild: string, id: string) => {
+      if (id === staff && ++reads > 1) revoked = true;
+      return { user: { id }, roles: id === bot ? [botRole] : revoked ? [] : [assigned] };
+    });
+    const response = rehearsal
+      ? await activateProtocolEdit(fromCase, rehearsal, 0)
+      : await rehearseProtocolEdit(fromCase, draft);
+    expect(response).toMatchObject({ ok: false, code: 'access_denied' });
+    expect((await active()).revision).toBe(0);
+    currentUser = admin;
+    expect(result(await loadProtocolEditor(scope)).suggestions).toEqual([]);
+  }
+);

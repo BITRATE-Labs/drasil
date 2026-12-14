@@ -17,22 +17,30 @@ import {
 } from '@drasil/application/postgres';
 import type { ProtocolActor, ProtocolChannel } from '@drasil/application/protocols';
 import { z } from 'zod';
-import { loadFreshGuildAuthority } from './application/adapters/authority';
-import { checkDiscordVisibility } from './conversationAccess';
+import { loadFreshGuildAuthority, type AuthorityRole } from './application/adapters/authority';
+import { loadVisibleDiscordContext } from './conversationAccess';
 import {
   DiscordApiError,
+  fetchDiscordBotUser,
   fetchDiscordGuildChannels,
+  fetchDiscordGuildMember,
   fetchDiscordUser,
   type DiscordChannel,
 } from './discordApi';
 import {
   computeChannelPermissions,
+  computeGuildPermissions,
   DISCORD_PERMISSIONS as P,
   hasPermission,
   parsePermissions,
 } from './discordPermissions';
 import { createWebDelegationDatabase } from './mcp/adapters/database';
 import { getCurrentAdminSession, getCurrentDiscordToken } from './session';
+import {
+  ADMIN_CHANNEL_REQUIRED_PERMISSIONS,
+  VERIFICATION_CHANNEL_REQUIRED_PERMISSIONS,
+  hasUnsafeCaseRoleChannelAllows,
+} from './setupDashboardService';
 import { captchaProviderConfigurationIssues } from './turnstile';
 
 const snowflake = z.string().regex(/^[1-9]\d{16,19}$/);
@@ -53,6 +61,116 @@ export function failure(code: keyof typeof failures): ProtocolResult<never> {
   return { ok: false, code, message: failures[code] };
 }
 
+interface BotMembership {
+  readonly id: string;
+  readonly roleIds: readonly string[];
+}
+
+async function loadBotMembership(guildId: string): Promise<BotMembership | null> {
+  try {
+    const { id } = await fetchDiscordBotUser();
+    if (!snowflake.safeParse(id).success) return null;
+    const member = await fetchDiscordGuildMember(guildId, id);
+    if (member.user?.id !== id || !Array.isArray(member.roles)) return null;
+    return { id, roleIds: member.roles };
+  } catch {
+    // A missing bot blocks automation, but must not prevent an administrator turning it off.
+    return null;
+  }
+}
+
+function hasValidOverwrites(
+  channel: DiscordChannel
+): channel is DiscordChannel & Required<Pick<DiscordChannel, 'permission_overwrites'>> {
+  const overwrites = channel.permission_overwrites;
+  return (
+    Array.isArray(overwrites) &&
+    overwrites.every(
+      (item) =>
+        snowflake.safeParse(item.id).success &&
+        [0, 1].includes(item.type) &&
+        typeof item.allow === 'string' &&
+        /^\d+$/.test(item.allow) &&
+        typeof item.deny === 'string' &&
+        /^\d+$/.test(item.deny)
+    )
+  );
+}
+
+function deliveryPrerequisites(
+  source: ProtocolSource,
+  roles: readonly AuthorityRole[],
+  channels: readonly DiscordChannel[],
+  bot: BotMembership | null
+): string[] {
+  const { guildId } = source.scope;
+  const { settings, caseRoleId, adminChannelId, verificationChannelId } = source;
+  const missing: string[] = [];
+  const roleById = new Map(roles.map((role) => [role.id, role]));
+  if (!bot || !snowflake.safeParse(bot.id).success || bot.roleIds.some((id) => !roleById.has(id)))
+    return ['Check Drasil’s server membership and role permissions.'];
+  const guildPermissions = computeGuildPermissions({ guildId, roles, memberRoleIds: bot.roleIds });
+  const canUseChannel = (id: string | null, required: readonly bigint[]) => {
+    const channel = channels.find((entry) => entry.id === id);
+    if (
+      !channel ||
+      channel.guild_id !== guildId ||
+      channel.type !== 0 ||
+      !snowflake.safeParse(channel.id).success ||
+      !hasValidOverwrites(channel)
+    )
+      return false;
+    const permissions = computeChannelPermissions({
+      guildId,
+      userId: bot.id,
+      memberRoleIds: bot.roleIds,
+      guildPermissions,
+      overwrites: channel.permission_overwrites,
+    });
+    return required.every((permission) => hasPermission(permissions, permission));
+  };
+  if (!canUseChannel(adminChannelId, ADMIN_CHANNEL_REQUIRED_PERMISSIONS))
+    missing.push('Choose a staff text channel where Drasil can post alerts with embeds.');
+  if (!canUseChannel(verificationChannelId, VERIFICATION_CHANNEL_REQUIRED_PERMISSIONS))
+    missing.push(
+      'Choose a verification text channel where Drasil can open and message private threads.'
+    );
+
+  if (!hasPermission(guildPermissions, P.ManageRoles)) missing.push('Grant Drasil Manage Roles.');
+  const highest = Math.max(-1, ...bot.roleIds.map((id) => roleById.get(id)?.position ?? -1));
+  const canManageRole = (id: string | null | undefined) => {
+    const role = id && roleById.get(id);
+    return (
+      !!role &&
+      snowflake.safeParse(id).success &&
+      id !== guildId &&
+      !bot.roleIds.includes(role.id) &&
+      role.managed === false &&
+      role.position !== undefined &&
+      Number.isInteger(role.position) &&
+      role.position >= 0 &&
+      role.position < highest
+    );
+  };
+  if (
+    !caseRoleId ||
+    !canManageRole(caseRoleId) ||
+    parsePermissions(roleById.get(caseRoleId)?.permissions) !== 0n ||
+    hasUnsafeCaseRoleChannelAllows(caseRoleId, channels, verificationChannelId)
+  )
+    missing.push('Choose a permission-free case role below Drasil’s highest role.');
+  const trapRoleId = settings.honeypot_role_id;
+  if (!canManageRole(trapRoleId) || trapRoleId === caseRoleId)
+    missing.push('Select a separate trap role below Drasil’s highest role.');
+  const accessRoleId = settings.member_access_role_id;
+  if (
+    accessRoleId != null &&
+    (!canManageRole(accessRoleId) || accessRoleId === caseRoleId || accessRoleId === trapRoleId)
+  )
+    missing.push('Choose a separate member access role below Drasil’s highest role.');
+  return missing;
+}
+
 function visibleChannels(
   channels: readonly DiscordChannel[],
   actor: AuthorityFacts
@@ -69,24 +187,13 @@ function visibleChannels(
       )
         return false;
       if (hasAuthority(actor, ADMINISTRATOR)) return true;
-      const overwrites = channel.permission_overwrites;
-      if (
-        !Array.isArray(overwrites) ||
-        !overwrites.every(
-          (item) =>
-            snowflake.safeParse(item.id).success &&
-            [0, 1].includes(item.type) &&
-            /^\d+$/.test(item.allow) &&
-            /^\d+$/.test(item.deny)
-        )
-      )
-        return false;
+      if (!hasValidOverwrites(channel)) return false;
       const permissions = computeChannelPermissions({
         guildId: actor.guildId,
         userId: actor.userId,
         memberRoleIds: actor.roleIds,
         guildPermissions,
-        overwrites,
+        overwrites: channel.permission_overwrites,
       });
       return hasPermission(permissions, P.ViewChannel);
     })
@@ -95,19 +202,13 @@ function visibleChannels(
 
 function trapPrerequisites(
   source: ProtocolSource,
-  roles: readonly { id: string; managed?: boolean }[]
+  roles: readonly AuthorityRole[],
+  channels: readonly DiscordChannel[],
+  bot: BotMembership | null
 ): string[] {
-  const { settings, caseRoleId, adminChannelId, verificationChannelId } = source;
-  const missing: string[] = [];
-  const usableRole = (id: unknown) =>
-    id !== source.scope.guildId &&
-    snowflake.safeParse(id).success &&
-    roles.some((role) => role.id === id && role.managed === false);
-  if (!usableRole(caseRoleId) || !adminChannelId || !verificationChannelId)
-    missing.push('Configure a case role, staff channel and verification channel.');
+  const { settings } = source;
+  const missing = deliveryPrerequisites(source, roles, channels, bot);
   if (settings.role_gate_enabled !== true) missing.push('Enable the trap-role guard.');
-  if (!usableRole(settings.honeypot_role_id) || settings.honeypot_role_id === caseRoleId)
-    missing.push('Select an existing trap role separate from the case role.');
   if ((settings.honeypot_role_response_mode ?? 'restrict') !== 'restrict')
     missing.push('Set the trap-role response to restrict access and open a case.');
   const method = getEffectiveCaptchaMethod(settings);
@@ -153,7 +254,8 @@ export async function runProtocolAction<T>(
     if (identity.id !== session.userId) return failure('access_denied');
     const authority = await loadFreshGuildAuthority(guildId, session.userId);
     if (authority.kind !== 'available') return failure('access_denied');
-    const { actor: facts, guild, memberId, roles } = authority.value;
+    const { guild, memberId } = authority.value;
+    let { actor: facts, roles } = authority.value;
     const roleIds = new Set(roles.map((role) => role.id));
     if (
       guild.id !== guildId ||
@@ -179,15 +281,26 @@ export async function runProtocolAction<T>(
       (id) => id !== guildId && roleIds.has(id)
     );
     if (!admin && !hasStaffAuthority(facts, responders)) return failure('access_denied');
+    let bot: BotMembership | null;
     if (source.threadId) {
-      const access = await checkDiscordVisibility(session.userId, guildId, source.threadId, {
-        kind: 'allowed',
-      });
+      const access = await loadVisibleDiscordContext(session.userId, guildId, source.threadId);
       if (access.kind === 'denied')
         return failure(access.reason === 'unavailable' ? 'unavailable' : 'access_denied');
+      // Thread visibility is independent of authority to suggest or publish.
+      if (
+        hasAuthority(access.actor, ADMINISTRATOR) !== admin ||
+        !hasStaffAuthority(access.actor, responders)
+      )
+        return failure('access_denied');
+      facts = access.actor;
+      roles = access.roles;
+      bot = access.bot;
+    } else {
+      bot = await loadBotMembership(guildId);
     }
-    const channels = visibleChannels(await fetchDiscordGuildChannels(guildId), facts);
-    const prerequisites = trapPrerequisites(source, roles);
+    const guildChannels = await fetchDiscordGuildChannels(guildId);
+    const channels = visibleChannels(guildChannels, facts);
+    const prerequisites = trapPrerequisites(source, roles, guildChannels, bot);
     const actor: ProtocolActor = {
       guildId,
       userId: session.userId,

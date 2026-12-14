@@ -99,10 +99,16 @@ const ADMIN_CHANNEL_STAFF_PERMISSIONS = [
   DISCORD_PERMISSIONS.KickMembers,
   DISCORD_PERMISSIONS.BanMembers,
 ] as const;
-const ADMIN_CHANNEL_REQUIRED_PERMISSIONS = [
+export const ADMIN_CHANNEL_REQUIRED_PERMISSIONS = [
   DISCORD_PERMISSIONS.ViewChannel,
   DISCORD_PERMISSIONS.SendMessages,
   DISCORD_PERMISSIONS.EmbedLinks,
+] as const;
+export const VERIFICATION_CHANNEL_REQUIRED_PERMISSIONS = [
+  ...ADMIN_CHANNEL_REQUIRED_PERMISSIONS,
+  DISCORD_PERMISSIONS.ReadMessageHistory,
+  DISCORD_PERMISSIONS.CreatePrivateThreads,
+  DISCORD_PERMISSIONS.SendMessagesInThreads,
 ] as const;
 
 export function filterAssignableCaseRoles(
@@ -128,7 +134,7 @@ export function filterAssignableCaseRoles(
   );
 }
 
-function hasUnsafeCaseRoleChannelAllows(
+export function hasUnsafeCaseRoleChannelAllows(
   roleId: string,
   channels: readonly DiscordChannel[],
   verificationChannelId?: string | null
@@ -520,13 +526,6 @@ function buildChecklist(args: BuildChecklistArgs) {
     server?.settings.observed_detection_notification_channel_id
   );
 
-  const verificationRequired = [
-    ...ADMIN_CHANNEL_REQUIRED_PERMISSIONS,
-    DISCORD_PERMISSIONS.ReadMessageHistory,
-    DISCORD_PERMISSIONS.CreatePrivateThreads,
-    DISCORD_PERMISSIONS.SendMessagesInThreads,
-  ];
-
   addCoreChannelChecklistItem({
     checklist,
     guildId: guild.id,
@@ -550,7 +549,7 @@ function buildChecklist(args: BuildChecklistArgs) {
     botRoleIds,
     roles: resources.roles,
     channel: verificationChannel,
-    required: verificationRequired,
+    required: VERIFICATION_CHANNEL_REQUIRED_PERMISSIONS,
     key: 'verification-channel',
     label: 'Verification channel',
     missingDetail: 'Choose a channel where private verification threads can be opened.',

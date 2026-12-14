@@ -1,5 +1,9 @@
 import { classifyReadFailure, recordReadDependency } from './readDiagnostics';
-import { toUnavailableReadDenial, type AccessDecision } from '@drasil/application';
+import {
+  toUnavailableReadDenial,
+  type AccessDecision,
+  type AuthorityFacts,
+} from '@drasil/application';
 import {
   DiscordApiError,
   fetchDiscordGuild,
@@ -8,6 +12,7 @@ import {
   fetchDiscordBotUser,
   fetchDiscordChannel,
   fetchDiscordThreadMember,
+  type DiscordRole,
 } from './discordApi';
 import {
   computeGuildPermissions,
@@ -40,6 +45,31 @@ export async function checkDiscordVisibility<T extends { kind: 'allowed' }>(
   api: VisibilityApi = liveApi,
   requireModerator = false
 ): Promise<T | Extract<AccessDecision, { kind: 'denied' }>> {
+  const context = await loadVisibleDiscordContext(
+    actorId,
+    guildId,
+    channelId,
+    api,
+    requireModerator
+  );
+  return context.kind === 'allowed' ? binding : context;
+}
+
+interface VisibleDiscordContext {
+  readonly kind: 'allowed';
+  readonly actor: AuthorityFacts;
+  readonly roles: readonly DiscordRole[];
+  readonly bot: { readonly id: string; readonly roleIds: readonly string[] };
+}
+
+/** Case-linked writes must use the same membership and roles that granted thread access. */
+export async function loadVisibleDiscordContext(
+  actorId: string,
+  guildId: string,
+  channelId: string,
+  api: VisibilityApi = liveApi,
+  requireModerator = false
+): Promise<VisibleDiscordContext | Extract<AccessDecision, { kind: 'denied' }>> {
   const denied = { kind: 'denied', reason: 'permission_denied' } as const;
   if (![guildId, channelId, actorId].every((id) => /^\d{17,20}$/.test(id))) return denied;
   const started = performance.now();
@@ -89,6 +119,7 @@ export async function checkDiscordVisibility<T extends { kind: 'allowed' }>(
       return denied;
     const botMember = await api.member(guildId, bot.id);
     if (botMember.user?.id !== bot.id) return denied;
+    let visibleActor: AuthorityFacts | undefined;
     for (const member of [actor, botMember]) {
       const userId = member.user!.id;
       if (
@@ -102,6 +133,16 @@ export async function checkDiscordVisibility<T extends { kind: 'allowed' }>(
         roles,
         memberRoleIds: member.roles,
       });
+      if (member === actor) {
+        visibleActor = {
+          guildId,
+          userId,
+          present: true,
+          owner,
+          permissions: guildPermissions.toString(),
+          roleIds: actor.roles,
+        };
+      }
       if (
         requireModerator &&
         userId === actorId &&
@@ -126,7 +167,14 @@ export async function checkDiscordVisibility<T extends { kind: 'allowed' }>(
         if (membership.id !== channelId || membership.user_id !== userId) return denied;
       }
     }
-    return binding;
+    return visibleActor
+      ? {
+          kind: 'allowed',
+          actor: visibleActor,
+          roles,
+          bot: { id: bot.id, roleIds: botMember.roles },
+        }
+      : denied;
   } catch (error) {
     recordReadDependency({
       ...classifyReadFailure(error),

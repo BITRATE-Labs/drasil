@@ -14,6 +14,12 @@ import { computeGuildPermissions } from '../../discordPermissions';
 import { recordReadDependency } from '../../readDiagnostics';
 
 export type GuildAuthoritySource = 'guild' | 'member' | 'roles';
+export interface AuthorityRole {
+  readonly id: string;
+  readonly permissions: string;
+  readonly position?: number;
+  readonly managed?: boolean;
+}
 export type FreshGuildAuthorityResult =
   | {
       readonly kind: 'available';
@@ -21,7 +27,7 @@ export type FreshGuildAuthorityResult =
         readonly guild: { readonly id: string; readonly name?: string };
         readonly actor: AuthorityFacts;
         readonly memberId?: string;
-        readonly roles: readonly { readonly id: string; readonly managed?: boolean }[];
+        readonly roles: readonly AuthorityRole[];
       };
     }
   | { readonly kind: 'missing'; readonly source: GuildAuthoritySource };
@@ -38,6 +44,7 @@ const rolesSchema = z.array(
   z.object({
     id: z.string().min(1),
     permissions: z.string().regex(/^\d+$/),
+    position: z.number().int().nonnegative().optional(),
     managed: z.boolean().optional(),
   })
 );
@@ -91,7 +98,7 @@ export async function loadFreshGuildAuthority(
     value: {
       guild: { id: guild.data.id, name: guild.data.name },
       memberId: member.data.user?.id,
-      roles: roles.data.map(({ id, managed }) => ({ id, managed })),
+      roles: roles.data,
       actor: {
         guildId: guild.data.id,
         userId: member.data.user?.id ?? userId,
