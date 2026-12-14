@@ -228,8 +228,8 @@ Only a confirmed static, whole-string value of at most 4 KiB can move. Check
 every reader and writer, rotation settings and version selectors first. Keep any
 rotated values, values shared with unverified readers, JSON selections and
 application-written values in Secrets Manager. The database URL and coordinated
-CAPTCHA key also remain there. The allowlist in [bot_secrets.tf](../../infra/aws/prod/bot_secrets.tf) covers
-the remaining bot inputs. Langfuse keys are injected only when tracing is enabled.
+CAPTCHA key also remain there. See the [allowlist](../../infra/aws/prod/bot_secrets.tf)
+for the other bot inputs. Langfuse keys are injected only when tracing is enabled.
 
 1. With separate authorization, stage one Standard `SecureString` under
    `/<project>/<environment>/<KEY>` in the same account and region using the
@@ -249,14 +249,17 @@ the remaining bot inputs. Langfuse keys are injected only when tracing is enable
    check fails. A running task cannot prove that a fresh task can start.
 4. Set the entry to `"use"` and review the new task definition against the
    running configuration. Coordinate with image deploys as described above.
-   Apply only the approved task-definition changes. Verify that the latest
-   family revision contains the intended reference before an
-   approved release. The migration and service share that revision's references.
-   Verify migration success, the running revision, bot readiness, alarms and a
-   subsequent release before retiring anything.
-5. For rollback, restore `"grant"` and deploy the restored reference. Keep
-   both stores readable until every running task and rollback target has
-   switched back. Then remove the entry if abandoning the migration.
+   Apply only the approved task-definition changes. Before releasing, repeat
+   step 3 with the new references. If Terraform registered a `:bootstrap`
+   placeholder, use an approved revision with the same references, the known-good
+   image and its matching CPU. Override the command only on the one-off task.
+   If initialization fails, restore the prior references before another release.
+   Verify the latest family revision still has the tested references before
+   running migrations. Confirm migration success, the running revision, bot
+   readiness, alarms and a subsequent release before retiring anything.
+5. For rollback before retirement, restore `"grant"` and deploy the restored
+   reference. Keep both stores readable until every running task and rollback
+   target has switched back. Then remove the entry if abandoning the migration.
 6. After all readers have switched and the rollback window has closed, obtain
    separate approval to detach only that old metadata address from Terraform
    state, persist `"retired"` for that key, and review the next plan together.
@@ -264,6 +267,13 @@ the remaining bot inputs. Langfuse keys are injected only when tracing is enable
    Keep the retired entry in every future plan to prevent recreation. Confirm
    the old read grant is gone and the parameter remains selected before any
    separately approved source cleanup. Copying a value alone saves no storage fees.
+
+To recover after detachment, first confirm the old source is active and its
+value still matches. If it was deleted, recover it separately before proceeding.
+With approval, set the key to `"use"` alongside an import block mapping the
+existing ARN to `aws_secretsmanager_secret.bot["<KEY>"]`. Review the metadata
+import and restored read grant together. Stop on any proposed source creation
+or replacement. Verify the original is readable before following step 5.
 
 IaC checks run the mock tests with Terraform 1.16.0. Reproduce them from
 `infra/aws/prod` with `terraform init -backend=false` and
@@ -289,8 +299,11 @@ sets the CPU when registering each release and uses the same revision for
 migrations and the service. Existing CPU and memory limits stay unchanged.
 
 1. Check [Fargate ARM requirements](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs-arm64.html)
-   for every service subnet, including the `use1-az3` exclusion. Use Linux
-   platform 1.4.0 or newer. Require successful native image checks for both CPUs.
+   for every subnet currently configured on the service. Look up each
+   `AvailabilityZoneId` with `aws ec2 describe-subnets` in the service region.
+   Zone names vary by account. Stop if any ID is unknown or excluded, including
+   `use1-az3`. Require Linux platform 1.4.0 or newer and successful native
+   image checks for both CPUs.
 2. For a controlled trial, dispatch the current workflow from `main`, select
    `ARM64` and supply the approved commit. A native runner builds or verifies
    `<sha>-arm64`. The release marker remains the commit SHA. Watch the migration,
