@@ -211,9 +211,13 @@ moderation workflow by default.
   or a screening notice is due. The first review and repeat interval default to
   24 hours. A queue of waiting cases alone sends no post or role ping.
 - The digest lists up to three next steps. Failed protection or delivery comes first,
-  then member replies and evidence, then due decisions. Waiting cases and older
+  then recent member replies and evidence, then due decisions. Waiting cases and older
   access reviews appear in the totals. The default age for an older review is three
   days. No expiry or reminder resolves a case.
+- Each new reply records its own review time without resetting the first reply
+  that stopped member reminders. After the stale interval an unanswered reply
+  stays due even if an unrelated update changes the case. Reopening starts a
+  new review while preserving earlier messages and reminder history.
 - **Review next** checks moderator permissions and current cases again. It opens
   the first actionable case privately. **Open queue** includes waiting cases.
   Finishing a case offers another review without applying a second action.
@@ -225,8 +229,9 @@ moderation workflow by default.
 - Long-pending screening members continue to synchronize with the moderation queue on
   every service tick. Their Discord notification waits for the next shared reminder
   window and is sent once per pending episode. Groups larger than three use a
-  Discord queue link only after every current episode has a saved message there.
-  Otherwise the post includes each member without pinging them.
+  Discord queue link only after every current episode has a saved message there
+  and every configured responder and notification role can read the channel and
+  its history. If visibility is unknown the post lists each member without pinging them.
 - Case review and pending-screening alerts retain independent enable settings. The
   case-review repeat interval supplies the shared admin reminder cadence even when the
   case-review section is disabled.

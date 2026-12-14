@@ -1161,6 +1161,19 @@ describe('InteractionHandler (unit)', () => {
       expect(buttons).not.toContainEqual(expect.objectContaining({ label: 'Reopen Verification' }));
     });
 
+    it('does not offer a scheduled review during a combined moderation operation', async () => {
+      const handler = createHandler();
+      const busy = { ...old, metadata: { active_moderation_operation: { id: 'busy' } } };
+      verificationEventRepository.findReviewablePendingByServer.mockResolvedValue([busy]);
+      verificationEventRepository.findById.mockResolvedValue(busy);
+      const current = button(next);
+      await handler.handleButtonInteraction(current);
+      const { payload, buttons } = readResponse(current);
+      expect(payload.content).toContain('old-user');
+      expect(buttons).not.toContainEqual(expect.objectContaining({ label: 'Review in 24 hours' }));
+      expect(verificationEventRepository.scheduleCaseReview).not.toHaveBeenCalled();
+    });
+
     it('shows a concrete deadline and saves only the current moderator with no access or communication change', async () => {
       const handler = createHandler();
       verificationEventRepository.findReviewablePendingByServer.mockResolvedValue([old]);

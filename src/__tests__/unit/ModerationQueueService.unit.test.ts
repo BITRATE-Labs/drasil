@@ -1309,6 +1309,55 @@ describe('ModerationQueueService', () => {
     });
   });
 
+  it.each(['denied', 'missing', 'unavailable'])(
+    'retains screening names when one responder cannot be confirmed to read the queue (%s)',
+    async (state) => {
+      const server = buildServer();
+      const ids = ['11111111111111111', '22222222222222222'];
+      server.settings = {
+        ...server.settings,
+        case_responder_role_ids: ids,
+        case_responder_routing_mode: 'ping_only',
+      };
+      const { channel, service } = buildService({ server });
+      const roles = ['admin-role', ...ids].map((id) => ({ id, permissions: { has: () => false } }));
+      if (state === 'missing') roles.pop();
+      channel.guild.roles.fetch.mockResolvedValue(
+        new Collection(roles.map((role) => [role.id, role]))
+      );
+      if (state === 'unavailable')
+        channel.guild.roles.fetch.mockRejectedValue(new Error('offline'));
+      channel.permissionsFor.mockImplementation((subject) => ({
+        has: () => subject?.id !== ids[1],
+      }));
+      const members = Array.from({ length: 4 }, (_, i) => ({
+        ...buildPendingScreeningMember(),
+        user_id: 'member-' + i,
+      }));
+      const mirror = await service.upsertPendingScreeningMembers(
+        server.guild_id,
+        members,
+        7,
+        new Date('2026-06-09T10:00:00Z')
+      );
+      expect(channel.send).toHaveBeenCalledTimes(4);
+      expect(mirror).toBeNull();
+    }
+  );
+
+  it('keeps names in the digest when there is no configured responder audience', async () => {
+    const server = buildServer();
+    server.admin_notification_role_id = null;
+    const { channel, service } = buildService({ server });
+    const mirror = await service.upsertPendingScreeningMembers(
+      server.guild_id,
+      [buildPendingScreeningMember()],
+      7
+    );
+    expect(channel.send).toHaveBeenCalledTimes(1);
+    expect(mirror).toBeNull();
+  });
+
   it('returns evidence only for screening episodes with a persisted Discord queue message', async () => {
     const { channel, queueRepository, service } = buildService();
     const member = buildPendingScreeningMember();

@@ -680,8 +680,13 @@ export class InMemoryVerificationEventRepository implements IVerificationEventRe
       event.metadata && typeof event.metadata === 'object' && !Array.isArray(event.metadata)
         ? event.metadata
         : {};
-    if (metadata.review_owner_id || metadata.membership_state === 'left_or_removed') return null;
-    event.metadata = { ...metadata, review_owner_id: ownerId };
+    if (
+      metadata.review_owner_id ||
+      metadata.active_moderation_operation != null ||
+      metadata.membership_state === 'left_or_removed'
+    )
+      return null;
+    event.metadata = { ...metadata, review_owner_id: ownerId, review_activity: null };
     event.review_after = reviewAfter;
     return { ...event };
   }
@@ -1003,7 +1008,8 @@ export class InMemoryVerificationEventRepository implements IVerificationEventRe
 
   public async recordSubjectCaseEvidence(
     id: string,
-    messageId: string
+    messageId: string,
+    replyAt?: Date
   ): Promise<VerificationEvent | null> {
     const eventIndex = this.events.findIndex(
       (event) => event.id === id && event.status === VerificationStatus.PENDING
@@ -1031,6 +1037,10 @@ export class InMemoryVerificationEventRepository implements IVerificationEventRe
       case_revision: existing.case_revision + 1,
       metadata: {
         ...metadata,
+        review_activity: {
+          kind: replyAt ? 'reply' : 'evidence',
+          at: (replyAt ?? new Date()).toISOString(),
+        },
         subject_evidence_message_ids: [...subjectEvidenceMessageIds, messageId].slice(
           -SUBJECT_EVIDENCE_MESSAGE_ID_LIMIT
         ),
@@ -1058,7 +1068,15 @@ export class InMemoryVerificationEventRepository implements IVerificationEventRe
       !Array.isArray(existing.metadata)
         ? { ...existing.metadata }
         : null;
-    if (metadata && existing.review_after) delete metadata.review_owner_id;
+    if (
+      metadata &&
+      (existing.review_after ||
+        'review_activity' in metadata ||
+        'support_thread_reminder' in metadata)
+    ) {
+      delete metadata.review_owner_id;
+      metadata.review_activity = null;
+    }
     const reopened: VerificationEvent = {
       ...existing,
       review_after: null,

@@ -35,6 +35,7 @@ import {
 import {
   getSupportThreadReminderState,
   markSupportThreadReminderUserResponded,
+  SUPPORT_THREAD_REMINDER_METADATA_KEY,
 } from '../utils/supportThreadReminderState';
 import {
   CASE_ATTENTION_ATTEMPT_PREFIX,
@@ -116,7 +117,8 @@ export class VerificationThreadAnalysisService implements IVerificationThreadAna
 
     const evidenceEvent = await this.verificationEventRepository.recordSubjectCaseEvidence(
       verificationEvent.id,
-      message.id
+      message.id,
+      new Date(message.createdTimestamp || Date.now())
     );
     if (!evidenceEvent) {
       return;
@@ -366,26 +368,23 @@ export class VerificationThreadAnalysisService implements IVerificationThreadAna
 
         try {
           const persisted = await withObservation('persist-result', 'span', () =>
-            this.verificationEventRepository.update(caseEvent.id, {
-              metadata: {
-                ...(this.asObject(caseEvent.metadata) ?? {}),
-                thread_analysis: {
-                  analyzedMessageIds: nextAnalyzedMessageIds,
-                  latestAnalysis: {
-                    ...(analysis.gptResult ? { gptResult: analysis.gptResult } : {}),
-                    ...(analysis.gptSummary ? { gptSummary: analysis.gptSummary } : {}),
-                    ...(analysis.jevAnalysis ? { jevAnalysis: { ...analysis.jevAnalysis } } : {}),
-                    result: analysis.result,
-                    confidence: analysis.confidence,
-                    summary: analysis.summary,
-                    reasonCodes: analysis.reasonCodes,
-                    legitimacySignals: analysis.legitimacySignals,
-                    suspicionSignals: analysis.suspicionSignals,
-                    recommendedNextQuestion: analysis.recommendedNextQuestion,
-                    recommendedAction: analysis.recommendedAction,
-                    isFallback: analysis.isFallback,
-                    analyzedMessageCount: responses.length,
-                  },
+            this.verificationEventRepository.patchMetadata(caseEvent.id, {
+              thread_analysis: {
+                analyzedMessageIds: nextAnalyzedMessageIds,
+                latestAnalysis: {
+                  ...(analysis.gptResult ? { gptResult: analysis.gptResult } : {}),
+                  ...(analysis.gptSummary ? { gptSummary: analysis.gptSummary } : {}),
+                  ...(analysis.jevAnalysis ? { jevAnalysis: { ...analysis.jevAnalysis } } : {}),
+                  result: analysis.result,
+                  confidence: analysis.confidence,
+                  summary: analysis.summary,
+                  reasonCodes: analysis.reasonCodes,
+                  legitimacySignals: analysis.legitimacySignals,
+                  suspicionSignals: analysis.suspicionSignals,
+                  recommendedNextQuestion: analysis.recommendedNextQuestion,
+                  recommendedAction: analysis.recommendedAction,
+                  isFallback: analysis.isFallback,
+                  analyzedMessageCount: responses.length,
                 },
               },
             })
@@ -440,13 +439,18 @@ export class VerificationThreadAnalysisService implements IVerificationThreadAna
     const metadata = markSupportThreadReminderUserResponded(
       verificationEvent.metadata,
       new Date(message.createdTimestamp || Date.now())
-    ) as VerificationEvent['metadata'];
+    );
+    const fallback = {
+      ...verificationEvent,
+      metadata: metadata as VerificationEvent['metadata'],
+    };
     try {
-      const updatedEvent = await this.verificationEventRepository.update(verificationEvent.id, {
-        metadata,
-      });
+      const updatedEvent = await this.verificationEventRepository.patchMetadata(
+        verificationEvent.id,
+        { [SUPPORT_THREAD_REMINDER_METADATA_KEY]: metadata[SUPPORT_THREAD_REMINDER_METADATA_KEY] }
+      );
       return {
-        verificationEvent: updatedEvent ?? { ...verificationEvent, metadata },
+        verificationEvent: updatedEvent ?? fallback,
         firstResponse: true,
       };
     } catch (error) {
@@ -454,7 +458,7 @@ export class VerificationThreadAnalysisService implements IVerificationThreadAna
         `[VerificationThreadAnalysis] Failed to persist support-thread response metadata for verification event ${verificationEvent.id}`,
         error
       );
-      return { verificationEvent: { ...verificationEvent, metadata }, firstResponse: true };
+      return { verificationEvent: fallback, firstResponse: true };
     }
   }
 

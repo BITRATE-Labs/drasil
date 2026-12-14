@@ -369,7 +369,10 @@ export class ModerationQueueService implements IModerationQueueService {
     now: Date = new Date()
   ): Promise<ScreeningMirror | null> {
     if (!members.length) return null;
-    const serverConfig = await this.configService.getServerConfig(serverId);
+    const serverConfig = await this.configService.getServerConfig(serverId, {
+      forceRefresh: true,
+      failOnReadError: true,
+    });
     const queueChannel = await this.getQueueChannel(serverConfig.settings);
     if (!queueChannel || queueChannel.guildId !== serverId) return null;
 
@@ -392,7 +395,9 @@ export class ModerationQueueService implements IModerationQueueService {
       );
       if (delivered) episodes.set(member.user_id, member.discord_member_pending_since.getTime());
     }
-    return { channelId: queueChannel.id, episodes };
+    // Mirror delivery can succeed even when a responder cannot follow a channel link.
+    const readable = await this.staffChannel(queueChannel.id, serverConfig, 'screening');
+    return readable ? { channelId: queueChannel.id, episodes } : null;
   }
 
   private async upsertPendingScreeningMemberInQueue(
@@ -556,12 +561,12 @@ export class ModerationQueueService implements IModerationQueueService {
       typeof identity.delivery_channel_id === 'string'
         ? identity.delivery_channel_id
         : (existing?.queue_channel_id ?? getModerationQueueSettings(config.settings).channelId);
-    let channel = preferred ? await this.reportReviewChannel(preferred, config) : null;
+    let channel = preferred ? await this.staffChannel(preferred, config, 'report') : null;
     // An uncertain send must be reconciled in its original destination before falling back.
     if (!channel && identity.send_reserved === true && !existing?.queue_message_id)
       return unavailable;
     if (!channel && config.admin_channel_id)
-      channel = await this.reportReviewChannel(config.admin_channel_id, config);
+      channel = await this.staffChannel(config.admin_channel_id, config, 'report');
     const beforeSave = await this.intakeRepository?.findById(current.id);
     if (
       !beforeSave ||
@@ -749,7 +754,11 @@ export class ModerationQueueService implements IModerationQueueService {
     );
   }
 
-  private async reportReviewChannel(id: string, config: Server): Promise<QueueTextChannel | null> {
+  private async staffChannel(
+    id: string,
+    config: Server,
+    purpose: 'report' | 'screening'
+  ): Promise<QueueTextChannel | null> {
     const channel = await this.client.channels.fetch(id).catch(() => null);
     if (
       !channel ||
@@ -777,6 +786,7 @@ export class ModerationQueueService implements IModerationQueueService {
       ...getCaseResponderSettings(config.settings).roleIds,
       ...(config.admin_notification_role_id ? [config.admin_notification_role_id] : []),
     ]);
+    if (purpose === 'screening' && !explicitIds.size) return null;
     const audience = explicitIds.size
       ? [...explicitIds].map((id) => roles.get(id))
       : [...roles.values()].filter(

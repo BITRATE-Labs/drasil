@@ -631,6 +631,40 @@ describe('CaseReviewReminderService (unit)', () => {
     expect(client.channels.fetch).not.toHaveBeenCalled();
   });
 
+  it('keeps an unanswered reply due after it ages out of fresh priority despite an unrelated update', async () => {
+    const now = new Date('2026-06-03T12:00:00Z');
+    const recent = new Date('2026-06-03T11:59:00Z');
+    const earlier = new Date('2026-06-02T10:00:00Z');
+    const adminSend = jest.fn().mockResolvedValue(undefined);
+    const { service } = buildService({
+      server: buildServer({}),
+      pendingCases: [
+        buildPendingCase(
+          recent,
+          { support_thread_reminder: { userRespondedAt: earlier.toISOString() } },
+          { id: 'older-reply', user_id: 'older-reply', created_at: earlier }
+        ),
+        buildPendingCase(
+          recent,
+          { support_thread_reminder: { userRespondedAt: recent.toISOString() } },
+          { id: 'recent', user_id: 'recent' }
+        ),
+        buildPendingCase(
+          recent,
+          { subject_evidence_message_ids: ['legacy'] },
+          { id: 'legacy', user_id: 'legacy', created_at: new Date('2026-05-25T01:00:00Z') }
+        ),
+      ],
+      adminSend,
+    });
+    await service.runOnce(now);
+    const lines = String(adminSend.mock.calls[0][0].content).split('\n');
+    expect(lines[2]).toContain('<@recent> Member replied');
+    expect(lines[3]).toContain('<@older-reply> Decision due');
+    expect(lines[4]).toContain('<@legacy> Access review due');
+    expect(lines.join(' ')).not.toContain('Evidence received');
+  });
+
   it('keeps all-passive windows quiet and delivers due user reminders during a scheduled staff wait', async () => {
     const now = new Date('2026-06-03T12:00:00Z');
     const adminSend = jest.fn().mockResolvedValue(undefined);
@@ -673,7 +707,10 @@ describe('CaseReviewReminderService (unit)', () => {
     },
     {
       reason: 'Evidence received',
-      metadata: { subject_evidence_message_ids: ['evidence-message'] },
+      metadata: {
+        subject_evidence_message_ids: ['evidence-message'],
+        review_activity: { kind: 'evidence', at: '2026-06-03T11:00:00Z' },
+      },
     },
     {
       reason: 'Notification failed',

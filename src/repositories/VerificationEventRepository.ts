@@ -177,7 +177,11 @@ export interface IVerificationEventRepository {
   ): Promise<VerificationEvent | null>;
   releaseCaptchaFinalization(id: string, attemptId: string): Promise<boolean>;
   reopen(id: string): Promise<VerificationEvent | null>;
-  recordSubjectCaseEvidence(id: string, messageId: string): Promise<VerificationEvent | null>;
+  recordSubjectCaseEvidence(
+    id: string,
+    messageId: string,
+    replyAt?: Date
+  ): Promise<VerificationEvent | null>;
   rollbackCaseRoleRelease(id: string, attemptId: string): Promise<VerificationEvent | null>;
   renewQuarantineAttempt(id: string, attemptId: string): Promise<boolean>;
   recordQuarantineCaseRole(id: string, attemptId: string, roleId: string): Promise<boolean>;
@@ -954,8 +958,12 @@ export class VerificationEventRepository implements IVerificationEventRepository
         const reopenedAt = new Date();
         await transaction.$executeRaw`
           UPDATE verification_events
-          SET review_after = NULL, metadata = metadata - 'review_owner_id'
-          WHERE id = ${id}::uuid AND review_after IS NOT NULL
+          SET review_after = NULL,
+              metadata = CASE WHEN jsonb_typeof(metadata) = 'object'
+                THEN (metadata - 'review_owner_id') || '{"review_activity":null}'::jsonb
+                ELSE metadata END
+          WHERE id = ${id}::uuid
+            AND (review_after IS NOT NULL OR metadata ? 'review_activity' OR metadata ? 'support_thread_reminder')
         `;
         await transaction.captcha_challenges.updateMany({
           where: {
@@ -994,9 +1002,14 @@ export class VerificationEventRepository implements IVerificationEventRepository
 
   public async recordSubjectCaseEvidence(
     id: string,
-    messageId: string
+    messageId: string,
+    replyAt?: Date
   ): Promise<VerificationEvent | null> {
     try {
+      const activity = {
+        kind: replyAt ? 'reply' : 'evidence',
+        at: (replyAt ?? new Date()).toISOString(),
+      };
       const rows = await this.prisma.$queryRaw<VerificationEvent[]>`
         WITH candidate AS (
           SELECT
@@ -1033,7 +1046,7 @@ export class VerificationEventRepository implements IVerificationEventRepository
               )
             ),
             true
-          ),
+          ) || jsonb_build_object('review_activity', ${JSON.stringify(activity)}::jsonb),
           updated_at = now()
         FROM candidate
         WHERE target.id = candidate.id
@@ -1353,12 +1366,13 @@ export class VerificationEventRepository implements IVerificationEventRepository
         UPDATE verification_events
         SET review_after = ${reviewAfter},
             metadata = CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END
-              || jsonb_build_object('review_owner_id', ${ownerId}::text)
+              || jsonb_build_object('review_owner_id', ${ownerId}::text, 'review_activity', NULL)
         WHERE id = ${expected.id}::uuid AND server_id = ${expected.server_id} AND user_id = ${expected.user_id}
           AND status = 'pending' AND resolved_at IS NULL AND attention_state = 'review_required'
           AND case_kind = 'standard' AND containment_status = 'not_applicable'
           AND quarantine_attempt_id IS NULL AND review_after IS NULL
           AND metadata->>'review_owner_id' IS NULL
+          AND metadata->>'active_moderation_operation' IS NULL
           AND metadata->>'membership_state' IS DISTINCT FROM 'left_or_removed'
           AND case_revision = ${expected.case_revision}
           AND date_trunc('milliseconds', updated_at) = ${expected.updated_at}

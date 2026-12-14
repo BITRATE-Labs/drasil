@@ -59,21 +59,35 @@ function failureFor(event: VerificationEvent): CaseReviewFailure | undefined {
   return undefined;
 }
 
-function activityFor(event: VerificationEvent): Pick<CaseReviewFacts, 'activity' | 'activityAt'> {
-  const respondedAt = getSupportThreadReminderState(event.metadata).userRespondedAt;
-  if (respondedAt && Number.isFinite(Date.parse(respondedAt)))
-    return { activity: 'reply', activityAt: Date.parse(respondedAt) };
-  const metadata = event.metadata;
-  if (
-    metadata &&
-    typeof metadata === 'object' &&
-    !Array.isArray(metadata) &&
-    Array.isArray(metadata.subject_evidence_message_ids) &&
-    metadata.subject_evidence_message_ids.some((id) => typeof id === 'string' && id.length > 0)
-  ) {
-    return { activity: 'evidence', activityAt: event.updated_at.getTime() };
+function caseMetadata(event: VerificationEvent): Record<string, unknown> {
+  const value = event.metadata;
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+}
+
+function outstandingActivity(
+  metadata: Record<string, unknown>
+): { kind: 'reply' | 'evidence'; at: number } | undefined {
+  const activity = metadata.review_activity;
+  // Existing cases can have a first reply but no review marker. A null marker explicitly
+  // acknowledges that history on assignment or reopen. Evidence IDs alone have no date.
+  if (activity === undefined) {
+    const first = getSupportThreadReminderState(metadata).userRespondedAt;
+    if (first && Number.isFinite(Date.parse(first)))
+      return { kind: 'reply', at: Date.parse(first) };
+    return undefined;
   }
-  return {};
+  if (
+    activity &&
+    typeof activity === 'object' &&
+    'kind' in activity &&
+    'at' in activity &&
+    (activity.kind === 'reply' || activity.kind === 'evidence') &&
+    typeof activity.at === 'string' &&
+    Number.isFinite(Date.parse(activity.at))
+  ) {
+    return { kind: activity.kind, at: Date.parse(activity.at) };
+  }
+  return undefined;
 }
 
 export function caseReviewFacts(
@@ -81,12 +95,14 @@ export function caseReviewFacts(
   settings: CaseReviewReminderSettings,
   now: number
 ): PendingCaseFacts {
-  const metadata =
-    event.metadata && typeof event.metadata === 'object' && !Array.isArray(event.metadata)
-      ? event.metadata
-      : {};
+  const metadata = caseMetadata(event);
   const departed = metadata.membership_state === 'left_or_removed';
-  const ordinaryDue = event.updated_at.getTime() + settings.staleHours * HOUR;
+  const activity = outstandingActivity(metadata);
+  const interval = settings.staleHours * HOUR;
+  const reviewAfter = event.review_after?.getTime();
+  // An unrelated write cannot move an unanswered reply back into the waiting queue.
+  const ordinaryDue = Math.min(event.updated_at.getTime(), activity?.at ?? Infinity) + interval;
+  const fresh = activity && (now < activity.at + interval || (reviewAfter ?? 0) > now);
   const ageDeadline =
     event.created_at.getTime() + Math.max(settings.veryStaleDays * 24, settings.staleHours) * HOUR;
   const olderRestriction = !departed && now >= ageDeadline;
@@ -101,8 +117,9 @@ export function caseReviewFacts(
     olderRestriction,
     dueAt: olderRestriction ? ageDeadline : ordinaryDue,
     failure: failureFor(event),
-    ...activityFor(event),
-    reviewAfter: event.review_after?.getTime(),
+    activity: fresh ? activity.kind : undefined,
+    activityAt: fresh ? activity.at : undefined,
+    reviewAfter,
     ownerId: event.review_after ? ownerId : undefined,
   };
 }
@@ -127,6 +144,7 @@ export function canTakeReview(review: PendingReview): boolean {
     review.reason === 'overdue' &&
     !event.review_after &&
     !event.quarantine_attempt_id &&
+    caseMetadata(event).active_moderation_operation == null &&
     event.case_kind === CaseKind.STANDARD &&
     event.containment_status === CaseContainmentStatus.NOT_APPLICABLE &&
     event.attention_state === CaseAttentionState.REVIEW_REQUIRED

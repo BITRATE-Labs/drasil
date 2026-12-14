@@ -1317,11 +1317,9 @@ export class RoleQuarantineService implements IRoleQuarantineService {
       entry
     );
     try {
-      await this.verificationEventRepository.update(
+      await this.verificationEventRepository.patchMetadata(
         verificationEvent.id,
-        {
-          metadata: verificationMetadata as VerificationEvent['metadata'],
-        },
+        { [activeCaseUpdatesKey]: verificationMetadata[activeCaseUpdatesKey] },
         { touchUpdatedAt: false }
       );
     } catch (error) {
