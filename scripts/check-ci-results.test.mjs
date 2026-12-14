@@ -9,6 +9,9 @@ const successful = () => Object.fromEntries(jobs.map((job) => [job, { result: 's
 
 test('only workspace and MCP are optional and pushes require successful direct deploy gates', () => {
   const workflow = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  const context = '.github/ci-context.md';
+  assert.ok(workflow.includes(`context-path: ${context}`));
+  assert.ok(readFileSync(new URL(`../${context}`, import.meta.url), 'utf8').trim());
   const matrix = workflow.slice(
     workflow.indexOf('  database-acceptance:'),
     workflow.indexOf('    services:')

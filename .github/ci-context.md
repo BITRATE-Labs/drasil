@@ -9,3 +9,7 @@ Both workspace shards build and test the same web application. MCP acceptance ex
 the worker and its browser interface. Infrastructure under `infra/aws` and operational
 workflows can be separate from local application tests. The native database suite,
 web coverage, browser smoke, static checks and container package smoke run independently.
+
+The shared `ci-select@v1` workflow sends this base file and changed paths to Luna.
+It limits the selector job to two minutes and logs each decision. An unavailable
+or uncertain answer keeps the original matrix. A full rerun bypasses selection.

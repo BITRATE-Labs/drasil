@@ -55,6 +55,7 @@ jobs:
       contents: read
     uses: BITRATE-Labs/ci-select/.github/workflows/select-ci.yml@v1
     with:
+      context-path: .github/ci-context.md
       checks: |
         {
           "workspace": "Build the web workspace, validate packaging and module graph, and run both Playwright shards against real PostgreSQL. Keep web code, fixtures, test configuration, shared application and contracts, persistence, authorization, dependency or build inputs and this workflow. Isolated infrastructure, deployment scripts or Discord-only operations can be unrelated.",
@@ -73,6 +74,7 @@ jobs:
       matrix:
         lane: [native-database, workspace, mcp]
         part: [1, 2]
+        # Only build-test is a required status. Optional rows have no separate required check.
         exclude:
           - lane: native-database
             part: 2
