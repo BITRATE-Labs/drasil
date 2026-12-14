@@ -234,7 +234,10 @@ data "aws_iam_policy_document" "ecs_task_execution_secrets" {
       content {
         test     = "StringEquals"
         variable = "kms:ViaService"
-        values   = ["secretsmanager.${var.aws_region}.amazonaws.com"]
+        values = [
+          "secretsmanager.${var.aws_region}.amazonaws.com",
+          "logs.${var.aws_region}.amazonaws.com",
+        ]
       }
     }
   }
@@ -300,6 +303,9 @@ resource "aws_flow_log" "main" {
 }
 
 resource "aws_ecs_task_definition" "bot" {
+  # Validate eligibility and finish attaching the read policy before registration.
+  depends_on = [aws_iam_role_policy_attachment.ecs_task_execution_secrets]
+
   #checkov:skip=CKV_AWS_336:Read-only root filesystem needs runtime validation for dependencies writing temp files.
   family                   = local.name_prefix
   requires_compatibilities = ["FARGATE"]

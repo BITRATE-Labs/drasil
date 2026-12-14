@@ -221,7 +221,8 @@ restarts.
 Keep `bot_parameter_store = {}` to use Secrets Manager throughout. The first
 plan moves seven existing metadata addresses to `aws_secretsmanager_secret.bot`
 by name. Check the moves against state and stop if any secret would be created,
-replaced or destroyed unexpectedly. Resolve unrelated drift first.
+replaced or destroyed unexpectedly. A targeted migration needs both the old
+and new addresses in the `moved` blocks. Resolve unrelated drift first.
 
 Only a confirmed static, whole-string value of at most 4 KiB can move. Check
 every reader and writer, rotation settings and version selectors first. Keep any
@@ -238,18 +239,25 @@ the remaining bot inputs. Langfuse keys are injected only when tracing is enable
    for example `bot_parameter_store = { OPENAI_API_KEY = "grant" }`. Review the
    plan and apply the approved execution-role policy first. Verify the selected
    parameter is readable and unselected parameters and direct key use are denied.
-   The running task still reads its original secret.
-3. Set the entry to `"use"` and review the new task definition against the
+   The first grant also narrows key access to the selected parameters, Secrets
+   Manager and CloudWatch Logs. [ECR uses repository grants for pulls](https://docs.aws.amazon.com/AmazonECR/latest/userguide/encryption-at-rest.html).
+3. Before changing any references, run a separately approved one-off task with
+   the current known-good image, execution role, subnets and secret references.
+   Override its command with `node scripts/check-application-imports.mjs`.
+   Confirm the image pulls, secrets load, the task exits zero and its output
+   reaches the encrypted log group. Stop and restore the prior policy if any
+   check fails. A running task cannot prove that a fresh task can start.
+4. Set the entry to `"use"` and review the new task definition against the
    running configuration. Coordinate with image deploys as described above.
    Apply only the approved task-definition changes. Verify that the latest
    family revision contains the intended reference before an
    approved release. The migration and service share that revision's references.
    Verify migration success, the running revision, bot readiness, alarms and a
    subsequent release before retiring anything.
-4. For rollback, restore `"grant"` and deploy the restored reference. Keep
+5. For rollback, restore `"grant"` and deploy the restored reference. Keep
    both stores readable until every running task and rollback target has
    switched back. Then remove the entry if abandoning the migration.
-5. After all readers have switched and the rollback window has closed, obtain
+6. After all readers have switched and the rollback window has closed, obtain
    separate approval to detach only that old metadata address from Terraform
    state, persist `"retired"` for that key, and review the next plan together.
    `prevent_destroy` blocks Terraform deletion while the source remains in state.
@@ -257,8 +265,8 @@ the remaining bot inputs. Langfuse keys are injected only when tracing is enable
    the old read grant is gone and the parameter remains selected before any
    separately approved source cleanup. Copying a value alone saves no storage fees.
 
-Run the offline contract checks from `infra/aws/prod` using Terraform 1.12 or
-later with `terraform init -backend=false` and
+IaC checks run the mock tests with Terraform 1.16.0. Reproduce them from
+`infra/aws/prod` with `terraform init -backend=false` and
 `terraform test -test-directory=runtime-tests`.
 
 ## 4) Configure GitHub Actions deploy variables

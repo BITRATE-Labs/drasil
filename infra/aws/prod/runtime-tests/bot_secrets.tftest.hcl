@@ -90,9 +90,9 @@ run "grant_use_and_rollback_are_per_reader" {
       toset(flatten([
         for s in data.aws_iam_policy_document.ecs_task_execution_secrets.statement :
         [for c in s.condition : c.values if c.variable == "kms:ViaService"]
-      ])) == toset(["secretsmanager.us-east-1.amazonaws.com", "ssm.us-east-1.amazonaws.com"])
+      ])) == toset(["secretsmanager.us-east-1.amazonaws.com", "logs.us-east-1.amazonaws.com", "ssm.us-east-1.amazonaws.com"])
     )
-    error_message = "Limit CMK decryption to the selected parameters and retain Secrets Manager rollback."
+    error_message = "Scope CMK decryption to the selected parameters while retaining Secrets Manager and log access."
   }
 }
 

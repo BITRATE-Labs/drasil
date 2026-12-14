@@ -271,7 +271,7 @@ jobs:
           cache-to: ${{ github.event_name == 'push' && format('type=gha,scope=package-smoke-{0},mode=max,ignore-error=true,timeout=2m', matrix.arch) || '' }}
       - name: Production application package smoke
         run: |
-          docker run --rm --network none --entrypoint node drasil-action-boundary:ci scripts/check-application-imports.mjs
+          docker run --rm --network none --entrypoint node drasil-action-boundary:ci scripts/check-application-imports.mjs --render-captcha
           docker run --rm --network none -e DATABASE_URL=postgresql://localhost/smoke \
             --entrypoint node drasil-action-boundary:ci node_modules/prisma/build/index.js validate
 
