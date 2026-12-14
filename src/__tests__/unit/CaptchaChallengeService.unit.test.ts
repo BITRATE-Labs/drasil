@@ -81,6 +81,10 @@ function buildChallenge(overrides: Partial<CaptchaChallenge> = {}): CaptchaChall
 function createHarness(settings: Record<string, unknown> = { captcha_mode: 'manual' }) {
   const challenge = buildChallenge();
   const challenges: jest.Mocked<ICaptchaChallengeRepository> = {
+    trapProtocolRevision: jest.fn().mockResolvedValue(null),
+    reviewTrapCheck: jest
+      .fn()
+      .mockResolvedValue({ outcome: 'staff', reason: 'Another report needs review.' }),
     requestImageAssistance: jest.fn().mockResolvedValue(true),
     isImageBindingEligible: jest.fn().mockResolvedValue(true),
     invalidateImageMaterial: jest.fn().mockResolvedValue(false),

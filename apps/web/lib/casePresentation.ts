@@ -90,9 +90,11 @@ export function formatCaptchaHistoryEntry(
   const source =
     entry.requestSource === 'automatic_suspicious_join'
       ? 'Automatic suspicious-join check'
-      : entry.requestedBy
-        ? `Moderator ${entry.requestedBy}`
-        : 'Moderator';
+      : entry.requestSource === 'automatic_trap_role'
+        ? 'Automatic trap-role check'
+        : entry.requestedBy
+          ? `Moderator ${entry.requestedBy}`
+          : 'Moderator';
   const outcome = (entry.outcome ?? currentStatus ?? 'no outcome recorded').replace(/_/g, ' ');
   const delivery = entry.deliveryErrorCode
     ? `delivery failed (${entry.deliveryErrorCode.replace(/_/g, ' ')})`

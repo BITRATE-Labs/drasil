@@ -44,11 +44,26 @@ method, and outages never substitute another method.
   checks. `manual` permits moderator issuance. `suspicious_join` also issues when
   suspicious join detection opens a new case; later evidence on existing cases
   does not issue a check. Method selection and issuance preferences are separate.
-- A moderator-requested pass is evidence only. Automatic resolution requires
+- A moderator-requested pass is evidence only. Automatic join resolution requires
   `captcha_pass_action=verify_join_only`, automatic suspicious-join issuance,
   nonempty exclusively eligible join evidence, the unchanged pending standard
   case and revision, matching current method and revision, and no other pending
   case for the member. The moderation queue owns the final effects.
+- Trap-role cases stay manual by default. A published rule can send one check
+  when a matching role assignment opens a new restricted case. Checks must be
+  enabled, the case thread and staff notice must exist, and the bot must still
+  be able to manage the roles. Existing cases receive no automatic check.
+- The send-only rule leaves a pass for staff. A separate restore rule permits
+  release only after confirmed delivery and a clean first pass on the original
+  challenge. Drasil checks the current rule, member, roles, case, method and
+  evidence again at execution and locks the records for the final decision.
+  Another pending case, an outstanding report, competing evidence or uncertain
+  role work keeps the case with staff. A moderator retry is evidence only.
+- For an eligible release, the role gate clears the trap role before Drasil
+  removes the case role. It grants no roles. An exact trap-only quarantine is
+  closed with a recorded skip so recovery cannot restore the trap role. A
+  refused commit restores the same restriction for a still-pending membership.
+  Staff receive a reason if they need to check the case or repair the role.
 - Failure, expiry, delivery failure, and bypass keep the case pending. No CAPTCHA
   outcome kicks or bans a member. Defaults remain 24 hours, five invalid
   submissions, and `evidence_only`; selecting a method does not enable resolution.

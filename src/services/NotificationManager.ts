@@ -73,6 +73,9 @@ export type CaptchaAttentionReason =
   | 'expired'
   | 'submission_limit'
   | 'evidence_only_pass'
+  | 'trap_check_held'
+  | 'trap_role_review'
+  | 'trap_compensation_failed'
   | 'automatic_resolution_held';
 
 /** Delegated setup supplies its resolved choice and exact prior provenance; native callers omit it. */
@@ -760,6 +763,12 @@ export class NotificationManager implements INotificationManager {
         submission_limit:
           'A security check reached its submission limit. The user remains restricted.',
         evidence_only_pass: 'A security check was completed. Review the pending case.',
+        trap_check_held:
+          'Review the trap-role case, linked evidence and check delivery before restoring access.',
+        trap_role_review:
+          'Check the member’s current trap, case and access roles and Drasil’s role permissions before restoring access.',
+        trap_compensation_failed:
+          'The case role could not be confirmed after a release attempt. Check the member’s access now and reapply restrictions if needed.',
         automatic_resolution_held:
           'A security check passed, but current case state prevented automatic resolution.',
       };

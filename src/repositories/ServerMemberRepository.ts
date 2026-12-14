@@ -13,6 +13,7 @@ export interface DiscordMemberPendingStateUpdate {
 }
 
 export interface VerifiedMemberStateInput {
+  expectedJoinDate?: Date;
   lastStatusChange?: Date;
   lastVerifiedAt: string;
   updatedBy: string;
@@ -20,6 +21,7 @@ export interface VerifiedMemberStateInput {
 
 export interface CaseRoleApplicationCompletion {
   caseId: string;
+  trapCaseRoleId?: string;
   joinedAt: Date | null;
   startedAt: Date;
   moderatorId?: string;
@@ -200,6 +202,14 @@ export class ServerMemberRepository implements IServerMemberRepository {
           updated_by: input.moderatorId,
         },
       });
+      // Bind only the restriction confirmed for the original membership. A repair cannot retarget it.
+      if (updated.count === 1 && input.trapCaseRoleId) {
+        await transaction.$executeRaw`
+          UPDATE verification_events SET metadata=metadata||jsonb_build_object('trap_case_role_id',${input.trapCaseRoleId}::text)
+          WHERE id=${input.caseId}::uuid AND case_revision=0 AND metadata ? 'trap_protocol_revision'
+          AND NOT (metadata ? 'trap_case_role_id')
+        `;
+      }
       return updated.count === 1;
     });
   }
@@ -325,6 +335,8 @@ export class ServerMemberRepository implements IServerMemberRepository {
           updated_by = ${input.updatedBy}
         WHERE member.server_id = ${serverId}
           AND member.user_id = ${userId}
+          AND (${input.expectedJoinDate ?? null}::timestamptz IS NULL OR
+            (member.join_date=${input.expectedJoinDate ?? null}::timestamptz AND member.verification_status IN ('pending','verified')))
           AND NOT EXISTS (
             SELECT 1
             FROM verification_events AS pending_case

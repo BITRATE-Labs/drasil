@@ -17,6 +17,14 @@ import {
 import { INotificationManager } from './NotificationManager';
 import { IRoleManager } from './RoleManager';
 import { IVerificationEventRepository } from '../repositories/VerificationEventRepository';
+import type { TrapCheckBinding } from '../repositories/trapCheck';
+import type { IRoleGateService } from './RoleGateService';
+import {
+  prepareTrapRelease,
+  compensateTrapRelease,
+  trapReleaseConfirmed,
+  type TrapReleaseHold,
+} from './captcha/trapRelease';
 import { ICaptchaChallengeRepository } from '../repositories/CaptchaChallengeRepository';
 import {
   AdminActionType,
@@ -121,6 +129,7 @@ export interface IUserModerationService {
       challengeId: string;
       generation: number;
       expectedCaseRevision: number;
+      trap?: TrapCheckBinding;
     }
   ): Promise<CaptchaCaseResolutionResult>;
 
@@ -270,7 +279,7 @@ export type ObservedDiscordKickOptions = ObservedDiscordBanOptions;
 
 export interface CaptchaCaseResolutionResult {
   status: 'resolved' | 'held';
-  reason?: 'case_changed' | 'other_pending_case';
+  reason?: 'case_changed' | 'other_pending_case' | TrapReleaseHold;
 }
 
 const ACTIVE_MODERATION_OPERATION_METADATA_KEY = 'active_moderation_operation';
@@ -327,7 +336,8 @@ export class UserModerationService implements IUserModerationService, ICombinedB
     captchaChallengeRepository?: ICaptchaChallengeRepository,
     @inject(TYPES.DetectionEventsRepository)
     @optional()
-    private readonly detectionEventsRepository?: IDetectionEventsRepository
+    private readonly detectionEventsRepository?: IDetectionEventsRepository,
+    @inject(TYPES.RoleGateService) @optional() private readonly roleGateService?: IRoleGateService
   ) {
     this.serverMemberRepository = serverMemberRepository;
     this.notificationManager = notificationManager;
@@ -1182,6 +1192,10 @@ export class UserModerationService implements IUserModerationService, ICombinedB
           joinedAt,
           startedAt: applicationStartedAt,
           moderatorId: moderator?.id,
+          ...(roleId &&
+          this.metadataToRecord(verificationEvent.metadata).trap_protocol_revision !== undefined
+            ? { trapCaseRoleId: roleId }
+            : {}),
         };
         const completed = await this.serverMemberRepository.completeCaseRoleApplication(
           member.guild.id,
@@ -1497,6 +1511,7 @@ export class UserModerationService implements IUserModerationService, ICombinedB
       challengeId: string;
       generation: number;
       expectedCaseRevision: number;
+      trap?: TrapCheckBinding;
     }
   ): Promise<CaptchaCaseResolutionResult> {
     const actorId = 'drasil:captcha';
@@ -1536,6 +1551,23 @@ export class UserModerationService implements IUserModerationService, ICombinedB
       return { status: 'held', reason: 'case_changed' };
     }
 
+    const trap = input.trap;
+    const trapCase =
+      !!trap ||
+      this.metadataToRecord(verificationEvent.metadata).trap_protocol_revision !== undefined ||
+      captchaResolution.protocol_revision !== undefined;
+    if (trapCase && alreadyResolvedByCaptcha) {
+      // Recovery finalizes the prior commit. It cannot release a newly applied role on replay.
+      if (
+        typeof captchaResolution.protocol_revision !== 'number' ||
+        typeof captchaResolution.case_role_id !== 'string' ||
+        typeof captchaResolution.trap_role_id !== 'string' ||
+        member.joinedAt?.toISOString() !== captchaResolution.joined_at ||
+        member.roles.cache.has(captchaResolution.case_role_id) ||
+        member.roles.cache.has(captchaResolution.trap_role_id)
+      )
+        return { status: 'held', reason: 'trap_role_review' };
+    } else if (trapCase && !trap) return { status: 'held', reason: 'trap_check_held' };
     let completed = verificationEvent;
     let resolvedAt = verificationEvent.resolved_at ?? new Date();
     if (!alreadyResolvedByCaptcha) {
@@ -1546,14 +1578,51 @@ export class UserModerationService implements IUserModerationService, ICombinedB
         return { status: 'held', reason: 'other_pending_case' };
       }
 
-      const roleRemoved = await this.roleManager.removeCaseRole(member);
-      if (!roleRemoved) {
-        throw new Error(`Failed to remove case role from ${member.user.tag}`);
+      if (trap) {
+        if (
+          !this.captchaChallengeRepository ||
+          !this.roleGateService ||
+          trap.verificationEventId !== verificationEvent.id ||
+          trap.caseRevision !== input.expectedCaseRevision ||
+          (trap.snapshotId && !this.roleQuarantineService)
+        )
+          return { status: 'held', reason: 'trap_check_held' };
+        const prepared = await prepareTrapRelease({
+          member,
+          trap,
+          actorId,
+          challengeId: input.challengeId,
+          generation: input.generation,
+          roles: this.roleManager,
+          gate: this.roleGateService,
+          challenges: this.captchaChallengeRepository,
+        }).catch(() => 'trap_role_review' as const);
+        if (typeof prepared === 'string') return { status: 'held', reason: prepared };
+        member = prepared;
+        const removed = await this.roleManager
+          .removeCaseRole(member, trap.caseRoleId)
+          .catch(() => false);
+        if (!removed || !(await trapReleaseConfirmed(member, trap)))
+          return {
+            status: 'held',
+            reason: await compensateTrapRelease(
+              member,
+              trap,
+              this.verificationEventRepository,
+              this.roleManager
+            ),
+          };
+      } else {
+        const roleRemoved = await this.roleManager.removeCaseRole(member);
+        if (!roleRemoved) {
+          throw new Error(`Failed to remove case role from ${member.user.tag}`);
+        }
       }
       resolvedAt = new Date();
       let committed: VerificationEvent | null;
       try {
         committed = await this.verificationEventRepository.completeCaptchaVerification({
+          ...(trap ? { trap } : {}),
           id: verificationEvent.id,
           serverId: member.guild.id,
           userId: member.id,
@@ -1564,6 +1633,17 @@ export class UserModerationService implements IUserModerationService, ICombinedB
           resolvedAt,
         });
       } catch (error) {
+        if (trap) {
+          const reason = await compensateTrapRelease(
+            member,
+            trap,
+            this.verificationEventRepository,
+            this.roleManager
+          );
+          if (reason === 'trap_compensation_failed') return { status: 'held', reason };
+          // A lost database acknowledgement may already be committed. The worker can rediscover it.
+          throw error;
+        }
         const currentPendingEvents = await this.verificationEventRepository
           .findByUserAndServer(member.id, member.guild.id)
           .then((events) => events.filter((event) => event.status === VerificationStatus.PENDING))
@@ -1585,6 +1665,16 @@ export class UserModerationService implements IUserModerationService, ICombinedB
         throw error;
       }
       if (!committed) {
+        if (trap)
+          return {
+            status: 'held',
+            reason: await compensateTrapRelease(
+              member,
+              trap,
+              this.verificationEventRepository,
+              this.roleManager
+            ),
+          };
         const currentPendingEvents = (
           await this.verificationEventRepository.findByUserAndServer(member.id, member.guild.id)
         ).filter((event) => event.status === VerificationStatus.PENDING);
@@ -1615,6 +1705,7 @@ export class UserModerationService implements IUserModerationService, ICombinedB
       }
     } else if (
       alreadyResolvedByCaptcha &&
+      !trapCase &&
       remainingPending.length === 0 &&
       storedMember?.case_role_active === true
     ) {
@@ -1626,7 +1717,9 @@ export class UserModerationService implements IUserModerationService, ICombinedB
     const restoreResult =
       remainingPending.length === 0
         ? await this.tryRestoreRoleQuarantine(member, completed, { id: actorId } as User, {
+            // Trap policy can retain an existing removal. It never authorizes a grant.
             canRestoreRole: async () =>
+              !trapCase &&
               !(
                 await this.verificationEventRepository.findByUserAndServer(
                   member.id,
@@ -1636,6 +1729,8 @@ export class UserModerationService implements IUserModerationService, ICombinedB
           })
         : { verificationEvent: completed, metadata: null };
     completed = restoreResult.verificationEvent ?? completed;
+    if (trapCase && restoreResult.metadata && restoreResult.metadata.status !== 'restored')
+      return { status: 'held', reason: 'trap_role_review' };
     const pendingAfterRestoration = (
       await this.verificationEventRepository.findByUserAndServer(member.id, member.guild.id)
     ).filter((event) => event.status === VerificationStatus.PENDING);
@@ -1680,6 +1775,7 @@ export class UserModerationService implements IUserModerationService, ICombinedB
       member.guild.id,
       member.id,
       {
+        ...(trapCase ? { expectedJoinDate: member.joinedAt ?? undefined } : {}),
         ...(memberStateChanged ? { lastStatusChange: new Date() } : {}),
         lastVerifiedAt: resolvedAt.toISOString(),
         updatedBy: actorId,
@@ -1690,6 +1786,7 @@ export class UserModerationService implements IUserModerationService, ICombinedB
         await this.verificationEventRepository.findByUserAndServer(member.id, member.guild.id)
       ).filter((event) => event.status === VerificationStatus.PENDING);
       if (pendingAtFinalWrite.length === 0) {
+        if (trapCase) return { status: 'held', reason: 'trap_role_review' };
         throw new Error(`Failed to finalize member state for CAPTCHA case ${completed.id}.`);
       }
       const roleRestored = await this.roleManager.assignCaseRole(member);
@@ -1737,6 +1834,7 @@ export class UserModerationService implements IUserModerationService, ICombinedB
       challengeId: string;
       generation: number;
       expectedCaseRevision: number;
+      trap?: TrapCheckBinding;
     },
     resolvedAt: Date,
     actorId: string,

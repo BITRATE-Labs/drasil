@@ -1,4 +1,5 @@
 import { fixture as restrictionFixture } from '../../../packages/application/src/operations/restrictionExecutionTestData';
+import { trapFixture } from '../fakes/trapMember';
 import type { CaptchaAutoResolutionDecision } from '../../services/CaptchaChallengePolicy';
 import type { ObservedBanResult } from '@drasil/application';
 import { MessageCleanupService } from '../../services/MessageCleanupService';
@@ -2526,6 +2527,67 @@ describe('ModerationActionRequestService', () => {
     ]);
   });
 
+  it('holds a trap pass when the automatic decision lacks its binding', async () => {
+    const {
+      captchaChallengeService,
+      repository,
+      service,
+      userModerationService,
+      verificationEventRepository,
+    } = buildService([applyCaptchaPassRequest]);
+    const original = await captchaChallengeService.findById();
+    captchaChallengeService.findById.mockResolvedValue({
+      ...original,
+      request_source: 'automatic_trap_role',
+    } as typeof original);
+    Object.assign(verificationEventRepository, {
+      patchMetadata: jest.fn().mockResolvedValue({ id: 'ver-1', status: 'pending' }),
+    });
+    await expect(service.processPendingRequests()).resolves.toBe(1);
+    expect(userModerationService.resolveCaptchaCase).not.toHaveBeenCalled();
+    expect(repository.completed[0].result).toMatchObject({
+      effect: 'held',
+      held_reason: 'trap_check_held',
+      resolved: false,
+    });
+  });
+
+  it('keeps the specific role-review handoff when the trap permission changed at execution', async () => {
+    const {
+      captchaChallengeService,
+      notificationManager,
+      repository,
+      service,
+      userModerationService,
+      verificationEventRepository,
+    } = buildService([applyCaptchaPassRequest]);
+    const original = await captchaChallengeService.findById();
+    captchaChallengeService.findById.mockResolvedValue({
+      ...original,
+      request_source: 'automatic_trap_role',
+    } as typeof original);
+    Object.assign(verificationEventRepository, {
+      patchMetadata: jest.fn().mockResolvedValue({ id: 'ver-1', status: 'pending' }),
+    });
+    captchaChallengeService.evaluatePassedChallenge.mockResolvedValueOnce({
+      status: 'eligible',
+      trap: trapFixture(),
+    });
+    userModerationService.resolveCaptchaCase.mockResolvedValueOnce({
+      status: 'held',
+      reason: 'trap_role_review',
+    } as never);
+    await expect(service.processPendingRequests()).resolves.toBe(1);
+    expect(notificationManager.notifyCaptchaAttention).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'ver-1' }),
+      'trap_role_review'
+    );
+    expect(repository.completed[0].result).toMatchObject({
+      effect: 'held',
+      held_reason: 'trap_role_review',
+      resolved: false,
+    });
+  });
   it('records a policy-held pass without claiming member verification', async () => {
     const {
       captchaChallengeService,

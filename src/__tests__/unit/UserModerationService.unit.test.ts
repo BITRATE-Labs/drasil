@@ -1,3 +1,6 @@
+import { trapFixture, trapMember } from '../fakes/trapMember';
+import type { IRoleGateService } from '../../services/RoleGateService';
+import * as readiness from '../../services/captcha/readiness';
 import { Guild, GuildMember, User } from 'discord.js';
 import { UserModerationService } from '../../services/UserModerationService';
 import { AdminActionService } from '../../services/AdminActionService';
@@ -106,6 +109,7 @@ describe('UserModerationService (unit)', () => {
     moderationQueueService?: IModerationQueueService;
     roleQuarantineService?: IRoleQuarantineService;
     captchaChallengeRepository?: ICaptchaChallengeRepository;
+    roleGateService?: IRoleGateService;
   }
 
   function buildService(overrides: ServiceOverrides = {}): UserModerationService {
@@ -122,7 +126,8 @@ describe('UserModerationService (unit)', () => {
       dependencies.moderationQueueService,
       dependencies.roleQuarantineService,
       dependencies.captchaChallengeRepository,
-      detectionEventsRepository
+      detectionEventsRepository,
+      dependencies.roleGateService
     );
   }
 
@@ -254,6 +259,132 @@ describe('UserModerationService (unit)', () => {
     expect(await serverMemberRepository.findByServerAndUser(member.guild.id, member.id)).toBeNull();
   });
 
+  it.each([
+    'clean',
+    'permission',
+    'role grant',
+    'gate failed',
+    'stale before gate',
+    'stale after gate',
+    'stale commit',
+    'failed compensation',
+    'snapshot',
+  ] as const)(
+    'executes only the pinned trap release and preserves the restriction for %s',
+    async (scenario) => {
+      jest.spyOn(readiness, 'isBotCaptchaMethodConfigured').mockReturnValue(true);
+      const trap = trapFixture();
+      await serverRepository.getOrCreateServer(trap.serverId);
+      await userRepository.getOrCreateUser(trap.userId, 'example');
+      const event = await createPendingCase(trap.serverId, trap.userId);
+      trap.verificationEventId = event.id;
+      trap.snapshotId = scenario === 'snapshot' ? 'quarantine-1' : null;
+      const { member, held, permission, roles } = trapMember(trap);
+      if (scenario === 'permission') permission.mockReturnValue(false);
+      const review = jest.fn().mockResolvedValue({ outcome: 'restore', binding: trap });
+      if (scenario === 'stale before gate') review.mockResolvedValueOnce({ outcome: 'staff' });
+      if (scenario === 'stale after gate')
+        review
+          .mockResolvedValueOnce({ outcome: 'restore', binding: trap })
+          .mockResolvedValueOnce({ outcome: 'staff' });
+      const gate = {
+        previewResolution: jest.fn().mockResolvedValue({
+          enabled: true,
+          shouldRemoveHoneypot: true,
+          honeypotRole: {
+            roleId: trap.roleId,
+            exists: true,
+            current: !trap.snapshotId,
+            quarantined: !!trap.snapshotId,
+          },
+          activeSnapshotId: trap.snapshotId,
+          shouldAddMemberAccess: scenario === 'role grant',
+          memberAccessRole: null,
+          warnings: [],
+        }),
+        applyResolution: jest.fn().mockImplementation(async () => {
+          if (scenario !== 'gate failed') held.delete(trap.roleId);
+          return {
+            applied: true,
+            warnings: [],
+            results: [
+              {
+                operation: 'remove_honeypot',
+                roleId: trap.roleId,
+                status:
+                  scenario === 'gate failed'
+                    ? 'failed'
+                    : trap.snapshotId
+                      ? 'kept_removed_by_quarantine'
+                      : 'removed',
+              },
+            ],
+          };
+        }),
+      };
+      const quarantine = buildRoleQuarantine({
+        abandonActiveSnapshot: jest.fn(),
+        restoreMemberRoles: jest.fn().mockResolvedValue({
+          status: 'restored',
+          snapshotId: trap.snapshotId,
+          attemptedRoleIds: [trap.roleId],
+          restoredRoleIds: [],
+          skippedRoles: [],
+          failedRestores: [],
+        }),
+      });
+      const service = buildService({
+        captchaChallengeRepository: {
+          reviewTrapCheck: review,
+        } as unknown as ICaptchaChallengeRepository,
+        roleGateService: gate as unknown as IRoleGateService,
+        roleQuarantineService: quarantine,
+      });
+      roleManager.removeCaseRole.mockImplementation(async () => {
+        expect(held.has(trap.roleId)).toBe(false);
+        return held.delete(trap.caseRoleId);
+      });
+      roleManager.assignCaseRole.mockImplementation(async () => {
+        if (scenario === 'failed compensation') return false;
+        held.set(trap.caseRoleId, roles.get(trap.caseRoleId)!);
+        return true;
+      });
+      const commit = jest.spyOn(verificationEventRepository, 'completeCaptchaVerification');
+      if (scenario === 'stale commit' || scenario === 'failed compensation')
+        commit.mockResolvedValueOnce(null);
+      const result = await service.resolveCaptchaCase(member, {
+        trap,
+        verificationEventId: event.id,
+        challengeId: 'challenge-1',
+        generation: 1,
+        expectedCaseRevision: 0,
+      });
+      expect(member.roles.add).not.toHaveBeenCalled();
+      if (scenario === 'clean' || scenario === 'snapshot') {
+        expect(result).toEqual({ status: 'resolved' });
+        expect(commit).toHaveBeenCalledWith(expect.objectContaining({ trap }));
+        expect(roleManager.removeCaseRole).toHaveBeenCalledWith(member, trap.caseRoleId);
+        expect(await quarantine.restoreMemberRoles.mock.calls[0][2]?.canRestoreRole()).toBe(false);
+      } else {
+        expect(result.status).toBe('held');
+        if (scenario === 'stale commit' || scenario === 'failed compensation') {
+          expect(roleManager.assignCaseRole).toHaveBeenCalledWith(member, trap.caseRoleId);
+          if (scenario === 'failed compensation')
+            expect(result.reason).toBe('trap_compensation_failed');
+        } else {
+          expect(roleManager.removeCaseRole).not.toHaveBeenCalled();
+          expect(commit).not.toHaveBeenCalled();
+        }
+        if (
+          scenario === 'permission' ||
+          scenario === 'role grant' ||
+          scenario === 'stale before gate'
+        )
+          expect(gate.applyResolution).not.toHaveBeenCalled();
+        if (scenario === 'permission') expect(result.reason).toBe('trap_role_review');
+      }
+    }
+  );
   it('verifies a user and records admin action', async () => {
     const guildId = 'guild-verify';
     const userId = 'user-verify';

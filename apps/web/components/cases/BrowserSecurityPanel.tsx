@@ -236,11 +236,15 @@ export function BrowserSecurityPanel({
           <p>
             {challenge.requestSource === 'automatic_suspicious_join'
               ? 'Automatic suspicious-join check'
-              : 'Moderator-requested check'}{' '}
+              : challenge.requestSource === 'automatic_trap_role'
+                ? 'Automatic trap-role check'
+                : 'Moderator-requested check'}{' '}
             ·{' '}
             {challenge.passEffect === 'evidence_only'
               ? 'Evidence only. A pass leaves the case open for moderator review.'
-              : 'A pass requests automatic verification for the join-only case. Case status above reflects the recorded outcome.'}
+              : challenge.passEffect === 'verify_trap_only'
+                ? 'A clean pass requests restoration only while the trap role remains the sole concern.'
+                : 'A pass requests automatic verification for the join-only case. Case status above reflects the recorded outcome.'}
           </p>
           {challenge.deliveryErrorCode ? (
             <p className={styles.warning}>Delivery failed · {challenge.deliveryErrorCode}</p>

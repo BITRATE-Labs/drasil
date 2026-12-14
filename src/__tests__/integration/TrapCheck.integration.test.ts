@@ -1,0 +1,764 @@
+import {
+  activateProtocol,
+  currentProtocol,
+  draftProtocol,
+  emptyProtocolState,
+  rehearseProtocol,
+  type ProtocolState,
+} from '@drasil/application';
+import type { Client, GuildMember } from 'discord.js';
+import type { IConfigService } from '../../config/ConfigService';
+import type { IThreadManager } from '../../services/ThreadManager';
+import type { INotificationManager } from '../../services/NotificationManager';
+import type { IRoleManager } from '../../services/RoleManager';
+import { createCaptchaCompletionStore } from '@drasil/application/postgres';
+import { createBotDelegationDatabase } from '../../application/adapters/delegationDatabase';
+import { createBotCaptchaRuntime } from '../../application/adapters/captcha';
+import { trapFixture, trapMember } from '../fakes/trapMember';
+import { AdminActionRepository } from '../../repositories/AdminActionRepository';
+import { ServerRepository } from '../../repositories/ServerRepository';
+import { UserRepository } from '../../repositories/UserRepository';
+import { DetectionEventsRepository } from '../../repositories/DetectionEventsRepository';
+import { ServerMemberRepository } from '../../repositories/ServerMemberRepository';
+import { ModerationActionRequestRepository } from '../../repositories/ModerationActionRequestRepository';
+import { RoleQuarantineSnapshotRepository } from '../../repositories/RoleQuarantineSnapshotRepository';
+import { AdminActionService } from '../../services/AdminActionService';
+import { RoleGateService } from '../../services/RoleGateService';
+import { RoleQuarantineService } from '../../services/RoleQuarantineService';
+import { UserModerationService } from '../../services/UserModerationService';
+import { SecurityActionService } from '../../services/SecurityActionService';
+import { CaptchaChallengeService } from '../../services/CaptchaChallengeService';
+import * as readiness from '../../services/captcha/readiness';
+import * as links from '../../utils/publicWebLinks';
+import type { PrismaClient } from '../../db/prisma';
+import { CaptchaChallengeRepository } from '../../repositories/CaptchaChallengeRepository';
+import { VerificationEventRepository } from '../../repositories/VerificationEventRepository';
+import {
+  CaptchaChallengePassEffect,
+  CaptchaChallengeRequestSource,
+  CaptchaChallengeStatus,
+  DetectionType,
+  VerificationStatus,
+  type VerificationEvent,
+} from '../../repositories/types';
+import { getPrismaClient } from '../testDb';
+
+const integration = process.env.JEST_INTEGRATION === '1' ? describe : describe.skip;
+const serverId = '910000000000000001';
+const userId = '910000000000000002';
+const roleId = '910000000000000003';
+const caseRoleId = '910000000000000004';
+const joinedAt = new Date('2026-01-01T00:00:00.000Z');
+const settings = {
+  role_gate_enabled: true,
+  honeypot_role_id: roleId,
+  honeypot_role_response_mode: 'restrict',
+  captcha_mode: 'manual',
+  captcha_method: 'turnstile',
+  captcha_method_revision: 2,
+};
+
+function publish(
+  mode: 'restore' | 'staff' | 'manual',
+  state: ProtocolState = emptyProtocolState(serverId)
+): ProtocolState {
+  const actor = {
+    guildId: serverId,
+    userId: '910000000000000008',
+    authority: 'admin' as const,
+    channels: [],
+    trapReady: true,
+  };
+  const draft = draftProtocol(state, { kind: 'trap', mode }, actor);
+  return activateProtocol(
+    state,
+    rehearseProtocol(state, draft, actor),
+    actor,
+    currentProtocol(state).revision
+  );
+}
+
+integration('Trap check admission and release', () => {
+  let prisma: PrismaClient;
+  let challenges: CaptchaChallengeRepository;
+  let cases: VerificationEventRepository;
+  beforeEach(() => {
+    prisma = getPrismaClient();
+    challenges = new CaptchaChallengeRepository(prisma);
+    cases = new VerificationEventRepository(prisma);
+  });
+
+  it.each([
+    'restore',
+    'quarantine',
+    'staff',
+    'report',
+    'permission',
+    'delivery',
+    'delivery race',
+    'recovery',
+    'commit race',
+    'handoff retry',
+  ] as const)('runs a real trap case through the bound queue with %s', async (scenario) => {
+    const binding = trapFixture();
+    const { member, held, permission, roles } = trapMember(binding);
+    held.delete(caseRoleId);
+    const configuration = {
+      ...settings,
+      role_quarantine_mode: scenario === 'quarantine' ? 'on' : 'off',
+    };
+    const server = await prisma.servers.create({
+      data: {
+        guild_id: serverId,
+        case_role_id: caseRoleId,
+        verification_channel_id: binding.verificationChannelId,
+        admin_channel_id: binding.adminChannelId,
+        settings: configuration,
+      },
+    });
+    await prisma.moderation_protocols.create({
+      data: {
+        server_id: serverId,
+        revision: 1,
+        state: publish(scenario === 'staff' ? 'staff' : 'restore'),
+      },
+    });
+    const config = {
+      getServerConfig: jest.fn().mockResolvedValue(server),
+    } as unknown as IConfigService;
+    jest.spyOn(readiness, 'isBotCaptchaMethodConfigured').mockReturnValue(true);
+    jest.spyOn(links, 'buildCaptchaChallengeUrl').mockReturnValue('https://example.invalid/check');
+    const client = {
+      guilds: { fetch: jest.fn().mockResolvedValue(member.guild) },
+    } as unknown as Client;
+    const threads = {
+      createVerificationThread: jest.fn(async (_member: GuildMember, event: VerificationEvent) => {
+        Object.assign(
+          event,
+          await cases.setThreadIdentity(event.id, binding.threadId, 'verification')
+        );
+        return { id: binding.threadId };
+      }),
+      createPrivateEvidenceThread: jest.fn().mockResolvedValue({
+        id: 'staff-evidence',
+        send: jest.fn().mockResolvedValue({ id: 'receipt' }),
+      }),
+      sendCaptchaChallenge: jest.fn(async () => {
+        if (scenario === 'delivery race') await signal('user_report');
+        return scenario === 'delivery' ? null : 'delivery-1';
+      }),
+      retractCaptchaChallenge: jest.fn().mockResolvedValue(true),
+      sendCaptchaStatus: jest.fn().mockResolvedValue(true),
+      resolveVerificationThread: jest.fn().mockResolvedValue(true),
+    } as unknown as jest.Mocked<IThreadManager>;
+    const notifications = {
+      upsertSuspiciousUserNotification: jest
+        .fn()
+        .mockResolvedValue({ id: 'notice-1', channelId: binding.adminChannelId }),
+      notifyCaptchaAttention: jest.fn().mockResolvedValue(true),
+      updateCaptchaChallengePresentation: jest.fn().mockResolvedValue(true),
+      updateNotificationButtons: jest.fn().mockResolvedValue(undefined),
+      logActionToMessage: jest.fn().mockResolvedValue(true),
+    } as unknown as jest.Mocked<INotificationManager>;
+    const roleManager: jest.Mocked<IRoleManager> = {
+      assertSafeCaseRole: jest.fn().mockResolvedValue(undefined),
+      getCaseRoleId: jest.fn().mockResolvedValue(caseRoleId),
+      assignCaseRole: jest.fn().mockImplementation(async () => {
+        held.set(caseRoleId, roles.get(caseRoleId)!);
+        return true;
+      }),
+      removeCaseRole: jest.fn().mockImplementation(async () => {
+        expect(held.has(roleId)).toBe(false);
+        if (scenario === 'commit race') await signal('user_report');
+        return held.delete(caseRoleId);
+      }),
+    };
+    const users = new UserRepository(prisma);
+    const servers = new ServerRepository(prisma);
+    const detections = new DetectionEventsRepository(prisma);
+    const members = new ServerMemberRepository(prisma);
+    const requests = new ModerationActionRequestRepository(prisma);
+    const snapshots = new RoleQuarantineSnapshotRepository(prisma);
+    const admin = new AdminActionService(new AdminActionRepository(prisma), users, servers);
+    const gate = new RoleGateService(config, snapshots, admin);
+    const moderation = new UserModerationService(
+      members,
+      notifications,
+      roleManager,
+      cases,
+      admin,
+      threads,
+      undefined,
+      undefined,
+      undefined,
+      new RoleQuarantineService(config, snapshots, cases),
+      challenges,
+      detections,
+      gate
+    );
+    const captcha = new CaptchaChallengeService(
+      challenges,
+      cases,
+      detections,
+      config,
+      threads,
+      notifications,
+      requests,
+      roleManager
+    );
+    const actions = new SecurityActionService(
+      notifications,
+      detections,
+      members,
+      cases,
+      users,
+      servers,
+      admin,
+      threads,
+      moderation,
+      client,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      captcha
+    );
+    await actions.handleHoneypotRoleAssignment(member, {
+      roleId,
+      roleName: 'Trap',
+      responseMode: 'restrict',
+    });
+    const event = await cases.findActiveByUserAndServer(userId, serverId);
+    expect(event?.metadata).toMatchObject({
+      trap_protocol_revision: 1,
+      trap_case_role_id: caseRoleId,
+      thread_type: 'verification',
+      trap_check: {
+        decision: 'send_check',
+        effect: scenario.startsWith('delivery') ? 'delivery_failed' : 'delivered',
+      },
+    });
+    if (!event) throw new Error('Case was not created');
+    const challenge = await challenges.findByCaseId(event.id);
+    expect(challenge?.request_source).toBe('automatic_trap_role');
+    expect(threads.sendCaptchaChallenge).toHaveBeenCalledTimes(1);
+    if (!challenge) throw new Error('Check was not issued');
+    if (scenario.startsWith('delivery')) {
+      expect(challenge.delivered_at).toBeNull();
+      expect(challenge.delivery_error_code).toBeTruthy();
+      expect(
+        await prisma.moderation_action_requests.count({
+          where: { action_type: 'notify_captcha_attention' },
+        })
+      ).toBe(1);
+      if (scenario === 'delivery race')
+        expect(threads.retractCaptchaChallenge).toHaveBeenCalledWith(
+          expect.objectContaining({ id: event.id }),
+          'delivery-1'
+        );
+      expect(held.has(caseRoleId)).toBe(true);
+      return;
+    }
+    const store = createCaptchaCompletionStore(createBotDelegationDatabase(prisma));
+    const context = {
+      guildId: serverId,
+      requestId: 'check',
+      source: 'captcha',
+      actor: { kind: 'user', userId },
+    } as const;
+    const input = { challengeId: challenge.id, generation: 1, provider: 'turnstile' } as const;
+    const attempt = await store.beginAttempt(context, { ...input, idempotencyKey: 'check-1' });
+    if (!attempt.attemptId) throw new Error(attempt.state);
+    expect(
+      await store.completeAttempt(context, {
+        ...input,
+        attemptId: attempt.attemptId,
+        validation: {
+          state: 'passed',
+          success: true,
+          action: null,
+          hostname: null,
+          errorCodes: [],
+        },
+      })
+    ).toBe('passed');
+    if (scenario !== 'staff')
+      expect(
+        await challenges.reviewTrapCheck({
+          phase: 'pass',
+          serverId,
+          userId,
+          verificationEventId: event.id,
+          caseRevision: event.case_revision,
+          challengeId: challenge.id,
+          generation: 1,
+        })
+      ).toMatchObject({ outcome: 'restore' });
+    const runtime = createBotCaptchaRuntime({
+      client,
+      configService: config,
+      verificationEventRepository: cases,
+      actionRequests: requests,
+      captchaChallengeService: captcha,
+      threadManager: threads,
+      notificationManager: notifications,
+      userModerationService: moderation,
+      confirmations: { verify: jest.fn().mockResolvedValue(false) },
+    });
+    async function run() {
+      const row = await prisma.moderation_action_requests.findFirstOrThrow({
+        where: { action_type: 'apply_captcha_pass' },
+      });
+      const request = await requests.findById(row.id);
+      if (!request) throw new Error('Missing queue item');
+      const { context: requestContext, command } = await runtime.decodeRequest(request);
+      if (command.kind !== 'apply_captcha_pass') throw new Error('Unexpected queue command');
+      return runtime.forRequest(request).execute(requestContext, command);
+    }
+    if (scenario === 'permission') permission.mockReturnValue(false);
+    if (scenario === 'report') await signal('user_report');
+    if (scenario === 'handoff retry') {
+      permission.mockReturnValue(false);
+      jest.mocked(notifications.notifyCaptchaAttention!).mockResolvedValueOnce(false);
+      await expect(run()).rejects.toThrow('Failed to notify moderators');
+      permission.mockReturnValue(true);
+    }
+    if (scenario === 'recovery') {
+      threads.resolveVerificationThread.mockRejectedValueOnce(new Error('Thread unavailable'));
+      await expect(run()).rejects.toThrow('Thread unavailable');
+    }
+    const outcome = await run();
+    if (['staff', 'report', 'permission', 'commit race', 'handoff retry'].includes(scenario)) {
+      const reason =
+        scenario === 'staff'
+          ? 'evidence_only_pass'
+          : ['report', 'commit race'].includes(scenario)
+            ? 'trap_check_held'
+            : 'trap_role_review';
+      expect(outcome).toMatchObject({ kind: 'outcome', outcome: { resolved: false } });
+      expect(notifications.notifyCaptchaAttention).toHaveBeenCalledWith(
+        expect.objectContaining({ id: event.id }),
+        reason
+      );
+      expect(roleManager.removeCaseRole).toHaveBeenCalledTimes(scenario === 'commit race' ? 1 : 0);
+      expect(roleManager.assignCaseRole).toHaveBeenCalledTimes(scenario === 'commit race' ? 2 : 1);
+      expect(held.has(caseRoleId)).toBe(true);
+      const pending = await cases.findById(event.id);
+      expect(pending?.status).toBe('pending');
+      if (scenario !== 'staff')
+        expect(pending?.metadata).toMatchObject({
+          trap_check_hold: { reason, generation: 1, challenge_id: challenge.id },
+        });
+      return;
+    }
+    expect(outcome).toMatchObject({
+      kind: 'outcome',
+      outcome: { effect: 'resolved', resolved: true },
+    });
+    expect((await cases.findById(event.id))?.status).toBe('verified');
+    expect((await members.findByServerAndUser(serverId, userId))?.case_role_active).toBe(false);
+    expect(roleManager.removeCaseRole).toHaveBeenCalledTimes(1);
+    expect(held.has(roleId)).toBe(false);
+    expect(member.roles.add).not.toHaveBeenCalled();
+    if (scenario === 'quarantine') {
+      const snapshot = await prisma.role_quarantine_snapshots.findFirstOrThrow();
+      expect(snapshot).toMatchObject({
+        status: 'restored',
+        removed_role_ids: [roleId],
+        restored_role_ids: [],
+      });
+      expect(await snapshots.findActiveCompletedForRestoration()).toEqual([]);
+    }
+  });
+
+  async function open(mode: 'restore' | 'staff' | 'manual' = 'restore') {
+    await prisma.servers.create({
+      data: {
+        guild_id: serverId,
+        case_role_id: caseRoleId,
+        verification_channel_id: '910000000000000005',
+        admin_channel_id: '910000000000000006',
+        settings,
+      },
+    });
+    await prisma.users.create({ data: { discord_id: userId, username: 'Example member' } });
+    await prisma.server_members.create({
+      data: { server_id: serverId, user_id: userId, join_date: joinedAt, case_role_active: true },
+    });
+    const state = mode === 'manual' ? publish('manual', publish('staff')) : publish(mode);
+    await prisma.moderation_protocols.create({
+      data: { server_id: serverId, revision: currentProtocol(state).revision, state },
+    });
+    const detection = await prisma.detection_events.create({
+      data: {
+        server_id: serverId,
+        user_id: userId,
+        detection_type: 'honeypot_role',
+        confidence: 1,
+        reasons: [],
+        metadata: { type: 'honeypot_role', roleId, responseMode: 'restrict' },
+      },
+    });
+    const metadata = {
+      user_snapshot: { id: userId, joined_at: joinedAt.toISOString() },
+      thread_type: 'verification',
+      trap_protocol_revision: 1,
+      trap_case_role_id: caseRoleId,
+    };
+    const event = await cases.createFromDetection(
+      detection.id,
+      serverId,
+      userId,
+      VerificationStatus.PENDING,
+      metadata
+    );
+    await prisma.verification_events.update({
+      where: { id: event.id },
+      data: {
+        thread_id: '910000000000000007',
+        notification_channel_id: '910000000000000006',
+        notification_message_id: '910000000000000009',
+      },
+    });
+    const subject = {
+      serverId,
+      userId,
+      verificationEventId: event.id,
+      caseRevision: event.case_revision,
+    };
+    return { subject, detection, state, metadata };
+  }
+  async function issue(mode: 'restore' | 'staff' = 'restore', snapshot = false) {
+    const fixture = await open(mode);
+    const { subject } = fixture;
+    if (snapshot)
+      await prisma.role_quarantine_snapshots.create({
+        data: {
+          server_id: serverId,
+          user_id: userId,
+          verification_event_id: subject.verificationEventId,
+          mode: 'on',
+          original_role_ids: [roleId],
+          planned_role_ids: [roleId],
+          removed_role_ids: [roleId],
+        },
+      });
+    const review = await challenges.reviewTrapCheck({ ...subject, phase: 'issue' });
+    if (review.outcome !== 'send_check') throw new Error(review.reason);
+    const trap = review.binding;
+    const input = {
+      ...subject,
+      provider: trap.method,
+      methodRevision: trap.methodRevision,
+      trap,
+      requestSource: CaptchaChallengeRequestSource.AUTOMATIC_TRAP_ROLE,
+      passEffect: trap.passEffect,
+      tokenHash: 'trap-generation-1',
+      expiresAt: new Date(Date.now() + 3600000),
+    };
+    const challenge = await challenges.create(input);
+    const target = { ...subject, challengeId: challenge.id, generation: challenge.generation };
+    return { ...fixture, challenge, trap, target, input };
+  }
+  async function pass(mode: 'restore' | 'staff' = 'restore', snapshot = false) {
+    const fixture = await issue(mode, snapshot);
+    const { challenge, trap, target, subject } = fixture;
+    expect(await challenges.recordDelivery(challenge.id, 1, trap)).toBe(true);
+    await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`UPDATE captcha_challenges SET status='passed', passed_at=now(),updated_at=now() WHERE id=${challenge.id}::uuid`;
+      await tx.$executeRaw`INSERT INTO captcha_challenge_attempts
+        (captcha_challenge_id,generation,submission_number,idempotency_key,validation_state,
+        provider_success,discord_user_id,validated_at,consumes_submission)
+        VALUES(${challenge.id}::uuid,1,1,'first','passed',true,${userId},now(),false)`;
+    });
+    const completion = {
+      id: subject.verificationEventId,
+      serverId,
+      userId,
+      expectedCaseRevision: subject.caseRevision,
+      challengeId: target.challengeId,
+      generation: 1,
+      resolvedAt: new Date(),
+      resolvedBy: 'drasil:captcha',
+      trap,
+    };
+    return { ...fixture, completion };
+  }
+
+  it('records an unchanged delivered trap-only decision and commits once', async () => {
+    const { target, completion, challenge } = await pass();
+    expect(challenge.pass_effect).toBe(CaptchaChallengePassEffect.VERIFY_TRAP_ONLY);
+    expect(
+      await prisma.$queryRaw`SELECT c.requested_at<=c.delivered_at AS issued_before_delivery,
+      c.delivered_at<=a.created_at AS delivered_before_attempt, a.validated_at=c.passed_at AS bound
+      FROM captcha_challenges c JOIN captcha_challenge_attempts a ON c.id=a.captcha_challenge_id`
+    ).toEqual([{ issued_before_delivery: true, delivered_before_attempt: true, bound: true }]);
+    expect(await challenges.reviewTrapCheck({ ...target, phase: 'pass' })).toMatchObject({
+      outcome: 'restore',
+    });
+    const { trap, ...withoutBinding } = completion;
+    expect(await cases.completeCaptchaVerification(withoutBinding)).toBeNull();
+    expect(
+      await cases.completeCaptchaVerification({
+        ...completion,
+        trap: { ...trap, caseRoleId: roleId },
+      })
+    ).toBeNull();
+    expect(await cases.completeCaptchaVerification(completion)).toMatchObject({
+      status: 'verified',
+      resolved_by: 'drasil:captcha',
+      metadata: {
+        captcha_resolution: { challenge_id: challenge.id, generation: 1, protocol_revision: 1 },
+      },
+    });
+    expect(await cases.completeCaptchaVerification(completion)).toBeNull();
+  });
+
+  it('settles the exact trap-only removal before the restoration sweep can discover it', async () => {
+    const { completion } = await pass('restore', true);
+    expect(await cases.completeCaptchaVerification(completion)).toMatchObject({
+      status: 'verified',
+    });
+    await changeSettings({ role_gate_enabled: false });
+    const snapshots = new RoleQuarantineSnapshotRepository(prisma);
+    expect(await snapshots.findActiveCompletedForRestoration()).toEqual([]);
+    expect(await prisma.role_quarantine_snapshots.findFirst()).toMatchObject({
+      status: 'restored',
+      restored_role_ids: [],
+      metadata: { restore_skipped_roles: [{ role_id: roleId }] },
+    });
+  });
+  it('sends for staff review without borrowing join or later restoration authority', async () => {
+    const { target, completion, challenge, state } = await pass('staff');
+    expect(challenge.pass_effect).toBe(CaptchaChallengePassEffect.EVIDENCE_ONLY);
+    expect(await challenges.reviewTrapCheck({ ...target, phase: 'pass' })).toMatchObject({
+      outcome: 'staff',
+    });
+    await prisma.moderation_protocols.update({
+      where: { server_id: serverId },
+      data: { revision: 2, state: publish('restore', state) },
+    });
+    expect(await cases.completeCaptchaVerification(completion)).toBeNull();
+  });
+
+  it('requires a published rule and the captured initial revision even before issuance', async () => {
+    const { subject, metadata } = await open('manual');
+    const input = { ...subject, phase: 'issue' as const };
+    expect(await challenges.reviewTrapCheck(input)).toMatchObject({ outcome: 'staff' });
+    await prisma.moderation_protocols.deleteMany({ where: { server_id: serverId } });
+    expect(await challenges.reviewTrapCheck(input)).toMatchObject({ outcome: 'staff' });
+    await prisma.moderation_protocols.create({
+      data: { server_id: serverId, revision: 1, state: publish('restore') },
+    });
+    await prisma.verification_events.update({
+      where: { id: subject.verificationEventId },
+      data: { metadata: { ...metadata, trap_protocol_revision: null } },
+    });
+    expect(await challenges.reviewTrapCheck(input)).toMatchObject({ outcome: 'staff' });
+  });
+
+  const mutations = {
+    'missing evidence': async ({ detection }: Fixture) => {
+      await prisma.detection_events.update({
+        where: { id: detection.id },
+        data: { latest_verification_event_id: null },
+      });
+    },
+    'wrong trap': async ({ detection }: Fixture) => {
+      await prisma.detection_events.update({
+        where: { id: detection.id },
+        data: { metadata: { type: 'honeypot_role', roleId: caseRoleId, responseMode: 'restrict' } },
+      });
+    },
+    'linked signal': async ({ subject }: Fixture) => {
+      await signal('suspicious_content', subject.verificationEventId);
+    },
+    'unlinked report': async () => {
+      await signal('user_report');
+    },
+    'unlinked concern': async () => {
+      await signal('admin_flag');
+    },
+    'outstanding intake': async () => {
+      await prisma.report_intakes.create({
+        data: {
+          server_id: serverId,
+          reporter_id: userId,
+          confirmed_target_user_id: userId,
+          status: 'submitted',
+        },
+      });
+    },
+    'additional quarantine work': async ({ subject }: Fixture) => {
+      await prisma.role_quarantine_snapshots.create({
+        data: {
+          server_id: serverId,
+          user_id: userId,
+          verification_event_id: subject.verificationEventId,
+          mode: 'on',
+          original_role_ids: [roleId, caseRoleId],
+          planned_role_ids: [roleId, caseRoleId],
+          removed_role_ids: [roleId, caseRoleId],
+        },
+      });
+    },
+    'another pending case': async () => {
+      await cases.createFromDetection(null, serverId, userId, VerificationStatus.PENDING);
+    },
+    'reopened case': async ({ subject }: Fixture) => {
+      await prisma.verification_events.update({
+        where: { id: subject.verificationEventId },
+        data: { case_revision: { increment: 1 } },
+      });
+    },
+    'new membership': async () => {
+      await prisma.server_members.updateMany({ data: { join_date: new Date() } });
+    },
+    'mismatched applied role': async ({ metadata, subject }: Fixture) => {
+      await prisma.verification_events.update({
+        where: { id: subject.verificationEventId },
+        data: { metadata: { ...metadata, trap_case_role_id: roleId } },
+      });
+    },
+    'unconfirmed role': async () => {
+      await prisma.server_members.updateMany({ data: { case_role_active: false } });
+    },
+    'case action in progress': async ({ subject }: Fixture) => {
+      await prisma.verification_events.update({
+        where: { id: subject.verificationEventId },
+        data: { containment_status: 'in_progress', quarantine_attempt_id: 'other' },
+      });
+    },
+    'revised rule': async ({ state }: Fixture) => {
+      await prisma.moderation_protocols.update({
+        where: { server_id: serverId },
+        data: { revision: 2, state: publish('staff', state) },
+      });
+    },
+    'disabled check': async () => {
+      await changeSettings({ captcha_mode: 'off' });
+    },
+    'disabled method': async () => {
+      await changeSettings({ captcha_method: 'none' });
+    },
+    'method revision': async () => {
+      await changeSettings({ captcha_method_revision: 3 });
+    },
+    'disabled role gate': async () => {
+      await changeSettings({ role_gate_enabled: false });
+    },
+    'observed-only policy': async () => {
+      await changeSettings({ honeypot_role_response_mode: 'notify_only' });
+    },
+  };
+  type Fixture = Awaited<ReturnType<typeof open>>;
+  async function changeSettings(patch: Record<string, string | number | boolean>) {
+    await prisma.servers.update({
+      where: { guild_id: serverId },
+      data: { settings: { ...settings, ...patch } },
+    });
+  }
+  async function signal(type: DetectionType | `${DetectionType}`, caseId?: string) {
+    await prisma.detection_events.create({
+      data: {
+        user_id: userId,
+        server_id: serverId,
+        detection_type: type,
+        latest_verification_event_id: caseId,
+        confidence: 1,
+        reasons: [],
+      },
+    });
+  }
+  it.each(Object.entries(mutations))('blocks issuance with %s', async (_name, mutate) => {
+    const fixture = await open();
+    const { subject } = fixture;
+    const initial = await challenges.reviewTrapCheck({ ...subject, phase: 'issue' });
+    if (initial.outcome !== 'send_check') throw new Error(initial.reason);
+    await mutate(fixture);
+    expect(
+      await challenges.reviewTrapCheck({ ...subject, phase: 'issue' }, initial.binding)
+    ).toMatchObject({ outcome: 'staff' });
+    await expect(
+      challenges.create({
+        ...subject,
+        provider: 'turnstile',
+        methodRevision: 2,
+        trap: initial.binding,
+        requestSource: CaptchaChallengeRequestSource.AUTOMATIC_TRAP_ROLE,
+        passEffect: initial.binding.passEffect,
+        tokenHash: 'refused',
+        expiresAt: new Date(Date.now() + 60000),
+      })
+    ).rejects.toThrow();
+    expect(await prisma.captcha_challenges.count()).toBe(0);
+  });
+  it.each(Object.entries(mutations))(
+    'rechecks %s at pass and final write',
+    async (_name, mutate) => {
+      const fixture = await pass();
+      await mutate(fixture);
+      expect(await challenges.reviewTrapCheck({ ...fixture.target, phase: 'pass' })).toMatchObject({
+        outcome: 'staff',
+      });
+      expect(await cases.completeCaptchaVerification(fixture.completion)).toBeNull();
+      expect((await cases.findById(fixture.completion.id))?.status).toBe(
+        VerificationStatus.PENDING
+      );
+    }
+  );
+  it.each([
+    'undelivered',
+    'failed',
+    'no attempt',
+    'wrong member',
+    'failed earlier',
+    'wrong generation',
+    'missing receipt',
+    'stale phase',
+    'failed provider',
+    'missing prior attempt',
+  ])('rejects %s at release', async (reason) => {
+    const { target, completion } = await pass();
+    if (reason === 'no attempt') await prisma.captcha_challenge_attempts.deleteMany();
+    if (reason === 'failed provider')
+      await prisma.captcha_challenge_attempts.updateMany({
+        data: { provider_error_codes: ['failed'] },
+      });
+    if (reason === 'missing prior attempt')
+      await prisma.captcha_challenge_attempts.updateMany({ data: { submission_number: 2 } });
+    if (reason === 'wrong member')
+      await prisma.captcha_challenge_attempts.updateMany({ data: { discord_user_id: serverId } });
+    if (reason === 'wrong generation')
+      await prisma.captcha_challenge_attempts.updateMany({ data: { generation: 2 } });
+    if (reason === 'failed earlier')
+      await prisma.captcha_challenges.updateMany({ data: { submission_count: 1 } });
+    if (reason === 'undelivered')
+      await prisma.captcha_challenges.updateMany({ data: { delivered_at: null } });
+    if (reason === 'failed')
+      await prisma.captcha_challenges.updateMany({
+        data: { delivery_error_code: 'discord_delivery_failed' },
+      });
+    if (reason === 'missing receipt') await prisma.captcha_challenge_requests.deleteMany();
+    if (reason === 'stale phase')
+      await prisma.captcha_challenges.updateMany({
+        data: { status: CaptchaChallengeStatus.CANCELLED },
+      });
+    expect(await challenges.reviewTrapCheck({ ...target, phase: 'pass' })).toMatchObject({
+      outcome: 'staff',
+    });
+    expect(await cases.completeCaptchaVerification(completion)).toBeNull();
+  });
+
+  it('rejects a late delivery acknowledgement after an intervening report', async () => {
+    const { challenge, trap, target } = await issue();
+    expect(await challenges.reviewTrapCheck({ ...target, phase: 'delivery' })).toMatchObject({
+      outcome: 'send_check',
+    });
+    await signal('user_report');
+    expect(await challenges.recordDelivery(challenge.id, 1, trap)).toBe(false);
+    expect((await challenges.findById(challenge.id))?.delivered_at).toBeNull();
+  });
+});

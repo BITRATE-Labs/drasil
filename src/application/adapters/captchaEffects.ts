@@ -112,7 +112,7 @@ export class CaptchaEffects {
     command: Extract<CaptchaCommand, { kind: 'apply_captcha_pass' }>
   ): Promise<void> {
     const { challengeId, generation, expectedCaseRevision } = command;
-    const decision = await this.captchaChallengeService.evaluatePassedChallenge({
+    let decision = await this.captchaChallengeService.evaluatePassedChallenge({
       challengeId,
       verificationEventId: command.caseId,
       targetUserId: command.targetUserId,
@@ -124,11 +124,28 @@ export class CaptchaEffects {
     if (!verificationEvent || !challenge) {
       throw new Error('Security-check completion presentation is unavailable.');
     }
-    verificationEvent = await this.requireCaptchaPassPresentation(
-      request,
-      verificationEvent,
-      challenge
-    );
+    const trap = challenge.request_source === CaptchaChallengeRequestSource.AUTOMATIC_TRAP_ROLE;
+    // The join resolver must never receive an unbound trap decision, even on a stale queue read.
+    if (decision.status === 'eligible' && trap !== Boolean(decision.trap)) {
+      decision = { status: 'held', reason: 'trap_check_held' };
+    }
+    try {
+      verificationEvent = await this.requireCaptchaPassPresentation(
+        request,
+        verificationEvent,
+        challenge
+      );
+    } catch (error) {
+      if (trap && verificationEvent.status === VerificationStatus.PENDING)
+        await this.requireTrapHold(
+          request,
+          verificationEvent,
+          challenge,
+          'trap_check_held',
+          'Pass delivery could not be confirmed.'
+        );
+      throw error;
+    }
     const captchaResolution = this.readMetadataRecord(
       verificationEvent.metadata,
       'captcha_resolution'
@@ -143,7 +160,19 @@ export class CaptchaEffects {
       captchaResolution?.challenge_id === challengeId &&
       captchaResolution.generation === generation;
     if (decision.status !== 'eligible' && !resumesCommittedResolution) {
-      if (verificationEvent.status === VerificationStatus.PENDING) {
+      if (
+        trap &&
+        decision.status === 'held' &&
+        verificationEvent.status === VerificationStatus.PENDING
+      ) {
+        await this.requireTrapHold(
+          request,
+          verificationEvent,
+          challenge,
+          'trap_check_held',
+          decision.detail
+        );
+      } else if (verificationEvent.status === VerificationStatus.PENDING) {
         const attentionReason =
           decision.status === 'held' ? 'automatic_resolution_held' : 'evidence_only_pass';
         await this.requireCaptchaAttention(
@@ -170,7 +199,10 @@ export class CaptchaEffects {
     try {
       member = await this.fetchGuildMember(request.server_id, command.targetUserId);
     } catch (error) {
-      if (!isDiscordErrorCode(error, DISCORD_UNKNOWN_MEMBER_ERROR_CODE)) {
+      if (
+        (!trap || resumesCommittedResolution) &&
+        !isDiscordErrorCode(error, DISCORD_UNKNOWN_MEMBER_ERROR_CODE)
+      ) {
         throw error;
       }
       member = null;
@@ -181,7 +213,15 @@ export class CaptchaEffects {
           `CAPTCHA case ${verificationEvent.id} was resolved, but the member is unavailable for finalization.`
         );
       }
-      if (verificationEvent.status === VerificationStatus.PENDING) {
+      if (trap && verificationEvent.status === VerificationStatus.PENDING) {
+        await this.requireTrapHold(
+          request,
+          verificationEvent,
+          challenge,
+          'trap_role_review',
+          'Member unavailable.'
+        );
+      } else if (verificationEvent.status === VerificationStatus.PENDING) {
         await this.requireCaptchaAttention(
           request,
           verificationEvent,
@@ -203,12 +243,25 @@ export class CaptchaEffects {
     }
 
     const result = await this.userModerationService.resolveCaptchaCase(member, {
+      ...(decision.status === 'eligible' && decision.trap ? { trap: decision.trap } : {}),
       verificationEventId: command.caseId,
       challengeId,
       generation,
       expectedCaseRevision,
     });
-    if (result.status === 'held' && verificationEvent.status === VerificationStatus.PENDING) {
+    if (trap && result.status === 'held') {
+      await this.requireTrapHold(
+        request,
+        verificationEvent,
+        challenge,
+        result.reason === 'trap_role_review' || result.reason === 'trap_compensation_failed'
+          ? result.reason
+          : 'trap_check_held'
+      );
+    } else if (
+      result.status === 'held' &&
+      verificationEvent.status === VerificationStatus.PENDING
+    ) {
       await this.requireCaptchaAttention(
         request,
         verificationEvent,
@@ -226,6 +279,42 @@ export class CaptchaEffects {
       target_user_id: command.targetUserId,
       verification_event_id: command.caseId,
     });
+  }
+
+  private async requireTrapHold(
+    request: ModerationActionRequest,
+    event: VerificationEvent,
+    challenge: CaptchaChallenge,
+    reason: 'trap_check_held' | 'trap_role_review' | 'trap_compensation_failed',
+    detail?: string
+  ): Promise<void> {
+    const prior = this.readMetadataRecord(event.metadata, 'trap_check_hold');
+    const same = prior?.challenge_id === challenge.id && prior.generation === challenge.generation;
+    if (
+      same &&
+      (prior.reason === 'trap_role_review' || prior.reason === 'trap_compensation_failed')
+    )
+      reason = prior.reason;
+    // Persist the refusal before sending. A notification retry cannot become a fresh release.
+    if (!same) {
+      const saved = await this.verificationEventRepository.patchMetadata(event.id, {
+        trap_check_hold: {
+          challenge_id: challenge.id,
+          generation: challenge.generation,
+          decision: 'staff',
+          effect: 'held',
+          reason,
+          ...(detail ? { detail } : {}),
+        },
+      });
+      if (!saved) throw new Error('Failed to persist the trap-role check handoff.');
+    }
+    await this.requireCaptchaAttention(
+      request,
+      event,
+      reason,
+      `captcha-attention:${challenge.id}:${challenge.generation}:${reason}`
+    );
   }
 
   private async requireCaptchaPassPresentation(

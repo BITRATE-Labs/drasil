@@ -553,11 +553,13 @@ export enum CaptchaChallengeRequestOutcome {
 export enum CaptchaChallengeRequestSource {
   MODERATOR = 'moderator',
   AUTOMATIC_SUSPICIOUS_JOIN = 'automatic_suspicious_join',
+  AUTOMATIC_TRAP_ROLE = 'automatic_trap_role',
 }
 
 export enum CaptchaChallengePassEffect {
   EVIDENCE_ONLY = 'evidence_only',
   VERIFY_JOIN_ONLY = 'verify_join_only',
+  VERIFY_TRAP_ONLY = 'verify_trap_only',
 }
 
 export enum CaptchaAttemptValidationState {

@@ -1,3 +1,4 @@
+import { reviewTrapCheck, settleTrapSnapshot, type TrapCheckBinding } from './trapCheck';
 import type { ExpectedCaseRevision } from '@drasil/application';
 import {
   reportBanPhases,
@@ -53,6 +54,7 @@ export interface TerminalActionCompletion {
 }
 
 export interface CaptchaVerificationCompletionInput {
+  trap?: TrapCheckBinding;
   id: string;
   serverId: string;
   userId: string;
@@ -701,6 +703,44 @@ export class VerificationEventRepository implements IVerificationEventRepository
   ): Promise<VerificationEvent | null> {
     try {
       return await this.prisma.$transaction(async (transaction) => {
+        if (input.trap) {
+          const review = await reviewTrapCheck(
+            transaction,
+            {
+              serverId: input.serverId,
+              userId: input.userId,
+              verificationEventId: input.id,
+              caseRevision: input.expectedCaseRevision,
+              challengeId: input.challengeId,
+              generation: input.generation,
+              phase: 'pass',
+            },
+            input.trap
+          );
+          if (review.outcome !== 'restore' || input.resolvedBy !== 'drasil:captcha') return null;
+          // The complete trap decision, including independent reports, is locked above.
+          const resolved = await transaction.$queryRaw<VerificationEvent[]>`
+            UPDATE verification_events AS v SET status='verified',resolved_by=${input.resolvedBy},
+              resolved_at=${input.resolvedAt},notes='Security check completed.',updated_at=now(),
+              metadata=v.metadata || jsonb_build_object('captcha_resolution',jsonb_build_object(
+                'challenge_id',${input.challengeId}::text,'generation',${input.generation}::integer,
+                'resolved_at',${input.resolvedAt.toISOString()}::text,
+                'protocol_revision',${review.binding.revision}::integer,
+                'case_role_id',${review.binding.caseRoleId}::text,
+                'trap_role_id',${review.binding.roleId}::text,
+                'joined_at',${review.binding.joinedAt}::text,
+                'decision','restore','reason',${review.reason}::text))
+            WHERE v.id=${input.id}::uuid AND v.server_id=${input.serverId} AND v.user_id=${input.userId}
+              AND v.case_revision=${input.expectedCaseRevision} AND v.status='pending'
+              AND v.case_kind='standard' AND v.containment_status='not_applicable'
+              AND NOT EXISTS(SELECT 1 FROM verification_events other WHERE other.server_id=v.server_id
+                AND other.user_id=v.user_id AND other.status='pending' AND other.id<>v.id)
+            RETURNING v.*
+          `;
+          const completed = resolved.at(0);
+          if (completed) await settleTrapSnapshot(transaction, review.binding, input.resolvedBy);
+          return completed ?? null;
+        }
         // Separate lock statements preserve the parent order and force a fresh snapshot after waits.
         await transaction.$queryRaw`
           SELECT server.guild_id FROM servers AS server

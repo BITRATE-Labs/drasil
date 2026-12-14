@@ -918,7 +918,9 @@ export class NotificationPresentationBuilder {
         ? `Requested by: ${this.formatActorReference(challenge.requested_by)}`
         : challenge.request_source === CaptchaChallengeRequestSource.AUTOMATIC_SUSPICIOUS_JOIN
           ? 'Requested by: Drasil suspicious-join policy'
-          : null,
+          : challenge.request_source === CaptchaChallengeRequestSource.AUTOMATIC_TRAP_ROLE
+            ? 'Requested by: Drasil trap-role rule'
+            : null,
       challenge.delivered_at
         ? `${deliveryLabel} delivered: <t:${Math.floor(challenge.delivered_at.getTime() / 1000)}:R>`
         : challenge.delivery_error_code

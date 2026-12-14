@@ -146,6 +146,7 @@ interface SuspiciousMemberOptions {
   readonly moderator?: User;
   readonly notificationSourceDetectionEvent?: DetectionEvent;
   readonly automaticCaptchaForNewCase?: boolean;
+  readonly trapProtocolRevision?: number | null;
   readonly caseRoutingAttempt?: number;
 }
 /**
@@ -3109,7 +3110,12 @@ export class SecurityActionService implements ISecurityActionService {
           member.guild.id,
           member.id,
           VerificationStatus.PENDING,
-          { user_snapshot: this.buildUserSnapshot(member) }
+          {
+            user_snapshot: this.buildUserSnapshot(member),
+            ...(options.trapProtocolRevision
+              ? { trap_protocol_revision: options.trapProtocolRevision }
+              : {}),
+          }
         );
       } catch (error) {
         if (error instanceof VerificationCaseAdmissionSupersededError) return true;
@@ -3182,6 +3188,8 @@ export class SecurityActionService implements ISecurityActionService {
 
       if (automaticCaptchaForNewCase) {
         await this.maybeRequestAutomaticCaptcha(newVerificationEvent);
+      } else if (options.trapProtocolRevision && !shouldUseReviewThread && !caseRoutingAttempt) {
+        await this.captchaChallengeService?.requestTrapCheck(member, newVerificationEvent);
       }
       recordWorkflowOutcome({
         output: {
@@ -3481,6 +3489,14 @@ export class SecurityActionService implements ISecurityActionService {
       member.joinedAt?.toISOString()
     );
 
+    // Capture before case creation. A later publication cannot opt an existing case into checks.
+    const trapProtocolRevision =
+      context.responseMode === 'restrict' && this.captchaChallengeService
+        ? await this.captchaChallengeService.trapProtocolRevision(member.guild.id).catch(() => {
+            console.warn('Trap-role rule unavailable. Leaving this case for staff.');
+            return null;
+          })
+        : null;
     const roleLabel = context.roleName ? `${context.roleName} (${context.roleId})` : context.roleId;
     const detectionEvent = await this.detectionEventsRepository.create({
       server_id: member.guild.id,
@@ -3529,6 +3545,7 @@ export class SecurityActionService implements ISecurityActionService {
 
     return await this.handleSuspiciousMember(member, detectionResult, {
       entitiesAlreadyEnsured: true,
+      trapProtocolRevision,
     });
   }
 

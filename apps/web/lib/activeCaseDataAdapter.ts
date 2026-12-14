@@ -139,8 +139,8 @@ interface CaseSummaryRow {
   captcha_method_revision?: number | null;
   captcha_id?: string | null;
   captcha_status?: 'pending' | 'passed' | 'failed' | 'expired' | 'bypassed' | 'cancelled' | null;
-  captcha_request_source?: 'moderator' | 'automatic_suspicious_join' | null;
-  captcha_pass_effect?: 'evidence_only' | 'verify_join_only' | null;
+  captcha_request_source?: CaptchaChallengeSummary['requestSource'] | null;
+  captcha_pass_effect?: CaptchaChallengeSummary['passEffect'] | null;
   captcha_generation?: number | null;
   captcha_submission_count?: number | null;
   captcha_expires_at?: unknown;

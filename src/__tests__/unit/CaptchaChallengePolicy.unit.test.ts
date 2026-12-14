@@ -13,6 +13,19 @@ import {
 } from '../../repositories/types';
 
 describe('CaptchaChallengePolicy', () => {
+  it('keeps the trap source out of generic join and moderator issuance', () => {
+    expect(
+      canRequestCaptcha({
+        method: 'turnstile',
+        mode: 'suspicious_join',
+        requestSource: CaptchaChallengeRequestSource.AUTOMATIC_TRAP_ROLE,
+        caseKind: CaseKind.STANDARD,
+        caseStatus: VerificationStatus.PENDING,
+        caseWasCreatedBySuspiciousJoin: true,
+      })
+    ).toBe(false);
+  });
+
   it('allows moderator challenges for pending standard cases in manual mode', () => {
     expect(
       canRequestCaptcha({

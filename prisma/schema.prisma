@@ -577,6 +577,7 @@ model captcha_challenge_images {
 }
 
 model captcha_challenge_requests {
+  trap_binding           Json?
   id                     String                             @id @default(dbgenerated("extensions.uuid_generate_v4()")) @db.Uuid
   captcha_challenge_id   String                             @db.Uuid
   generation             Int
@@ -765,11 +766,13 @@ enum captcha_challenge_status {
 enum captcha_challenge_request_source {
   moderator
   automatic_suspicious_join
+  automatic_trap_role
 }
 
 enum captcha_challenge_pass_effect {
   evidence_only
   verify_join_only
+  verify_trap_only
 }
 
 enum captcha_challenge_request_outcome {
