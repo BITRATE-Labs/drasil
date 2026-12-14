@@ -1,12 +1,87 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
-import { currentProtocol, type ProtocolState } from '@drasil/application/protocols';
+import {
+  currentProtocol,
+  emptyProtocolState,
+  type ProtocolState,
+} from '@drasil/application/protocols';
 import { createPractice, practiceEditor } from '../practice/practice';
 import { ProtocolEditor } from './ProtocolEditor';
-import { Comparison, Clarification } from './ProtocolReview';
+import { Comparison, Clarification, AnsweredDetails } from './ProtocolReview';
 import { editorRequest } from './editorRequest';
 
 const restore = 'Restore access after a clean check.';
+
+it('offers the manual baseline after first activation and rehearses a return to version zero', async () => {
+  let state = emptyProtocolState(createPractice().state.guildId);
+  const editor = () =>
+    practiceEditor(state, (next) => {
+      state = next;
+    });
+  expect(renderToStaticMarkup(<ProtocolEditor {...editor()} scope="server" />)).not.toContain(
+    'Previous versions'
+  );
+  const proposal = await editor().compare({ text: restore }, 0);
+  if (proposal.kind !== 'comparison') throw new Error('Expected an initial draft');
+  await editor().activate(await editor().rehearse(proposal.draft), 0);
+  expect(editor().history.map((entry) => entry.revision)).toEqual([1]);
+  const html = renderToStaticMarkup(<ProtocolEditor {...editor()} scope="server" />);
+  expect(html).toContain('Compare version 0');
+  expect(html).toContain('Staff handle trap roles manually.');
+  const back = await editor().compare({ kind: 'rollback', revision: 0 }, 1);
+  if (back.kind !== 'comparison') throw new Error('Expected a manual rollback');
+  const rehearsal = await editor().rehearse(back.draft);
+  expect(editor().current.rule.trap).toBe('restore');
+  await editor().activate(rehearsal, 1);
+  expect(editor().current).toMatchObject({
+    revision: 2,
+    rule: { trap: 'manual', advertising: null, guidance: '' },
+  });
+});
+
+it('edits just one answer after comparing a disambiguated channel without losing other answers', async () => {
+  const { editor, current } = setup();
+  const { channels, compare } = editor();
+  const [first, second] = channels.filter((entry) => entry.name === 'gallery');
+  const request = {
+    text: 'Allow advertising in #gallery.',
+    channelId: second.id,
+    invitedReplies: 'review' as const,
+    repeat: { count: 3, windowMinutes: 45 },
+  };
+  const original = await compare(request, current().revision);
+  if (original.kind !== 'comparison') throw new Error('Expected a comparison');
+  const form = new FormData();
+  form.set('count', '2');
+  form.set('minutes', '45');
+  const edited = editorRequest('rule', request.text, request, form);
+  expect(edited).toEqual({ ...request, repeat: { count: 2, windowMinutes: 45 } });
+  const result = await compare(edited, current().revision);
+  if (result.kind !== 'comparison') throw new Error('Prior choices should carry forward');
+  expect(result.draft.rule.advertising).toEqual({
+    channelId: second.id,
+    invitedReplies: 'review',
+    repeat: { count: 2, windowMinutes: 45 },
+  });
+  const html = renderToStaticMarkup(<AnsweredDetails request={edited} channels={channels} />);
+  expect(html).toContain('name="channelId"');
+  expect(html).toContain('value="' + second.id + '" selected=""');
+  expect(html).toContain('value="review" selected=""');
+  expect(html).toContain('name="count" value="2"');
+  expect(html).toContain('name="minutes" value="45"');
+  form.set('channelId', first.id);
+  form.set('invitedReplies', 'allow');
+  expect(editorRequest('rule', request.text, edited, form)).toEqual({
+    ...edited,
+    channelId: first.id,
+    invitedReplies: 'allow',
+  });
+  expect(editorRequest('rule', restore, edited, form)).toEqual({ text: restore });
+  expect(editorRequest('guidance', 'Check for context.', edited, form)).toEqual({
+    text: 'Guidance: Check for context.',
+  });
+});
+
 function setup() {
   let state = createPractice().state;
   const editor = () =>

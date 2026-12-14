@@ -156,6 +156,84 @@ export function Comparison({ comparison: { changes, examples }, channels }: Comp
   );
 }
 
+function matchingChannels(text: string, channels: readonly ProtocolChannel[]) {
+  const requestedName = /\bin\s+#?([a-z0-9_-]+)/i.exec(text)?.[1].toLowerCase();
+  return channels.filter((channel) => channel.name.toLowerCase() === requestedName);
+}
+
+function RepeatFields({ repeat }: { readonly repeat: NonNullable<ProtocolEditRequest['repeat']> }) {
+  const limits = PROTOCOL_REPEAT_LIMITS;
+  return (
+    <>
+      <label>
+        Distinct pitches
+        <input
+          name="count"
+          required
+          type="number"
+          min={limits.minCount}
+          max={limits.maxCount}
+          defaultValue={repeat.count}
+        />
+      </label>
+      <label>
+        Time window (minutes)
+        <input
+          name="minutes"
+          required
+          type="number"
+          min={limits.minMinutes}
+          max={limits.maxMinutes}
+          defaultValue={repeat.windowMinutes}
+        />
+      </label>
+    </>
+  );
+}
+
+export function AnsweredDetails({
+  request,
+  channels,
+}: Pick<ClarificationProps, 'request' | 'channels'>) {
+  if (!request.pass && !request.channelId && !request.invitedReplies && !request.repeat)
+    return null;
+  return (
+    <div className={styles.answers}>
+      {request.pass && (
+        <label>
+          After a clean pass
+          <select name="pass" defaultValue={request.pass}>
+            <option value="staff">Staff decide</option>
+            <option value="restore">Restore automatically</option>
+          </select>
+        </label>
+      )}
+      {request.channelId && (
+        <label>
+          Permitted channel
+          <select name="channelId" defaultValue={request.channelId}>
+            {matchingChannels(request.text, channels).map((channel) => (
+              <option value={channel.id} key={channel.id}>
+                {channelName(channel.id, channels)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {request.invitedReplies && (
+        <label>
+          Invited replies elsewhere
+          <select name="invitedReplies" defaultValue={request.invitedReplies}>
+            <option value="allow">Allow invited replies</option>
+            <option value="review">Send to staff</option>
+          </select>
+        </label>
+      )}
+      {request.repeat && <RepeatFields repeat={request.repeat} />}
+    </div>
+  );
+}
+
 interface ClarificationProps {
   readonly question: Extract<ProtocolEditResult, { kind: 'question' }>;
   readonly request: ProtocolEditRequest;
@@ -173,10 +251,8 @@ export function Clarification({
 }: ClarificationProps) {
   const { field } = question;
   const repeat = current.advertising?.repeat;
-  const limits = PROTOCOL_REPEAT_LIMITS;
   const answer = (details: Partial<ProtocolEditRequest>) => onAnswer({ ...request, ...details });
-  const requestedName = /\bin\s+#?([a-z0-9_-]+)/i.exec(request.text)?.[1].toLowerCase();
-  const matched = channels.filter((channel) => channel.name.toLowerCase() === requestedName);
+  const matched = matchingChannels(request.text, channels);
   const suggestion = suggestedLimit(current);
   if (field === 'repeat' && !suggestion)
     return <p role="alert">This rule already uses the lowest count and longest window.</p>;
@@ -218,7 +294,7 @@ export function Clarification({
               {channelName(channel.id, channels)}
             </ActionButton>
           ))}
-        {field === 'repeat' && (
+        {field === 'repeat' && suggestion && (
           <form
             className={styles.threshold}
             onSubmit={(event) => {
@@ -232,28 +308,7 @@ export function Clarification({
               });
             }}
           >
-            <label>
-              Distinct pitches
-              <input
-                name="count"
-                required
-                type="number"
-                min={limits.minCount}
-                max={limits.maxCount}
-                defaultValue={request.repeat?.count ?? suggestion?.count}
-              />
-            </label>
-            <label>
-              Time window (minutes)
-              <input
-                name="minutes"
-                required
-                type="number"
-                min={limits.minMinutes}
-                max={limits.maxMinutes}
-                defaultValue={request.repeat?.windowMinutes ?? suggestion?.windowMinutes}
-              />
-            </label>
+            <RepeatFields repeat={request.repeat ?? suggestion} />
             <ActionButton type="submit" className={styles.primary}>
               Compare outcomes
             </ActionButton>

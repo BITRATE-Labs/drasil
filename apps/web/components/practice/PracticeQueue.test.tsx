@@ -53,6 +53,19 @@ it('offers one next case, the alternate server policy and a rule correction with
   expect(html).not.toMatch(/\/api\/|\/admin\/|sign in/i);
 });
 
+it('keeps evidence visible while the practice controls wait for hydration', () => {
+  vi.stubEnv('NODE_ENV', 'development');
+  vi.stubEnv('DRASIL_SANDBOX', 'true');
+  const html = renderToStaticMarkup(PracticePage());
+  expect(html).toContain('River Fern');
+  expect(html).toContain('I picked the wrong role');
+  expect(html).toContain('Preparing practice controls');
+  expect(html).toMatch(/<main [^>]*aria-busy="true"/);
+  for (const label of ['Ban', 'Kick', 'Restore access', 'Start over', 'Change this rule']) {
+    expect(html).toMatch(new RegExp('<button [^>]*disabled=""[^>]*>' + label + '</button>'));
+  }
+});
+
 it.each(['ban', 'kick'] as const)(
   'renders the shared %s form as the final step for either policy',
   (action) => {

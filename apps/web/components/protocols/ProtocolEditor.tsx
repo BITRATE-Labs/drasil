@@ -1,9 +1,14 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { PROTOCOL_GUIDANCE_LIMIT, type ProtocolEditRequest } from '@drasil/application/protocols';
+import {
+  currentProtocol,
+  emptyProtocolState,
+  PROTOCOL_GUIDANCE_LIMIT,
+  type ProtocolEditRequest,
+} from '@drasil/application/protocols';
 import { ActionButton } from '../workspace/Foundation';
-import { Clarification, Comparison, ruleSummary } from './ProtocolReview';
+import { AnsweredDetails, Clarification, Comparison, ruleSummary } from './ProtocolReview';
 import {
   editorRequest,
   suggestedLimit,
@@ -47,6 +52,7 @@ export function ProtocolEditor<Draft, Rehearsal>({
   const [mode, setMode] = useState<EditorMode>('rule');
   const [text, setText] = useState(initialText ?? clean);
   const [guidance, setGuidance] = useState(rule.guidance);
+  const [answers, setAnswers] = useState<ProtocolEditRequest>();
   const [review, setReview] = useState<Review<Draft, Rehearsal>>();
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState('');
@@ -57,6 +63,9 @@ export function ProtocolEditor<Draft, Rehearsal>({
   const instruction = mode === 'guidance' ? guidance : text;
   const stale = review && review.revision !== revision;
   const previous = history.filter((entry) => entry.revision < revision).reverse();
+  // The manual baseline predates the first stored revision and remains a legal rollback.
+  if (revision > 0 && !previous.some((entry) => entry.revision === 0))
+    previous.push(currentProtocol(emptyProtocolState(current.guildId)));
 
   useEffect(() => {
     if (review || message || error)
@@ -68,9 +77,10 @@ export function ProtocolEditor<Draft, Rehearsal>({
     setError('');
     setMessage('');
   }
-  function revise(mode: EditorMode, example?: string) {
+  function revise(nextMode: EditorMode, example?: string) {
     clear();
-    setMode(mode);
+    if (nextMode !== mode || example !== undefined) setAnswers(undefined);
+    setMode(nextMode);
     if (example) setText(example);
     input.current?.focus();
   }
@@ -90,16 +100,12 @@ export function ProtocolEditor<Draft, Rehearsal>({
     }
   }
   function propose(request: EditorRequest) {
+    setAnswers('text' in request ? request : undefined);
     void perform(async () => {
       if (review?.result.kind === 'comparison') setReview(undefined);
       const result = await compare(request, revision);
       setReview({ request, revision, result });
     });
-  }
-  function submit() {
-    const earlier: ProtocolEditRequest | undefined =
-      review && 'text' in review.request ? review.request : undefined;
-    propose(editorRequest(mode, instruction, earlier));
   }
   function runExamples() {
     if (!review || review.result.kind !== 'comparison' || stale) return;
@@ -115,6 +121,7 @@ export function ProtocolEditor<Draft, Rehearsal>({
     const changes = review.result.kind === 'comparison' ? review.result.comparison.changes : [];
     void perform(async () => {
       await activate(rehearsal, review.revision);
+      setAnswers(undefined);
       setReview(undefined);
       const trap = changes.find((change) => change.field === 'trap');
       const guidance = changes.find((change) => change.field === 'guidance');
@@ -192,7 +199,7 @@ export function ProtocolEditor<Draft, Rehearsal>({
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            submit();
+            propose(editorRequest(mode, instruction, answers, new FormData(event.currentTarget)));
           }}
         >
           <label>
@@ -212,11 +219,15 @@ export function ProtocolEditor<Draft, Rehearsal>({
               value={instruction}
               onChange={(event) => {
                 clear();
+                setAnswers(undefined);
                 if (mode === 'guidance') setGuidance(event.target.value);
                 else setText(event.target.value);
               }}
             />
           </label>
+          {mode === 'rule' && !review && answers && (
+            <AnsweredDetails request={answers} channels={channels} />
+          )}
           {mode === 'rule' && stricter && (
             <p className={styles.note}>
               To keep the channel and invitation exceptions, change only the limit. Try “Flag{' '}

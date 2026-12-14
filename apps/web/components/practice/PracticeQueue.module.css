@@ -20,6 +20,7 @@
   min-height: 84px;
   gap: 18px;
 }
+.themeSpace,
 .bar :global(.theme-toggle) {
   border: 0;
   color: var(--dr-muted);
@@ -27,9 +28,14 @@
   min-width: 44px;
   height: 44px;
 }
+.link:disabled,
+.row:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
 .bar :global(.theme-toggle):hover,
-.link:hover,
-.row:hover {
+.link:not(:disabled):hover,
+.row:not(:disabled):hover {
   background: var(--dr-raised);
 }
 .practice {

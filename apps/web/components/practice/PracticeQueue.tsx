@@ -32,6 +32,8 @@ const receipts = {
 };
 
 export function PracticeQueue() {
+  const [ready, setReady] = useState(false);
+  useEffect(() => setReady(true), []);
   const [practice, setPractice] = useState(createPractice);
   const [selected, setSelected] = useState<string>();
   const [action, setAction] = useState<PracticeAction>();
@@ -94,14 +96,16 @@ export function PracticeQueue() {
         <div className={styles.bar}>
           <DrasilBrand href="#practice" />
           <span className={styles.practice}>Practice</span>
-          <span className={styles.notice}>Fictional members · No Discord actions</span>
-          <button className={styles.link} type="button" onClick={reset}>
+          <span className={styles.notice} role="status">
+            {ready ? 'Fictional members · No Discord actions' : 'Preparing practice controls…'}
+          </span>
+          <button disabled={!ready} className={styles.link} type="button" onClick={reset}>
             Start over
           </button>
-          <ThemeToggle />
+          {ready ? <ThemeToggle /> : <span aria-hidden="true" className={styles.themeSpace} />}
         </div>
       </header>
-      <main className={styles.main} id="practice">
+      <main className={styles.main} id="practice" aria-busy={!ready}>
         <div className={styles.title}>
           <h1 tabIndex={-1} ref={heading}>
             {editing ? 'Change the rule' : 'Case review'}
@@ -147,6 +151,7 @@ export function PracticeQueue() {
                     {([item.alternative, 'kick', 'ban'] as const).map((option) => (
                       <ActionButton
                         key={option}
+                        disabled={!ready}
                         className={option === item.alternative ? styles.primary : ''}
                         tone={option === 'ban' ? 'danger' : 'neutral'}
                         onClick={(event) => {
@@ -192,6 +197,7 @@ export function PracticeQueue() {
                   <button
                     type="button"
                     key={next.id}
+                    disabled={!ready}
                     className={styles.row}
                     onClick={() => choose(next)}
                   >
@@ -219,7 +225,7 @@ export function PracticeQueue() {
                 <h2>Future cases</h2>
                 <p className={styles.muted}>{entry.prompt}</p>
               </div>
-              <ActionButton ref={ruleTrigger} onClick={changeView}>
+              <ActionButton disabled={!ready} ref={ruleTrigger} onClick={changeView}>
                 {entry.action}
               </ActionButton>
             </section>

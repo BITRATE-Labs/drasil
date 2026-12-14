@@ -51,8 +51,25 @@ export type EditorMode = 'rule' | 'guidance';
 export function editorRequest(
   mode: EditorMode,
   text: string,
-  previous?: ProtocolEditRequest
+  previous?: ProtocolEditRequest,
+  fields?: FormData
 ): ProtocolEditRequest {
   if (mode === 'guidance') return { text: 'Guidance: ' + text.trim() };
-  return previous?.text === text ? previous : { text };
+  if (previous?.text !== text) return { text };
+  const request = { ...previous };
+  if (!fields) return request;
+  // Only reopen details that the rule actually asked this moderator to supply.
+  const pass = fields.get('pass');
+  if (request.pass && (pass === 'staff' || pass === 'restore')) request.pass = pass;
+  const invited = fields.get('invitedReplies');
+  if (request.invitedReplies && (invited === 'allow' || invited === 'review'))
+    request.invitedReplies = invited;
+  const channelId = fields.get('channelId');
+  if (request.channelId && typeof channelId === 'string') request.channelId = channelId;
+  if (request.repeat && fields.has('count') && fields.has('minutes'))
+    request.repeat = {
+      count: Number(fields.get('count')),
+      windowMinutes: Number(fields.get('minutes')),
+    };
+  return request;
 }
