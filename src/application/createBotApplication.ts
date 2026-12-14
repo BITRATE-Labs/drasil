@@ -36,6 +36,7 @@ import {
   type BotDetectionRuntime,
 } from './adapters/detections';
 import { createCaseConfirmationStore } from './context';
+import { ModerationReasonForms } from '../utils/moderationReasonForms';
 import { createBotCaseActions, type BotCaseDependencies } from './adapters/cases';
 import {
   createAttentionActions,
@@ -69,6 +70,7 @@ export interface BotApplication {
   readonly cases: CaseActions;
   readonly casesForExecution?: (execution: ExecutionRecord) => CaseActions;
   readonly caseConfirmations: ReturnType<typeof createCaseConfirmationStore>;
+  readonly moderationForms: ModerationReasonForms;
   readonly caseRepository: BotCaseDependencies['verificationEventRepository'];
 }
 export function createBotApplication(
@@ -139,6 +141,7 @@ export function createBotApplication(
       ),
     cases: createBotCaseActions({ ...deps, confirmations: caseConfirmations.confirmations }),
     caseConfirmations,
+    moderationForms: new ModerationReasonForms(),
     caseRepository: deps.verificationEventRepository,
     attention,
   };

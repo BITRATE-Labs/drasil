@@ -1,0 +1,21 @@
+import { moderationReasonFormCopy } from './moderationReasonForm';
+
+it.each(['report', 'observed'] as const)(
+  'describes a queued %s ban without promising immediate enforcement',
+  (source) => {
+    const copy = moderationReasonFormCopy({ action: 'ban', source, reasonRequired: true });
+    expect(copy.effect).toMatch(/submit queues a ban/i);
+    expect(copy.prompt).toMatch(/required/i);
+    expect(copy.label).not.toMatch(/optional/i);
+  }
+);
+
+it('distinguishes a departed case subject from a member who can be kicked', () => {
+  const options = { source: 'case', reasonRequired: false, departed: true } as const;
+  const ban = moderationReasonFormCopy({ ...options, action: 'ban' });
+  const kick = moderationReasonFormCopy({ ...options, action: 'kick' });
+  expect(ban.effect).toMatch(/submit bans.*by ID.*resolves pending cases/i);
+  expect(ban.prompt).toMatch(/leave it blank/i);
+  expect(kick.effect).not.toMatch(/submit kicks/i);
+  expect(kick.effect).toMatch(/only current members/i);
+});

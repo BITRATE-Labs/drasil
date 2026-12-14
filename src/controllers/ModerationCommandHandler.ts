@@ -1,4 +1,5 @@
 import {
+  MODERATION_REASON_MAX_LENGTH,
   operationConfirmationCommand,
   type ConfirmationBinding,
   type CaseThreadClosureSweepReport,
@@ -14,16 +15,12 @@ import type { BotApplication } from '../application/createBotApplication';
 import { createDiscordActionContext } from '../application/context';
 import { requireCaseOutcome } from '../application/adapters/cases';
 import {
-  ActionRowBuilder,
   ButtonStyle,
   ChatInputCommandInteraction,
   Guild,
   MessageContextMenuCommandInteraction,
   MessageFlags,
-  ModalBuilder,
   PermissionFlagsBits,
-  TextInputBuilder,
-  TextInputStyle,
   UserContextMenuCommandInteraction,
 } from 'discord.js';
 import { IConfigService } from '../config/ConfigService';
@@ -35,13 +32,7 @@ import {
 } from '../services/IntegrityAuditService';
 import { ISecurityActionService } from '../services/SecurityActionService';
 import { getDetectionResponseSettings } from '../utils/detectionResponseSettings';
-import {
-  buildModerationActionReasonModalCustomId,
-  MODERATION_ACTION_REASON_FIELD_ID,
-  MODERATOR_ACTION_BAN_DEFAULT_REASON,
-  MODERATOR_ACTION_KICK_DEFAULT_REASON,
-  ModeratorUserAction,
-} from '../utils/moderationActionCustomIds';
+import { moderationIdentity, type ModeratorUserAction } from '../utils/moderationReasonForms';
 import { BanTargetError } from '../services/UserModerationService';
 import { getDiscordErrorCode } from '../utils/discordErrors';
 import { requestSlashCommandConfirmation } from '../utils/slashCommandConfirmations';
@@ -180,7 +171,14 @@ export class ModerationCommandHandler {
 
     const serverConfig = await this.configService.getServerConfig(guild.id);
     const settings = getDetectionResponseSettings(serverConfig.settings);
-    if (settings.moderatorBanActionRequiresReason && !providedReason) {
+    if (!rawId && providedReason && providedReason.length > MODERATION_REASON_MAX_LENGTH) {
+      await interaction.reply({
+        content: `Use a ban reason of ${MODERATION_REASON_MAX_LENGTH} characters or fewer.`,
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+    if (rawId && settings.moderatorBanActionRequiresReason && !providedReason) {
       await interaction.reply({
         content: 'A ban reason is required.',
         flags: MessageFlags.Ephemeral,
@@ -207,7 +205,7 @@ export class ModerationCommandHandler {
     if (
       target.id === interaction.user.id ||
       target.id === guild.ownerId ||
-      target.id === guild.client?.user?.id
+      target.id === guild.client.user.id
     ) {
       const response = { content: 'You cannot ban yourself, the server owner or Drasil.' };
       if (interaction.deferred) await interaction.editReply(response);
@@ -215,10 +213,31 @@ export class ModerationCommandHandler {
       return;
     }
 
+    if (!rawId) {
+      if (!this.application) throw new Error('Case application is unavailable.');
+      await this.application.moderationForms.show(
+        interaction,
+        {
+          guildId: guild.id,
+          action: 'ban',
+          targetUserId: target.id,
+          source: { kind: 'native', intent: 'slash_command', selectedMessage: null },
+        },
+        {
+          guildName: guild.name,
+          targetName: target.tag,
+          reasonRequired: settings.moderatorBanActionRequiresReason,
+          initialReason: providedReason,
+          departed: interaction.options.getMember('user') === null,
+        }
+      );
+      return;
+    }
+
     await requestSlashCommandConfirmation(interaction, {
       confirmation: { action: 'ban_user', targetId: target.id },
-      message: `Ban ${target.tag} (${target.id}) from this server${rawId ? ' by ID' : ''}?`,
-      confirmLabel: rawId ? 'Ban by ID' : 'Ban User',
+      message: `Ban ${moderationIdentity(target.id, target.tag)} by ID from ${moderationIdentity(guild.id, guild.name)}? This blocks the account from joining, even if it has never been a member.`,
+      confirmLabel: 'Ban by ID',
       confirmStyle: ButtonStyle.Danger,
       execute: async (buttonInteraction, evidence) => {
         await buttonInteraction.update({ content: `Banning ${target.tag}...`, components: [] });
@@ -245,7 +264,10 @@ export class ModerationCommandHandler {
             throw new Error('Ban did not complete.');
           await buttonInteraction.editReply({ content: `User ${target.tag} has been banned.` });
         } catch (error) {
-          console.error('Failed to ban user via command:', error);
+          console.error('Failed to ban user via command.', {
+            requestId: buttonInteraction.id,
+            code: getDiscordErrorCode(error),
+          });
           await buttonInteraction.editReply({
             content:
               error instanceof BanTargetError
@@ -326,9 +348,13 @@ export class ModerationCommandHandler {
     sourceChannelId?: string,
     sourceMessageId?: string
   ): Promise<void> {
-    if (targetUser.id === interaction.user.id) {
+    if (
+      targetUser.id === interaction.user.id ||
+      targetUser.id === guild.ownerId ||
+      targetUser.id === guild.client.user.id
+    ) {
       await interaction.reply({
-        content: action === 'ban' ? 'You cannot ban yourself.' : 'You cannot kick yourself.',
+        content: `You cannot ${action} yourself, the server owner or Drasil.`,
         flags: MessageFlags.Ephemeral,
       });
       return;
@@ -381,29 +407,30 @@ export class ModerationCommandHandler {
       action === 'ban'
         ? settings.moderatorBanActionRequiresReason
         : settings.moderatorKickActionRequiresReason;
-    const defaultReason =
-      action === 'ban' ? MODERATOR_ACTION_BAN_DEFAULT_REASON : MODERATOR_ACTION_KICK_DEFAULT_REASON;
-    const title = action === 'ban' ? 'Ban User' : 'Kick User';
-    const modal = new ModalBuilder()
-      .setCustomId(
-        buildModerationActionReasonModalCustomId(
-          action,
-          targetUser.id,
-          sourceChannelId,
-          sourceMessageId
-        )
-      )
-      .setTitle(title);
-    const reasonInput = new TextInputBuilder()
-      .setCustomId(MODERATION_ACTION_REASON_FIELD_ID)
-      .setLabel(reasonRequired ? `${title} reason` : `${title} reason (optional)`)
-      .setStyle(TextInputStyle.Paragraph)
-      .setRequired(reasonRequired)
-      .setMaxLength(500)
-      .setPlaceholder(defaultReason);
-
-    modal.addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(reasonInput));
-    await interaction.showModal(modal);
+    if (!this.application) throw new Error('Case application is unavailable.');
+    await this.application.moderationForms.show(
+      interaction,
+      {
+        guildId: guild.id,
+        action,
+        targetUserId: targetUser.id,
+        source: {
+          kind: 'native',
+          intent: 'native_action',
+          selectedMessage:
+            sourceChannelId && sourceMessageId
+              ? { channelId: sourceChannelId, messageId: sourceMessageId }
+              : null,
+        },
+      },
+      {
+        guildName: guild.name,
+        targetName: targetUser.tag,
+        reasonRequired,
+        departed:
+          action === 'ban' && 'targetMember' in interaction && interaction.targetMember === null,
+      }
+    );
   }
 
   private async hasGuildPermission(

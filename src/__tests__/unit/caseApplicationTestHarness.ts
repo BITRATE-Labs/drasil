@@ -16,6 +16,7 @@ import {
 } from '../../application/adapters/quarantine';
 import { createBotDetectionRuntime } from '../../application/adapters/detections';
 import { createCaseConfirmationStore } from '../../application/context';
+import { ModerationReasonForms } from '../../utils/moderationReasonForms';
 import { createCaseActions, type AuthorityPort } from '@drasil/application';
 import type { BotApplication } from '../../application/createBotApplication';
 import {
@@ -175,6 +176,7 @@ export function buildCaseApplication(
       },
     }),
     caseConfirmations,
+    moderationForms: new ModerationReasonForms(),
     caseRepository: deps.verificationEventRepository,
     attention: {
       async acknowledge() {

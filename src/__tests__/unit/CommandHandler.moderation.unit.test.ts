@@ -6,7 +6,7 @@ import {
   BAN_USER_CONTEXT_COMMAND_NAME,
   KICK_USER_CONTEXT_COMMAND_NAME,
 } from '../../controllers/commandDefinitions';
-import { MODERATION_ACTION_REASON_FIELD_ID } from '../../utils/moderationActionCustomIds';
+import { MODERATION_ACTION_REASON_FIELD_ID } from '../../utils/moderationReasonForms';
 
 const confirmLastSlashCommand = async (interaction: any): Promise<void> => {
   const reply = interaction[interaction.deferred ? 'editReply' : 'reply'].mock.calls.at(-1)?.[0];
@@ -235,6 +235,7 @@ describe('CommandHandler moderation commands (unit)', () => {
 
     const guild = {
       id: 'guild-1',
+      client: { user: { id: 'bot-1' } },
       members: {
         me: { permissions: { has: jest.fn().mockReturnValue(true) } },
         fetch: jest.fn().mockImplementation(async (id: string) => {
@@ -253,11 +254,13 @@ describe('CommandHandler moderation commands (unit)', () => {
       channelId: 'channel-1',
       memberPermissions: null,
       options: {
+        getMember: jest.fn().mockReturnValue(targetMember),
         getUser: jest.fn().mockReturnValue(targetUser),
         getString: jest
           .fn()
           .mockImplementation((name: string) => (name === 'reason' ? 'reason' : null)),
       },
+      showModal: jest.fn(),
       reply: jest.fn().mockResolvedValue(undefined),
       editReply: jest.fn().mockResolvedValue(undefined),
     } as any;
@@ -266,16 +269,8 @@ describe('CommandHandler moderation commands (unit)', () => {
 
     expect(permissionsIn).toHaveBeenCalledWith('channel-1');
     expect(userModerationService.banUser).not.toHaveBeenCalled();
-    await confirmLastSlashCommand(interaction);
-
-    expect(userModerationService.banUser).toHaveBeenCalledWith(
-      targetMember,
-      'reason',
-      expect.objectContaining({ id: invoker.id })
-    );
-    expect(interaction.editReply).toHaveBeenCalledWith({
-      content: `User ${targetUser.tag} has been banned.`,
-    });
+    expect(interaction.showModal).toHaveBeenCalledTimes(1);
+    expect(interaction.reply).not.toHaveBeenCalled();
   });
 
   it('allows /ban for users with BanMembers permission', async () => {
@@ -283,7 +278,10 @@ describe('CommandHandler moderation commands (unit)', () => {
     const getServerConfig = jest.fn().mockResolvedValue({
       settings: { [MODERATOR_BAN_ACTION_ENABLED_SETTING_KEY]: true },
     });
-    const { handler, userModerationService } = buildHandler({ banUser, getServerConfig });
+    const { handler, interactionHandler, userModerationService } = buildHandler({
+      banUser,
+      getServerConfig,
+    });
 
     const invoker: User = { id: 'user-1' } as User;
     const targetUser = { id: 'user-2', tag: 'target#0001' } as any;
@@ -291,6 +289,7 @@ describe('CommandHandler moderation commands (unit)', () => {
 
     const guild = {
       id: 'guild-1',
+      client: { user: { id: 'bot-1' } },
       members: {
         me: { permissions: { has: jest.fn().mockReturnValue(true) } },
         fetch: jest.fn().mockResolvedValue(targetMember),
@@ -306,11 +305,13 @@ describe('CommandHandler moderation commands (unit)', () => {
         has: jest.fn().mockReturnValue(true),
       },
       options: {
+        getMember: jest.fn().mockReturnValue(targetMember),
         getUser: jest.fn().mockReturnValue(targetUser),
         getString: jest
           .fn()
           .mockImplementation((name: string) => (name === 'reason' ? 'reason' : null)),
       },
+      showModal: jest.fn(),
       reply: jest.fn().mockResolvedValue(undefined),
       editReply: jest.fn().mockResolvedValue(undefined),
     } as any;
@@ -318,16 +319,28 @@ describe('CommandHandler moderation commands (unit)', () => {
     await handler.handleSlashCommand(interaction);
 
     expect(userModerationService.banUser).not.toHaveBeenCalled();
-    await confirmLastSlashCommand(interaction);
-
+    expect(interaction.showModal).toHaveBeenCalledTimes(1);
+    const form = interaction.showModal.mock.calls[0][0].toJSON();
+    await interactionHandler.handleModalSubmit({
+      id: 'slash-submit',
+      user: invoker,
+      guildId: guild.id,
+      memberPermissions: interaction.memberPermissions,
+      customId: form.custom_id,
+      fields: { getTextInputValue: () => 'reason' },
+      deferReply: jest.fn(),
+      editReply: interaction.editReply,
+    } as never);
     expect(userModerationService.banUser).toHaveBeenCalledWith(
       targetMember,
       'reason',
       expect.objectContaining({ id: invoker.id })
     );
-    expect(interaction.editReply).toHaveBeenCalledWith({
-      content: `User ${targetUser.tag} has been banned.`,
-    });
+    expect(interaction.editReply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: expect.stringMatching(/banned.*user-2/i),
+      })
+    );
   });
 
   it('shows a native Ban User reason modal for Ban Members moderators', async () => {
@@ -338,7 +351,9 @@ describe('CommandHandler moderation commands (unit)', () => {
       user: { id: 'ban-mod-1' },
       targetUser,
       guild: {
-        id: 'guild-1',
+        id: '98765432109876543210',
+        name: 'Fictional Guild',
+        client: { user: { id: 'bot-1' } },
         members: {
           me: { permissions: { has: jest.fn().mockReturnValue(true) } },
         },
@@ -354,8 +369,19 @@ describe('CommandHandler moderation commands (unit)', () => {
 
     expect(interaction.showModal).toHaveBeenCalledTimes(1);
     const modalJson = interaction.showModal.mock.calls[0][0].toJSON();
-    expect(modalJson.custom_id).toBe('moderation_action_reason:ban:user-2');
-    expect(modalJson.components[0].components[0]).toMatchObject({
+    expect(modalJson.title.length).toBeLessThanOrEqual(45);
+    expect(modalJson.custom_id.length).toBeLessThanOrEqual(100);
+    expect(modalJson.components).toHaveLength(2);
+    expect(modalJson.components[0].content).toContain('target#0001');
+    expect(modalJson.components[0].content).toContain('user-2');
+    expect(modalJson.components[0].content).toContain('98765432109876543210');
+    expect(modalJson.components[0].content).toContain('Fictional Guild');
+    expect(modalJson.components[0].content).toMatch(
+      /add a reason or leave it blank\. submit bans/i
+    );
+    expect(modalJson.components[1].label.length).toBeLessThanOrEqual(45);
+    expect(modalJson.components[1].component).toMatchObject({
+      max_length: 500,
       custom_id: MODERATION_ACTION_REASON_FIELD_ID,
       required: false,
     });
@@ -363,11 +389,11 @@ describe('CommandHandler moderation commands (unit)', () => {
 
   it('shows a native Kick User message reason modal for Kick Members moderators', async () => {
     const { handler } = buildHandler();
-    const targetUser = { id: 'user-2', tag: 'target#0001' } as any;
+    const targetUser = { id: '12345678901234567890', tag: 'target#0001' } as any;
     const targetMember = { id: targetUser.id } as any;
     const targetMessage = {
-      id: 'message-1',
-      channelId: 'channel-1',
+      id: '21345678901234567890',
+      channelId: '31345678901234567890',
       author: targetUser,
     } as any;
     const interaction = {
@@ -376,6 +402,7 @@ describe('CommandHandler moderation commands (unit)', () => {
       targetMessage,
       guild: {
         id: 'guild-1',
+        client: { user: { id: 'bot-1' } },
         members: {
           me: { permissions: { has: jest.fn().mockReturnValue(true) } },
           fetch: jest.fn().mockResolvedValue(targetMember),
@@ -392,8 +419,11 @@ describe('CommandHandler moderation commands (unit)', () => {
 
     expect(interaction.showModal).toHaveBeenCalledTimes(1);
     const modalJson = interaction.showModal.mock.calls[0][0].toJSON();
-    expect(modalJson.custom_id).toBe('moderation_action_reason:kick:user-2:channel-1:message-1');
-    expect(modalJson.components[0].components[0]).toMatchObject({
+    expect(interaction.reply).not.toHaveBeenCalled();
+    expect(modalJson.custom_id.length).toBeLessThanOrEqual(100);
+    expect(modalJson.components[0].content).toContain('12345678901234567890');
+    expect(modalJson.components[0].content).toMatch(/submit kicks/i);
+    expect(modalJson.components[1].component).toMatchObject({
       custom_id: MODERATION_ACTION_REASON_FIELD_ID,
       required: false,
     });
