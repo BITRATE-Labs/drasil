@@ -1,0 +1,265 @@
+import {
+  PROTOCOL_REPEAT_LIMITS,
+  type ProtocolChange,
+  type ProtocolChannel,
+  type ProtocolComparison,
+  type ProtocolDecision,
+  type ProtocolEditRequest,
+  type ProtocolEditResult,
+  type ProtocolRule,
+} from '@drasil/application/protocols';
+import { ActionButton } from '../workspace/Foundation';
+import { suggestedLimit } from './editorRequest';
+import styles from './ProtocolEditor.module.css';
+
+export const outcomeLabels: Record<ProtocolDecision['outcome'], string> = {
+  staff: 'Staff review',
+  restore: 'Restore access',
+  manual: 'Manual handling',
+  send_check: 'Send check',
+  wait: 'Wait for reply',
+  allow: 'Allow under this rule',
+  unchanged: 'Existing handling',
+};
+const fieldLabels = {
+  trap: 'Trap role',
+  channelId: 'Portfolio posts',
+  invitedReplies: 'Invited replies elsewhere',
+  repeat: 'Review threshold',
+  guidance: 'Assessment guidance',
+};
+const trapLabels: Record<ProtocolRule['trap'], string> = {
+  manual: 'Staff handle trap roles manually.',
+  staff: 'Send a check. Staff review clean passes.',
+  restore: 'Send a check. Restore access only after a clean pass with no other concerns.',
+};
+
+function channelName(id: string, channels: readonly ProtocolChannel[]): string {
+  const channel = channels.find((entry) => entry.id === id);
+  if (!channel) return 'Channel ' + id;
+  const duplicate = channels.some(
+    (other) => other.id !== id && other.name.toLowerCase() === channel.name.toLowerCase()
+  );
+  return '#' + channel.name + (duplicate ? ' (' + id + ')' : '');
+}
+
+function valueLabel(
+  field: ProtocolChange['field'],
+  value: ProtocolChange['before'],
+  channels: readonly ProtocolChannel[]
+): string {
+  if (!value) return 'None';
+  if (typeof value === 'object')
+    return (
+      value.count +
+      ' pitches in ' +
+      value.windowMinutes +
+      (value.windowMinutes === 1 ? ' minute' : ' minutes')
+    );
+  if (field === 'trap') return trapLabels[value as ProtocolRule['trap']];
+  if (field === 'channelId') return channelName(value, channels);
+  if (field === 'invitedReplies')
+    return value === 'allow' ? 'Allow invited replies' : 'Send invited replies to staff';
+  return value;
+}
+
+export function ruleSummary(rule: ProtocolRule, channels: readonly ProtocolChannel[]): string {
+  const ad = rule.advertising;
+  return [
+    trapLabels[rule.trap],
+    ad &&
+      'Allow portfolios in ' +
+        channelName(ad.channelId, channels) +
+        '. ' +
+        valueLabel('invitedReplies', ad.invitedReplies, channels) +
+        '. Review ' +
+        valueLabel('repeat', ad.repeat, channels) +
+        '.',
+    rule.guidance && 'Guidance: ' + rule.guidance,
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+interface ComparisonProps {
+  readonly comparison: ProtocolComparison;
+  readonly channels: readonly ProtocolChannel[];
+}
+
+export function Comparison({ comparison: { changes, examples }, channels }: ComparisonProps) {
+  // A manual decision or the server’s existing handling has no known disposition.
+  const comparable = examples.every(({ before, after }) =>
+    [before, after].every(({ outcome }) => outcome !== 'manual' && outcome !== 'unchanged')
+  );
+  const count = examples.filter(
+    (example) => example.before.outcome !== example.after.outcome
+  ).length;
+  return (
+    <section className={styles.comparison} aria-label="Proposed rule">
+      <h3>What changes</h3>
+      {changes.map(({ field, before, after }) => (
+        <div className={styles.change} key={field}>
+          <strong>{fieldLabels[field]}</strong>
+          <p>
+            <span>Now</span> {valueLabel(field, before, channels)}
+          </p>
+          <p>
+            <span>Proposed</span> {valueLabel(field, after, channels)}
+          </p>
+        </div>
+      ))}
+      {changes.some((change) => change.field === 'guidance') && (
+        <p className={styles.note}>
+          These examples use fixed check results and pitch classifications. Changing guidance does
+          not rerun detection.
+        </p>
+      )}
+      {changes.length === 1 && changes[0].field === 'repeat' && (
+        <p className={styles.note}>The permitted channel and invitation rule stay the same.</p>
+      )}
+      <h3>
+        {comparable
+          ? count + ' of ' + examples.length + ' outcomes would change'
+          : 'How this rule handles ' + examples.length + ' examples'}
+      </h3>
+      <div className={styles.columns} aria-hidden="true">
+        <span>Example</span>
+        <span>Now</span>
+        <span>Proposed</span>
+      </div>
+      {examples.map(({ id, label, before, after }) => (
+        <details
+          key={id}
+          className={styles.example}
+          data-changed={comparable && before.outcome !== after.outcome}
+        >
+          <summary>
+            <span>{label}</span>
+            <span>
+              <small>Now </small>
+              {outcomeLabels[before.outcome]}
+            </span>
+            <span>
+              <small>Proposed </small>
+              {outcomeLabels[after.outcome]}
+            </span>
+          </summary>
+          <p>
+            <strong>Now</strong> · {before.reason}
+          </p>
+          <p>
+            <strong>Proposed</strong> · {after.reason}
+          </p>
+        </details>
+      ))}
+    </section>
+  );
+}
+
+interface ClarificationProps {
+  readonly question: Extract<ProtocolEditResult, { kind: 'question' }>;
+  readonly request: ProtocolEditRequest;
+  readonly channels: readonly ProtocolChannel[];
+  readonly current: ProtocolRule;
+  readonly onAnswer: (request: ProtocolEditRequest) => void;
+}
+
+export function Clarification({
+  question,
+  request,
+  channels,
+  current,
+  onAnswer,
+}: ClarificationProps) {
+  const { field } = question;
+  const repeat = current.advertising?.repeat;
+  const limits = PROTOCOL_REPEAT_LIMITS;
+  const answer = (details: Partial<ProtocolEditRequest>) => onAnswer({ ...request, ...details });
+  const requestedName = /\bin\s+#?([a-z0-9_-]+)/i.exec(request.text)?.[1].toLowerCase();
+  const matched = channels.filter((channel) => channel.name.toLowerCase() === requestedName);
+  const suggestion = suggestedLimit(current);
+  if (field === 'repeat' && !suggestion)
+    return <p role="alert">This rule already uses the lowest count and longest window.</p>;
+  return (
+    <section className={styles.question}>
+      {request.channelId && <p>{channelName(request.channelId, channels)}</p>}
+      {request.invitedReplies && (
+        <p>{valueLabel('invitedReplies', request.invitedReplies, channels)}</p>
+      )}
+      <h3>{question.question}</h3>
+      {field === 'repeat' && request.repeat && repeat && (
+        <p role="alert">
+          Use a lower count or a longer window than {valueLabel('repeat', repeat, channels)}. Keep
+          the other limit at least as strict.
+        </p>
+      )}
+      <div className={styles.buttons}>
+        {field === 'pass' && (
+          <>
+            <ActionButton onClick={() => answer({ pass: 'staff' })}>Staff decide</ActionButton>
+            <ActionButton onClick={() => answer({ pass: 'restore' })}>
+              Restore automatically
+            </ActionButton>
+          </>
+        )}
+        {field === 'invitedReplies' && (
+          <>
+            <ActionButton onClick={() => answer({ invitedReplies: 'allow' })}>
+              Allow invited replies
+            </ActionButton>
+            <ActionButton onClick={() => answer({ invitedReplies: 'review' })}>
+              Send to staff
+            </ActionButton>
+          </>
+        )}
+        {field === 'channelId' &&
+          matched.map((channel) => (
+            <ActionButton key={channel.id} onClick={() => answer({ channelId: channel.id })}>
+              {channelName(channel.id, channels)}
+            </ActionButton>
+          ))}
+        {field === 'repeat' && (
+          <form
+            className={styles.threshold}
+            onSubmit={(event) => {
+              event.preventDefault();
+              const data = new FormData(event.currentTarget);
+              answer({
+                repeat: {
+                  count: Number(data.get('count')),
+                  windowMinutes: Number(data.get('minutes')),
+                },
+              });
+            }}
+          >
+            <label>
+              Distinct pitches
+              <input
+                name="count"
+                required
+                type="number"
+                min={limits.minCount}
+                max={limits.maxCount}
+                defaultValue={request.repeat?.count ?? suggestion?.count}
+              />
+            </label>
+            <label>
+              Time window (minutes)
+              <input
+                name="minutes"
+                required
+                type="number"
+                min={limits.minMinutes}
+                max={limits.maxMinutes}
+                defaultValue={request.repeat?.windowMinutes ?? suggestion?.windowMinutes}
+              />
+            </label>
+            <ActionButton type="submit" className={styles.primary}>
+              Compare outcomes
+            </ActionButton>
+          </form>
+        )}
+      </div>
+    </section>
+  );
+}
