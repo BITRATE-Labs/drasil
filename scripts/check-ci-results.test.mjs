@@ -25,6 +25,16 @@ test('only workspace and MCP are optional and pushes require successful direct d
     ),
     ['workspace', 'mcp']
   );
+  const fallback = workflow.slice(
+    workflow.indexOf('      - name: Validate workspace production build without Playwright'),
+    workflow.indexOf('      - name: Workspace acceptance')
+  );
+  assert.ok(fallback.includes("matrix.lane == 'native-database'"));
+  const selection =
+    "needs.select-ci.result == 'success' && contains(needs.select-ci.outputs.skip-list, ',workspace,')";
+  assert.ok(matrix.includes(`${selection} && 'workspace'`));
+  assert.ok(fallback.replace(/\s+/g, ' ').includes(selection));
+  assert.ok(fallback.includes('run: npm --ignore-scripts run ci:workspace:build'));
   const deploy = workflow.slice(workflow.indexOf('  deploy-web-prod:'));
   assert.ok(
     deploy.includes(

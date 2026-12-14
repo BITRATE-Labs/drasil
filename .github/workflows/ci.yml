@@ -58,7 +58,7 @@ jobs:
       context-path: .github/ci-context.md
       checks: |
         {
-          "workspace": "Build the web workspace, validate packaging and module graph, and run both Playwright shards against real PostgreSQL. Keep web code, fixtures, test configuration, shared application and contracts, persistence, authorization, dependency or build inputs and this workflow. Isolated infrastructure, deployment scripts or Discord-only operations can be unrelated.",
+          "workspace": "Run both workspace Playwright shards against real PostgreSQL. The production build, module graph and packaging checks remain mandatory. Keep web code, fixtures, test configuration, shared application and contracts, persistence, authorization, dependency or build inputs and this workflow. Isolated infrastructure, deployment scripts or Discord-only operations can be unrelated.",
           "mcp": "End-to-end MCP browser and worker acceptance against PostgreSQL. Keep MCP, bot and worker integration, authentication, case operations, shared application services and contracts, database, dependencies, harness and CI wiring. Unrelated infrastructure, documentation or display styling can be outside this scope."
         }
     secrets:
@@ -140,6 +140,13 @@ jobs:
       - name: Serial database acceptance
         if: matrix.lane != 'workspace'
         run: npm --ignore-scripts run ci:${{ matrix.lane }}:prepared
+      # Packaging reads the emitted Next.js traces. Keep one production build on the
+      # existing database runner when neither Playwright shard will build the app.
+      - name: Validate workspace production build without Playwright
+        if: >-
+          matrix.lane == 'native-database' && needs.select-ci.result == 'success' &&
+          contains(needs.select-ci.outputs.skip-list, ',workspace,')
+        run: npm --ignore-scripts run ci:workspace:build
       - name: Workspace acceptance
         if: matrix.lane == 'workspace'
         run: npm --ignore-scripts run ci:workspace:build && npm --ignore-scripts run web:e2e:workspace -- --fully-parallel --workers=1 --shard=${{ matrix.part }}/2 && npm --ignore-scripts run db:check:rls
