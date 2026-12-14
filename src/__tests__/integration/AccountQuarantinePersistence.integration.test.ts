@@ -954,6 +954,58 @@ describeIntegration('compromised-account quarantine persistence (integration)', 
     );
   });
 
+  it('checks the approved case revision under lock before claiming any pending case', async () => {
+    const serverId = 'guild-reopened';
+    const userId = 'user-reopened';
+    await new ServerRepository(prisma).getOrCreateServer(serverId);
+    await new UserRepository(prisma).getOrCreateUser(userId, 'terminal-target');
+    const verifications = new VerificationEventRepository(prisma);
+    const sibling = await verifications.createFromDetection(
+      null,
+      serverId,
+      userId,
+      VerificationStatus.PENDING
+    );
+    const approved = await verifications.createFromDetection(
+      null,
+      serverId,
+      userId,
+      VerificationStatus.PENDING
+    );
+    const expectedCase = { caseId: approved.id, revision: approved.case_revision };
+    const attemptId = `${CASE_TERMINAL_ACTION_ATTEMPT_PREFIX}revision`;
+    const ids = [sibling.id, approved.id];
+    await verifications.update(approved.id, { status: VerificationStatus.VERIFIED });
+    const reopened = await verifications.reopen(approved.id);
+    expect(reopened?.case_revision).toBe(expectedCase.revision + 1);
+
+    await expect(
+      verifications.claimTerminalActions(ids, serverId, userId, attemptId, undefined, expectedCase)
+    ).resolves.toBeNull();
+    await expect(
+      verifications.claimTerminalActions(
+        [sibling.id],
+        serverId,
+        userId,
+        attemptId,
+        undefined,
+        expectedCase
+      )
+    ).resolves.toBeNull();
+    for (const id of ids) {
+      expect(await verifications.findById(id)).toMatchObject({
+        status: VerificationStatus.PENDING,
+        quarantine_attempt_id: null,
+      });
+    }
+    await expect(
+      verifications.claimTerminalActions(ids, serverId, userId, attemptId, undefined, {
+        caseId: approved.id,
+        revision: expectedCase.revision + 1,
+      })
+    ).resolves.toHaveLength(2);
+  });
+
   it('atomically completes parked and ordinary pending cases after a terminal action', async () => {
     const serverId = 'guild-terminal-action-claim';
     const userId = 'user-terminal-action-claim';

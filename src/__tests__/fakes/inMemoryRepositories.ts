@@ -17,6 +17,7 @@ import {
 } from '../../repositories/reportIntakeProcessing';
 import {
   hasAutomaticResponseAttention,
+  type ExpectedCaseRevision,
   readAutomaticModerationResponse,
   type ReportAnalysisOutcome,
   materializeSetupStoredChange,
@@ -1152,12 +1153,16 @@ export class InMemoryVerificationEventRepository implements IVerificationEventRe
     ids: readonly string[],
     serverId: string,
     userId: string,
-    attemptId: string
+    attemptId: string,
+    _reportBanAttempt?: { operationId: string; attemptToken: string },
+    expectedCase?: ExpectedCaseRevision
   ): Promise<VerificationEvent[] | null> {
+    if (expectedCase && !ids.includes(expectedCase.caseId)) return null;
     const eventIndexes = ids.map((id) =>
       this.events.findIndex(
         (event) =>
           event.id === id &&
+          (expectedCase?.caseId !== id || event.case_revision === expectedCase.revision) &&
           event.server_id === serverId &&
           event.user_id === userId &&
           event.status === VerificationStatus.PENDING &&

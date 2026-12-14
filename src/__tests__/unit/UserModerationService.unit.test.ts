@@ -1139,6 +1139,62 @@ describe('UserModerationService (unit)', () => {
     expect(member.kick).not.toHaveBeenCalled();
   });
 
+  it.each(['ban', 'ban by ID', 'kick'] as const)(
+    'blocks a %s when the approved case reopens between the pending read and terminal claim',
+    async (action) => {
+      const { guild, userId, moderator, service } = preemptiveBanFixture();
+      const member = buildMember(guild.id, userId);
+      const event = await createPendingCase(guild.id, userId);
+      const expectedCase = { caseId: event.id, revision: event.case_revision };
+      const claim = verificationEventRepository.claimTerminalActions.bind(
+        verificationEventRepository
+      );
+      jest
+        .spyOn(verificationEventRepository, 'claimTerminalActions')
+        .mockImplementationOnce(async (...args) => {
+          await verificationEventRepository.update(event.id, {
+            status: VerificationStatus.VERIFIED,
+          });
+          await verificationEventRepository.reopen(event.id);
+          return claim(...args);
+        });
+
+      const args = ['Reason', moderator, undefined, undefined, expectedCase] as const;
+      const result =
+        action === 'ban by ID'
+          ? service.banUserById(guild as unknown as Guild, userId, ...args)
+          : action === 'ban'
+            ? service.banUser(member, ...args)
+            : service.kickUser(member, ...args);
+
+      await expect(result).rejects.toMatchObject({ code: 'stale_state' });
+      expect(member.ban).not.toHaveBeenCalled();
+      expect(member.kick).not.toHaveBeenCalled();
+      expect(guild.bans.create).not.toHaveBeenCalled();
+      expect(await verificationEventRepository.findById(event.id)).toMatchObject({
+        case_revision: expectedCase.revision + 1,
+        status: VerificationStatus.PENDING,
+        quarantine_attempt_id: null,
+      });
+    }
+  );
+
+  it('does not turn a closed case into a standalone kick when no pending cases remain', async () => {
+    const member = buildMember('guild-1', 'user-1');
+    const expectedCase = { caseId: 'closed-case', revision: 0 };
+    await expect(
+      buildService().kickUser(
+        member,
+        'Reason',
+        { id: 'mod' } as User,
+        undefined,
+        undefined,
+        expectedCase
+      )
+    ).rejects.toMatchObject({ code: 'stale_state' });
+    expect(member.kick).not.toHaveBeenCalled();
+  });
+
   it('claims terminal ownership before kicking a parked account', async () => {
     const guildId = 'guild-kick-terminal-claim';
     const userId = 'user-kick-terminal-claim';

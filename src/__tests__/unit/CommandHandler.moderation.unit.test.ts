@@ -387,6 +387,51 @@ describe('CommandHandler moderation commands (unit)', () => {
     });
   });
 
+  it.each(['member', 'departed', 'unavailable'] as const)(
+    'resolves a message author before opening a ban form with membership %s',
+    async (membership) => {
+      const { handler } = buildHandler();
+      const author = { id: 'user-2', tag: 'target#0001' };
+      const fetch = jest.fn();
+      if (membership === 'member') fetch.mockResolvedValue({ id: author.id });
+      else fetch.mockRejectedValue({ code: membership === 'departed' ? 10007 : 50013 });
+      const interaction = {
+        commandName: BAN_USER_CONTEXT_COMMAND_NAME,
+        user: { id: 'ban-mod-1' },
+        targetMessage: { id: 'message-1', channelId: 'channel-1', author },
+        guild: {
+          id: 'guild-1',
+          client: { user: { id: 'bot-1' } },
+          members: { me: { permissions: { has: () => true } }, fetch },
+        },
+        memberPermissions: {
+          has: (permission: bigint) => permission === PermissionFlagsBits.BanMembers,
+        },
+        reply: jest.fn(),
+        showModal: jest.fn(),
+      };
+
+      await handler.handleMessageContextMenuCommand(interaction as never);
+
+      if (membership === 'unavailable') {
+        expect(interaction.showModal).not.toHaveBeenCalled();
+        expect(interaction.reply).toHaveBeenCalledWith({
+          content: expect.stringMatching(/could not verify.*membership/i),
+          flags: MessageFlags.Ephemeral,
+        });
+      } else {
+        expect(interaction.showModal).toHaveBeenCalledTimes(1);
+        const summary = interaction.showModal.mock.calls[0][0].toJSON().components[0].content;
+        expect(summary).toContain(author.id);
+        expect(summary).toContain('guild-1');
+        if (membership === 'departed')
+          expect(summary).toMatch(/no longer a member.*submit bans this account by ID/i);
+        else expect(summary).not.toMatch(/by ID|no longer a member/i);
+      }
+      expect(fetch).toHaveBeenCalledWith({ user: author.id, force: true });
+    }
+  );
+
   it('shows a native Kick User message reason modal for Kick Members moderators', async () => {
     const { handler } = buildHandler();
     const targetUser = { id: '12345678901234567890', tag: 'target#0001' } as any;

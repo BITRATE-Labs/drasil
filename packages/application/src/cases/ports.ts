@@ -31,6 +31,17 @@ export interface CaseWorkflowInput {
 export interface BoundCaseWorkflowInput extends CaseWorkflowInput {
   readonly caseId: string;
 }
+/** Captured at confirmation by the trusted caller, outside the command payload. */
+export interface ExpectedCaseRevision {
+  readonly caseId: string;
+  readonly revision: number;
+}
+export interface CaseEnforcementInput extends CaseWorkflowInput {
+  readonly caseId?: string;
+  readonly expectedCase?: ExpectedCaseRevision;
+  readonly reason: string;
+  readonly detectionEventId: string | undefined;
+}
 export interface CaseSource {
   readonly source: 'message_context_case';
   readonly source_channel_id: string;
@@ -71,26 +82,9 @@ export interface CaseWorkflows {
   manualFlag(input: CaseWorkflowInput & { readonly reason: string | undefined }): Promise<boolean>;
   verify(input: BoundCaseWorkflowInput): Promise<boolean>;
   closeNoAction(input: BoundCaseWorkflowInput): Promise<number>;
-  kick(
-    input: CaseWorkflowInput & {
-      readonly caseId?: string;
-      readonly reason: string;
-      readonly detectionEventId: string | undefined;
-    }
-  ): Promise<boolean>;
-  ban(
-    input: CaseWorkflowInput & {
-      readonly caseId?: string;
-      readonly reason: string;
-      readonly detectionEventId: string | undefined;
-    }
-  ): Promise<boolean>;
-  banById(
-    input: BoundCaseWorkflowInput & {
-      readonly reason: string;
-      readonly detectionEventId: string | undefined;
-    }
-  ): Promise<boolean>;
+  kick(input: CaseEnforcementInput): Promise<boolean>;
+  ban(input: CaseEnforcementInput): Promise<boolean>;
+  banById(input: CaseEnforcementInput & BoundCaseWorkflowInput): Promise<boolean>;
   repair(input: BoundCaseWorkflowInput): Promise<CaseRepairResult>;
   reopen(input: BoundCaseWorkflowInput & { readonly caseId: string }): Promise<boolean>;
   refresh(input: BoundCaseWorkflowInput & { readonly caseId: string }): Promise<CaseRefreshResult>;

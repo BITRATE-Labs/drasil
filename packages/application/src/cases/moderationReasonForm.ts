@@ -16,14 +16,15 @@ export interface ModerationReasonFormCopy {
 }
 
 function describeEffect({ action, source, departed }: ModerationReasonFormInput): string {
+  const resolvesCases = source === 'case' || source === 'native';
   if (action === 'kick') {
     if (departed) return 'This account has left the server. Only current members can be kicked.';
-    const resolution = source === 'case' ? ' and resolves pending cases as kicked' : '';
+    const resolution = resolvesCases ? ' and resolves pending cases as kicked' : '';
     return `Submit kicks this member${resolution}. They can rejoin.`;
   }
   const submit =
     source === 'report' || source === 'observed' ? 'Submit queues a ban for' : 'Submit bans';
-  const resolution = source === 'case' ? ' and resolves pending cases as banned' : '';
+  const resolution = resolvesCases ? ' and resolves pending cases as banned' : '';
   const target = departed ? 'this account by ID' : 'this account';
   const departure = departed ? 'This account is no longer a member. ' : '';
   return `${departure}${submit} ${target}${resolution}. A ban prevents rejoining.`;

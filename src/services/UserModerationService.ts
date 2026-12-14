@@ -1,4 +1,8 @@
-import { readAutomaticModerationResponse } from '@drasil/application';
+import {
+  ActionDeniedError,
+  type ExpectedCaseRevision,
+  readAutomaticModerationResponse,
+} from '@drasil/application';
 import { IDetectionEventsRepository } from '../repositories/DetectionEventsRepository';
 import { isDiscordUnknownBanError } from '../utils/discordErrors';
 import { randomUUID } from 'node:crypto';
@@ -132,7 +136,8 @@ export interface IUserModerationService {
     reason: string,
     moderator: User,
     detectionEventId?: string,
-    nativeLifecycle?: NativeEnforcementLifecycle
+    nativeLifecycle?: NativeEnforcementLifecycle,
+    expectedCase?: ExpectedCaseRevision
   ): Promise<boolean>;
 
   banUserById(
@@ -141,7 +146,8 @@ export interface IUserModerationService {
     reason: string,
     moderator: User,
     detectionEventId?: string,
-    nativeLifecycle?: NativeEnforcementLifecycle
+    nativeLifecycle?: NativeEnforcementLifecycle,
+    expectedCase?: ExpectedCaseRevision
   ): Promise<boolean>;
 
   kickUser(
@@ -149,7 +155,8 @@ export interface IUserModerationService {
     reason: string,
     moderator: User,
     detectionEventId?: string,
-    nativeLifecycle?: NativeEnforcementLifecycle
+    nativeLifecycle?: NativeEnforcementLifecycle,
+    expectedCase?: ExpectedCaseRevision
   ): Promise<boolean>;
 
   /**
@@ -773,12 +780,21 @@ export class UserModerationService implements IUserModerationService, ICombinedB
   private async claimPendingTerminalActions(
     events: readonly VerificationEvent[],
     ownedAttemptId?: string,
-    reportBanAttempt?: { operationId: string; attemptToken: string }
+    reportBanAttempt?: { operationId: string; attemptToken: string },
+    expectedCase?: ExpectedCaseRevision
   ): Promise<{
     events: VerificationEvent[];
     originalEvents: VerificationEvent[];
     attemptId: string | null;
   }> {
+    // A resolved case must never fall through to a standalone action with no claim.
+    if (
+      expectedCase &&
+      !events.some(
+        (event) => event.id === expectedCase.caseId && event.case_revision === expectedCase.revision
+      )
+    )
+      throw new ActionDeniedError('stale_state');
     this.assertNoQuarantineInProgress(events);
     if (events.length === 0) {
       return { events: [], originalEvents: [], attemptId: null };
@@ -791,9 +807,11 @@ export class UserModerationService implements IUserModerationService, ICombinedB
       firstEvent.server_id,
       firstEvent.user_id,
       attemptId,
-      reportBanAttempt
+      reportBanAttempt,
+      expectedCase
     );
     if (!claimedEvents) {
+      if (expectedCase) throw new ActionDeniedError('stale_state');
       throw new Error(
         'Account quarantine attention or release started before the terminal action could claim the case.'
       );
@@ -1908,12 +1926,11 @@ export class UserModerationService implements IUserModerationService, ICombinedB
     reason: string,
     moderator: User,
     detectionEventId?: string,
-    nativeLifecycle?: NativeEnforcementLifecycle
+    nativeLifecycle?: NativeEnforcementLifecycle,
+    expectedCase?: ExpectedCaseRevision
   ): Promise<boolean> {
     try {
-      if (nativeLifecycle)
-        await this.performDiscordMemberBan(member, reason, undefined, nativeLifecycle);
-      else await this.performDiscordMemberBan(member, reason);
+      await this.performDiscordMemberBan(member, reason, undefined, nativeLifecycle, expectedCase);
       return await this.finalizeSuccessfulMemberBan(member, reason, moderator, detectionEventId);
     } catch (error) {
       console.error(`Failed to ban user ${member.user.tag}:`, error);
@@ -1965,7 +1982,8 @@ export class UserModerationService implements IUserModerationService, ICombinedB
     member: GuildMember,
     reason: string,
     lifecycle?: ObservedBanLifecycle,
-    nativeLifecycle?: NativeEnforcementLifecycle
+    nativeLifecycle?: NativeEnforcementLifecycle,
+    expectedCase?: ExpectedCaseRevision
   ): Promise<void> {
     const pendingVerificationEvents = await this.getPendingVerificationEvents(member);
     const attemptId = lifecycle
@@ -1977,7 +1995,8 @@ export class UserModerationService implements IUserModerationService, ICombinedB
       attemptId,
       lifecycle
         ? { operationId: lifecycle.operationId, attemptToken: lifecycle.attemptToken }
-        : undefined
+        : undefined,
+      expectedCase
     );
     const auditReason = reason.trim().slice(0, DISCORD_AUDIT_LOG_REASON_MAX_LENGTH);
     try {
@@ -2523,14 +2542,20 @@ export class UserModerationService implements IUserModerationService, ICombinedB
     reason: string,
     moderator: User,
     detectionEventId?: string,
-    nativeLifecycle?: NativeEnforcementLifecycle
+    nativeLifecycle?: NativeEnforcementLifecycle,
+    expectedCase?: ExpectedCaseRevision
   ): Promise<boolean> {
     let acknowledged = false;
     let dispatched = false;
     let step: KickExecutionError['step'] = 'persistence';
     try {
       const pendingVerificationEvents = await this.getPendingVerificationEvents(member);
-      const terminalClaim = await this.claimPendingTerminalActions(pendingVerificationEvents);
+      const terminalClaim = await this.claimPendingTerminalActions(
+        pendingVerificationEvents,
+        undefined,
+        undefined,
+        expectedCase
+      );
       const claimedVerificationEvents = terminalClaim.events;
       const verificationEvent =
         claimedVerificationEvents.length > 0 ? claimedVerificationEvents[0] : null;
@@ -2642,7 +2667,11 @@ export class UserModerationService implements IUserModerationService, ICombinedB
       return true;
     } catch (error) {
       console.error(`Failed to kick user ${member.user.tag}:`, error);
-      if (error instanceof KickExecutionError) throw error;
+      if (
+        error instanceof KickExecutionError ||
+        (!dispatched && error instanceof ActionDeniedError)
+      )
+        throw error;
       throw new KickExecutionError(
         acknowledged ? 'kicked' : dispatched ? 'unknown' : 'failed',
         step,
@@ -2657,7 +2686,8 @@ export class UserModerationService implements IUserModerationService, ICombinedB
     reason: string,
     moderator: User,
     detectionEventId?: string,
-    nativeLifecycle?: NativeEnforcementLifecycle
+    nativeLifecycle?: NativeEnforcementLifecycle,
+    expectedCase?: ExpectedCaseRevision
   ): Promise<boolean> {
     try {
       if (userId === moderator.id || userId === guild.ownerId || userId === guild.client.user?.id)
@@ -2679,7 +2709,12 @@ export class UserModerationService implements IUserModerationService, ICombinedB
       const pendingVerificationEvents = verificationEvents.filter(
         (event) => event.status === VerificationStatus.PENDING
       );
-      const terminalClaim = await this.claimPendingTerminalActions(pendingVerificationEvents);
+      const terminalClaim = await this.claimPendingTerminalActions(
+        pendingVerificationEvents,
+        undefined,
+        undefined,
+        expectedCase
+      );
       const claimedVerificationEvents = terminalClaim.events;
       const resolvedAt = new Date();
       let resolvedEvents: Array<{

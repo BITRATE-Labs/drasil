@@ -34,7 +34,7 @@ import { ISecurityActionService } from '../services/SecurityActionService';
 import { getDetectionResponseSettings } from '../utils/detectionResponseSettings';
 import { moderationIdentity, type ModeratorUserAction } from '../utils/moderationReasonForms';
 import { BanTargetError } from '../services/UserModerationService';
-import { getDiscordErrorCode } from '../utils/discordErrors';
+import { DISCORD_UNKNOWN_MEMBER_ERROR_CODE, getDiscordErrorCode } from '../utils/discordErrors';
 import { requestSlashCommandConfirmation } from '../utils/slashCommandConfirmations';
 
 type ModerationCommandInteraction =
@@ -236,7 +236,7 @@ export class ModerationCommandHandler {
 
     await requestSlashCommandConfirmation(interaction, {
       confirmation: { action: 'ban_user', targetId: target.id },
-      message: `Ban ${moderationIdentity(target.id, target.tag)} by ID from ${moderationIdentity(guild.id, guild.name)}? This blocks the account from joining, even if it has never been a member.`,
+      message: `Ban ${moderationIdentity(target.id, target.tag)} by ID from ${moderationIdentity(guild.id, guild.name)}? This blocks the account from joining, even if it has never been a member. It also resolves pending cases as banned.`,
       confirmLabel: 'Ban by ID',
       confirmStyle: ButtonStyle.Danger,
       execute: async (buttonInteraction, evidence) => {
@@ -372,6 +372,7 @@ export class ModerationCommandHandler {
       return;
     }
 
+    let departed = false;
     if (action === 'ban') {
       if (!(await this.canUseModeratorBanAction(guild))) {
         await interaction.reply({
@@ -380,6 +381,23 @@ export class ModerationCommandHandler {
           flags: MessageFlags.Ephemeral,
         });
         return;
+      }
+      if (sourceMessageId) {
+        // Message context commands identify the author but do not supply targetMember.
+        try {
+          await guild.members.fetch({ user: targetUser.id, force: true });
+        } catch (error) {
+          if (getDiscordErrorCode(error) !== DISCORD_UNKNOWN_MEMBER_ERROR_CODE) {
+            await interaction.reply({
+              content: 'Could not verify the message author’s membership. No ban was sent.',
+              flags: MessageFlags.Ephemeral,
+            });
+            return;
+          }
+          departed = true;
+        }
+      } else {
+        departed = 'targetMember' in interaction && interaction.targetMember === null;
       }
     } else {
       if (!(await this.canUseModeratorKickAction(guild))) {
@@ -427,8 +445,7 @@ export class ModerationCommandHandler {
         guildName: guild.name,
         targetName: targetUser.tag,
         reasonRequired,
-        departed:
-          action === 'ban' && 'targetMember' in interaction && interaction.targetMember === null,
+        departed,
       }
     );
   }

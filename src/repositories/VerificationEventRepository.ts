@@ -1,3 +1,4 @@
+import type { ExpectedCaseRevision } from '@drasil/application';
 import {
   reportBanPhases,
   parseReportBanOwnershipFence,
@@ -136,7 +137,8 @@ export interface IVerificationEventRepository {
     serverId: string,
     userId: string,
     attemptId: string,
-    reportBanAttempt?: { operationId: string; attemptToken: string }
+    reportBanAttempt?: { operationId: string; attemptToken: string },
+    expectedCase?: ExpectedCaseRevision
   ): Promise<VerificationEvent[] | null>;
   completeTerminalActions(
     completions: readonly TerminalActionCompletion[],
@@ -446,7 +448,8 @@ export class VerificationEventRepository implements IVerificationEventRepository
     serverId: string,
     userId: string,
     attemptId: string,
-    reportBanAttempt?: { operationId: string; attemptToken: string }
+    reportBanAttempt?: { operationId: string; attemptToken: string },
+    expectedCase?: ExpectedCaseRevision
   ): Promise<VerificationEvent[] | null> {
     if (!attemptId.startsWith(CASE_TERMINAL_ACTION_ATTEMPT_PREFIX) || ids.length === 0) {
       throw new RepositoryError(
@@ -464,7 +467,17 @@ export class VerificationEventRepository implements IVerificationEventRepository
           if (owner[0]?.token !== reportBanAttempt.attemptToken || owner[0]?.phase !== 'preparing')
             return null;
         }
-        await transaction.$queryRaw`SELECT id FROM verification_events WHERE id::text = ANY(${[...ids].sort()}::text[]) ORDER BY id FOR UPDATE`;
+        // Reopening preserves the ID. Check the approved revision under the same locks as the claim.
+        const locked = await transaction.$queryRaw<Array<{ id: string; case_revision: number }>>`
+          SELECT id, case_revision FROM verification_events
+          WHERE id::text = ANY(${[...ids].sort()}::text[]) ORDER BY id FOR UPDATE`;
+        if (
+          expectedCase &&
+          !locked.some(
+            (row) => row.id === expectedCase.caseId && row.case_revision === expectedCase.revision
+          )
+        )
+          return null;
         const claimed = await transaction.verification_events.updateMany({
           where: {
             id: { in: [...ids] },

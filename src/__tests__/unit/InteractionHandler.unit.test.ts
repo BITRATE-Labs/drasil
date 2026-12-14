@@ -20,7 +20,7 @@ import {
 import { ModerationCommandHandler } from '../../controllers/ModerationCommandHandler';
 import { InteractionHandler } from '../../controllers/InteractionHandler';
 import { INotificationManager } from '../../services/NotificationManager';
-import { IUserModerationService } from '../../services/UserModerationService';
+import { IUserModerationService, KickExecutionError } from '../../services/UserModerationService';
 import { ISecurityActionService } from '../../services/SecurityActionService';
 import { IRoleGateService } from '../../services/RoleGateService';
 import { IVerificationEventRepository } from '../../repositories/VerificationEventRepository';
@@ -2010,7 +2010,10 @@ describe('InteractionHandler (unit)', () => {
           action === 'ban'
             ? 'Banned by moderator during verification'
             : 'Kicked by moderator during verification',
-          submission.user
+          submission.user,
+          undefined,
+          undefined,
+          { caseId: 'ver-1', revision: 0 }
         );
       expect(configService.getServerConfig).toHaveBeenCalledWith('guild-1', {
         forceRefresh: true,
@@ -2074,6 +2077,33 @@ describe('InteractionHandler (unit)', () => {
         expect.objectContaining({
           content: expect.stringMatching(/case changed/i),
         })
+      );
+    }
+  );
+
+  it.each(['member', 'departed'] as const)(
+    'rejects a %s ban if the case reopens while the Discord lookup is pending',
+    async (membership) => {
+      const handler = createHandler();
+      const submission = moderationSubmission('', 'reopened-during-lookup');
+      await issueModerationModal(handler, submission);
+      const guild = await client.guilds.fetch('guild-1');
+      (guild.members.fetch as jest.Mock).mockImplementationOnce(async () => {
+        const reopened = { ...buildVerificationEvent('ver-1', 'user-1'), case_revision: 1 };
+        verificationEventRepository.findById.mockResolvedValue(reopened);
+        verificationEventRepository.findActiveByUserAndServer.mockResolvedValue(reopened);
+        if (membership === 'departed')
+          throw Object.assign(new Error('Unknown member'), { code: 10007 });
+        return buildMember('guild-1', 'user-1');
+      });
+
+      await handler.handleModalSubmit(submission);
+
+      expect(guild.members.fetch).toHaveBeenCalledWith({ user: 'user-1', force: true });
+      expect(userModerationService.banUser).not.toHaveBeenCalled();
+      expect(userModerationService.banUserById).not.toHaveBeenCalled();
+      expect(submission.editReply).toHaveBeenCalledWith(
+        expect.objectContaining({ content: expect.stringMatching(/case changed/i) })
       );
     }
   );
@@ -2142,7 +2172,10 @@ describe('InteractionHandler (unit)', () => {
     expect(userModerationService.banUser).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'user-1' }),
       reason,
-      interaction.user
+      interaction.user,
+      undefined,
+      undefined,
+      { caseId: 'ver-1', revision: 0 }
     );
     expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
     expect(interaction.editReply).toHaveBeenCalledWith(
@@ -2191,7 +2224,10 @@ describe('InteractionHandler (unit)', () => {
       expect.objectContaining({ id: 'guild-1' }),
       'user-left',
       'ban after leave',
-      interaction.user
+      interaction.user,
+      undefined,
+      undefined,
+      { caseId: 'ver-1', revision: 0 }
     );
   });
 
@@ -2367,7 +2403,10 @@ describe('InteractionHandler (unit)', () => {
     expect(userModerationService.kickUser).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'user-1' }),
       'Kicked by moderator during verification',
-      interaction.user
+      interaction.user,
+      undefined,
+      undefined,
+      { caseId: 'ver-1', revision: 0 }
     );
     expect(interaction.editReply).toHaveBeenCalledWith({
       content: 'Kicked <@user-1> and resolved pending verification cases as kicked.',
@@ -2655,6 +2694,40 @@ describe('InteractionHandler (unit)', () => {
       );
       expect(other).not.toHaveBeenCalled();
       expect(userModerationService.banUserById).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    ['kicked', 'persistence', 'Kicked <@user-1>. Drasil could not save all moderation updates.'],
+    ['kicked', 'notification', 'Kicked <@user-1>. Drasil could not deliver all notifications.'],
+    [
+      'failed',
+      'kick',
+      'Discord rejected the kick for <@user-1>. Check permissions and role hierarchy.',
+    ],
+    ['failed', 'persistence', 'Drasil could not prepare the kick for <@user-1>. No kick was sent.'],
+    [
+      'unknown',
+      'kick',
+      'The kick outcome for <@user-1> could not be confirmed. Check the member and audit log before trying again.',
+    ],
+  ] as const)(
+    'reports a %s kick at %s without leaking private details',
+    async (outcome, step, expected) => {
+      const { handler, modalId } = await openNativeForm('kick');
+      const submit = moderationSubmission(modalId, 'kick-outcome');
+      grantOnlyKickMembersPermission(submit);
+      userModerationService.kickUser.mockRejectedValueOnce(
+        new KickExecutionError(outcome, step, new Error('Internal details and Reviewed evidence'))
+      );
+
+      await handler.handleModalSubmit(submit);
+
+      expect(userModerationService.kickUser).toHaveBeenCalledTimes(1);
+      expect(submit.editReply).toHaveBeenCalledWith({
+        content: expected,
+        allowedMentions: { parse: [] },
+      });
     }
   );
 

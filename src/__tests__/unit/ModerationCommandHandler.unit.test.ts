@@ -162,6 +162,9 @@ test('accepts an exact raw Discord ID for a never-member', async () => {
   await f.handler.handleSlashCommand(f.interaction);
   expect(f.interaction.editReply.mock.calls[0][0].content).toContain(id);
   expect(f.interaction.editReply.mock.calls[0][0].content).toContain('Fictional Server');
+  expect(f.interaction.editReply.mock.calls[0][0].content).toMatch(
+    /resolves pending cases as banned/i
+  );
   expect(f.interaction.showModal).not.toHaveBeenCalled();
   await f.confirm();
   expect(f.userModerationService.banUserById).toHaveBeenCalledWith(

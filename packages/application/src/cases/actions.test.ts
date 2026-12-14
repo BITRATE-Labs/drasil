@@ -1,4 +1,5 @@
 import { createCaseActions } from './actions';
+import { caseCommandSchema } from './commands';
 import type { CaseDependencies } from './ports';
 import type { ActionContext } from '../context';
 
@@ -190,6 +191,48 @@ test('queued_source_and_responder_roles_do_not_grant_case_authority', async () =
     code: 'permission_denied',
   });
 });
+test.each(['ban_case_user', 'ban_case_user_by_id', 'kick_case_user'] as const)(
+  '%s checks the approved revision against both the bound case and active case',
+  async (kind) => {
+    const { deps, state, actions } = arrange();
+    const command = {
+      kind,
+      caseId: state.id,
+      targetUserId: state.user_id,
+      reason: null,
+      detectionEventId: null,
+    };
+    const expectedCase = { caseId: state.id, revision: 2 };
+    const direct = { ...context, source: 'discord_interaction' };
+    const denial = { kind: 'denied', code: 'stale_state' };
+    jest.spyOn(deps.authority, 'loadFresh').mockResolvedValue({
+      guildId: context.guildId,
+      userId: 'actor-1',
+      owner: false,
+      present: true,
+      permissions: '8',
+      roleIds: [],
+    });
+    const approved = { ...state, case_revision: 2 };
+    const reopened = { ...state, case_revision: 3 };
+    const stored = jest.spyOn(deps.repository, 'findById').mockResolvedValue(reopened);
+    const active = jest.spyOn(deps.repository, 'findActive').mockResolvedValue(approved);
+    expect(await actions.execute(direct, command, expectedCase)).toEqual(denial);
+    stored.mockResolvedValue(approved);
+    active.mockResolvedValueOnce(reopened);
+    expect(await actions.execute(direct, command, expectedCase)).toEqual(denial);
+    expect(await actions.execute(direct, command, { caseId: 'other', revision: 2 })).toEqual({
+      kind: 'denied',
+      code: 'binding_mismatch',
+    });
+    expect((await actions.execute(direct, command, expectedCase)).kind).toBe('outcome');
+    expect(caseCommandSchema.safeParse({ ...command, expectedCase }).success).toBe(false);
+    expect(caseCommandSchema.safeParse({ ...command, expectedCaseRevision: 2 }).success).toBe(
+      false
+    );
+  }
+);
+
 test('mutable_policy_denial_precedes_new_moderation_effects', async () => {
   const fixture = arrange();
   fixture.deps.authority.loadFresh = async (): ReturnType<

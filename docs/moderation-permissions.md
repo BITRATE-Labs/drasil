@@ -32,6 +32,10 @@ Discord does not expose a `Manage Members` permission. Drasil uses Discord's
 The form identifies the account, server and effect. Check these before submitting.
 Closing it takes no action. For a picked user, `/ban` prefills any reason you supplied.
 If the server requires a reason for `user-id`, supply it in the command.
+Direct bans and kicks also resolve pending cases for that account in this server.
+A message ban checks the author’s membership before opening the form. If Discord
+confirms the author left, the form warns that the ban will use the account ID.
+Reopening a case invalidates forms issued for that case before it reopened.
 
 Each server controls whether a reason is required through these settings.
 

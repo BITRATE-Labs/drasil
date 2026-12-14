@@ -12,6 +12,8 @@ import type { ActionResult, ActionDenialCode } from '../results';
 import type { CaseCommand } from './commands';
 import type {
   CaseDependencies,
+  CaseState,
+  ExpectedCaseRevision,
   CaseWorkflowInput,
   CaseOpenResult,
   CaseRepairResult,
@@ -51,7 +53,11 @@ export type CaseOutcome =
   | { readonly kind: 'sync_existing_ban'; readonly count: number }
   | BooleanCaseOutcome;
 export interface CaseActions {
-  execute(context: ActionContext, command: CaseCommand): Promise<ActionResult<CaseOutcome>>;
+  execute(
+    context: ActionContext,
+    command: CaseCommand,
+    expectedCase?: ExpectedCaseRevision
+  ): Promise<ActionResult<CaseOutcome>>;
 }
 export function caseRequiredPermissions(
   command: Pick<CaseCommand, 'kind'> & { readonly intent?: string }
@@ -85,29 +91,37 @@ async function authorizeCase(
   if (actor.guildId !== context.guildId || actor.userId !== context.actor.userId)
     return 'binding_mismatch';
   if (!hasAuthority(actor, caseRequiredPermissions(command))) return 'permission_denied';
+  if (
+    (command.kind === 'ban_user' || command.kind === 'kick_user') &&
+    command.targetUserId === context.actor.userId
+  )
+    return 'permission_denied';
 
   return null;
+}
+
+function matchesExpectedCase(state: CaseState, expected?: ExpectedCaseRevision): boolean {
+  return !expected || (state.id === expected.caseId && state.case_revision === expected.revision);
 }
 
 async function validateCaseState(
   deps: CaseDependencies,
   context: ActionContext,
-  command: CaseCommand
+  command: CaseCommand,
+  expectedCase?: ExpectedCaseRevision
 ): Promise<ActionDenialCode | null> {
-  if (
-    (command.kind === 'ban_user' || command.kind === 'kick_user') &&
-    context.actor.kind === 'user' &&
-    command.targetUserId === context.actor.userId
-  )
-    return 'permission_denied';
+  if (expectedCase && (!('caseId' in command) || command.caseId !== expectedCase.caseId))
+    return 'binding_mismatch';
   if ('caseId' in command) {
     const state = await deps.repository.findById(command.caseId);
     if (!state || state.server_id !== context.guildId || state.user_id !== command.targetUserId)
       return 'binding_mismatch';
+    if (!matchesExpectedCase(state, expectedCase)) return 'stale_state';
     if (command.kind !== 'refresh_case_notification' && command.kind !== 'reopen_case') {
       if (state.status !== 'pending') return 'stale_state';
       const active = await deps.repository.findActive(context.guildId, command.targetUserId);
-      if (active?.id !== command.caseId) return 'stale_state';
+      if (active?.id !== command.caseId || !matchesExpectedCase(active, expectedCase))
+        return 'stale_state';
     }
     if (command.kind === 'reopen_case') {
       const active = await deps.repository.findActive(context.guildId, command.targetUserId);
@@ -167,7 +181,8 @@ async function executeCaseWorkflow(
   deps: CaseDependencies,
   input: CaseWorkflowInput,
   command: CaseCommand,
-  reason: string | undefined
+  reason: string | undefined,
+  expectedCase?: ExpectedCaseRevision
 ): Promise<CaseOutcome> {
   switch (command.kind) {
     case 'ban_user':
@@ -256,6 +271,7 @@ async function executeCaseWorkflow(
         succeeded: await deps.workflows.kick({
           ...input,
           caseId: command.caseId,
+          expectedCase,
           reason: caseEnforcementReason(input.sourceSurface, 'kick', reason),
           detectionEventId: command.detectionEventId ?? undefined,
         }),
@@ -266,6 +282,7 @@ async function executeCaseWorkflow(
         succeeded: await deps.workflows.ban({
           ...input,
           caseId: command.caseId,
+          expectedCase,
           reason: caseEnforcementReason(input.sourceSurface, 'ban', reason),
           detectionEventId: command.detectionEventId ?? undefined,
         }),
@@ -276,6 +293,7 @@ async function executeCaseWorkflow(
         succeeded: await deps.workflows.banById({
           ...input,
           caseId: command.caseId,
+          expectedCase,
           reason: caseEnforcementReason(input.sourceSurface, 'ban', reason),
           detectionEventId: command.detectionEventId ?? undefined,
         }),
@@ -293,14 +311,14 @@ export function caseNeedsConfirmation(command: Pick<CaseCommand, 'kind'>): boole
 
 export function createCaseActions(deps: CaseDependencies): CaseActions {
   return {
-    async execute(context, command): Promise<ActionResult<CaseOutcome>> {
+    async execute(context, command, expectedCase): Promise<ActionResult<CaseOutcome>> {
       // Consume per-attempt evidence even when fresh policy or authority later denies execution.
       const confirmationVerified =
         !caseNeedsConfirmation(command) || (await deps.confirmations.verify(context, command));
       const authorityDenial = await authorizeCase(deps, context, command);
       if (authorityDenial) return { kind: 'denied', code: authorityDenial };
       if (context.actor.kind !== 'user') return { kind: 'denied', code: 'permission_denied' };
-      const stateDenial = await validateCaseState(deps, context, command);
+      const stateDenial = await validateCaseState(deps, context, command, expectedCase);
       if (stateDenial) return { kind: 'denied', code: stateDenial };
       const referenceDenial = await validateCaseReferences(deps, context, command);
       if (referenceDenial) return { kind: 'denied', code: referenceDenial };
@@ -321,7 +339,7 @@ export function createCaseActions(deps: CaseDependencies): CaseActions {
         deps.roleGate
           ? await deps.roleGate.preview(bound).catch(() => null)
           : null;
-      const outcome = await executeCaseWorkflow(deps, input, command, reason);
+      const outcome = await executeCaseWorkflow(deps, input, command, reason, expectedCase);
       if (
         deps.roleGate &&
         roleGatePreview &&

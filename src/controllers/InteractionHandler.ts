@@ -15,6 +15,7 @@ import {
   type DetectionOutcome,
   type CaseCommand,
   type CaseOutcome,
+  type ExpectedCaseRevision,
 } from '@drasil/application';
 import { CaseActionDeniedError, requireCaseOutcome } from '../application/adapters/cases';
 import type { BotApplication } from '../application/createBotApplication';
@@ -55,7 +56,11 @@ import {
 } from '../repositories/types';
 import { VerificationHistoryFormatter } from '../utils/VerificationHistoryFormatter';
 import 'reflect-metadata';
-import { BanTargetError, IUserModerationService } from '../services/UserModerationService';
+import {
+  BanTargetError,
+  IUserModerationService,
+  KickExecutionError,
+} from '../services/UserModerationService';
 import { IVerificationEventRepository } from '../repositories/VerificationEventRepository';
 import { IDetectionEventsRepository } from '../repositories/DetectionEventsRepository';
 import { IServerMemberRepository } from '../repositories/ServerMemberRepository';
@@ -2165,7 +2170,8 @@ export class InteractionHandler implements IInteractionHandler {
 
   private async executeConfirmedCaseAction(
     interaction: ButtonInteraction | ModalSubmitInteraction,
-    command: CaseCommand
+    command: CaseCommand,
+    expectedCase?: ExpectedCaseRevision
   ): Promise<CaseOutcome> {
     if (!this.application || !interaction.guildId)
       throw new Error('Case application is unavailable.');
@@ -2175,7 +2181,7 @@ export class InteractionHandler implements IInteractionHandler {
       requestId: interaction.id,
     });
     this.application.caseConfirmations.recordVerified(context, command);
-    return requireCaseOutcome(await this.application.cases.execute(context, command));
+    return requireCaseOutcome(await this.application.cases.execute(context, command, expectedCase));
   }
 
   private async handleRepairActiveCaseButton(
@@ -2673,20 +2679,16 @@ export class InteractionHandler implements IInteractionHandler {
         const current = await this.verificationEventRepository.findById(source.caseId);
         if (!current || current.case_revision !== source.revision)
           return 'This case changed. Refresh it before acting.';
+        const expectedCase = { caseId: source.caseId, revision: source.revision };
         return action === 'ban'
           ? this.handleVerificationBanModalSubmit(
               interaction,
               guild,
-              source.caseId,
+              expectedCase,
               targetUserId,
               reason
             )
-          : this.handleVerificationKickModalSubmit(
-              interaction,
-              source.caseId,
-              targetUserId,
-              reason
-            );
+          : this.handleVerificationKickModalSubmit(interaction, expectedCase, targetUserId, reason);
       }
       case 'native': {
         const subject = {
@@ -2719,6 +2721,19 @@ export class InteractionHandler implements IInteractionHandler {
       return `Permission or server settings no longer allow this ${action}. No action was taken.`;
     }
     if (error instanceof BanTargetError) return error.message;
+    if (error instanceof KickExecutionError) {
+      if (error.outcome === 'kicked') {
+        const followUp =
+          error.step === 'notification'
+            ? 'deliver all notifications'
+            : 'save all moderation updates';
+        return `Kicked <@${targetUserId}>. Drasil could not ${followUp}.`;
+      }
+      if (error.outcome === 'failed')
+        return error.step === 'kick'
+          ? `Discord rejected the kick for <@${targetUserId}>. Check permissions and role hierarchy.`
+          : `Drasil could not prepare the kick for <@${targetUserId}>. No kick was sent.`;
+    }
     if (getDiscordErrorCode(error) === 50013)
       return `Discord denied the ${action}. Check Drasil permissions and role hierarchy.`;
     if (getDiscordErrorCode(error) === 10013) return 'No Discord user exists with that ID.';
@@ -2819,7 +2834,7 @@ export class InteractionHandler implements IInteractionHandler {
   private async handleVerificationBanModalSubmit(
     interaction: ModalSubmitInteraction,
     guild: Guild,
-    caseId: string,
+    expectedCase: ExpectedCaseRevision,
     targetUserId: string,
     reason: string
   ): Promise<string> {
@@ -2831,13 +2846,17 @@ export class InteractionHandler implements IInteractionHandler {
         throw error;
       });
     const kind = member ? 'ban_case_user' : 'ban_case_user_by_id';
-    const outcome = await this.executeConfirmedCaseAction(interaction, {
-      kind,
-      caseId,
-      targetUserId,
-      reason: reason || null,
-      detectionEventId: null,
-    });
+    const outcome = await this.executeConfirmedCaseAction(
+      interaction,
+      {
+        kind,
+        caseId: expectedCase.caseId,
+        targetUserId,
+        reason: reason || null,
+        detectionEventId: null,
+      },
+      expectedCase
+    );
     if (outcome.kind !== kind || !outcome.succeeded) throw new Error('Case ban did not complete.');
     return `Banned <@${targetUserId}> from this server.`;
   }
@@ -2925,17 +2944,21 @@ export class InteractionHandler implements IInteractionHandler {
 
   private async handleVerificationKickModalSubmit(
     interaction: ModalSubmitInteraction,
-    caseId: string,
+    expectedCase: ExpectedCaseRevision,
     targetUserId: string,
     reason: string
   ): Promise<string> {
-    const outcome = await this.executeConfirmedCaseAction(interaction, {
-      kind: 'kick_case_user',
-      caseId,
-      targetUserId,
-      reason: reason || null,
-      detectionEventId: null,
-    });
+    const outcome = await this.executeConfirmedCaseAction(
+      interaction,
+      {
+        kind: 'kick_case_user',
+        caseId: expectedCase.caseId,
+        targetUserId,
+        reason: reason || null,
+        detectionEventId: null,
+      },
+      expectedCase
+    );
     if (outcome.kind !== 'kick_case_user' || !outcome.succeeded)
       throw new Error('Case kick did not complete.');
     return `Kicked <@${targetUserId}> and resolved pending verification cases as kicked.`;

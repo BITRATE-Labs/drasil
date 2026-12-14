@@ -10,6 +10,14 @@ it.each(['report', 'observed'] as const)(
   }
 );
 
+it.each([
+  ['ban', 'banned'],
+  ['kick', 'kicked'],
+] as const)('explains what a native %s does to pending cases', (action, status) => {
+  const copy = moderationReasonFormCopy({ action, source: 'native', reasonRequired: false });
+  expect(copy.effect).toContain(`resolves pending cases as ${status}`);
+});
+
 it('distinguishes a departed case subject from a member who can be kicked', () => {
   const options = { source: 'case', reasonRequired: false, departed: true } as const;
   const ban = moderationReasonFormCopy({ ...options, action: 'ban' });
