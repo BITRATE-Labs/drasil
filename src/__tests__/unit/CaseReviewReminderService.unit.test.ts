@@ -4,6 +4,8 @@ import type { IServerRepository } from '../../repositories/ServerRepository';
 import type { IServerMemberRepository } from '../../repositories/ServerMemberRepository';
 import type { IVerificationEventRepository } from '../../repositories/VerificationEventRepository';
 import {
+  CaseAttentionState,
+  CaseContainmentStatus,
   Server,
   ServerMember,
   VerificationEvent,
@@ -49,7 +51,10 @@ const buildPendingCase = (
     'notification_message_id' in overrides
       ? (overrides.notification_message_id ?? null)
       : 'message-1',
-  status: VerificationStatus.PENDING,
+  status: overrides.status ?? VerificationStatus.PENDING,
+  attention_state: overrides.attention_state ?? CaseAttentionState.REVIEW_REQUIRED,
+  containment_status: overrides.containment_status,
+  review_after: overrides.review_after,
   case_revision: overrides.case_revision ?? 0,
   created_at: overrides.created_at ?? updatedAt,
   updated_at: updatedAt,
@@ -299,10 +304,7 @@ describe('CaseReviewReminderService (unit)', () => {
     const content = adminSend.mock.calls[0][0].content;
     expect(content).toContain('Membership screening');
     expect(content).not.toContain('Case review');
-    expect(content).toContain(
-      'crossed the 7-day Discord membership screening/onboarding threshold'
-    );
-    expect(content).toContain('sent once per pending episode');
+    expect(content).toContain('7 days');
     expect(content).toContain('screening-user-1');
     expect(serverMemberRepository.markDiscordMemberPendingDigestSent).toHaveBeenCalledWith(
       'guild-1',
@@ -479,179 +481,288 @@ describe('CaseReviewReminderService (unit)', () => {
     expect(serverMemberRepository.markDiscordMemberPendingDigestSent).not.toHaveBeenCalled();
   });
 
-  it('does not mark screening episodes when a continuation message fails', async () => {
-    const now = new Date('2026-06-03T12:00:00.000Z');
+  it('includes the screening batch once and stamps every included episode only on success', async () => {
+    const now = new Date('2026-06-03T12:00:00Z');
     const members = Array.from({ length: 25 }, (_, index) =>
-      buildPendingScreeningMember({
-        user_id: `screening-user-${String(index + 1).padStart(2, '0')}`,
-      })
+      buildPendingScreeningMember({ user_id: 'screening-user-' + index })
     );
-    const adminSend = jest
-      .fn()
-      .mockResolvedValueOnce(undefined)
-      .mockRejectedValue(new Error('Discord continuation unavailable'));
-    const consoleWarn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const { service, configService, serverMemberRepository } = buildService({
+    const adminSend = jest.fn().mockResolvedValue(undefined);
+    const { service, serverMemberRepository } = buildService({
       server: buildServer({}),
       pendingCases: [],
-      longPendingScreeningMembers: members,
       pendingScreeningDigestMembers: members,
+      longPendingScreeningMembers: members,
       adminSend,
     });
-
-    try {
-      await service.runOnce(now);
-    } finally {
-      consoleWarn.mockRestore();
-    }
-
-    expect(adminSend.mock.calls.length).toBeGreaterThan(1);
-    expect(configService.updateServerSettings).toHaveBeenCalledWith(
+    await service.runOnce(now);
+    expect(adminSend).toHaveBeenCalledTimes(1);
+    const payload = adminSend.mock.calls[0][0];
+    expect(payload.content.length).toBeLessThanOrEqual(1900);
+    expect(payload.content).toContain('25 members');
+    expect(serverMemberRepository.markDiscordMemberPendingDigestSent).toHaveBeenCalledWith(
       'guild-1',
-      expect.objectContaining({
-        [ADMIN_REMINDER_DIGEST_LAST_SENT_AT_SETTING_KEY]: now.toISOString(),
-      })
+      members.map((member) => member.user_id),
+      now
     );
-    expect(serverMemberRepository.markDiscordMemberPendingDigestSent).not.toHaveBeenCalled();
   });
 
-  it('sends a grouped all-pending digest with direct admin links and user reminder timing', async () => {
-    const now = new Date('2026-06-03T12:00:00.000Z');
-    const staleCase = buildPendingCase(
-      new Date('2026-06-02T10:00:00.000Z'),
-      {
-        source_channel_id: 'source-channel-1',
-        source_message_id: 'source-message-1',
-      },
-      { id: 'ver-stale', user_id: 'user-stale', notification_message_id: 'admin-message-1' }
-    );
-    const freshCase = buildPendingCase(new Date('2026-06-03T10:00:00.000Z'), null, {
-      id: 'ver-fresh',
-      user_id: 'user-fresh',
-      notification_message_id: 'admin-message-2',
+  it.each(['all', 'partial', 'changed', 'none'])(
+    'summarizes large screening groups only with complete queue delivery (%s)',
+    async (mirror) => {
+      const now = new Date('2026-06-03T12:00:00Z');
+      const members = Array.from({ length: 25 }, (_, i) =>
+        buildPendingScreeningMember({ user_id: 'screening-' + i })
+      );
+      const adminSend = jest.fn().mockResolvedValue(undefined);
+      const { service, moderationQueueService, serverMemberRepository } = buildService({
+        server: buildServer({}),
+        pendingCases: [],
+        pendingScreeningDigestMembers: members,
+        longPendingScreeningMembers: members,
+        adminSend,
+      });
+      const episodes = new Map(
+        members.map((m) => [m.user_id, m.discord_member_pending_since!.getTime()])
+      );
+      if (mirror === 'partial') episodes.delete(members[0].user_id);
+      if (mirror === 'changed') episodes.set(members[0].user_id, now.getTime());
+      moderationQueueService.upsertPendingScreeningMembers.mockResolvedValue(
+        mirror === 'none' ? null : { channelId: 'queue-id', episodes }
+      );
+      await service.runOnce(now);
+      const payload = adminSend.mock.calls[0][0];
+      expect(payload.content).toContain('25 members');
+      if (mirror === 'all') {
+        expect(payload.content).toContain('<#queue-id>');
+        expect(payload.content).not.toContain('<@screening-');
+      } else {
+        for (const member of members)
+          expect(payload.content).toContain('<@' + member.user_id + '>');
+      }
+      expect(serverMemberRepository.markDiscordMemberPendingDigestSent).toHaveBeenCalledWith(
+        'guild-1',
+        members.map((m) => m.user_id),
+        now
+      );
+    }
+  );
+
+  it('orders protection and contact failures before replies, counts waits and omits handled cases', async () => {
+    const now = new Date('2026-06-03T12:00:00Z');
+    const recent = new Date('2026-06-03T11:00:00Z');
+    const due = new Date('2026-06-02T10:00:00Z');
+    const old = new Date('2026-05-15T12:00:00Z');
+    const failure = (action: string) => ({
+      action_failures: [{ action, message: 'private diagnostic', at: recent.toISOString() }],
     });
     const adminSend = jest.fn().mockResolvedValue(undefined);
-    const { service, configService, verificationEventRepository, client } = buildService({
+    const pendingCases = [
+      buildPendingCase(old, null, { id: 'earlier', user_id: 'earlier' }),
+      buildPendingCase(old, null, {
+        id: 'resolved',
+        user_id: 'resolved',
+        status: VerificationStatus.VERIFIED,
+      }),
+      buildPendingCase(old, null, {
+        id: 'parked',
+        user_id: 'parked',
+        attention_state: CaseAttentionState.PARKED,
+      }),
+      buildPendingCase(due, null, { id: 'decision', user_id: 'decision' }),
+      buildPendingCase(recent, null, { id: 'wait', user_id: 'passive' }),
+      buildPendingCase(
+        recent,
+        { support_thread_reminder: { userRespondedAt: recent.toISOString() } },
+        { id: 'reply', user_id: 'responded', thread_id: 'reply-thread' }
+      ),
+      buildPendingCase(recent, failure('thread'), {
+        id: 'contact',
+        user_id: 'contact',
+        thread_id: null,
+      }),
+      buildPendingCase(recent, failure('case_role'), {
+        id: 'protection',
+        user_id: 'protection',
+        notification_channel_id: 'original',
+        notification_message_id: 'recorded',
+      }),
+    ];
+    const { service, configService, client } = buildService({
       server: buildServer({
-        case_review_reminder_stale_hours: 24,
-        case_review_reminder_repeat_hours: 24,
         case_responder_role_ids: ['123456789012345678'],
         case_responder_routing_mode: 'ping_only',
       }),
-      pendingCases: [freshCase, staleCase],
+      pendingCases,
       adminSend,
     });
-
     await service.runOnce(now);
-
-    expect(adminSend).toHaveBeenCalledWith({
-      content: expect.stringContaining(
-        'There are 2 pending cases needing review: 1 fresh, 1 stale, 0 very stale.'
-      ),
-      allowedMentions: {
-        parse: [],
-        users: [],
-        roles: ['123456789012345678'],
-        repliedUser: false,
-      },
-      components: expect.any(Array),
+    expect(adminSend).toHaveBeenCalledTimes(1);
+    const payload = adminSend.mock.calls[0][0];
+    expect(payload.allowedMentions).toEqual({
+      parse: [],
+      users: [],
+      roles: ['123456789012345678'],
+      repliedUser: false,
     });
-    const content = adminSend.mock.calls[0][0].content;
-    expect(content).toContain('<@&123456789012345678>');
-    expect(content.indexOf('Stale - waiting')).toBeLessThan(content.indexOf('Fresh - pending'));
-    expect(content).toContain('next user reminder <t:1780491600:F> (0/2 sent)');
-    expect(content).toContain(
-      'admin: https://discord.com/channels/guild-1/admin-channel-actual/admin-message-1'
+    expect(payload.content).toContain('5 need review');
+    expect(payload.content).toContain('5 need review (1 overdue access review) · 1 waiting');
+    expect(payload.content).toContain('Restriction incomplete');
+    expect(payload.content).toContain('Case thread failed');
+    expect(payload.content).toContain('Member replied');
+    expect(payload.content.indexOf('Restriction incomplete')).toBeLessThan(
+      payload.content.indexOf('Member replied')
     );
-    expect(content).toContain('evidence-thread-1');
-    expect(content).toContain(
-      'source: https://discord.com/channels/guild-1/source-channel-1/source-message-1'
+    expect(payload.content.indexOf('Case thread failed')).toBeLessThan(
+      payload.content.indexOf('Member replied')
     );
-    expect(content).toContain(
-      'User-facing support reminders are sent every 24h until the very-stale threshold'
+    expect(payload.content).not.toMatch(
+      /private diagnostic|<@passive>|<@resolved>|<@parked>|<@earlier>/
     );
-    expect(content).toContain('Very stale cases remain pending for moderator review;');
-    expect(content).not.toContain('then moderators should make a final manual call');
-    expect(adminSend.mock.calls[0][0].components).toHaveLength(1);
-    expect(configService.updateServerSettings).toHaveBeenCalledWith(
-      'guild-1',
-      expect.objectContaining({
-        [ADMIN_REMINDER_DIGEST_LAST_SENT_AT_SETTING_KEY]: now.toISOString(),
-        [CASE_REVIEW_DIGEST_LAST_SENT_AT_SETTING_KEY]: now.toISOString(),
-      })
-    );
+    expect(payload.content.match(/https:\/\//g)).toHaveLength(3);
+    expect(payload.content).toContain('https://discord.com/channels/guild-1/original/recorded');
+    expect(payload.content).toContain('https://discord.com/channels/guild-1/reply-thread');
+    expect(
+      payload.components[0].toJSON().components.map((b: { label: string }) => b.label)
+    ).toEqual(['Review next', 'Open queue']);
+    expect(configService.updateServerSettings).toHaveBeenCalledWith('guild-1', {
+      [ADMIN_REMINDER_DIGEST_LAST_SENT_AT_SETTING_KEY]: now.toISOString(),
+      [CASE_REVIEW_DIGEST_LAST_SENT_AT_SETTING_KEY]: now.toISOString(),
+    });
     expect(client.channels.fetch).not.toHaveBeenCalled();
-    expect(verificationEventRepository.patchMetadata).not.toHaveBeenCalled();
   });
 
-  it('splits large admin digests on whole line boundaries and only pings roles once', async () => {
-    const now = new Date('2026-06-03T12:00:00.000Z');
+  it('keeps all-passive windows quiet and delivers due user reminders during a scheduled staff wait', async () => {
+    const now = new Date('2026-06-03T12:00:00Z');
+    const adminSend = jest.fn().mockResolvedValue(undefined);
+    const threadSend = jest.fn().mockResolvedValue(undefined);
+    const { service, configService } = buildService({
+      server: buildServer({
+        case_responder_role_ids: ['123456789012345678'],
+        case_responder_routing_mode: 'ping_only',
+      }),
+      pendingCases: [
+        buildPendingCase(new Date('2026-06-03T11:00:00Z'), null, { id: 'waiting' }),
+        buildPendingCase(
+          new Date('2026-06-02T10:00:00Z'),
+          { review_owner_id: 'staff-1' },
+          {
+            id: 'scheduled',
+            created_at: new Date('2026-05-25T12:00:00Z'),
+            review_after: new Date('2026-06-04T12:00:00Z'),
+          }
+        ),
+      ],
+      adminSend,
+      threadSend,
+    });
+    await service.runOnce(now);
+    expect(adminSend).not.toHaveBeenCalled();
+    expect(configService.updateServerSettings).not.toHaveBeenCalled();
+    expect(threadSend).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    {
+      reason: 'Restriction incomplete',
+      metadata: {},
+      containment: CaseContainmentStatus.INCOMPLETE,
+    },
+    {
+      reason: 'Member replied',
+      metadata: { support_thread_reminder: { userRespondedAt: '2026-06-03T11:00:00Z' } },
+    },
+    {
+      reason: 'Evidence received',
+      metadata: { subject_evidence_message_ids: ['evidence-message'] },
+    },
+    {
+      reason: 'Notification failed',
+      metadata: {
+        action_failures: [
+          { action: 'notification', message: 'private', at: '2026-06-03T11:00:00Z' },
+        ],
+      },
+    },
+  ])(
+    'surfaces $reason ahead of an assigned deadline even when no case has aged out',
+    async ({ reason, metadata, containment }) => {
+      const adminSend = jest.fn().mockResolvedValue(undefined);
+      const deadline = new Date('2026-06-04T12:00:00Z');
+      const { service } = buildService({
+        server: buildServer({}),
+        pendingCases: [
+          buildPendingCase(
+            new Date('2026-06-03T11:00:00Z'),
+            { ...metadata, review_owner_id: 'staff-1' },
+            {
+              review_after: deadline,
+              containment_status: containment,
+            }
+          ),
+        ],
+        adminSend,
+      });
+      await service.runOnce(new Date('2026-06-03T12:00:00Z'));
+      expect(adminSend).toHaveBeenCalledTimes(1);
+      const payload = adminSend.mock.calls[0][0];
+      expect(payload.content).toContain(reason);
+      expect(payload.content).toContain('<@staff-1>');
+      expect(payload.content).toContain('<t:' + deadline.getTime() / 1000 + ':f>');
+      expect(payload.allowedMentions.users).toEqual([]);
+    }
+  );
+
+  it.each([25, 100])(
+    'fits configured role mentions around every unsynced screening member (%i roles)',
+    async (count) => {
+      const roles = Array.from({ length: count }, (_, i) => String(100 + i).padStart(20, '1'));
+      const members = Array.from({ length: 25 }, (_, i) =>
+        buildPendingScreeningMember({ user_id: String(100 + i).padStart(20, '2') })
+      );
+      const adminSend = jest.fn().mockResolvedValue(undefined);
+      const { service } = buildService({
+        server: buildServer({
+          case_responder_role_ids: roles,
+          case_responder_routing_mode: 'ping_only',
+        }),
+        pendingCases: [],
+        pendingScreeningDigestMembers: members,
+        longPendingScreeningMembers: members,
+        adminSend,
+      });
+      await service.runOnce(new Date('2026-06-03T12:00:00Z'));
+      const payload = adminSend.mock.calls[0][0];
+      expect(payload.content.length).toBeLessThanOrEqual(1900);
+      expect(payload.allowedMentions.roles.length).toBeGreaterThanOrEqual(25);
+      expect(payload.allowedMentions.roles).toEqual(
+        roles.slice(0, payload.allowedMentions.roles.length)
+      );
+      expect(payload.content.match(/<@&/g)).toHaveLength(payload.allowedMentions.roles.length);
+      for (const member of members) expect(payload.content).toContain('<@' + member.user_id + '>');
+    }
+  );
+
+  it('keeps one bounded post with whole entries and a single role ping for a large queue', async () => {
+    const now = new Date('2026-06-03T12:00:00Z');
     const adminSend = jest.fn().mockResolvedValue(undefined);
     const { service } = buildService({
       server: buildServer({
-        case_review_reminder_stale_hours: 24,
-        case_review_reminder_repeat_hours: 24,
         case_responder_role_ids: ['123456789012345678'],
         case_responder_routing_mode: 'ping_only',
       }),
-      pendingCases: buildLargePendingCases(10, new Date('2026-06-02T10:00:00.000Z')),
+      pendingCases: buildLargePendingCases(65, new Date('2026-06-02T10:00:00Z')),
       adminSend,
     });
-
     await service.runOnce(now);
-
-    expect(adminSend.mock.calls.length).toBeGreaterThan(1);
-    const payloads = adminSend.mock.calls.map(([payload]) => payload);
-    expect(payloads[0].allowedMentions.roles).toEqual(['123456789012345678']);
-    expect(payloads[0].components).toHaveLength(1);
-
-    for (const payload of payloads) {
-      expect(payload.content.length).toBeLessThanOrEqual(1900);
-      const caseLines = payload.content
-        .split('\n')
-        .filter((line: string) => line.includes('since update'));
-      expect(caseLines.every((line: string) => line.startsWith('- <@'))).toBe(true);
-    }
-
-    for (const payload of payloads.slice(1)) {
-      expect(payload.content).toMatch(/^Daily moderation reminder continued\n/);
-      expect(payload.allowedMentions.roles).toEqual([]);
-      expect(payload.components).toBeUndefined();
-    }
-  });
-
-  it('stamps the digest after the role-ping chunk when continuation chunks fail', async () => {
-    const now = new Date('2026-06-03T12:00:00.000Z');
-    const adminSend = jest
-      .fn()
-      .mockResolvedValueOnce(undefined)
-      .mockRejectedValue(new Error('continuation failed'));
-    const consoleWarn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const { service, configService } = buildService({
-      server: buildServer({
-        case_review_reminder_stale_hours: 24,
-        case_review_reminder_repeat_hours: 24,
-        case_responder_role_ids: ['123456789012345678'],
-        case_responder_routing_mode: 'ping_only',
-      }),
-      pendingCases: buildLargePendingCases(10, new Date('2026-06-02T10:00:00.000Z')),
-      adminSend,
-    });
-
-    try {
-      await service.runOnce(now);
-    } finally {
-      consoleWarn.mockRestore();
-    }
-
-    expect(adminSend.mock.calls.length).toBeGreaterThan(1);
-    expect(configService.updateServerSettings).toHaveBeenCalledWith(
-      'guild-1',
-      expect.objectContaining({
-        [ADMIN_REMINDER_DIGEST_LAST_SENT_AT_SETTING_KEY]: now.toISOString(),
-        [CASE_REVIEW_DIGEST_LAST_SENT_AT_SETTING_KEY]: now.toISOString(),
-      })
-    );
+    expect(adminSend).toHaveBeenCalledTimes(1);
+    const payload = adminSend.mock.calls[0][0];
+    expect(payload.content.length).toBeLessThanOrEqual(1900);
+    expect(payload.content).toContain('65 need review');
+    expect(payload.content.match(/<@&/g)).toHaveLength(1);
+    expect(payload.content.match(/https:\/\//g)).toHaveLength(3);
+    expect(payload.content).toContain('Decision due');
+    expect(payload.content).not.toContain('continued');
+    expect(payload.allowedMentions.roles).toEqual(['123456789012345678']);
   });
 
   it('adds a web queue link to the digest when the public web URL is configured', async () => {
@@ -675,8 +786,12 @@ describe('CaseReviewReminderService (unit)', () => {
       label?: string;
       url?: string;
     }>;
-    expect(buttons.map((button) => button.label)).toEqual(['Open Cases', 'Web Queue']);
-    expect(buttons[1]).toMatchObject({
+    expect(buttons.map((button) => button.label)).toEqual([
+      'Review next',
+      'Open queue',
+      'Web Queue',
+    ]);
+    expect(buttons[2]).toMatchObject({
       url: 'https://drasilbot.com/admin/guild/guild-1/inbox',
     });
   });
@@ -784,6 +899,29 @@ describe('CaseReviewReminderService (unit)', () => {
     );
   });
 
+  it('counts assigned deadlines even when three failures fill the digest', async () => {
+    const now = new Date('2026-06-06T12:00:00Z');
+    const old = new Date('2026-06-01T10:00:00Z');
+    const adminSend = jest.fn().mockResolvedValue(undefined);
+    const { service } = buildService({
+      server: buildServer({}),
+      pendingCases: [
+        ...['failure-1', 'failure-2', 'failure-3'].map((id) =>
+          buildPendingCase(
+            now,
+            { action_failures: [{ action: 'thread', message: 'private', at: now.toISOString() }] },
+            { id }
+          )
+        ),
+        buildPendingCase(old, { review_owner_id: 'mod' }, { id: 'assigned', review_after: now }),
+        buildPendingCase(old, null, { id: 'other' }),
+      ],
+      adminSend,
+    });
+    await service.runOnce(now);
+    expect(adminSend.mock.calls[0][0].content).toContain('1 assigned review due');
+  });
+
   it('keeps very stale cases pending for moderator review after user reminders are complete', async () => {
     const now = new Date('2026-06-06T12:00:00.000Z');
     const veryStaleCase = buildPendingCase(new Date('2026-06-02T10:00:00.000Z'), {
@@ -806,8 +944,8 @@ describe('CaseReviewReminderService (unit)', () => {
     await service.runOnce(now);
 
     const content = adminSend.mock.calls[0][0].content;
-    expect(content).toContain('Very stale - awaiting moderator review (1)');
-    expect(content).toContain('user reminders sent 2/2; awaiting moderator review');
+    expect(content).toContain('Access review due');
+    expect(content).toContain('1 needs review (1 overdue access review)');
     expect(client.channels.fetch).not.toHaveBeenCalled();
     expect(verificationEventRepository.patchMetadata).not.toHaveBeenCalled();
   });

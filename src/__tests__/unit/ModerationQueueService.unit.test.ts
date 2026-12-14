@@ -1309,6 +1309,29 @@ describe('ModerationQueueService', () => {
     });
   });
 
+  it('returns evidence only for screening episodes with a persisted Discord queue message', async () => {
+    const { channel, queueRepository, service } = buildService();
+    const member = buildPendingScreeningMember();
+    const now = new Date('2026-06-09T10:00:00Z');
+    const mirror = await service.upsertPendingScreeningMembers(member.server_id, [member], 7, now);
+    expect(mirror?.channelId).toBe(channel.id);
+    expect(mirror?.episodes.get(member.user_id)).toBe(
+      member.discord_member_pending_since?.getTime()
+    );
+    jest.spyOn(queueRepository, 'updateDiscordMessage').mockResolvedValueOnce(null);
+    const incomplete = await service.upsertPendingScreeningMembers(
+      member.server_id,
+      [member],
+      7,
+      now
+    );
+    expect(incomplete?.episodes.size).toBe(0);
+    channel.guildId = 'other-guild';
+    expect(
+      await service.upsertPendingScreeningMembers(member.server_id, [member], 7, now)
+    ).toBeNull();
+  });
+
   it('keeps long-pending screening members queued until screening clears', async () => {
     const { channel, queueRepository, service } = buildService();
     const member = buildPendingScreeningMember();

@@ -16,6 +16,7 @@ import {
 } from '../../application/adapters/quarantine';
 import { createBotDetectionRuntime } from '../../application/adapters/detections';
 import { createCaseConfirmationStore } from '../../application/context';
+import { createBotCaseReviews } from '../../application/adapters/caseReviews';
 import { ModerationReasonForms } from '../../utils/moderationReasonForms';
 import { createCaseActions, type AuthorityPort } from '@drasil/application';
 import type { BotApplication } from '../../application/createBotApplication';
@@ -140,6 +141,14 @@ export function buildCaseApplication(
   );
   return {
     setup: setupRuntime.actions,
+    caseReviews: createBotCaseReviews(
+      deps,
+      authority ?? {
+        async loadFresh(guildId, userId) {
+          return { guildId, userId, present: true, owner: false, permissions: '8', roleIds: [] };
+        },
+      }
+    ),
     setupRuntime,
     reports: buildReportActions({
       ...deps,

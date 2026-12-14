@@ -16,6 +16,7 @@ export * from './cases/actions';
 export * from './cases/roleGate';
 export * from './cases/policy';
 export * from './cases/moderationReasonForm';
+export * from './cases/reviewPriority';
 
 export * from './detections/commands';
 export * from './detections/ports';

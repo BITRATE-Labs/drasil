@@ -91,6 +91,11 @@ export interface IVerificationEventRepository {
   findByDetectionEvent(detectionEventId: string): Promise<VerificationEvent[]>;
   findPendingByServer(serverId: string): Promise<VerificationEvent[]>;
   findReviewablePendingByServer(serverId: string): Promise<VerificationEvent[]>;
+  scheduleCaseReview(
+    expected: VerificationEvent,
+    ownerId: string,
+    reviewAfter: Date
+  ): Promise<VerificationEvent | null>;
   findParkedByServer(serverId: string): Promise<VerificationEvent[]>;
   findExpiredCaseRoleReleases(staleBefore: Date): Promise<VerificationEvent[]>;
   findExpiredQuarantineAttempts(staleBefore: Date): Promise<VerificationEvent[]>;
@@ -947,6 +952,11 @@ export class VerificationEventRepository implements IVerificationEventRepository
           return null;
         }
         const reopenedAt = new Date();
+        await transaction.$executeRaw`
+          UPDATE verification_events
+          SET review_after = NULL, metadata = metadata - 'review_owner_id'
+          WHERE id = ${id}::uuid AND review_after IS NOT NULL
+        `;
         await transaction.captcha_challenges.updateMany({
           where: {
             verification_event_id: id,
@@ -1328,6 +1338,37 @@ export class VerificationEventRepository implements IVerificationEventRepository
       return events as VerificationEvent[];
     } catch (error) {
       this.handleError(error, 'findPendingByServer');
+    }
+  }
+
+  public async scheduleCaseReview(
+    expected: VerificationEvent,
+    ownerId: string,
+    reviewAfter: Date
+  ): Promise<VerificationEvent | null> {
+    try {
+      // Compare the displayed snapshot, including repairs which can change metadata without
+      // touching updated_at. Neither the member's clock nor a live challenge revision moves.
+      const rows = await this.prisma.$queryRaw<VerificationEvent[]>`
+        UPDATE verification_events
+        SET review_after = ${reviewAfter},
+            metadata = CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END
+              || jsonb_build_object('review_owner_id', ${ownerId}::text)
+        WHERE id = ${expected.id}::uuid AND server_id = ${expected.server_id} AND user_id = ${expected.user_id}
+          AND status = 'pending' AND resolved_at IS NULL AND attention_state = 'review_required'
+          AND case_kind = 'standard' AND containment_status = 'not_applicable'
+          AND quarantine_attempt_id IS NULL AND review_after IS NULL
+          AND metadata->>'review_owner_id' IS NULL
+          AND metadata->>'membership_state' IS DISTINCT FROM 'left_or_removed'
+          AND case_revision = ${expected.case_revision}
+          AND date_trunc('milliseconds', updated_at) = ${expected.updated_at}
+          AND thread_id IS NOT DISTINCT FROM ${expected.thread_id}
+          AND coalesce(metadata,'null'::jsonb) = ${JSON.stringify(expected.metadata)}::jsonb
+        RETURNING *
+      `;
+      return rows[0] ?? null;
+    } catch (error) {
+      this.handleError(error, 'scheduleCaseReview');
     }
   }
 

@@ -207,20 +207,29 @@ This snapshot is moderator evidence only and does not make automatic decisions.
 `CaseReviewReminderService` runs every 15 minutes and uses a daily, opinionated
 moderation workflow by default.
 
-- Admin reminder batches post to the admin channel at most once per server repeat
-  window. The default stale-case threshold and rolling repeat cadence are 24 hours.
-- A batch can contain case review, newly due long-pending membership-screening members,
-  or both. A screening-only batch is sent when no stale cases exist, and case responder
-  roles are mentioned only in the first message when a batch needs continuations.
+- One post goes to the admin channel per rolling reminder window when a decision
+  or a screening notice is due. The first review and repeat interval default to
+  24 hours. A queue of waiting cases alone sends no post or role ping.
+- The digest lists up to three next steps. Failed protection or delivery comes first,
+  then member replies and evidence, then due decisions. Waiting cases and older
+  access reviews appear in the totals. The default age for an older review is three
+  days. No expiry or reminder resolves a case.
+- **Review next** checks moderator permissions and current cases again. It opens
+  the first actionable case privately. **Open queue** includes waiting cases.
+  Finishing a case offers another review without applying a second action.
+- For an overdue access decision, **Review in 24 hours** assigns you the next
+  review at the displayed time. The case stays open, member access and reminder
+  timing stay unchanged, and new evidence or failures still take priority.
+  Staff can see the owner and deadline in the queue. At the deadline the case
+  becomes due again, including in the next eligible digest.
 - Long-pending screening members continue to synchronize with the moderation queue on
   every service tick. Their Discord notification waits for the next shared reminder
-  window and is sent once per pending episode.
+  window and is sent once per pending episode. Groups larger than three use a
+  Discord queue link only after every current episode has a saved message there.
+  Otherwise the post includes each member without pinging them.
 - Case review and pending-screening alerts retain independent enable settings. The
   case-review repeat interval supplies the shared admin reminder cadence even when the
   case-review section is disabled.
-- Digests group pending cases as fresh, stale, and very stale. Very stale cases are
-  cases beyond the configured day threshold, defaulting to 3 days, and remain pending
-  for moderator review.
 - User-facing support-thread reminders post only in the normal user-facing
   verification thread. They ping the target user, not admins.
 - User reminders use fixed copy: `Ticket reminder: {elapsed} elapsed. {user_mention} See above.`
@@ -229,7 +238,7 @@ moderation workflow by default.
   and sends a one-time admin-log notification so staff can respond quickly.
 - User reminders do not post inside the one-hour admin review window after a batch that
   includes case review. If a reminder would collide with that window, it is moved to
-  the end of the window and the digest shows the same next-reminder timestamp.
+  the end of the window. Screening-only posts do not start this review window.
 
 ## Manual resolved-thread sweep
 

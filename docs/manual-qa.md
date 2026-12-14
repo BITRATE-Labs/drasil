@@ -162,12 +162,17 @@ Prefer deterministic flows first. Use `/flaguser` instead of hoping heuristics t
 - For deterministic local QA, set the case `updated_at` and reminder metadata in a test database instead of waiting real days.
 - Run the bot long enough for `CaseReviewReminderService` to tick.
 - Expected result:
-  - one `Daily moderation reminder` batch contains both `Case review` and
-    `Membership screening` sections
-  - configured case responder roles are mentioned only in the first batch message
-  - admin digest groups pending cases into fresh, stale, and very stale
-  - digest lines include the target user mention and direct admin/thread links
-  - digest lines show the next user reminder timestamp or moderator-review language
+  - one `Daily moderation reminder` post contains both the due cases and membership
+    screening, with at most one mention per configured responder role and no member pings
+  - at most three case entries each show a reason, next step and one available link
+  - failures precede replies and evidence, followed by due decisions. Passive waits
+    count toward the summary and send no post by themselves
+  - **Review next** skips a case resolved since the digest. Finish one case and
+    open the next eligible case. **Open queue** also shows waiting cases
+  - two moderators take the same overdue access review. Only one assignment succeeds.
+    Check the owner and deadline, original access and unchanged member reminder time.
+    Simulate a reply before the deadline, then a due deadline without a reply.
+    Each should return the case to review
   - user reminder posts in the user-facing verification thread and pings only the target user
   - user reminder does not post within one hour after the admin digest
   - target-user replies stop later user reminders and still notify admins through evidence mirroring/live queue

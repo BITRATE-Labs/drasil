@@ -85,11 +85,22 @@ import {
   buildCaseReviewDigestPageCustomId,
   buildCaseReviewDigestSelectCustomId,
   CASE_REVIEW_DIGEST_OPEN_CUSTOM_ID,
+  CASE_REVIEW_DIGEST_NEXT_CUSTOM_ID,
+  CASE_REVIEW_DIGEST_TAKE_PREFIX,
   CASE_REVIEW_DIGEST_PAGE_CUSTOM_ID_PREFIX,
   CASE_REVIEW_DIGEST_SELECT_CUSTOM_ID_PREFIX,
   parseCaseReviewDigestPageCustomId,
   parseCaseReviewDigestSelectCustomId,
 } from '../utils/caseReviewDigestCustomIds';
+import { isReviewable, type PendingReview } from '../utils/caseReviewQueue';
+import {
+  reviewDescription,
+  reviewOptionDescription,
+  reviewInstruction,
+  reviewTime,
+  reviewLink,
+  reviewComponents,
+} from '../utils/caseReviewPresentation';
 import {
   REPORT_USER_INITIATE_CUSTOM_ID,
   REPORT_USER_TYPED_MODAL_ID,
@@ -319,6 +330,8 @@ export class InteractionHandler implements IInteractionHandler {
 
       if (
         customId === CASE_REVIEW_DIGEST_OPEN_CUSTOM_ID ||
+        customId === CASE_REVIEW_DIGEST_NEXT_CUSTOM_ID ||
+        customId.startsWith(CASE_REVIEW_DIGEST_TAKE_PREFIX) ||
         customId.startsWith(`${CASE_REVIEW_DIGEST_PAGE_CUSTOM_ID_PREFIX}:`)
       ) {
         await this.handleCaseReviewDigestButtonInteraction(interaction, guildId, customId);
@@ -640,7 +653,8 @@ export class InteractionHandler implements IInteractionHandler {
   private async showAdminActionsMenu(
     interaction: ButtonInteraction | StringSelectMenuInteraction,
     guildId: string,
-    parsed: ParsedAdminActionCustomId
+    parsed: ParsedAdminActionCustomId,
+    review?: PendingReview
   ): Promise<void> {
     const hasModerationPermission = await this.hasAnyPermission(
       interaction,
@@ -676,6 +690,18 @@ export class InteractionHandler implements IInteractionHandler {
       (await this.resolveCaseControlBinding(interaction, guildId, parsed.userId));
     parsed = { ...parsed, verificationEventId: selectedCaseId };
     const selectedCase = await this.verificationEventRepository.findById(selectedCaseId);
+    if (
+      review &&
+      (!isReviewable(selectedCase, guildId) ||
+        JSON.stringify(selectedCase) !== JSON.stringify(review.item.event))
+    ) {
+      await this.respondToReview(
+        interaction,
+        guildId,
+        'This case changed. Review the current queue.'
+      );
+      return;
+    }
     if (
       !selectedCase ||
       selectedCase.server_id !== guildId ||
@@ -867,16 +893,38 @@ export class InteractionHandler implements IInteractionHandler {
     const adminChannelId = await this.getAdminChannelId(guildId);
     const userLabel = await this.resolveUserDisplayLabel(guildId, parsed.userId);
     const details = [`Admin actions for ${userLabel}.`];
-    if (activeCase?.status === VerificationStatus.PENDING) {
-      details.push(
-        memberLeft
-          ? 'Membership: left or removed. Use Ban by ID if moderation should continue, or Close No Action if no action is needed.'
-          : 'Case role: applied while this case is open.'
+    if (review) {
+      details.push(reviewDescription(review) + '. ' + reviewInstruction(review));
+      const link = reviewLink(review, adminChannelId);
+      if (link) details.push(link);
+      const offer = this.application?.caseReviews.offer(interaction.user.id, review);
+      if (offer) {
+        details.push(
+          `Take this review by ${reviewTime(offer.deadline)}. Access and member reminders stay unchanged.`
+        );
+        buttons.push(
+          new ButtonBuilder()
+            .setCustomId(offer.customId)
+            .setLabel('Review in 24 hours')
+            .setStyle(ButtonStyle.Secondary)
+        );
+      }
+    } else {
+      if (activeCase?.status === VerificationStatus.PENDING) {
+        details.push(
+          memberLeft
+            ? 'Membership: left or removed. Use Ban by ID if moderation should continue, or Close No Action if no action is needed.'
+            : 'Case role: applied while this case is open.'
+        );
+      }
+      const latestCaseLinks = this.formatVerificationCaseLinks(
+        guildId,
+        selectedCase,
+        adminChannelId
       );
-    }
-    const latestCaseLinks = this.formatVerificationCaseLinks(guildId, selectedCase, adminChannelId);
-    if (latestCaseLinks.length > 0) {
-      details.push(`Links: ${latestCaseLinks.join(' | ')}`);
+      if (latestCaseLinks.length > 0) {
+        details.push(`Links: ${latestCaseLinks.join(' | ')}`);
+      }
     }
     if (alreadyBanned) {
       details.push(
@@ -887,23 +935,25 @@ export class InteractionHandler implements IInteractionHandler {
       details.push(
         `Warning: ${pendingCases.length} pending cases exist for this user. Terminal actions will resolve all pending case rows.`
       );
-      details.push(
-        ...pendingCases.slice(0, 5).map((event) => {
-          const links = this.formatVerificationCaseLinks(guildId, event, adminChannelId);
-          return `Pending case ${event.id}${links.length ? ` - ${links.join(' | ')}` : ''}`;
-        })
-      );
+      if (!review)
+        details.push(
+          ...pendingCases.slice(0, 5).map((event) => {
+            const links = this.formatVerificationCaseLinks(guildId, event, adminChannelId);
+            return `Pending case ${event.id}${links.length ? ` - ${links.join(' | ')}` : ''}`;
+          })
+        );
     }
     if (actionButtons.length === 0) {
       details.push('No available actions for your current permissions and this case state.');
     }
 
-    await interaction.reply({
+    const payload = {
       content: details.join('\n'),
       allowedMentions: { parse: [] },
       components: this.createButtonRows(buttons),
-      flags: MessageFlags.Ephemeral,
-    });
+    };
+    if (interaction.deferred) await interaction.editReply(payload);
+    else await interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
   }
 
   private async showObservedAdminActionsMenu(
@@ -1021,6 +1071,65 @@ export class InteractionHandler implements IInteractionHandler {
     return 'report';
   }
 
+  private async respondToReview(
+    interaction: ButtonInteraction | StringSelectMenuInteraction,
+    guildId: string,
+    content: string,
+    withNext = true
+  ): Promise<void> {
+    const payload = {
+      content,
+      allowedMentions: { parse: [] },
+      components: reviewComponents(guildId, withNext),
+    };
+    if (interaction.deferred) await interaction.editReply(payload);
+    else await interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
+  }
+
+  private async handleCurrentCaseReview(
+    interaction: ButtonInteraction,
+    guildId: string,
+    customId: string
+  ): Promise<void> {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const context = createDiscordActionContext({
+      guildId,
+      userId: interaction.user.id,
+      requestId: interaction.id,
+    });
+    const reviews = this.application?.caseReviews;
+    if (!reviews) {
+      await interaction.editReply('Case review is unavailable. Try again shortly.');
+      return;
+    }
+    const denied = 'You need moderation permissions to review open cases.';
+    if (customId.startsWith(CASE_REVIEW_DIGEST_TAKE_PREFIX)) {
+      const result = await reviews.take(context, customId);
+      if (result === 'denied') return this.replyPermissionDenied(interaction, denied);
+      const content =
+        result === 'changed'
+          ? 'The case changed or this control expired. Review the current queue.'
+          : `<@${result.ownerId}> will review <@${result.userId}> by ${reviewTime(result.deadline)}. Access and member reminders stay unchanged.`;
+      return this.respondToReview(interaction, guildId, content);
+    }
+    const queue = await reviews.load(context);
+    if (!queue) return this.replyPermissionDenied(interaction, denied);
+    if (!queue.actionable.length)
+      return this.respondToReview(interaction, guildId, 'No cases need review right now.', false);
+    const [next] = queue.actionable;
+    await this.showAdminActionsMenu(
+      interaction,
+      guildId,
+      {
+        action: 'menu',
+        surface: 'case',
+        userId: next.item.event.user_id,
+        verificationEventId: next.item.id,
+      },
+      next
+    );
+  }
+
   private async handleCaseReviewDigestButtonInteraction(
     interaction: ButtonInteraction,
     guildId: string,
@@ -1034,6 +1143,13 @@ export class InteractionHandler implements IInteractionHandler {
       return;
     }
 
+    if (
+      customId === CASE_REVIEW_DIGEST_NEXT_CUSTOM_ID ||
+      customId.startsWith(CASE_REVIEW_DIGEST_TAKE_PREFIX)
+    ) {
+      await this.handleCurrentCaseReview(interaction, guildId, customId);
+      return;
+    }
     const page =
       customId === CASE_REVIEW_DIGEST_OPEN_CUSTOM_ID
         ? 0
@@ -1080,26 +1196,34 @@ export class InteractionHandler implements IInteractionHandler {
       return;
     }
 
-    const selectedCase = await this.verificationEventRepository.findById(selectedCaseId);
-    if (
-      !selectedCase ||
-      selectedCase.server_id !== guildId ||
-      selectedCase.status !== VerificationStatus.PENDING ||
-      !selectedCase.user_id
-    ) {
-      await interaction.reply({
-        content: 'That case is no longer pending.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
-    await this.showAdminActionsMenu(interaction, guildId, {
-      action: 'menu',
-      surface: 'case',
-      userId: selectedCase.user_id,
-      verificationEventId: selectedCase.id,
-    });
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const current = await this.application?.caseReviews.load(
+      createDiscordActionContext({
+        guildId,
+        userId: interaction.user.id,
+        requestId: interaction.id,
+      }),
+      selectedCaseId
+    );
+    if (!current)
+      return this.replyPermissionDenied(
+        interaction,
+        'You need moderation permissions to review open cases.'
+      );
+    if (!current.actionable.length && !current.waiting.length)
+      return this.respondToReview(interaction, guildId, 'That case is no longer pending.');
+    const [selected] = current.actionable.length ? current.actionable : current.waiting;
+    await this.showAdminActionsMenu(
+      interaction,
+      guildId,
+      {
+        action: 'menu',
+        surface: 'case',
+        userId: selected.item.event.user_id,
+        verificationEventId: selected.item.id,
+      },
+      selected
+    );
   }
 
   private async showCaseReviewDigestSelector(
@@ -1108,24 +1232,29 @@ export class InteractionHandler implements IInteractionHandler {
     page: number,
     options: { update: boolean }
   ): Promise<void> {
-    const pendingCases =
-      await this.verificationEventRepository.findReviewablePendingByServer(guildId);
-    if (pendingCases.length === 0) {
-      const response = {
+    if (options.update) await interaction.deferUpdate();
+    else await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const queue = await this.application?.caseReviews.load(
+      createDiscordActionContext({
+        guildId,
+        userId: interaction.user.id,
+        requestId: interaction.id,
+      })
+    );
+    if (!queue)
+      return this.replyPermissionDenied(
+        interaction,
+        'You need moderation permissions to review open cases.'
+      );
+    const sortedCases = [...queue.actionable, ...queue.waiting];
+    if (sortedCases.length === 0) {
+      await interaction.editReply({
         content: 'There are no pending cases for this server.',
         components: [],
-      };
-      if (options.update) {
-        await interaction.update(response);
-      } else {
-        await interaction.reply({ ...response, flags: MessageFlags.Ephemeral });
-      }
+      });
       return;
     }
 
-    const sortedCases = [...pendingCases].sort(
-      (left, right) => left.updated_at.getTime() - right.updated_at.getTime()
-    );
     const pageCount = Math.ceil(sortedCases.length / CASE_REVIEW_DIGEST_PAGE_SIZE);
     const safePage = Math.min(Math.max(page, 0), pageCount - 1);
     const pageCases = sortedCases.slice(
@@ -1134,22 +1263,21 @@ export class InteractionHandler implements IInteractionHandler {
     );
     const userLabels = await this.resolveUserDisplayLabels(
       guildId,
-      pageCases.map((event) => event.user_id)
+      pageCases.flatMap(({ item }) =>
+        item.ownerId ? [item.event.user_id, item.ownerId] : [item.event.user_id]
+      )
     );
     const selector = new StringSelectMenuBuilder()
       .setCustomId(buildCaseReviewDigestSelectCustomId(safePage))
       .setPlaceholder('Choose a pending case')
       .addOptions(
-        pageCases.map((event) => ({
+        pageCases.map((review) => ({
           label: this.truncateSelectText(
-            `Case for ${userLabels.get(event.user_id) ?? event.user_id}`,
+            `Case for ${userLabels.get(review.item.event.user_id) ?? review.item.event.user_id}`,
             100
           ),
-          description: this.truncateSelectText(
-            `${this.formatHoursSince(event.updated_at)} since update${event.thread_id ? ` | thread ${event.thread_id}` : ''}`,
-            100
-          ),
-          value: event.id,
+          description: this.truncateSelectText(reviewOptionDescription(review, userLabels), 100),
+          value: review.item.id,
         }))
       );
     const components: Array<
@@ -1183,22 +1311,12 @@ export class InteractionHandler implements IInteractionHandler {
     }
 
     const response = {
-      content: `Open cases for this server (${sortedCases.length} total). Page ${safePage + 1}/${pageCount}. Selecting a case opens the existing Admin Actions menu.`,
+      content: `Open cases for this server (${sortedCases.length} total). Page ${safePage + 1}/${pageCount}.`,
       components,
       allowedMentions: { parse: [] },
     };
 
-    if (options.update) {
-      await interaction.update(response);
-      return;
-    }
-
-    await interaction.reply({ ...response, flags: MessageFlags.Ephemeral });
-  }
-
-  private formatHoursSince(value: Date): string {
-    const ageHours = Math.max(1, Math.floor((Date.now() - value.getTime()) / (60 * 60 * 1000)));
-    return `${ageHours}h`;
+    await interaction.editReply(response);
   }
 
   private async resolveUserDisplayLabel(guildId: string, userId: string): Promise<string> {
@@ -2266,6 +2384,16 @@ export class InteractionHandler implements IInteractionHandler {
       });
   }
 
+  private reviewReceipt(
+    interaction: ButtonInteraction | ModalSubmitInteraction,
+    guildId: string
+  ): { components?: ActionRowBuilder<ButtonBuilder>[] } {
+    const permitted = this.getModerationPermissions().some((bit) =>
+      interaction.memberPermissions?.has(bit)
+    );
+    return permitted ? { components: reviewComponents(guildId) } : {};
+  }
+
   private async handleSyncAlreadyBannedButton(
     interaction: ButtonInteraction,
     guildId: string,
@@ -2284,6 +2412,7 @@ export class InteractionHandler implements IInteractionHandler {
 
       const caseWord = syncedCount === 1 ? 'case' : 'cases';
       await interaction.followUp({
+        ...this.reviewReceipt(interaction, guildId),
         content:
           syncedCount === 0
             ? `No pending verification cases remain for <@${userId}>.`
@@ -2320,6 +2449,7 @@ export class InteractionHandler implements IInteractionHandler {
 
       const caseWord = closedCount === 1 ? 'case' : 'cases';
       await interaction.followUp({
+        ...this.reviewReceipt(interaction, guildId),
         content:
           closedCount === 0
             ? `No pending verification cases remain for <@${userId}>.`
@@ -2369,6 +2499,7 @@ export class InteractionHandler implements IInteractionHandler {
 
       await interaction.followUp({
         content: `User <@${userId}> has been verified and can now access the server.${this.formatRoleGateResolutionResult(roleGateResult)}`,
+        ...this.reviewReceipt(interaction, guildId),
         allowedMentions: { parse: [] },
         flags: MessageFlags.Ephemeral,
       });
@@ -2628,7 +2759,11 @@ export class InteractionHandler implements IInteractionHandler {
     const content = await this.executeModerationForm(interaction, binding).catch((error: unknown) =>
       this.moderationFailureMessage(error, binding.action, binding.targetUserId)
     );
-    await interaction.editReply({ content, allowedMentions: { parse: [] } });
+    await interaction.editReply({
+      content,
+      allowedMentions: { parse: [] },
+      ...(binding.source.kind === 'case' ? this.reviewReceipt(interaction, binding.guildId) : {}),
+    });
   }
 
   private async executeModerationForm(

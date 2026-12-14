@@ -653,6 +653,39 @@ export class InMemoryVerificationEventRepository implements IVerificationEventRe
       .map((event) => ({ ...event }));
   }
 
+  async scheduleCaseReview(
+    expected: VerificationEvent,
+    ownerId: string,
+    reviewAfter: Date
+  ): Promise<VerificationEvent | null> {
+    const event = this.events.find((row) => row.id === expected.id);
+    if (
+      !event ||
+      event.server_id !== expected.server_id ||
+      event.user_id !== expected.user_id ||
+      event.status !== VerificationStatus.PENDING ||
+      event.resolved_at ||
+      event.attention_state !== CaseAttentionState.REVIEW_REQUIRED ||
+      event.case_kind !== CaseKind.STANDARD ||
+      event.containment_status !== CaseContainmentStatus.NOT_APPLICABLE ||
+      event.quarantine_attempt_id ||
+      event.review_after ||
+      event.case_revision !== expected.case_revision ||
+      event.updated_at.getTime() !== expected.updated_at.getTime() ||
+      event.thread_id !== expected.thread_id ||
+      JSON.stringify(event.metadata) !== JSON.stringify(expected.metadata)
+    )
+      return null;
+    const metadata =
+      event.metadata && typeof event.metadata === 'object' && !Array.isArray(event.metadata)
+        ? event.metadata
+        : {};
+    if (metadata.review_owner_id || metadata.membership_state === 'left_or_removed') return null;
+    event.metadata = { ...metadata, review_owner_id: ownerId };
+    event.review_after = reviewAfter;
+    return { ...event };
+  }
+
   async findReviewablePendingByServer(serverId: string): Promise<VerificationEvent[]> {
     return this.events
       .filter(
@@ -1019,8 +1052,17 @@ export class InMemoryVerificationEventRepository implements IVerificationEventRe
       return null;
     }
     const existing = this.events[eventIndex];
+    const metadata =
+      existing.metadata &&
+      typeof existing.metadata === 'object' &&
+      !Array.isArray(existing.metadata)
+        ? { ...existing.metadata }
+        : null;
+    if (metadata && existing.review_after) delete metadata.review_owner_id;
     const reopened: VerificationEvent = {
       ...existing,
+      review_after: null,
+      metadata: metadata ?? existing.metadata,
       status: VerificationStatus.PENDING,
       case_revision: existing.case_revision + 1,
       case_kind: CaseKind.STANDARD,

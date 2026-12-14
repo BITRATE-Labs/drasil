@@ -55,6 +55,7 @@ const QUEUE_PREVIEW_MAX_LENGTH = 700;
 const MODERATION_QUEUE_RECONCILIATION_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 interface QueueTextChannel {
+  readonly guildId?: string;
   readonly id: string;
   send(options: MessageCreateOptions): Promise<Message>;
   messages: {
@@ -68,6 +69,11 @@ interface QueueMessagePayload {
   readonly allowedMentions: MessageCreateOptions['allowedMentions'];
   readonly embeds: NonNullable<MessageCreateOptions['embeds']>;
   readonly components: NonNullable<MessageCreateOptions['components']>;
+}
+
+export interface ScreeningMirror {
+  readonly channelId: string;
+  readonly episodes: ReadonlyMap<string, number>;
 }
 
 export interface IModerationQueueService {
@@ -92,7 +98,7 @@ export interface IModerationQueueService {
     members: ServerMember[],
     thresholdDays: number,
     now?: Date
-  ): Promise<void>;
+  ): Promise<ScreeningMirror | null>;
   deletePendingScreeningMember(serverId: string, userId: string): Promise<void>;
   recordSupportThreadAttention(
     verificationEvent: VerificationEvent,
@@ -361,17 +367,13 @@ export class ModerationQueueService implements IModerationQueueService {
     members: ServerMember[],
     thresholdDays: number,
     now: Date = new Date()
-  ): Promise<void> {
-    if (members.length === 0) {
-      return;
-    }
-
+  ): Promise<ScreeningMirror | null> {
+    if (!members.length) return null;
     const serverConfig = await this.configService.getServerConfig(serverId);
     const queueChannel = await this.getQueueChannel(serverConfig.settings);
-    if (!queueChannel) {
-      return;
-    }
+    if (!queueChannel || queueChannel.guildId !== serverId) return null;
 
+    const episodes = new Map<string, number>();
     for (const member of members) {
       if (member.server_id !== serverId) {
         continue;
@@ -382,8 +384,15 @@ export class ModerationQueueService implements IModerationQueueService {
         continue;
       }
 
-      await this.upsertPendingScreeningMemberInQueue(member, thresholdDays, now, queueChannel);
+      const delivered = await this.upsertPendingScreeningMemberInQueue(
+        member,
+        thresholdDays,
+        now,
+        queueChannel
+      );
+      if (delivered) episodes.set(member.user_id, member.discord_member_pending_since.getTime());
     }
+    return { channelId: queueChannel.id, episodes };
   }
 
   private async upsertPendingScreeningMemberInQueue(
@@ -391,11 +400,11 @@ export class ModerationQueueService implements IModerationQueueService {
     thresholdDays: number,
     now: Date,
     queueChannel: QueueTextChannel
-  ): Promise<void> {
+  ): Promise<boolean> {
     const pendingSince = member.discord_member_pending_since;
     if (!pendingSince) {
       await this.deletePendingScreeningMember(member.server_id, member.user_id);
-      return;
+      return false;
     }
 
     const item = await this.moderationQueueRepository.upsert({
@@ -414,13 +423,13 @@ export class ModerationQueueService implements IModerationQueueService {
       queueChannel,
       this.buildPendingScreeningPayload(member, thresholdDays, now)
     );
-    if (message) {
-      await this.moderationQueueRepository.updateDiscordMessage(
-        item.id,
-        message.channelId,
-        message.id
-      );
-    }
+    if (!message) return false;
+    const saved = await this.moderationQueueRepository.updateDiscordMessage(
+      item.id,
+      message.channelId,
+      message.id
+    );
+    return saved?.queue_channel_id === queueChannel.id && saved.queue_message_id === message.id;
   }
 
   public async deletePendingScreeningMember(serverId: string, userId: string): Promise<void> {

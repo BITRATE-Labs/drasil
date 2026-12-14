@@ -1,0 +1,205 @@
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
+import type { CaseReviewReason } from '@drasil/application';
+import type { VerificationEvent } from '../repositories/types';
+import {
+  CASE_REVIEW_DIGEST_NEXT_CUSTOM_ID,
+  CASE_REVIEW_DIGEST_OPEN_CUSTOM_ID,
+} from './caseReviewDigestCustomIds';
+import type { CaseReviews, PendingReview } from './caseReviewQueue';
+import { buildAdminCaseDetailUrl, buildAdminModerationInboxUrl } from './publicWebLinks';
+
+const MAX_VISIBLE_CASES = 3;
+const MESSAGE_LIMIT = 1900;
+
+const reviewCopy: Record<CaseReviewReason, [string, string]> = {
+  protection: [
+    'Restriction incomplete',
+    'Check permissions and repair the case to protect the server.',
+  ],
+  contact: ['Case thread failed', 'Repair the thread so the member can reply.'],
+  delivery: ['Notification failed', 'Refresh the case to notify staff.'],
+  evidence_thread: ['Evidence thread failed', 'Check staff channel access and retry delivery.'],
+  record: ['Case update failed', 'Check the case and logs before acting.'],
+  kick: ['Kick needs review', 'Check membership and the audit log before retrying.'],
+  reply: ['Member replied', 'Read the reply before deciding whether to restore access.'],
+  evidence: ['Evidence received', 'Check the new evidence before deciding access.'],
+  decision: ['Decision due', 'Check the evidence and decide whether to lift the restriction.'],
+  overdue: ['Access review due', 'Decide whether the restriction is still needed.'],
+  scheduled: ['Review scheduled', 'Access and member reminders stay unchanged.'],
+  waiting: ['Waiting', 'Review after the deadline or when new evidence arrives.'],
+};
+
+export function reviewTime(ms: number): string {
+  return `<t:${Math.floor(ms / 1000)}:f>`;
+}
+
+export function reviewDescription(review: PendingReview): string {
+  const { item, reason, dueAt } = review;
+  const label = reviewCopy[reason][0];
+  if (item.reviewAfter !== undefined) {
+    const owner = item.ownerId ? `<@${item.ownerId}> · ` : '';
+    return `${label} · ${owner}due ${reviewTime(dueAt)}`;
+  }
+  // An evidence ID establishes that a message exists, not when it arrived.
+  if (item.failure || reason === 'evidence') return label;
+  return `${label} · ${reviewTime(item.activityAt ?? dueAt)}`;
+}
+
+// Select option descriptions are plain text. Mentions and Discord timestamps render only in messages.
+export function reviewOptionDescription(
+  review: PendingReview,
+  labels: Map<string, string>
+): string {
+  const owner = review.item.ownerId;
+  const date = review.item.reviewAfter ?? review.item.activityAt ?? review.dueAt;
+  const when = new Date(date).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+  return [
+    reviewCopy[review.reason][0],
+    (review.item.failure || review.reason === 'evidence') && !review.item.reviewAfter
+      ? undefined
+      : when,
+    owner ? (labels.get(owner) ?? owner) : undefined,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+export function reviewInstruction(review: PendingReview): string {
+  if (review.item.departed)
+    return 'Member left or was removed. Check the evidence and decide whether to close the case.';
+  return reviewCopy[review.reason][1];
+}
+
+function discordUrl(guildId: string, ...ids: (string | null)[]): string | null {
+  if (!ids.every((id) => id && /^[\w-]+$/.test(id))) return null;
+  return 'https://discord.com/channels/' + [guildId, ...ids].join('/');
+}
+
+export function reviewLink(review: PendingReview, adminChannelId: string | null): string | null {
+  const event: VerificationEvent = review.item.event;
+  const guild = event.server_id;
+  const thread = discordUrl(guild, event.thread_id);
+  const evidence = discordUrl(guild, event.private_evidence_thread_id);
+  const admin = discordUrl(
+    guild,
+    event.notification_channel_id ?? adminChannelId,
+    event.notification_message_id
+  );
+  const url =
+    (review.reason === 'reply' ? thread : review.reason === 'evidence' ? evidence : admin) ??
+    admin ??
+    evidence ??
+    thread ??
+    buildAdminCaseDetailUrl(guild, event.id);
+  return url ? `[Open case](<${url}>)` : null;
+}
+
+function caseSummary(actionable: PendingReview[], waiting: number): string {
+  const count = actionable.length;
+  const older = actionable.filter(
+    ({ reason, item }) => reason === 'overdue' && !item.ownerId
+  ).length;
+  const assigned = actionable.filter(
+    ({ item, reason }) => item.ownerId && (reason === 'overdue' || reason === 'decision')
+  ).length;
+  const breakdown = [];
+  if (older) breakdown.push(`${older} overdue access review${older === 1 ? '' : 's'}`);
+  if (assigned) breakdown.push(`${assigned} assigned review${assigned === 1 ? '' : 's'} due`);
+  return (
+    `Case review · ${count} ${count === 1 ? 'needs' : 'need'} review` +
+    (breakdown.length ? ` (${breakdown.join(', ')})` : '') +
+    (waiting ? ` · ${waiting} waiting` : '')
+  );
+}
+
+export function digestContent(input: {
+  queueChannelId?: string;
+  heading: string;
+  reviews: CaseReviews;
+  adminChannelId: string;
+  screeningIds: string[];
+  thresholdDays: number;
+}): string {
+  const {
+    heading,
+    reviews: { actionable, waiting },
+    adminChannelId,
+    screeningIds,
+    thresholdDays,
+  } = input;
+  const lines = [heading];
+  const screeningCount = screeningIds.length;
+  if (screeningCount) {
+    const link =
+      screeningCount > MAX_VISIBLE_CASES && input.queueChannelId
+        ? ` · <#${input.queueChannelId}>`
+        : '';
+    lines.push(
+      `Membership screening · ${screeningCount} member${screeningCount === 1 ? '' : 's'} pending for ${thresholdDays} day${thresholdDays === 1 ? '' : 's'} or more${link}`
+    );
+    if (!link) lines.push(screeningIds.map((id) => `<@${id}>`).join(' '));
+  }
+  if (actionable.length) {
+    lines.splice(1, 0, caseSummary(actionable, waiting.length));
+    let visible = 0;
+    for (const review of actionable.slice(0, MAX_VISIBLE_CASES)) {
+      const link = reviewLink(review, adminChannelId);
+      const line = `- <@${review.item.event.user_id}> ${reviewDescription(review)}. ${reviewInstruction(review)}${link ? ' ' + link : ''}`;
+      if (lines.join('\n').length + 1 + line.length > MESSAGE_LIMIT) break;
+      lines.splice(2 + visible++, 0, line);
+    }
+  }
+  return lines.join('\n');
+}
+
+/** Reserve the case lines and the screening fallback before fitting responder mentions. */
+export function withDigestRoles(
+  content: string,
+  configured: string[]
+): { content: string; roleIds: string[] } {
+  const roleIds: string[] = [];
+  let mentions = '';
+  for (const id of configured) {
+    const mention = ` <@&${id}>`;
+    if (content.length + mentions.length + mention.length > MESSAGE_LIMIT) break;
+    mentions += mention;
+    roleIds.push(id);
+  }
+  const [heading, ...lines] = content.split('\n');
+  return { content: [heading + mentions, ...lines].join('\n'), roleIds };
+}
+
+export function reviewButtons(
+  guildId: string,
+  hasActionable = true,
+  hasCases = true
+): ButtonBuilder[] {
+  const buttons: ButtonBuilder[] = [];
+  if (hasActionable)
+    buttons.push(
+      new ButtonBuilder()
+        .setCustomId(CASE_REVIEW_DIGEST_NEXT_CUSTOM_ID)
+        .setLabel('Review next')
+        .setStyle(ButtonStyle.Primary)
+    );
+  if (hasCases)
+    buttons.push(
+      new ButtonBuilder()
+        .setCustomId(CASE_REVIEW_DIGEST_OPEN_CUSTOM_ID)
+        .setLabel('Open queue')
+        .setStyle(ButtonStyle.Secondary)
+    );
+  const url = buildAdminModerationInboxUrl(guildId);
+  if (url)
+    buttons.push(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Web Queue').setURL(url));
+  return buttons;
+}
+
+export function reviewComponents(
+  guildId: string,
+  hasActionable = true,
+  hasCases = true
+): ActionRowBuilder<ButtonBuilder>[] {
+  const buttons = reviewButtons(guildId, hasActionable, hasCases);
+  return buttons.length ? [new ActionRowBuilder<ButtonBuilder>().addComponents(...buttons)] : [];
+}

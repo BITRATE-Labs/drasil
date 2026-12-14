@@ -48,6 +48,7 @@ import type { Client } from 'discord.js';
 import type { IModerationQueueRepository } from '../repositories/ModerationQueueRepository';
 import type { IModerationQueueService } from '../services/ModerationQueueService';
 import { createBotAuthority } from './adapters/authority';
+import { createBotCaseReviews, type BotCaseReviews } from './adapters/caseReviews';
 import { createBotAttentionMessageDeleter } from './adapters/attention';
 
 export interface BotApplication {
@@ -68,6 +69,7 @@ export interface BotApplication {
   readonly detectionRuntime: BotDetectionRuntime;
   readonly attention: AttentionActions;
   readonly cases: CaseActions;
+  readonly caseReviews: BotCaseReviews;
   readonly casesForExecution?: (execution: ExecutionRecord) => CaseActions;
   readonly caseConfirmations: ReturnType<typeof createCaseConfirmationStore>;
   readonly moderationForms: ModerationReasonForms;
@@ -140,6 +142,7 @@ export function createBotApplication(
         deps.delegation?.native
       ),
     cases: createBotCaseActions({ ...deps, confirmations: caseConfirmations.confirmations }),
+    caseReviews: createBotCaseReviews(deps, createBotAuthority(deps.client)),
     caseConfirmations,
     moderationForms: new ModerationReasonForms(),
     caseRepository: deps.verificationEventRepository,

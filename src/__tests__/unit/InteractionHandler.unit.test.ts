@@ -1,5 +1,7 @@
 import type { BotApplication } from '../../application/createBotApplication';
 import { buildCaseApplication } from './caseApplicationTestHarness';
+import { createBotCaseReviews } from '../../application/adapters/caseReviews';
+import { createDiscordActionContext } from '../../application/context';
 import { createBotReportActions } from '../../application/adapters/reports';
 import {
   ActionRowBuilder,
@@ -201,6 +203,9 @@ const buildSelectInteraction = (
     values,
     guildId,
     user,
+    deferReply: jest.fn().mockImplementation(async () => {
+      interaction.deferred = true;
+    }),
     deferred: false,
     replied: false,
     editReply: jest.fn().mockImplementation(async () => {
@@ -486,6 +491,7 @@ describe('InteractionHandler (unit)', () => {
       findByDetectionEvent: jest.fn(),
       findPendingByServer: jest.fn(),
       findReviewablePendingByServer: jest.fn(),
+      scheduleCaseReview: jest.fn(),
       findParkedByServer: jest.fn(),
       findExpiredCaseRoleReleases: jest.fn(),
       findExpiredQuarantineAttempts: jest.fn(),
@@ -829,6 +835,7 @@ describe('InteractionHandler (unit)', () => {
     expect(userModerationService.verifyUser).toHaveBeenCalledTimes(1);
     expect(interaction.followUp).toHaveBeenCalledWith({
       content: 'User <@user-1> has been verified and can now access the server.',
+      components: [expect.any(ActionRowBuilder)],
       allowedMentions: { parse: [] },
       flags: MessageFlags.Ephemeral,
     });
@@ -855,6 +862,7 @@ describe('InteractionHandler (unit)', () => {
     expect(roleGateService.applyResolution).not.toHaveBeenCalled();
     expect(interaction.followUp).toHaveBeenCalledWith({
       content: 'User <@user-1> has been verified and can now access the server.',
+      components: [expect.any(ActionRowBuilder)],
       allowedMentions: { parse: [] },
       flags: MessageFlags.Ephemeral,
     });
@@ -931,6 +939,7 @@ describe('InteractionHandler (unit)', () => {
     expect(notificationManager.updateNotificationButtons).not.toHaveBeenCalled();
     expect(interaction.followUp).toHaveBeenCalledWith({
       content: 'Closed 1 pending verification case for <@user-1> with no action.',
+      components: [expect.any(ActionRowBuilder)],
       allowedMentions: { parse: [] },
       flags: MessageFlags.Ephemeral,
     });
@@ -955,6 +964,7 @@ describe('InteractionHandler (unit)', () => {
     );
     expect(interaction.followUp).toHaveBeenCalledWith({
       content: 'Closed 1 pending verification case for <@user-1> with no action.',
+      components: [expect.any(ActionRowBuilder)],
       allowedMentions: { parse: [] },
       flags: MessageFlags.Ephemeral,
     });
@@ -1013,6 +1023,7 @@ describe('InteractionHandler (unit)', () => {
     expect(roleGateService.applyResolution).not.toHaveBeenCalled();
     expect(interaction.followUp).toHaveBeenCalledWith({
       content: 'Closed 1 pending verification case for <@user-1> with no action.',
+      components: [expect.any(ActionRowBuilder)],
       allowedMentions: { parse: [] },
       flags: MessageFlags.Ephemeral,
     });
@@ -1041,6 +1052,7 @@ describe('InteractionHandler (unit)', () => {
     expect(roleGateService.applyResolution).not.toHaveBeenCalled();
     expect(interaction.followUp).toHaveBeenCalledWith({
       content: 'No pending verification cases remain for <@user-1>.',
+      components: [expect.any(ActionRowBuilder)],
       allowedMentions: { parse: [] },
       flags: MessageFlags.Ephemeral,
     });
@@ -1078,6 +1090,252 @@ describe('InteractionHandler (unit)', () => {
     );
   });
 
+  describe('review next', () => {
+    const next = 'case_digest:next';
+    const actor = { id: 'admin-1' } as User;
+    const old = {
+      ...buildVerificationEvent('ver-old', 'old-user', new Date('2026-01-01T00:00:00Z')),
+      attention_state: CaseAttentionState.REVIEW_REQUIRED,
+      containment_status: CaseContainmentStatus.NOT_APPLICABLE,
+      case_kind: CaseKind.STANDARD,
+    };
+    const button = (customId: string, user = actor) => {
+      const interaction = buildInteraction(customId, 'guild-1', user);
+      grantOnlyModerationPermission(interaction);
+      return interaction;
+    };
+    const readResponse = (interaction: ButtonInteraction) => {
+      const payload = (interaction.editReply as jest.Mock).mock.calls[0][0];
+      const buttons = payload.components.flatMap(
+        (row: ActionRowBuilder<ButtonBuilder>) => row.toJSON().components
+      );
+      return { payload, buttons };
+    };
+
+    it('loads the live highest priority without acting or offering to reopen resolved cases', async () => {
+      const handler = createHandler();
+      const reply = {
+        ...buildVerificationEvent('ver-reply', 'responder', new Date()),
+        metadata: { support_thread_reminder: { userRespondedAt: new Date().toISOString() } },
+      };
+      verificationEventRepository.findReviewablePendingByServer
+        .mockResolvedValueOnce([old, reply])
+        .mockResolvedValueOnce([old])
+        .mockResolvedValueOnce([]);
+      verificationEventRepository.findById.mockImplementation(async (id) =>
+        id === reply.id ? reply : old
+      );
+      const current = button(next);
+      await handler.handleButtonInteraction(current);
+      expect(current.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+      const { payload, buttons } = readResponse(current);
+      expect(payload.content).toContain('Member replied');
+      expect(payload.content).toContain('responder');
+      expect(payload.allowedMentions.parse).toEqual([]);
+      expect(buttons).toContainEqual(expect.objectContaining({ label: 'Verify User' }));
+      expect(buttons).not.toContainEqual(expect.objectContaining({ label: 'Review in 24 hours' }));
+      const following = button(next);
+      await handler.handleButtonInteraction(following);
+      expect(readResponse(following).payload.content).toContain('old-user');
+      const empty = button(next);
+      await handler.handleButtonInteraction(empty);
+      expect(readResponse(empty).payload.content).toContain('No cases need review');
+      expect(userModerationService.verifyUser).not.toHaveBeenCalled();
+      expect(userModerationService.banUser).not.toHaveBeenCalled();
+      expect(verificationEventRepository.scheduleCaseReview).not.toHaveBeenCalled();
+    });
+
+    it('does not show a case that another moderator resolved during selection', async () => {
+      const handler = createHandler();
+      verificationEventRepository.findReviewablePendingByServer
+        .mockResolvedValueOnce([old])
+        .mockResolvedValue([]);
+      verificationEventRepository.findById.mockResolvedValue({
+        ...old,
+        status: VerificationStatus.VERIFIED,
+      });
+      const current = button(next);
+      await handler.handleButtonInteraction(current);
+      const { payload, buttons } = readResponse(current);
+      expect(payload.content).not.toContain('old-user');
+      expect(buttons).not.toContainEqual(expect.objectContaining({ label: 'Reopen Verification' }));
+    });
+
+    it('shows a concrete deadline and saves only the current moderator with no access or communication change', async () => {
+      const handler = createHandler();
+      verificationEventRepository.findReviewablePendingByServer.mockResolvedValue([old]);
+      verificationEventRepository.findById.mockResolvedValue(old);
+      verificationEventRepository.scheduleCaseReview.mockImplementation(
+        async (event, owner, reviewAfter) => ({
+          ...event,
+          review_after: reviewAfter,
+          metadata: { review_owner_id: owner },
+        })
+      );
+      const current = button(next);
+      const start = Date.now();
+      await handler.handleButtonInteraction(current);
+      const { payload, buttons } = readResponse(current);
+      expect(payload.content).toContain('Access review due');
+      expect(payload.content).toMatch(/<t:\d+:f>/);
+      expect(payload.content).toMatch(/access and member reminders stay unchanged/i);
+      const take = buttons.find((b: { label: string }) => b.label === 'Review in 24 hours');
+      expect(take.custom_id.length).toBeLessThanOrEqual(100);
+      const confirmation = button(take.custom_id);
+      await handler.handleButtonInteraction(confirmation);
+      expect(verificationEventRepository.scheduleCaseReview).toHaveBeenCalledWith(
+        old,
+        'admin-1',
+        expect.any(Date)
+      );
+      const deadline = verificationEventRepository.scheduleCaseReview.mock.calls[0][2];
+      expect(Math.abs(deadline.getTime() - start - 86400000)).toBeLessThan(60000);
+      expect(payload.content).toContain('<t:' + Math.floor(deadline.getTime() / 1000) + ':f>');
+      const result = readResponse(confirmation);
+      expect(result.payload.content).toContain('<@admin-1>');
+      expect(result.payload.allowedMentions.parse).toEqual([]);
+      expect(result.buttons).toContainEqual(expect.objectContaining({ custom_id: next }));
+      expect(userModerationService.applyCaseRole).not.toHaveBeenCalled();
+      expect(verificationEventRepository.update).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { label: 'another moderator', change: {}, actorId: 'different' },
+      { label: 'assignment', change: { review_after: new Date(Date.now() + 86400000) } },
+      { label: 'different revision', change: { case_revision: 4 } },
+      { label: 'closed', change: { status: VerificationStatus.VERIFIED } },
+      { label: 'parked', change: { attention_state: CaseAttentionState.PARKED } },
+      { label: 'activity', change: { updated_at: new Date() } },
+      {
+        label: 'failure',
+        change: {
+          metadata: {
+            action_failures: [
+              { action: 'thread', message: 'failed', at: new Date().toISOString() },
+            ],
+          },
+        },
+      },
+    ])('refuses an old control after $label', async ({ change, actorId }) => {
+      const handler = createHandler();
+      verificationEventRepository.findReviewablePendingByServer.mockResolvedValue([old]);
+      verificationEventRepository.findById.mockResolvedValue(old);
+      const current = button(next);
+      await handler.handleButtonInteraction(current);
+      const take = readResponse(current).buttons.find(
+        (b: { label: string }) => b.label === 'Review in 24 hours'
+      );
+      verificationEventRepository.findById.mockResolvedValue({ ...old, ...change });
+      verificationEventRepository.findReviewablePendingByServer.mockResolvedValue([
+        { ...old, ...change },
+      ]);
+      const attempt = button(take.custom_id, actorId ? ({ id: actorId } as User) : actor);
+      await handler.handleButtonInteraction(attempt);
+      expect(verificationEventRepository.scheduleCaseReview).not.toHaveBeenCalled();
+      expect(readResponse(attempt).payload.content).toMatch(/changed|expired/);
+    });
+
+    it('revalidates permission on assignment even when the prior offer was valid', async () => {
+      const authority = {
+        loadFresh: jest
+          .fn()
+          .mockResolvedValueOnce({
+            present: true,
+            owner: false,
+            userId: actor.id,
+            guildId: 'guild-1',
+            permissions: '8',
+            roleIds: [],
+          })
+          .mockResolvedValue(null),
+      };
+      verificationEventRepository.findReviewablePendingByServer.mockResolvedValue([old]);
+      const reviews = createBotCaseReviews(
+        { verificationEventRepository, configService },
+        authority
+      );
+      const context = createDiscordActionContext({
+        guildId: 'guild-1',
+        userId: actor.id,
+        requestId: 'request',
+      });
+      const queue = await reviews.load(context);
+      const offer = reviews.offer(actor.id, queue!.actionable[0]);
+      expect(await reviews.take(context, offer!.customId)).toBe('denied');
+      expect(await reviews.load(context)).toBeNull();
+      expect(verificationEventRepository.findReviewablePendingByServer).toHaveBeenCalledTimes(1);
+      expect(verificationEventRepository.scheduleCaseReview).not.toHaveBeenCalled();
+    });
+
+    it('shows an assigned case and deadline in the full queue without another assignment button', async () => {
+      const handler = createHandler();
+      const deadline = new Date(Date.now() + 3600000);
+      const assigned = { ...old, review_after: deadline, metadata: { review_owner_id: 'owner-1' } };
+      verificationEventRepository.findReviewablePendingByServer.mockResolvedValue([assigned]);
+      verificationEventRepository.findById.mockResolvedValue(assigned);
+      const queue = button(CASE_REVIEW_DIGEST_OPEN_CUSTOM_ID);
+      await handler.handleButtonInteraction(queue);
+      const option = (queue.editReply as jest.Mock).mock.calls[0][0].components[0].toJSON()
+        .components[0].options[0];
+      expect(option.description).toContain('Review scheduled');
+      expect(option.description).toContain('owner-1');
+      expect(option.description).toContain('UTC');
+      const select = buildSelectInteraction(
+        buildCaseReviewDigestSelectCustomId(0),
+        [old.id],
+        'guild-1',
+        actor
+      );
+      grantOnlyModerationPermission(select);
+      await handler.handleStringSelectMenuInteraction(select);
+      const response = (select.editReply as jest.Mock).mock.calls[0][0];
+      expect(response.content).toContain('<@owner-1>');
+      expect(response.content).toContain('<t:' + Math.floor(deadline.getTime() / 1000) + ':f>');
+      expect(JSON.stringify(response.components)).not.toContain('Review in 24 hours');
+    });
+
+    it('rejects assignment after expiry or a concurrent database claim', async () => {
+      const handler = createHandler();
+      verificationEventRepository.findReviewablePendingByServer.mockResolvedValue([old]);
+      verificationEventRepository.findById.mockResolvedValue(old);
+      const current = button(next);
+      await handler.handleButtonInteraction(current);
+      const take = readResponse(current).buttons.find(
+        (b: { label: string }) => b.label === 'Review in 24 hours'
+      );
+      verificationEventRepository.scheduleCaseReview.mockResolvedValue(null);
+      const stale = button(take.custom_id);
+      await handler.handleButtonInteraction(stale);
+      expect(readResponse(stale).payload.content).toContain('changed');
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 11 * 60 * 1000);
+      try {
+        const expired = button(take.custom_id);
+        await handler.handleButtonInteraction(expired);
+        expect(readResponse(expired).payload.content).toContain('expired');
+        expect(verificationEventRepository.scheduleCaseReview).toHaveBeenCalledTimes(1);
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
+    it.each([next, 'case_digest:take:invalid'])(
+      'checks moderation permission before opening %s',
+      async (customId) => {
+        const handler = createHandler();
+        const denied = buildInteraction(customId, 'guild-1', actor);
+        await handler.handleButtonInteraction(denied);
+        expect(denied.reply).toHaveBeenCalledWith(
+          expect.objectContaining({
+            content: expect.stringMatching(/permissions/i),
+            flags: MessageFlags.Ephemeral,
+          })
+        );
+        expect(verificationEventRepository.findReviewablePendingByServer).not.toHaveBeenCalled();
+        expect(verificationEventRepository.scheduleCaseReview).not.toHaveBeenCalled();
+      }
+    );
+  });
+
   it('opens a paginated pending-case selector from the digest button', async () => {
     const pendingCases = Array.from({ length: 26 }, (_, index) =>
       buildVerificationEvent(`ver-${index + 1}`, `user-${index + 1}`)
@@ -1091,13 +1349,13 @@ describe('InteractionHandler (unit)', () => {
 
     await handler.handleButtonInteraction(interaction);
 
-    expect(interaction.reply).toHaveBeenCalledWith(
+    expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+    expect(interaction.editReply).toHaveBeenCalledWith(
       expect.objectContaining({
         content: expect.stringContaining('Open cases for this server (26 total). Page 1/2.'),
-        flags: MessageFlags.Ephemeral,
       })
     );
-    const response = (interaction.reply as jest.Mock).mock.calls[0][0] as any;
+    const response = (interaction.editReply as jest.Mock).mock.calls[0][0];
     const selectMenu = response.components[0].toJSON().components[0];
     expect(selectMenu.options).toHaveLength(25);
     expect(selectMenu.options[0].label).toBe('Case for test-user (user-1)');
@@ -1141,16 +1399,13 @@ describe('InteractionHandler (unit)', () => {
     await handler.handleStringSelectMenuInteraction(interaction);
 
     expect(verificationEventRepository.findById).toHaveBeenCalledWith('ver-selected');
-    expect(interaction.reply).toHaveBeenCalledWith(
-      expect.objectContaining({
-        content: expect.stringContaining('Admin actions for test-user (user-selected).'),
-        flags: MessageFlags.Ephemeral,
-      })
-    );
-    const response = (interaction.reply as jest.Mock).mock.calls[0][0] as any;
+    expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+    const response = (interaction.editReply as jest.Mock).mock.calls[0][0];
+    expect(response.content).toContain('Admin actions for test-user (user-selected).');
     expect(response.content).toContain(
-      'Links: admin: https://discord.com/channels/guild-1/admin-channel-1/message-ver-selected | evidence: https://discord.com/channels/guild-1/evidence-thread-1 | case: https://discord.com/channels/guild-1/thread-ver-selected | source: https://discord.com/channels/guild-1/source-channel-1/source-message-1'
+      'https://discord.com/channels/guild-1/admin-channel-1/message-ver-selected'
     );
+    expect(response.content.match(/https:\/\//g)).toHaveLength(1);
     expect(response.content).not.toContain('Mutating actions require a confirmation step');
     const buttons = response.components.flatMap(
       (row: { toJSON(): { components: any[] } }) => row.toJSON().components
@@ -1461,10 +1716,9 @@ describe('InteractionHandler (unit)', () => {
 
     await handler.handleStringSelectMenuInteraction(interaction);
 
-    expect(interaction.reply).toHaveBeenCalledWith({
-      content: 'That case is no longer pending.',
-      flags: MessageFlags.Ephemeral,
-    });
+    expect(interaction.editReply).toHaveBeenCalledWith(
+      expect.objectContaining({ content: 'That case is no longer pending.' })
+    );
     expect(verificationEventRepository.findActiveByUserAndServer).not.toHaveBeenCalled();
   });
 
@@ -2410,6 +2664,7 @@ describe('InteractionHandler (unit)', () => {
     );
     expect(interaction.editReply).toHaveBeenCalledWith({
       content: 'Kicked <@user-1> and resolved pending verification cases as kicked.',
+      components: [expect.any(ActionRowBuilder)],
       allowedMentions: { parse: [] },
     });
   });
