@@ -13,6 +13,7 @@ import {
   filterAdminChannels,
   filterAssignableCaseRoles,
   getAdminChannelVisibilityWarnings,
+  labelCurrentAdmin,
   getReportChannelWarnings,
 } from '@/lib/setupDashboardService';
 import {
@@ -68,7 +69,10 @@ export default async function OnboardingPage({
   const adminChannelWarnings = Object.fromEntries(
     selectableAdminChannels.map((channel) => [
       channel.id,
-      getAdminChannelVisibilityWarnings(channel, roles, guildId, botRoleIds, botUserId),
+      labelCurrentAdmin(
+        getAdminChannelVisibilityWarnings(channel, roles, guildId, botRoleIds, botUserId),
+        session
+      ),
     ])
   );
   const reportChannelWarnings = {

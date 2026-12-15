@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   formatCaseAction,
+  memberHeading,
+  detectionReasonText,
+  detectionSignal,
   formatCaptchaHistoryEntry,
   formatConfidence,
   confidenceStatusClass,
@@ -13,11 +16,46 @@ import {
 } from './casePresentation';
 
 describe('casePresentation', () => {
+  it('only shortens a missing name when the fallback matches this account', () => {
+    const id = '920000000000007426';
+    for (const label of [id, 'Target ' + id])
+      expect(memberHeading(label, id)).toBe('Member ending in 7426');
+    for (const label of [
+      'River Fern',
+      'Target current member',
+      '920000000000000032',
+      'River ' + id,
+    ])
+      expect(memberHeading(label, id)).toBe(label);
+    expect(memberHeading('Target not confirmed', null)).toBe('Target not confirmed');
+  });
+  it('shows event content without elevating a role or a report to a risk score', () => {
+    for (const type of ['user_report', 'honeypot_role'])
+      expect(detectionSignal(type, 1)).toBeNull();
+    expect(detectionSignal('suspicious_content', 0.78)).toBe(0.78);
+    expect(
+      detectionReasonText(
+        'honeypot_role',
+        'Configured honeypot role Giveaway (123456789012345678) was assigned.'
+      )
+    ).toBe('Assigned the trap role “Giveaway”.');
+    expect(
+      detectionReasonText(
+        'honeypot_role',
+        'Configured honeypot role 123456789012345678 was assigned.'
+      )
+    ).toBe('A trap role was assigned.');
+    const words = 'First line\n123456789012345678 from their reply.';
+    const reason = 'Reported by user 987654321012345678. Reason: ' + words;
+    expect(detectionReasonText('user_report', reason)).toBe(words);
+    expect(detectionReasonText('suspicious_content', reason)).toBe(reason);
+    expect(detectionReasonText('user_report', words)).toBe(words);
+  });
   it('formats explicit active-case labels', () => {
     expect(formatCaseAction('ban_by_id')).toBe('Ban by ID');
     expect(formatCaseAction('reopen_case')).toBe('Reopen Case');
     expect(formatCaseAction('refresh_notification')).toBe('Refresh Notification');
-    expect(formatPresenceState('left_or_removed')).toBe('Member Left Server');
+    expect(formatPresenceState('left_or_removed')).toBe('Left or removed');
     expect(presenceStatusClass('banned')).toBe('status error');
     expect(presenceStatusClass('in_server')).toBe('status info');
     expect(moderationOutcomeStatusClass('restricted')).toBe('status warning');
@@ -25,7 +63,9 @@ describe('casePresentation', () => {
   });
 
   it('formats case metadata for display', () => {
-    expect(formatDetectionType('gpt_analysis')).toBe('GPT Analysis');
+    expect(formatDetectionType('gpt_analysis')).toBe('Content analysis');
+    expect(formatDetectionType('honeypot_role')).toBe('Trap role');
+    expect(formatDetectionType('user_report')).toBe('Member report');
     expect(formatDetectionType('report_ai_id')).toBe('Report AI ID');
     expect(formatConfidence(0.914)).toBe('High');
     expect(confidenceStatusClass(0.914)).toBe('status confidence-high');

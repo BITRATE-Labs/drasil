@@ -55,3 +55,40 @@ test('loads bot choices on opening and retains the list after a name search', as
   await page.getByRole('searchbox', { name: 'Search welcome bot' }).fill('');
   await expect(page.getByRole('button', { name: 'Known Bot @known' })).toBeVisible();
 });
+test('welcome bot picker distinguishes a pending list, a failed search and an empty result', async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date('2026-01-01T12:00:00Z') });
+  await page.goto('/iframe.html?id=setup-welcome-cleanup--delayed-search&viewMode=story');
+  const picker = page.locator('summary').filter({ hasText: 'Saved Bot' });
+  await expect(picker).toBeVisible();
+  await page.clock.pauseAt(new Date('2026-01-01T12:01:00Z'));
+  await picker.click();
+  const results = page.getByRole('group', { name: 'Welcome bot options' });
+  const empty = page.getByText('No matching welcome bot found.');
+  await expect(results).toHaveAttribute('aria-busy', 'true');
+  await expect(page.getByText('Loading welcome bots…')).toBeVisible();
+  await expect(empty).toHaveCount(0);
+  await page.clock.runFor(2100);
+  await expect(page.getByRole('button', { name: 'Known Bot' })).toBeVisible();
+  const search = page.getByRole('searchbox', { name: 'Search welcome bot' });
+  await search.fill('failure');
+  await expect(page.getByText('Searching for bots…')).toBeVisible();
+  await expect(empty).toHaveCount(0);
+  await page.clock.runFor(2400);
+  await expect(page.getByText(/Couldn’t load bots/)).toBeVisible();
+  await expect(empty).toHaveCount(0);
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByText('Searching for bots…')).toBeVisible();
+  await page.clock.runFor(400);
+  await search.fill('none');
+  await page.clock.runFor(2100);
+  await expect(page.getByText(/Couldn’t load bots/)).toHaveCount(0);
+  await expect(empty).toHaveCount(0);
+  await page.clock.runFor(400);
+  await expect(empty).toBeVisible();
+  await expect(results).toHaveAttribute('aria-busy', 'false');
+  await expect(page.locator('input[name="welcomeCleanupBotId"]')).toHaveValue('123456789012345678');
+  await search.fill('');
+  await expect(page.getByRole('button', { name: 'Known Bot' })).toBeVisible();
+});

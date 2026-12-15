@@ -1,0 +1,107 @@
+.operations {
+  width: 100%;
+  margin: 0 auto;
+  max-width: 1040px;
+  line-height: 1.5;
+}
+.operations header,
+.summary,
+.operations nav,
+.findings {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+.operations header,
+.summary {
+  justify-content: space-between;
+}
+.operations :is(p, h1, h2, h3) {
+  margin: 0;
+}
+.operations h1 {
+  line-height: 1.2;
+  letter-spacing: -0.035em;
+  font-size: clamp(24px, 2.3vw, 30px);
+}
+.operations h2 {
+  font-size: 18px;
+  scroll-margin-top: 12px;
+}
+.operations header p,
+.summary p,
+.operations :global(.muted) {
+  font-size: 14px;
+  color: var(--dr-muted);
+}
+.operations header strong {
+  color: var(--dr-text);
+}
+.operations nav {
+  padding: 20px 0;
+  font-size: 14px;
+}
+.operations nav a,
+.operations summary:not(:global(.button)) {
+  color: var(--dr-positive);
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+.operations nav a {
+  padding-block: 4px;
+}
+.operations :global(.panel) {
+  padding-block: 24px;
+}
+.operations :global(.panel) > a {
+  justify-self: start;
+}
+.operations :global(.integrity-finding-row) details,
+.operations :global(.request-row) details {
+  font-size: 13px;
+  margin-top: 6px;
+}
+.operations :global(.integrity-finding-row),
+.operations :global(.request-row) {
+  padding: 12px 0;
+}
+.operations :global(.integrity-count-grid) {
+  margin-top: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+  gap: 12px;
+}
+.operations :global(.integrity-count-grid) > div {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border: none;
+  background: none;
+}
+.findings {
+  font-size: 15px;
+}
+.counts,
+.guides {
+  font-size: 15px;
+}
+.guides {
+  padding: 16px 0;
+  border-top: 1px solid var(--dr-line);
+}
+@media (max-width: 640px) {
+  .operations nav {
+    gap: 6px 16px;
+  }
+  .operations :global(.report-action-forms) {
+    gap: 12px;
+  }
+  .operations :global(.operation-parameter-form) {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .operations select {
+    min-width: 0;
+    max-width: 100%;
+  }
+}

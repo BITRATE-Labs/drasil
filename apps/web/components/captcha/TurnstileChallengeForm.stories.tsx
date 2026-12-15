@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
+import { PublicShell } from '@/components/workspace/PublicShell';
 import { TurnstileChallengeForm } from './TurnstileChallengeForm';
 
 const meta = {
@@ -12,12 +13,14 @@ const meta = {
   },
   decorators: [
     (Story) => (
-      <main className="public-flow-shell">
-        <section className="public-flow-panel">
-          <h1>CAPTCHA</h1>
-          <Story />
-        </section>
-      </main>
+      <PublicShell>
+        <main className="public-flow-shell">
+          <section className="public-flow-panel">
+            <h1>CAPTCHA</h1>
+            <Story />
+          </section>
+        </main>
+      </PublicShell>
     ),
   ],
 } satisfies Meta<typeof TurnstileChallengeForm>;

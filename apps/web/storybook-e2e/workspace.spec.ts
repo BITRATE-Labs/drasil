@@ -40,6 +40,7 @@ test('filter changes retain target, reason draft and confirmation, browser Back 
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
   await page.goBack();
   await expect(page.getByLabel('Search inbox')).toHaveValue('');
+  await page.getByRole('button', { name: /^Filters/ }).click();
   await page.getByLabel('Inbox freshness').selectOption('stale');
   await expect(page.getByRole('region', { name: 'Selected inbox item' })).toContainText(
     'Complete detection source text'

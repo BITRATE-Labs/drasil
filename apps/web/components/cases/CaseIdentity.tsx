@@ -1,3 +1,4 @@
+import { memberHeading } from '@/lib/casePresentation';
 import type { CaseUserIdentity } from '@drasil/contracts';
 
 interface CaseIdentityProps {
@@ -37,6 +38,7 @@ function uniqueIdentityFacts(identity: CaseUserIdentity): Array<[string, string]
 export function CaseIdentity({ identity, href, headingLevel }: CaseIdentityProps) {
   const Heading = headingLevel === 1 ? 'h1' : 'h2';
   const facts = uniqueIdentityFacts(identity);
+  const label = memberHeading(identity.displayLabel, identity.id);
 
   return (
     <div className="case-identity">
@@ -50,17 +52,17 @@ export function CaseIdentity({ identity, href, headingLevel }: CaseIdentityProps
         />
       ) : (
         <span className="case-avatar case-avatar-placeholder" aria-hidden="true">
-          {identityInitial(identity)}
+          {label === identity.displayLabel ? identityInitial(identity) : '?'}
         </span>
       )}
       <div className="case-identity-copy">
         <Heading className={headingLevel === 1 ? 'page-title' : undefined}>
           {href ? (
             <a href={href}>
-              <bdi>{identity.displayLabel}</bdi>
+              <bdi>{label}</bdi>
             </a>
           ) : (
-            <bdi>{identity.displayLabel}</bdi>
+            <bdi>{label}</bdi>
           )}
         </Heading>
         <div className="identity-facts" aria-label="Discord identity">
@@ -72,7 +74,7 @@ export function CaseIdentity({ identity, href, headingLevel }: CaseIdentityProps
               </strong>
             </span>
           ))}
-          {identity.displayLabel !== identity.id && (
+          {label !== identity.id && (
             <details className="identity-fact">
               <summary className="muted">Discord ID</summary>
               <code>{identity.id}</code>

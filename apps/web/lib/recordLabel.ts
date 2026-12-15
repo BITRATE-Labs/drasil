@@ -3,6 +3,7 @@ export function recordLabel(value: string): string {
     gpt_analysis: 'Content analysis',
     suspicious_content: 'Content check',
     user_report: 'Member report',
+    honeypot_role: 'Trap role',
     reported_text: 'Reported message',
     reporter_text: 'Reporter statement',
     restricted: 'Restricted',

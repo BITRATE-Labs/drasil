@@ -1,4 +1,6 @@
 import Link from 'next/link';
+import { WorkspaceIcon } from '@/components/workspace/WorkspaceIcon';
+import styles from '@/components/workspace/ServerList.module.css';
 import { redirect } from 'next/navigation';
 import { AccountControl } from '@/components/AccountControl';
 import { PublicShell } from '@/components/workspace/PublicShell';
@@ -30,44 +32,32 @@ export default async function ReportPage() {
         </>
       }
     >
-      <main className="shell stack">
-        <section className="panel stack">
-          <div className="section-heading server-list-heading">
-            <h1 className="page-title">Report a Server User</h1>
-            <p className="lede">
-              Choose a shared Discord server where Drasil is configured, then submit the user ID for
-              moderator review.
+      <main className={`shell ${styles.servers}`}>
+        <div className={`${styles.title} ${styles.reportTitle}`}>
+          <h1>Report a member</h1>
+          <p className={styles.intro}>
+            Choose the server whose moderators should review your report.
+          </p>
+        </div>
+        {reportGuilds.length === 0 ? (
+          <div className={styles.empty}>
+            <h2>No servers available</h2>
+            <p className="muted">
+              Sign in with the Discord account you use in the server where this happened.
             </p>
           </div>
-          {reportGuilds.length === 0 ? (
-            <div className="card">
-              <h2>No report-enabled servers found</h2>
-              <p className="muted">
-                Sign in with the Discord account that belongs to the server where the issue
-                happened.
-              </p>
-            </div>
-          ) : (
-            <div className="server-list">
-              {reportGuilds.map((guild) => (
-                <article className="server-row" key={guild.id}>
-                  <div className="server-row-body">
-                    <h2>{guild.name}</h2>
-                    <p className="muted">
-                      Submit a direct user report to this server&apos;s queue.
-                    </p>
-                    <div className="actions">
-                      <Link className="button" href={`/report/guild/${guild.id}`}>
-                        Report User
-                      </Link>
-                    </div>
-                  </div>
-                  <span className="status ok server-row-status">Configured</span>
-                </article>
-              ))}
-            </div>
-          )}
-        </section>
+        ) : (
+          reportGuilds.map((guild) => (
+            <article className={`${styles.server} ${styles.reportServer}`} key={guild.id}>
+              <h2>
+                <bdi>{guild.name}</bdi>
+              </h2>
+              <Link className="button" href={`/report/guild/${guild.id}`}>
+                Start report <WorkspaceIcon name="forward" size={16} />
+              </Link>
+            </article>
+          ))
+        )}
       </main>
     </PublicShell>
   );

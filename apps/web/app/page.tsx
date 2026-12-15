@@ -1,39 +1,42 @@
-import Link from 'next/link';
 import { PublicShell } from '@/components/workspace/PublicShell';
 import styles from './page.module.css';
 
 export default function HomePage() {
   return (
-    <PublicShell actions={<Link href="/api/auth/discord?returnTo=/admin">Admin sign in</Link>}>
+    <PublicShell actions={<a href="/admin">Admin sign in</a>}>
       <main className={`shell ${styles.home}`}>
         <section className={styles.introduction}>
           <p className="muted">Discord moderation</p>
-          <h1>Shared protection.</h1>
+          <h1>Review reports and decide what happens next.</h1>
           <p className="lede">
-            Bring reports, cases and verification into one moderation workspace. Review evidence,
-            follow up in Discord and choose how Drasil responds in your server.
+            Check the evidence and the member’s history in one place. Take action in Drasil or
+            follow up in Discord.
           </p>
           <div className="actions">
-            <Link className="button" href="/api/auth/discord?returnTo=/admin">
+            <a className="button" href="/admin">
               Open moderation workspace
-            </Link>
-            <Link className="button secondary" href="/api/auth/discord?returnTo=/report">
+            </a>
+            <a className="button secondary" href="/report">
               Report a user
-            </Link>
+            </a>
           </div>
         </section>
         <section className={styles.links} aria-label="Drasil resources">
           <div>
-            <h2>Moderation with context</h2>
-            <p className="muted">Review reports and case history with links to Discord evidence.</p>
+            <h2>For moderators</h2>
+            <p className="muted">
+              Follow a report from the first alert to a decision and see who can act.
+            </p>
             <a href="https://github.com/BASIC-BIT/drasil/blob/main/docs/workflow.md">
-              Read workflow
+              How case review works
             </a>
           </div>
           <div>
-            <h2>Your server settings</h2>
-            <p className="muted">Configure detection responses and reporting for your community.</p>
-            <Link href="/api/auth/discord?returnTo=/admin">Open server settings</Link>
+            <h2>For server owners</h2>
+            <p className="muted">
+              Choose where reports go, who gets alerts and when to restrict access.
+            </p>
+            <a href="/admin">Choose a server</a>
           </div>
         </section>
       </main>

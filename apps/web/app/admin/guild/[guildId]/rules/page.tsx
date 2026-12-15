@@ -76,7 +76,7 @@ export default async function RulesPage({ params, searchParams }: PageProps) {
       guildId={guildId}
       guildName={data.guildName}
       sessionUsername={data.username}
-      currentPage="setup"
+      currentPage="rules"
     >
       {rules}
     </WorkspaceShell>

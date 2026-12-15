@@ -2,6 +2,7 @@ import {
   readAutomaticModerationResponse,
   formatAutomaticModerationResponse,
 } from '@drasil/application';
+import { detectionSignal } from './casePresentation';
 import { workspaceDecisionProof } from './workspaceDecision';
 import { filterCaseKindActions } from './caseActionEligibility';
 import { caseConversationSources, reportConversationSources } from './conversationTypes';
@@ -661,7 +662,10 @@ function detectionItem(
     title: 'Observed alert',
     summary: detection.reasons.join(' '),
     statusLabel: observedAction ?? (detection.latestCaseId ? 'case opened' : 'pending'),
-    signalLabel: `${Math.round(detection.confidence * 100)}% confidence`,
+    signalLabel:
+      detectionSignal(detection.detectionType, detection.confidence) === null
+        ? null
+        : `${Math.round(detection.confidence * 100)}% confidence`,
     createdAt: detection.detectedAt,
     updatedAt,
     stale: staleHours >= 24,

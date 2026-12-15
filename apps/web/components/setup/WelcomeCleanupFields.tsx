@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 
 export interface WelcomeSourceOption {
   readonly id: string;
@@ -25,41 +25,55 @@ function SourcePicker({
   const [selected, setSelected] = useState(savedId ?? '');
   const [search, setSearch] = useState('');
   const [chosenOption, setChosenOption] = useState<WelcomeSourceOption>();
-  const [remote, setRemote] = useState<readonly WelcomeSourceOption[]>([]);
-  const [searchFailed, setSearchFailed] = useState(false);
+  const [result, setResult] = useState<{
+    query: string;
+    options: readonly WelcomeSourceOption[];
+    failed: boolean;
+  } | null>(null);
   const [open, setOpen] = useState(false);
+  const attachPicker = useCallback((details: HTMLDetailsElement | null) => {
+    // The native disclosure can open before React attaches its toggle listener.
+    if (details?.open) setOpen(true);
+  }, []);
   const [loadedOptions, setLoadedOptions] = useState<readonly WelcomeSourceOption[] | null>(null);
+  const query = search.trim();
+  const currentResult = result?.query === query ? result : null;
+  const needsLookup = Boolean(query || loadedOptions === null);
+  const loading = Boolean(searchOptions && open && needsLookup && !currentResult);
   useEffect(() => {
-    if (!searchOptions || !open || (!search.trim() && loadedOptions !== null)) return;
+    if (!searchOptions || !open || !needsLookup || currentResult) return;
     let active = true;
-    const timer = setTimeout(() => {
-      searchOptions(search)
-        .then((results) => {
-          if (active) {
-            if (search.trim()) setRemote(results);
-            else setLoadedOptions(results);
-            setSearchFailed(false);
-          }
+    const load = () => {
+      searchOptions(query)
+        .then((options) => {
+          if (!active) return;
+          if (query) setResult({ query, options, failed: false });
+          else setLoadedOptions(options);
         })
         .catch(() => {
-          if (active) setSearchFailed(true);
+          if (active) setResult({ query, options: [], failed: true });
         });
-    }, 300);
+    };
+    const timer = query ? setTimeout(load, 300) : undefined;
+    if (!query) load();
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [search, searchOptions, open, loadedOptions]);
+  }, [query, searchOptions, open, needsLookup, currentResult]);
   const available = [
     ...new Map(
-      [...options, ...(loadedOptions ?? []), ...remote].map((option) => [option.id, option])
+      [
+        ...(chosenOption ? [chosenOption] : []),
+        ...options,
+        ...(loadedOptions ?? []),
+        ...(currentResult?.options ?? []),
+      ].map((option) => [option.id, option])
     ).values(),
   ];
-  const current =
-    available.find((option) => option.id === selected) ??
-    (chosenOption?.id === selected ? chosenOption : undefined);
+  const current = available.find((option) => option.id === selected);
   const filtered = available.filter((option) =>
-    `${option.name} ${option.detail ?? ''}`.toLowerCase().includes(search.toLowerCase())
+    `${option.name} ${option.detail ?? ''}`.toLowerCase().includes(query.toLowerCase())
   );
   return (
     <div className="field">
@@ -67,24 +81,63 @@ function SourcePicker({
       <input type="hidden" name={name} value={selected} />
       <details
         className="welcome-source-picker"
-        onToggle={(event) => setOpen(event.currentTarget.open)}
+        ref={attachPicker}
+        suppressHydrationWarning
+        onToggle={(event) => {
+          if (event.target !== event.currentTarget) return;
+          setOpen(event.currentTarget.open);
+          if (event.currentTarget.open && currentResult?.failed) setResult(null);
+        }}
       >
         <summary aria-labelledby={`${id}-label ${id}-value`}>
           <span id={`${id}-value`}>
             {current?.name ??
-              (selected ? `Saved selection (${selected})` : `Choose ${label.toLowerCase()}`)}
+              (selected ? `Saved ${label.toLowerCase()}` : `Choose ${label.toLowerCase()}`)}
           </span>
         </summary>
+        {selected && !current && (
+          <details>
+            <summary>Saved Discord ID</summary>
+            <code>{selected}</code>
+          </details>
+        )}
         <label htmlFor={`${id}-search`}>Search {label.toLowerCase()}</label>
         <input
           id={`${id}-search`}
           type="search"
           placeholder={`Search ${label.toLowerCase()}...`}
           value={search}
-          onChange={(event) => setSearch(event.target.value)}
+          onChange={(event) => {
+            const next = event.target.value;
+            if (next.trim() !== query) setResult(null);
+            setSearch(next);
+          }}
         />
-        {searchOptions ? <p className="muted">If a bot is missing, search by name.</p> : null}
-        <div className="welcome-source-options" role="group" aria-label={`${label} options`}>
+        {searchOptions && !loading && !currentResult?.failed ? (
+          <p className="muted">If a bot is missing, search by name.</p>
+        ) : null}
+        {searchOptions && (
+          <div role="status" className="muted">
+            {loading
+              ? query
+                ? 'Searching for bots…'
+                : 'Loading welcome bots…'
+              : currentResult?.failed
+                ? 'Couldn’t load bots. Your selection is unchanged.'
+                : null}
+          </div>
+        )}
+        {currentResult?.failed && (
+          <button type="button" onClick={() => setResult(null)}>
+            Try again
+          </button>
+        )}
+        <div
+          className="welcome-source-options"
+          role="group"
+          aria-busy={loading}
+          aria-label={`${label} options`}
+        >
           <button type="button" aria-pressed={!selected} onClick={() => setSelected('')}>
             None
           </button>
@@ -110,15 +163,12 @@ function SourcePicker({
               </span>
             </button>
           ))}
-          {!filtered.length ? (
+          {!loading && !currentResult?.failed && !filtered.length ? (
             <p className="muted" role="status">
               No matching {label.toLowerCase()} found.
             </p>
           ) : null}
         </div>
-        {searchFailed ? (
-          <p role="status">Bot search is unavailable. Your saved selection is preserved.</p>
-        ) : null}
       </details>
     </div>
   );

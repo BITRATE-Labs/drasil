@@ -7,6 +7,7 @@ import { fetchDiscordGuilds, fetchGuildResources } from './discordApi';
 import {
   filterAdminChannels,
   filterAssignableCaseRoles,
+  labelCurrentAdmin,
   SetupDashboardService,
 } from './setupDashboardService';
 import type { SetupDataAdapter } from './setupDataAdapter';
@@ -231,6 +232,16 @@ describe('SetupDashboardService', () => {
     const result = await service.getDashboard('guild-1', 'access-token');
 
     expect(result.dashboard.readiness).toBe('ready');
+    expect(
+      labelCurrentAdmin(result.adminChannelWarnings, { userId: 'member-1', username: 'Casey' }).map(
+        (grant) => grant.name
+      )
+    ).toEqual(['@everyone', '@Members', 'Casey (you)']);
+    expect(result.adminChannelWarnings).toMatchObject([
+      { kind: 'role', id: 'guild-1', name: '@everyone', channelName: '#admin' },
+      { kind: 'role', id: 'ordinary-role', name: '@Members', channelName: '#admin' },
+      { kind: 'member', id: 'member-1', name: null, channelName: '#admin' },
+    ]);
     expect(
       result.dashboard.checklist.filter((entry) => entry.label === 'Admin alert channel privacy')
     ).toEqual([

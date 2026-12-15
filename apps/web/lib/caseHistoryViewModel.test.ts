@@ -7,6 +7,18 @@ import {
 } from './caseHistoryViewModel';
 
 describe('caseHistoryViewModel', () => {
+  it('finds the labels shown in history and preserves internal search terms', () => {
+    const [sample] = fixtureResolvedCaseSummaries();
+    const item = {
+      ...sample,
+      latestDetectionType: 'honeypot_role',
+      presenceState: 'left_or_removed',
+    } as const;
+    for (const value of ['Trap role', 'Left or removed', 'honeypot_role']) {
+      expect(getVisibleHistoryCases([item], 'all', value, 'newest')).toEqual([item]);
+    }
+  });
+
   it('filters resolved cases by presence and search text', () => {
     const cases = fixtureResolvedCaseSummaries();
 

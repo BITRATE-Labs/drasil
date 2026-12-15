@@ -1,18 +1,26 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { WorkspaceIcon } from './WorkspaceIcon';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import styles from './WorkspaceShell.module.css';
 
-const primaryDestinations = [{ label: 'History', path: 'history' }];
+const primaryDestinations = [{ label: 'History', path: 'history' }] as const;
 const secondaryDestinations = [
+  { label: 'Rules', path: 'rules' },
   { label: 'Settings', path: 'setup' },
   { label: 'Operations', path: 'operations' },
-];
+] as const;
+
+export type WorkspacePage =
+  | 'inbox'
+  | 'cases'
+  | (typeof primaryDestinations)[number]['path']
+  | (typeof secondaryDestinations)[number]['path'];
 
 interface WorkspaceLinksProps {
   readonly guildId: string;
   readonly onInbox?: () => void;
-  readonly currentPage?: 'inbox' | 'cases' | 'history' | 'setup' | 'operations';
+  readonly currentPage?: WorkspacePage;
   readonly onNavigate?: () => void;
 }
 
@@ -35,7 +43,7 @@ export function WorkspaceLinks({
           }
         }}
       >
-        Inbox
+        <WorkspaceIcon name="inbox" /> Inbox
       </a>
       {primaryDestinations.map(({ label, path }) => (
         <a
@@ -44,7 +52,7 @@ export function WorkspaceLinks({
           aria-current={currentPage === path ? 'page' : undefined}
           onClick={onNavigate}
         >
-          {label}
+          <WorkspaceIcon name={path} /> {label}
         </a>
       ))}
       <hr />
@@ -55,7 +63,7 @@ export function WorkspaceLinks({
           aria-current={currentPage === path ? 'page' : undefined}
           onClick={onNavigate}
         >
-          {label}
+          <WorkspaceIcon name={path} /> {label}
         </a>
       ))}
     </nav>
@@ -67,7 +75,9 @@ export function MobileWorkspaceMenu({
   guildName,
   onInbox,
   currentPage,
+  account,
 }: WorkspaceLinksProps & {
+  readonly account?: ReactNode;
   readonly guildName: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -119,13 +129,21 @@ export function MobileWorkspaceMenu({
         </svg>
         <span>{guildName}</span>
       </button>
-      <div id={id} hidden={!open} className={styles.mobileMenuPanel}>
+      <div id={id} className={styles.mobileMenuPanel}>
         <WorkspaceLinks
           guildId={guildId}
           onInbox={onInbox}
           currentPage={currentPage}
           onNavigate={() => setOpen(false)}
         />
+        {account && (
+          <div className={styles.account}>
+            <a href="/admin" className={styles.mobileSwitch}>
+              Switch server
+            </a>
+            {account}
+          </div>
+        )}
       </div>
     </div>
   );

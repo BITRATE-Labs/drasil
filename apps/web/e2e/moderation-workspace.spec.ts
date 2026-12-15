@@ -360,7 +360,9 @@ test('review report, cancel then confirm dismissal, explicitly continue to a cas
     if (message.type() === 'error') errors.push(message.text());
   });
   await page.goto(`/admin/guild/${id.guild}/inbox?kind=all&freshness=all&sort=oldest`);
-  await expect(page.getByRole('combobox', { name: 'Inbox kind' })).toHaveValue('all');
+  await expect(page.getByRole('combobox', { name: 'Inbox kind', includeHidden: true })).toHaveValue(
+    'all'
+  );
   await page.locator(`[data-inbox-item="report:${id.report}"]`).click();
   const selected = page.getByRole('region', { name: 'Selected inbox item' });
   await expect(selected.getByText(fullStatement, { exact: true })).toBeVisible();
@@ -379,6 +381,7 @@ test('review report, cancel then confirm dismissal, explicitly continue to a cas
   ).toBeVisible();
   await expect(page).toHaveURL(/selected=/);
   await page.getByRole('button', { name: 'Next item', exact: true }).click();
+  await page.getByRole('button', { name: /^Filters/ }).click();
   await page.getByRole('combobox', { name: 'Inbox kind' }).selectOption('case');
   await page.getByRole('region', { name: 'Inbox queue' }).getByRole('link').first().click();
   await page.getByRole('link', { name: 'Open case', exact: true }).click();
@@ -413,8 +416,12 @@ test('review report, cancel then confirm dismissal, explicitly continue to a cas
     .getByRole('link', { name: /Back to inbox/ })
     .first()
     .click();
-  await expect(page.getByRole('combobox', { name: 'Inbox kind' })).toHaveValue('case');
-  await expect(page.getByRole('combobox', { name: 'Inbox sort' })).toHaveValue('oldest');
+  await expect(page.getByRole('combobox', { name: 'Inbox kind', includeHidden: true })).toHaveValue(
+    'case'
+  );
+  await expect(page.getByRole('combobox', { name: 'Inbox sort', includeHidden: true })).toHaveValue(
+    'oldest'
+  );
   await expect(page).not.toHaveURL(/selected=/);
   await expect(page.getByText('No inbox items match these filters.', { exact: true })).toHaveCount(
     1
@@ -433,7 +440,9 @@ for (const kind of [
 ]) {
   test(`release matrix: ${kind} is readable through the selected HTTP route`, async ({ page }) => {
     await page.goto(`/admin/guild/${id.guild}/inbox?kind=${kind}&freshness=all`);
-    await expect(page.getByRole('combobox', { name: 'Inbox kind' })).toHaveValue(kind);
+    await expect(
+      page.getByRole('combobox', { name: 'Inbox kind', includeHidden: true })
+    ).toHaveValue(kind);
     await page.getByRole('region', { name: 'Inbox queue' }).getByRole('link').first().click();
     await expect(
       page.getByRole('region', { name: 'Selected inbox item' }).getByRole('heading', { level: 1 })
@@ -492,7 +501,11 @@ test('early reporter reply and breach preserve distinct identities; screening ha
   await expect(page.getByText('Target not confirmed', { exact: true })).toBeVisible();
   await page.goto(`/admin/guild/${id.guild}/inbox?selected=queue:${id.breach}`);
   await expect(selected.getByText('Containment breach', { exact: true })).toBeVisible();
-  await expect(selected.getByText(`Member ID ${id.member}`, { exact: true })).toBeVisible();
+  await expect(selected.getByText(id.member, { exact: true }).first()).not.toBeVisible();
+  await selected.getByText('Account details', { exact: true }).first().click();
+  await expect(
+    selected.locator('header code').filter({ hasText: id.member }).first()
+  ).toBeVisible();
   await page.goto(`/admin/guild/${id.guild}/inbox?selected=queue:${id.screening}`);
   await expect(
     selected.getByRole('heading', { name: 'Discord membership screening' })
@@ -987,8 +1000,12 @@ test('native Back restores the filtered selection after canonical record navigat
   await page.getByRole('link', { name: 'Open case', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Case member', exact: true })).toBeVisible();
   await page.goBack();
-  await expect(page.getByRole('combobox', { name: 'Inbox kind' })).toHaveValue('case');
-  await expect(page.getByRole('combobox', { name: 'Inbox sort' })).toHaveValue('oldest');
+  await expect(page.getByRole('combobox', { name: 'Inbox kind', includeHidden: true })).toHaveValue(
+    'case'
+  );
+  await expect(page.getByRole('combobox', { name: 'Inbox sort', includeHidden: true })).toHaveValue(
+    'oldest'
+  );
   await expect(page).toHaveURL(new RegExp(`selected=case(?:%3A|:)${id.case}`));
   await expect(
     page

@@ -16,11 +16,11 @@ export const caseHistoryPresenceFilterOptions: readonly {
   readonly label: string;
   readonly value: CaseHistoryPresenceFilter;
 }[] = [
-  { value: 'all', label: 'All Outcomes' },
+  { value: 'all', label: 'All outcomes' },
   { value: 'banned', label: 'Banned' },
   { value: 'kicked', label: 'Kicked' },
-  { value: 'in_server', label: 'Still In Server' },
-  { value: 'left_or_removed', label: 'Left Or Removed' },
+  { value: 'in_server', label: 'Still in server' },
+  { value: 'left_or_removed', label: 'Left or removed' },
   { value: 'unknown', label: 'Unknown' },
 ];
 
@@ -28,10 +28,10 @@ export const caseHistorySortOptions: readonly {
   readonly label: string;
   readonly value: CaseHistorySortMode;
 }[] = [
-  { value: 'newest', label: 'Newest Resolution' },
-  { value: 'oldest', label: 'Oldest Resolution' },
-  { value: 'signal', label: 'Highest Signal' },
-  { value: 'last_action', label: 'Last Action' },
+  { value: 'newest', label: 'Newest first' },
+  { value: 'oldest', label: 'Oldest first' },
+  { value: 'signal', label: 'Highest signal' },
+  { value: 'last_action', label: 'Last action' },
 ];
 
 export function historyActionLabel(item: CaseSummary): string {
@@ -52,6 +52,8 @@ function caseSearchText(item: CaseSummary): string {
     item.userIdentity.globalName,
     item.userIdentity.nickname,
     item.latestDetectionType,
+    formatDetectionType(item.latestDetectionType),
+    formatPresenceState(item.presenceState),
     item.lastActionType,
     historyActionLabel(item),
     item.presenceState,

@@ -1,3 +1,5 @@
+import { WorkspaceIcon } from '@/components/workspace/WorkspaceIcon';
+import styles from '@/components/workspace/ServerList.module.css';
 import { practiceAvailable } from '@/lib/practiceAvailable';
 import { AccountControl } from '@/components/AccountControl';
 import { PublicShell } from '@/components/workspace/PublicShell';
@@ -24,68 +26,45 @@ export default async function AdminPage() {
 
   return (
     <PublicShell brandHref="/" actions={<AccountControl username={session.username} />}>
-      <main className="shell stack">
-        <section className="panel stack">
-          <div className="section-heading server-list-heading">
-            <h1 className="page-title">Choose a Server</h1>
-            {practiceAvailable() && <a href="/practice">Try the moderation demo</a>}
-            <p className="lede">Select a server to review moderation, history and settings.</p>
+      <main className={`shell ${styles.servers}`}>
+        <div className={styles.title}>
+          <h1>Choose a Server</h1>
+          {practiceAvailable() && <a href="/practice">Try the moderation demo</a>}
+        </div>
+        {guilds.length === 0 ? (
+          <div className={styles.empty}>
+            <h2>No servers available</h2>
+            <p className="muted">Sign in with a Discord account that can manage a server.</p>
           </div>
-          {guilds.length === 0 ? (
-            <div className="card">
-              <h2>No manageable guilds found</h2>
-              <p className="muted">Sign in with a Discord account that can manage a server.</p>
-            </div>
-          ) : (
-            <div className="server-list">
-              {guilds.map((guild) => (
-                <article className="server-row" key={guild.id}>
-                  <div className="server-row-body">
-                    <h2>{guild.name}</h2>
-                    <p className="muted">
-                      {guild.readiness === 'ready'
-                        ? 'Review reports, cases and replies in the moderation inbox.'
-                        : guild.readiness === 'not_installed'
-                          ? 'Install Drasil and configure protection for this server.'
-                          : 'Complete setup and review moderation, history and settings.'}
-                    </p>
-                    <div className="actions">
-                      <Link className="button" href={`/admin/guild/${guild.id}/inbox`}>
-                        Inbox
-                      </Link>
-                      <Link className="button secondary" href={`/admin/guild/${guild.id}/history`}>
-                        History
-                      </Link>
-                      <Link
-                        className="button secondary"
-                        href={`/admin/guild/${guild.id}/operations`}
-                      >
-                        Operations
-                      </Link>
-                      <Link
-                        className="button secondary"
-                        href={`/admin/guild/${guild.id}/${guild.readiness === 'ready' ? 'setup' : 'onboarding'}`}
-                      >
-                        {guild.readiness === 'ready' ? 'Setup' : 'Finish setup'}
-                      </Link>
-                    </div>
+        ) : (
+          guilds.map((guild) => {
+            const ready = guild.readiness === 'ready';
+            const url = `/admin/guild/${guild.id}`;
+            return (
+              <article className={`server-row ${styles.server}`} key={guild.id}>
+                <div>
+                  <h2>
+                    <bdi>{guild.name}</bdi>
+                  </h2>
+                  <div className={styles.links}>
+                    {!ready && <Link href={`${url}/inbox`}>Inbox</Link>}
+                    <Link href={`${url}/history`}>History</Link>
+                    <Link href={`${url}/rules`}>Rules</Link>
+                    {ready && <Link href={`${url}/setup`}>Settings</Link>}
+                    <Link href={`${url}/operations`}>Operations</Link>
                   </div>
-                  <span
-                    className={
-                      guild.readiness === 'ready'
-                        ? 'status ok server-row-status'
-                        : guild.readiness === 'blocked'
-                          ? 'status error server-row-status'
-                          : 'status warning server-row-status'
-                    }
-                  >
-                    {READINESS_LABELS[guild.readiness]}
-                  </span>
-                </article>
-              ))}
-            </div>
-          )}
-        </section>
+                </div>
+                <span className="server-row-status" data-state={guild.readiness}>
+                  {READINESS_LABELS[guild.readiness]}
+                </span>
+                <Link className="button" href={`${url}/${ready ? 'inbox' : 'onboarding'}`}>
+                  {ready ? 'Inbox' : 'Finish setup'}
+                  <WorkspaceIcon name="forward" size={16} />
+                </Link>
+              </article>
+            );
+          })
+        )}
       </main>
     </PublicShell>
   );

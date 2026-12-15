@@ -1,42 +1,108 @@
 .workspace {
   display: grid;
-  grid-template-columns: 216px minmax(0, 1fr);
-  min-height: 100vh;
+  grid-template-columns: clamp(190px, 16vw, 232px) minmax(0, 1fr);
+  min-height: 100dvh;
 }
 .sidebar {
-  padding: 22px 20px;
+  position: sticky;
+  align-self: start;
+  top: 0;
+  height: 100dvh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 20px 14px;
   border-right: 1px solid var(--dr-line);
+  background: var(--dr-canvas);
+}
+.brandRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 6px;
+}
+.brandRow img {
+  width: 42px;
+  height: 42px;
+}
+.brandRow :global(.theme-toggle),
+.account :global(.account-sign-out) {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-width: 34px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--dr-muted);
+}
+.brandRow :global(.theme-toggle) {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  flex-shrink: 0;
+}
+.brandRow button:hover,
+.account button:hover {
+  background: var(--dr-selected);
+  color: var(--dr-text);
 }
 .community {
-  margin: 28px 8px 22px !important;
-  color: var(--dr-muted);
-  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 9px 10px;
+  min-height: 44px;
+  border: 1px solid var(--dr-line);
+  border-radius: 6px;
+  color: var(--dr-text);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
   overflow-wrap: anywhere;
+}
+.community:hover {
+  background: var(--dr-raised);
+}
+.community svg {
+  color: var(--dr-muted);
+  flex-shrink: 0;
 }
 .workspaceLinks {
   display: grid;
-  gap: 4px;
+  gap: 3px;
 }
-.workspaceLinks a {
+.workspaceLinks a,
+.mobileSwitch {
   display: flex;
   align-items: center;
   min-height: 44px;
+  gap: 12px;
   padding: 10px 12px;
-  border-radius: 4px;
+  border-radius: 5px;
+  font-size: 14px;
+  font-weight: 500;
   color: var(--dr-muted);
-  font-size: 13px;
   text-decoration: none;
 }
-.workspaceLinks a:hover {
+.workspaceLinks a:hover,
+.mobileSwitch:hover {
+  color: var(--dr-text);
   background: var(--dr-raised);
 }
 .workspaceLinks a[aria-current] {
-  color: var(--dr-text);
-  background: var(--dr-selected);
+  color: var(--dr-positive);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--dr-positive) 12%, var(--dr-canvas));
 }
 .workspaceLinks hr {
-  width: 100%;
-  margin-block: 20px;
+  width: calc(100% - 22px);
+  margin: 14px auto;
   border: 0;
   border-top: 1px solid var(--dr-line);
 }
@@ -78,48 +144,61 @@
   border: 1px solid var(--dr-boundary);
   border-radius: 6px;
 }
-.mobileMenuPanel hr {
-  margin-block: 12px;
-}
 
+.mobileMenuPanel hr {
+  margin-block: 10px;
+}
+.mobileMenu > button[aria-expanded='false'] + .mobileMenuPanel {
+  display: none;
+}
 .content {
   min-width: 0;
   background: var(--dr-surface);
 }
-.mobileBrand {
-  display: none;
-}
 .account {
-  display: grid;
-  gap: 8px;
-  margin-top: 32px;
-  font-size: 12px;
+  margin-top: auto;
+  border-top: 1px solid var(--dr-line);
+  padding: 12px 6px 0;
+  font-size: 13px;
   color: var(--dr-muted);
   overflow-wrap: anywhere;
 }
-.account a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-}
 .account :global(.account-control) {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  align-items: center;
   min-width: 0;
-  width: auto;
+  width: 100%;
   max-width: 100%;
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--dr-text);
   box-shadow: none;
+  color: var(--dr-text);
 }
-.account :global(.account-avatar),
 .account :global(.account-label) {
   display: none;
+}
+.account :global(.account-avatar) {
+  height: 30px;
+  width: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: none;
+  background: var(--dr-selected);
+  color: var(--dr-text);
+  font-size: 11px;
+}
+.account :global(.account-copy) {
+  flex: 1;
+  min-width: 0;
 }
 .account :global(.account-name) {
   color: var(--dr-muted);
   font-size: 12px;
-  font-weight: 400;
+  font-weight: 500;
   white-space: normal;
   overflow-wrap: anywhere;
 }
@@ -135,9 +214,44 @@
 .skip:focus {
   transform: none;
 }
-@media (max-width: 1099px) {
+
+@media (min-width: 700px) {
+  .sidebar .mobileMenu {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+  }
+  .sidebar .mobileMenu > button,
+  .mobileSwitch {
+    display: none;
+  }
+  .sidebar .mobileMenu > .mobileMenuPanel,
+  .sidebar .mobileMenu > button[aria-expanded='false'] + .mobileMenuPanel {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    width: auto;
+    max-height: none;
+    border: none;
+    padding: 0;
+    position: static;
+    overflow: visible;
+    background: transparent;
+  }
+}
+@media (max-width: 1099px) and (min-width: 700px) {
   .workspace {
-    grid-template-columns: 180px minmax(0, 1fr);
+    grid-template-columns: 176px minmax(0, 1fr);
+  }
+  .sidebar {
+    padding: 16px 10px;
+  }
+  .brandRow {
+    padding: 0;
+  }
+  .brandRow img {
+    width: 36px;
+    height: 36px;
   }
 }
 @media (max-width: 699px) {
@@ -145,47 +259,48 @@
     display: block;
   }
   .sidebar {
-    display: none;
-  }
-  .mobileBrand {
+    position: relative;
+    z-index: 6;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 10px 20px;
-    border-bottom: 1px solid var(--dr-line);
-    gap: 8px;
-  }
-  .workspace {
-    display: flex;
-    flex-direction: column;
-  }
-  .content {
-    display: contents;
-  }
-  .sidebar {
-    display: block;
-    padding: 0;
+    flex-direction: row;
+    gap: 12px;
+    height: auto;
+    overflow: visible;
+    padding: 10px 16px;
     border: 0;
-    order: 2;
+    border-bottom: 1px solid var(--dr-line);
   }
-  .sidebar > a,
-  .sidebar > p,
-  .sidebar > nav {
+  .brandRow {
+    padding: 0;
+    gap: 6px;
+  }
+  .brandRow img {
+    width: 34px;
+    height: 34px;
+  }
+  .brandRow a {
+    font-size: 17px;
+  }
+  .community {
     display: none;
   }
-  .mobileBrand {
-    order: 1;
+  .mobileMenu > button span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
-  .content > main {
-    order: 3;
+  .mobileMenu > button {
+    width: 100%;
+    min-width: 0;
+    justify-content: space-between;
   }
   .account {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px 18px;
-    padding: 8px 22px;
-    margin: 0;
-    border-bottom: 1px solid var(--dr-line);
+    margin: 8px 0 0;
+    padding: 0;
+  }
+  .account :global(.account-control) {
+    padding: 6px 10px;
   }
 }

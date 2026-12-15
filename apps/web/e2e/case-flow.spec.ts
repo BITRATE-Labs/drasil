@@ -11,7 +11,9 @@ test('server navigation and old queue URLs adopt the inbox views', async ({ page
   ]) {
     await page.goto(`/admin/guild/${id.guild}/${path}`);
     await expect(page).toHaveURL(`/admin/guild/${id.guild}/inbox?kind=${kind}`);
-    await expect(page.getByRole('combobox', { name: 'Inbox kind' })).toHaveValue(kind);
+    await expect(
+      page.getByRole('combobox', { name: 'Inbox kind', includeHidden: true })
+    ).toHaveValue(kind);
   }
 });
 

@@ -1,3 +1,5 @@
+import { WorkspaceIcon } from './workspace/WorkspaceIcon';
+
 interface AccountControlProps {
   readonly username: string;
 }
@@ -29,7 +31,7 @@ export function AccountControl({ username }: AccountControlProps) {
         title="Sign out"
         type="submit"
       >
-        <span aria-hidden="true">-&gt;</span>
+        <WorkspaceIcon name="logout" size={16} />
       </button>
     </form>
   );

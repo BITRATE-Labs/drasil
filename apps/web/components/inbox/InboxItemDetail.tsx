@@ -1,5 +1,7 @@
 'use client';
 
+import { DetectionReason } from '@/components/cases/DetectionReason';
+import { detectionSignal, memberHeading } from '@/lib/casePresentation';
 import { CaseEvidenceReader } from '@/components/cases/CaseEvidenceReader';
 import { recordLabel } from '@/components/cases/caseRecordLabel';
 import {
@@ -181,11 +183,11 @@ function actionLabel(action: ModerationInboxAction, detail: WorkspaceItemDetail)
 function actionEffect(action: ModerationInboxAction, detail: WorkspaceItemDetail): string {
   switch (action) {
     case 'ban_user':
-      return 'Drasil will queue the ban without requesting message deletion. Once it takes effect, they can’t rejoin and their open cases here will close.';
+      return 'Once banned, they can’t rejoin this server. Drasil will close their open cases here. Deleting their messages is a separate action.';
     case 'ban_by_id':
-      return 'Drasil will queue a ban by ID, even if they’ve left. The ban blocks them from rejoining and closes their open cases here. This request excludes message cleanup.';
+      return 'The ban prevents them from rejoining, even if they’ve already left. Drasil will close their open cases here. Deleting their messages is a separate action.';
     case 'kick_user':
-      return 'Drasil will queue the kick. It removes them from this server and closes their open cases here. They can rejoin with an invite.';
+      return 'They’ll be removed from this server and their open cases here will close. They can rejoin with an invite.';
     case 'verify_user':
       return verificationEffect(
         detail.kind === 'case' && detail.data.detail.caseKind === 'compromised_account'
@@ -510,16 +512,25 @@ function SelectedDetail({
     )
       onTrackedRequest(pendingTrack);
   }, [pendingTrack, scopedRequests, trackedRequestId, onTrackedRequest]);
-  // Observed details can carry only an ID. Never borrow a name from a different target.
-  const memberLabel =
-    item.kind === 'observed_alert' &&
-    item.subject.displayLabel === item.subject.userId &&
+  const sameSubject =
     queueItem?.kind === item.kind &&
     queueItem.guildId === item.guildId &&
     queueItem.sourceId === item.sourceId &&
-    queueItem.subject.userId === item.subject.userId
+    queueItem.subject.userId === item.subject.userId;
+  const namedReport =
+    detail.kind === 'submitted_report' &&
+    detail.report.targetUserId &&
+    detail.report.targetUserId === item.subject.userId &&
+    sameSubject &&
+    queueItem.subject.displayLabel !== 'Target ' + item.subject.userId &&
+    queueItem.subject.displayLabel !== item.subject.userId;
+  const memberLabel =
+    sameSubject &&
+    (namedReport ||
+      (item.kind === 'observed_alert' && item.subject.displayLabel === item.subject.userId))
       ? queueItem.subject.displayLabel
       : item.subject.displayLabel;
+  const heading = memberHeading(memberLabel, item.subject.userId);
   const target = {
     ...requestTarget(detail),
     guildId: item.guildId,
@@ -645,46 +656,60 @@ function SelectedDetail({
       />
     );
   return (
-    <article>
+    <article className={styles.record}>
       <header>
         <p className={styles.muted}>
-          {inboxKindLabels[detail.kind]} · {recordLabel(item.statusLabel)}
+          {detail.kind === 'submitted_report' ? 'Report' : inboxKindLabels[detail.kind]} ·{' '}
+          {recordLabel(item.statusLabel)}
         </p>
         <h1>
           {detail.kind === 'report_attention' && !detail.intake.targetUserId ? (
             'Report review'
           ) : (
-            <bdi>{memberLabel}</bdi>
+            <bdi>{heading}</bdi>
           )}
         </h1>
-        <p>{item.title}</p>
+        {item.title !== inboxKindLabels[detail.kind] && <p>{item.title}</p>}
         {detail.kind === 'report_attention' ? (
           <>
-            <p>Reporter ID {detail.intake?.reporterId ?? item.subject.userId}</p>
-            {detail.intake?.targetUserId ? (
-              <p>Target ID {detail.intake.targetUserId}</p>
-            ) : (
-              <p>Target not confirmed</p>
-            )}
+            {!detail.intake.targetUserId && <p>Target not confirmed</p>}
+            <details className={styles.muted} key={detail.intake.id}>
+              <summary>Account details</summary>
+              <p>Reporter ID {detail.intake.reporterId}</p>
+              {detail.intake.targetUserId && <p>Target ID {detail.intake.targetUserId}</p>}
+              <p>Report ID {detail.intake.id}</p>
+            </details>
           </>
-        ) : detail.kind === 'observed_alert' && item.subject.userId ? (
-          memberLabel !== item.subject.userId && (
+        ) : item.subject.userId ? (
+          heading !== item.subject.userId && (
             <details className={styles.muted} key={item.subject.userId}>
               <summary>Account details</summary>
+              {detail.kind === 'submitted_report' &&
+                detail.report.targetDisplayName &&
+                detail.report.targetDisplayName !== memberLabel && (
+                  <p>
+                    Discord username <bdi>{detail.report.targetDisplayName}</bdi>
+                  </p>
+                )}
               <p>
                 Member ID <code>{item.subject.userId}</code>
               </p>
             </details>
           )
-        ) : item.subject.userId ? (
-          <p>Member ID {item.subject.userId}</p>
         ) : (
           <p>Target not confirmed</p>
         )}
-        <p>
-          Updated <Timestamp value={item.updatedAt} />
-        </p>
-        {item.summary !== null ? <p>{item.summary}</p> : null}
+        {(detail.kind !== 'submitted_report' || item.updatedAt !== detail.report.createdAt) && (
+          <p className={styles.muted}>
+            Updated <Timestamp value={item.updatedAt} />
+          </p>
+        )}
+        {item.summary !== null &&
+        !(
+          detail.kind === 'observed_alert' && detail.detection.reasons.join(' ') === item.summary
+        ) ? (
+          <p>{item.summary}</p>
+        ) : null}
       </header>
       <div className={styles.links}>
         {recordHref ? (
@@ -712,22 +737,20 @@ function SelectedDetail({
           </a>
         ))}
       </div>
-      {primaryActions.length ? (
-        <section className={styles.actions} aria-label="Moderation actions">
-          {primaryActions.map(renderAction)}
-        </section>
-      ) : null}
-      {maintenanceActions.length ? (
-        <details className={styles.tools}>
-          <summary>Case tools</summary>
-          <div className={styles.actions}>{maintenanceActions.map(renderAction)}</div>
-        </details>
-      ) : null}
       {detail.kind === 'submitted_report' ? (
         <>
           <dl>
             <dt>Reporter</dt>
-            <dd>{detail.report.reporterDisplayName ?? detail.report.reporterId}</dd>
+            <dd>
+              {detail.report.reporterDisplayName ? (
+                <bdi>{detail.report.reporterDisplayName}</bdi>
+              ) : (
+                <details>
+                  <summary>Reporter account</summary>
+                  {detail.report.reporterId}
+                </details>
+              )}
+            </dd>
             <dt>Submitted</dt>
             <dd>
               <Timestamp value={detail.report.createdAt} />
@@ -739,8 +762,9 @@ function SelectedDetail({
         <section>
           <h2>Detection</h2>
           <p>
-            {recordLabel(detail.detection.detectionType)} ·{' '}
-            {Math.round(detail.detection.confidence * 100)}% confidence
+            {recordLabel(detail.detection.detectionType)}
+            {detectionSignal(detail.detection.detectionType, detail.detection.confidence) !==
+              null && ` · ${Math.round(detail.detection.confidence * 100)}% confidence`}
           </p>
           <p>
             Detected <Timestamp value={detail.detection.detectedAt} />
@@ -759,7 +783,9 @@ function SelectedDetail({
           ) : null}
           <ul>
             {detail.detection.reasons.map((reason, index) => (
-              <li key={index}>{reason}</li>
+              <li key={index}>
+                <DetectionReason type={detail.detection.detectionType} reason={reason} />
+              </li>
             ))}
           </ul>
           {detail.detection.sourceMessageUrl ? (
@@ -770,10 +796,7 @@ function SelectedDetail({
         </section>
       ) : detail.kind === 'report_attention' ? (
         <>
-          <p>
-            Report {detail.intake.id} ·{' '}
-            {detail.intake.statusLabel ?? reportIntakeStatusLabel(detail.intake.status)}
-          </p>
+          <p>{detail.intake.statusLabel ?? reportIntakeStatusLabel(detail.intake.status)}</p>
           <ReportIdentityReview review={detail.intake.identityReview} />
           <Reply reply={detail.reply} />
           <ReportEvidence items={detail.intake.evidence} />
@@ -813,6 +836,17 @@ function SelectedDetail({
           </dl>
         </section>
       )}
+      {primaryActions.length ? (
+        <section className={styles.actions} aria-label="Moderation actions">
+          {primaryActions.map(renderAction)}
+        </section>
+      ) : null}
+      {maintenanceActions.length ? (
+        <details className={styles.tools}>
+          <summary>Case tools</summary>
+          <div className={styles.actions}>{maintenanceActions.map(renderAction)}</div>
+        </details>
+      ) : null}
     </article>
   );
 }

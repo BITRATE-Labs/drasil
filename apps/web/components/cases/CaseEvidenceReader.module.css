@@ -5,6 +5,19 @@
   gap: 24px;
   padding-top: 20px;
 }
+.desk[data-empty='true'] {
+  display: block;
+  padding-top: 4px;
+}
+.desk[data-empty='true'] .index {
+  position: static;
+  border: 0;
+}
+.desk[data-empty='true'] .reader > .injectedRegion {
+  padding-bottom: 8px;
+  margin-bottom: 4px;
+  border: 0;
+}
 .index {
   border-right: 1px solid var(--dr-line);
   padding-right: 0;
@@ -159,13 +172,16 @@
     border-bottom: 0;
   }
 }
-@container case (width < 820px) {
+@container case (width < 980px) {
   .contextJumps {
     display: flex;
     flex-wrap: wrap;
     flex-basis: 100%;
     gap: 0 4px;
     border-top: 1px solid var(--dr-line);
+  }
+  .desk[data-empty='true'] .contextJumps {
+    border-top: 0;
   }
   .contextJumps a {
     display: inline-flex;

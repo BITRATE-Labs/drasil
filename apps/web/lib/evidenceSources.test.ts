@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fixtureCaseDetails } from './caseFixtures';
 import { fixtureReportDetails } from './reportFixtures';
-import { groupEvidenceSources } from './evidenceSources';
+import { caseReadingOrder, groupEvidenceSources } from './evidenceSources';
 
 const base = fixtureCaseDetails[0];
 const url = 'https://discord.com/channels/guild-1/channel-1/message-1';
@@ -134,5 +134,57 @@ describe('groupEvidenceSources', () => {
       attachment: evidence.attachment,
       createdAt: null,
     });
+  });
+});
+
+describe('caseReadingOrder', () => {
+  const content = 'First line\nSecond line  ';
+  const caseCopy = { id: 'case-text', kind: 'reporter_text', content, createdAt: null, url: null };
+  const reportCopy = {
+    id: 'report-text',
+    kind: 'reporter_text' as const,
+    content,
+    createdAt: '2026-10-22T18:06:00Z',
+    attachment: null,
+    sourceMessageUrl: null,
+  };
+  const report = { ...fixtureReportDetails[0], evidence: [reportCopy] };
+  const detail = { ...base, evidenceItems: [caseCopy] };
+
+  it('presents one exact quotation with both origins and leaves both saved records untouched', () => {
+    const reading = caseReadingOrder(detail, report);
+    expect(reading.statement).toEqual({ text: content, caseCopy, reportCopy });
+    expect(reading.detail.evidenceItems).toEqual([]);
+    expect(reading.report?.evidence).toEqual([]);
+    expect(detail.evidenceItems).toEqual([caseCopy]);
+    expect(report.evidence).toEqual([reportCopy]);
+  });
+  it('preserves differences even in whitespace, repetitions, other evidence types and source links', () => {
+    const different = { ...caseCopy, content: content.trim() };
+    const sourced = { ...caseCopy, id: 'linked', url };
+    const other = { ...caseCopy, id: 'message', kind: 'reported_text' };
+    const extra = { ...reportCopy, id: 'another' };
+    const linked = {
+      ...reportCopy,
+      id: 'attachment',
+      attachment: { id: null, name: 'proof.jpg', contentType: 'image/jpeg', size: null, url: null },
+    };
+    const order = caseReadingOrder(
+      { ...detail, evidenceItems: [different, sourced, other] },
+      { ...report, evidence: [linked, reportCopy, extra] }
+    );
+    expect(order.statement?.text).toBe(content);
+    expect(order.statement?.caseCopy).toBeUndefined();
+    expect(order.detail.evidenceItems).toEqual([different, sourced, other]);
+    expect(order.report?.evidence).toEqual([linked, extra]);
+  });
+  it('handles a statement saved only with the case and leaves linked reports in evidence', () => {
+    expect(caseReadingOrder(detail, null).statement?.caseCopy).toBe(caseCopy);
+    const linked = caseReadingOrder(
+      { ...base, evidenceItems: [] },
+      { ...report, evidence: [{ ...reportCopy, sourceMessageUrl: url }] }
+    );
+    expect(linked.statement).toBeNull();
+    expect(linked.report?.evidence[0].sourceMessageUrl).toBe(url);
   });
 });

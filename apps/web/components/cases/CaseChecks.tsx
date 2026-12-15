@@ -1,3 +1,5 @@
+import { detectionSignal } from '@/lib/casePresentation';
+import { DetectionReason } from './DetectionReason';
 import type { CaseDetail } from '@drasil/contracts';
 import { Timestamp } from '@/components/workspace/Timestamp';
 import { recordLabel } from './caseRecordLabel';
@@ -27,10 +29,14 @@ export function CaseChecks({
       </header>
       <ul>
         {item.reasons.map((reason, index) => (
-          <li key={index}>{reason}</li>
+          <li key={index}>
+            <DetectionReason type={item.detectionType} reason={reason} />
+          </li>
         ))}
       </ul>
-      <p className={styles.muted}>Check confidence {Math.round(item.confidence * 100)}%</p>
+      {detectionSignal(item.detectionType, item.confidence) !== null && (
+        <p className={styles.muted}>Check confidence {Math.round(item.confidence * 100)}%</p>
+      )}
     </article>
   );
   return (

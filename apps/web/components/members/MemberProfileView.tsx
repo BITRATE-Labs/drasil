@@ -1,3 +1,4 @@
+import styles from './MemberProfileView.module.css';
 import { LegacyWorkspacePage } from '@/components/workspace/LegacyWorkspacePage';
 import type {
   CaseSummary,
@@ -7,8 +8,11 @@ import type {
   MemberProfileReport,
 } from '@drasil/contracts';
 import { DiscordExternalLink } from '@/components/cases/DiscordExternalLink';
+import { DetectionReason } from '@/components/cases/DetectionReason';
 import { CaseIdentity } from '@/components/cases/CaseIdentity';
 import {
+  caseSignal,
+  detectionSignal,
   confidenceStatusClass,
   formatConfidence,
   formatDetectionType,
@@ -99,16 +103,12 @@ function MemberSummary({
           {formatPresenceState(profile.presenceState)}
         </span>
       </div>
-      <div className="case-meta compact">
-        <Metric label="Cases" value={profile.cases.length} />
-        <Metric label="Reports" value={profile.reports.length} />
-        <Metric label="Detections" value={profile.detections.length} />
-        <Metric label="Outcomes" value={profile.outcomes.length} />
+      <div className={styles.facts}>
         <Metric label="Join date" value={formatUtc(profile.membership.joinDate)} />
         <Metric label="Last message" value={formatUtc(profile.membership.lastMessageAt)} />
-        <Metric label="Message count" value={profile.membership.messageCount} />
+        <Metric label="Messages" value={profile.membership.messageCount} />
         <Metric
-          label="Verification status"
+          label="Verification"
           value={
             profile.membership.verificationStatus
               ? formatDetectionType(profile.membership.verificationStatus)
@@ -116,6 +116,20 @@ function MemberSummary({
           }
         />
       </div>
+      <nav aria-label="Member history">
+        <a href="#cases">
+          Cases <span>{profile.cases.length}</span>
+        </a>
+        <a href="#reports">
+          Reports <span>{profile.reports.length}</span>
+        </a>
+        <a href="#detections">
+          Detections <span>{profile.detections.length}</span>
+        </a>
+        <a href="#outcomes">
+          Outcomes <span>{profile.outcomes.length}</span>
+        </a>
+      </nav>
       {canOpenCase || canFlagUser ? (
         <div className="actions">
           {canOpenCase ? (
@@ -200,33 +214,38 @@ function CaseRows({
   return (
     <section className="panel stack">
       <div className="section-heading compact-heading">
-        <h2>Cases</h2>
+        <h2 id="cases">Cases</h2>
       </div>
       {cases.length === 0 ? (
         <p className="muted">No cases recorded for this member.</p>
       ) : (
         <div className="timeline">
-          {cases.map((item) => (
-            <article className="timeline-item" key={item.id}>
-              <span className={presenceStatusClass(item.presenceState)}>
-                {formatPresenceState(item.presenceState)}
-              </span>
-              <div>
-                <h3>
-                  <a className="inline-link" href={`/admin/guild/${guildId}/cases/${item.id}`}>
-                    {formatDetectionType(item.latestDetectionType)}
-                  </a>
-                </h3>
-                <p className="muted">{formatUtc(item.updatedAt)}</p>
-                <p>
-                  Signal{' '}
-                  <span className={confidenceStatusClass(item.confidence)}>
-                    {formatConfidence(item.confidence)}
-                  </span>
-                </p>
-              </div>
-            </article>
-          ))}
+          {cases.map((item) => {
+            const signal = caseSignal(item);
+            return (
+              <article className="timeline-item" key={item.id}>
+                <span className={presenceStatusClass(item.presenceState)}>
+                  {formatPresenceState(item.presenceState)}
+                </span>
+                <div>
+                  <h3>
+                    <a className="inline-link" href={`/admin/guild/${guildId}/cases/${item.id}`}>
+                      {formatDetectionType(item.latestDetectionType)}
+                    </a>
+                  </h3>
+                  <p className="muted">{formatUtc(item.updatedAt)}</p>
+                  {signal !== null && (
+                    <p>
+                      Signal{' '}
+                      <span className={confidenceStatusClass(signal)}>
+                        {formatConfidence(signal)}
+                      </span>
+                    </p>
+                  )}
+                </div>
+              </article>
+            );
+          })}
         </div>
       )}
     </section>
@@ -243,7 +262,7 @@ function ReportRows({
   return (
     <section className="panel stack">
       <div className="section-heading compact-heading">
-        <h2>Reports</h2>
+        <h2 id="reports">Reports</h2>
       </div>
       {reports.length === 0 ? (
         <p className="muted">No reviewed reports target this member.</p>
@@ -255,14 +274,17 @@ function ReportRows({
               <div>
                 <h3>
                   <a className="inline-link" href={`/admin/guild/${guildId}/reports/${report.id}`}>
-                    Report {report.id}
+                    Report · {formatUtc(report.updatedAt)}
                   </a>
                 </h3>
-                <p className="muted">{formatUtc(report.updatedAt)}</p>
+                <details>
+                  <summary>Report ID</summary>
+                  <code>{report.id}</code>
+                </details>
                 {report.summary ? (
                   report.summarySource === 'ai' ? (
                     <p>
-                      <strong>AI Assessment:</strong> <code>{report.summary}</code>
+                      <strong>Assessment</strong> · {report.summary}
                     </p>
                   ) : (
                     <p>{report.summary}</p>
@@ -274,7 +296,7 @@ function ReportRows({
                   <DiscordExternalLink
                     className="link-control"
                     href={report.reportThreadUrl}
-                    label={`Open report thread for ${report.id}`}
+                    label={`Open thread for report updated ${formatUtc(report.updatedAt)}`}
                   >
                     Open thread
                   </DiscordExternalLink>
@@ -365,13 +387,14 @@ function DetectionRows({
   return (
     <section className="panel stack">
       <div className="section-heading compact-heading">
-        <h2>Detection History</h2>
+        <h2 id="detections">Detection history</h2>
       </div>
       {detections.length === 0 ? (
         <p className="muted">No detections recorded for this member.</p>
       ) : (
         <div className="timeline">
           {detections.map((detection) => {
+            const signal = detectionSignal(detection.detectionType, detection.confidence);
             const accountingAction: DetectionAccountingWebAction = detection.accounting.excluded
               ? 'restore_detection'
               : 'ignore_detection';
@@ -381,9 +404,13 @@ function DetectionRows({
 
             return (
               <article className="timeline-item" key={detection.id}>
-                <span className={`${confidenceStatusClass(detection.confidence)} signal-pill`}>
-                  {formatConfidence(detection.confidence)}
-                </span>
+                {signal === null ? (
+                  <span className="muted">Recorded</span>
+                ) : (
+                  <span className={`${confidenceStatusClass(signal)} signal-pill`}>
+                    {formatConfidence(signal)}
+                  </span>
+                )}
                 <div>
                   <h3>{formatDetectionType(detection.detectionType)}</h3>
                   <p className="muted">{formatUtc(detection.detectedAt)}</p>
@@ -416,11 +443,15 @@ function DetectionRows({
                       {detection.observedActionBy ? ` by ${detection.observedActionBy}` : ''}
                     </p>
                   ) : null}
-                  <p>
-                    {detection.reasons.length > 0
-                      ? detection.reasons.join(' ')
-                      : 'No reasons recorded.'}
-                  </p>
+                  {detection.reasons.length > 0 ? (
+                    detection.reasons.map((reason, i) => (
+                      <div key={i}>
+                        <DetectionReason type={detection.detectionType} reason={reason} />
+                      </div>
+                    ))
+                  ) : (
+                    <p>No reasons recorded.</p>
+                  )}
                   <div className="actions">
                     {detection.latestCaseId ? (
                       <a
@@ -524,7 +555,7 @@ function OutcomeRows({
   return (
     <section className="panel stack">
       <div className="section-heading compact-heading">
-        <h2>Moderation Outcomes</h2>
+        <h2 id="outcomes">Moderation outcomes</h2>
       </div>
       {outcomes.length === 0 ? (
         <p className="muted">No moderation outcomes recorded for this member.</p>
@@ -577,30 +608,31 @@ export function MemberProfileView({
       sessionUsername={sessionUsername}
       currentPage="history"
     >
-      <p className="muted">{guildName} Member History</p>
-      <MemberSummary
-        guildId={guildId}
-        manualFlagRequestId={manualFlagRequestId}
-        openCaseRequestId={openCaseRequestId}
-        profile={profile}
-        queueMemberManualFlagAction={queueMemberManualFlagAction}
-        queueMemberOpenCaseAction={queueMemberOpenCaseAction}
-      />
-      <CaseRows cases={profile.cases} guildId={guildId} />
-      <ReportRows guildId={guildId} reports={profile.reports} />
-      <DetectionRows
-        canOpenCaseFromSource={
-          profile.presenceState === 'in_server' && Boolean(queueMemberOpenCaseAction)
-        }
-        detections={profile.detections}
-        guildId={guildId}
-        openCaseRequestId={openCaseRequestId}
-        queueDetectionAccountingAction={queueDetectionAccountingAction}
-        queueMemberOpenCaseAction={queueMemberOpenCaseAction}
-        queueObservedDetectionUndoAction={queueObservedDetectionUndoAction}
-        userId={profile.userId}
-      />
-      <OutcomeRows guildId={guildId} outcomes={profile.outcomes} />
+      <div className={styles.profile}>
+        <MemberSummary
+          guildId={guildId}
+          manualFlagRequestId={manualFlagRequestId}
+          openCaseRequestId={openCaseRequestId}
+          profile={profile}
+          queueMemberManualFlagAction={queueMemberManualFlagAction}
+          queueMemberOpenCaseAction={queueMemberOpenCaseAction}
+        />
+        <CaseRows cases={profile.cases} guildId={guildId} />
+        <ReportRows guildId={guildId} reports={profile.reports} />
+        <DetectionRows
+          canOpenCaseFromSource={
+            profile.presenceState === 'in_server' && Boolean(queueMemberOpenCaseAction)
+          }
+          detections={profile.detections}
+          guildId={guildId}
+          openCaseRequestId={openCaseRequestId}
+          queueDetectionAccountingAction={queueDetectionAccountingAction}
+          queueMemberOpenCaseAction={queueMemberOpenCaseAction}
+          queueObservedDetectionUndoAction={queueObservedDetectionUndoAction}
+          userId={profile.userId}
+        />
+        <OutcomeRows guildId={guildId} outcomes={profile.outcomes} />
+      </div>
     </LegacyWorkspacePage>
   );
 }

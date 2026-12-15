@@ -23,6 +23,7 @@ import {
   hasPermission,
   parsePermissions,
 } from './discordPermissions';
+import type { AdminSession } from './session';
 import { createSetupDataAdapter, type SetupDataAdapter } from './setupDataAdapter';
 
 export interface ManageableGuild {
@@ -34,6 +35,7 @@ export interface ManageableGuild {
 
 export interface SetupDashboardContext {
   readonly dashboard: SetupDashboard;
+  readonly adminChannelWarnings: readonly AdminChannelGrant[];
   readonly channels: readonly DiscordChannel[];
   readonly roles: readonly DiscordRole[];
   readonly botRoleIds: readonly string[];
@@ -66,6 +68,13 @@ interface CoreChannelChecklistArgs extends Omit<ChannelPermissionCheckArgs, 'cha
 export interface AdminChannelVisibilityWarning {
   readonly key: string;
   readonly detail: string;
+}
+
+export interface AdminChannelGrant extends AdminChannelVisibilityWarning {
+  readonly channelName: string;
+  readonly kind: 'member' | 'role';
+  readonly id: string;
+  readonly name: string | null;
 }
 
 interface BuildChecklistArgs {
@@ -223,11 +232,16 @@ export function getAdminChannelVisibilityWarnings(
   guildId: string,
   botRoleIds: readonly string[],
   botUserId: string
-): AdminChannelVisibilityWarning[] {
-  const warnings: AdminChannelVisibilityWarning[] = [];
+): AdminChannelGrant[] {
+  const warnings: AdminChannelGrant[] = [];
+  const channelName = formatChannelName(channel);
   if (isChannelVisibleToEveryone(channel, roles, guildId)) {
     warnings.push({
       key: 'everyone',
+      channelName,
+      kind: 'role',
+      id: guildId,
+      name: '@everyone',
       detail:
         `${formatChannelName(channel)} grants View Channel to @everyone. ` +
         'Every server member may be able to see moderation alerts and evidence. Review the channel or its category permissions if that access is not intentional.',
@@ -241,8 +255,13 @@ export function getAdminChannelVisibilityWarnings(
     }
     if (overwrite.type === 1) {
       if (overwrite.id !== botUserId) {
+        const botRole = roles.find((role) => role.managed && role.tags?.bot_id === overwrite.id);
         warnings.push({
           key: `member-${overwrite.id}`,
+          channelName,
+          kind: 'member',
+          id: overwrite.id,
+          name: botRole ? `Bot with ${formatRoleName(botRole)}` : null,
           detail:
             `${formatChannelName(channel)} grants View Channel directly to member ${overwrite.id}. ` +
             'That member may be able to see moderation alerts and evidence. Review the channel or its category permissions if that access is not intentional.',
@@ -266,6 +285,10 @@ export function getAdminChannelVisibilityWarnings(
       const roleLabel = role ? formatRoleName(role) : `role ${overwrite.id}`;
       warnings.push({
         key: `role-${overwrite.id}`,
+        channelName,
+        kind: 'role',
+        id: overwrite.id,
+        name: role ? roleLabel : null,
         detail:
           `${formatChannelName(channel)} grants View Channel to ${roleLabel}, which has no recognized moderator permissions. ` +
           'Members with that role may be able to see moderation alerts and evidence. Review the channel or its category permissions if that access is not intentional.',
@@ -274,6 +297,17 @@ export function getAdminChannelVisibilityWarnings(
   }
 
   return warnings;
+}
+
+export function labelCurrentAdmin(
+  grants: readonly AdminChannelGrant[],
+  viewer: Pick<AdminSession, 'userId' | 'username'>
+): readonly AdminChannelGrant[] {
+  return grants.map((grant) =>
+    grant.kind === 'member' && grant.id === viewer.userId
+      ? { ...grant, name: `${viewer.username} (you)` }
+      : grant
+  );
 }
 
 export function getReportChannelWarnings(
@@ -308,17 +342,17 @@ export function getReportChannelWarnings(
   return warnings;
 }
 
-function addCoreChannelChecklistItem(args: CoreChannelChecklistArgs) {
+function addCoreChannelChecklistItem(args: CoreChannelChecklistArgs): AdminChannelGrant[] {
   const { channel, checklist, key, label } = args;
   if (!channel) {
     checklist.push(item(key, label, 'error', args.missingDetail));
-    return;
+    return [];
   }
   if (channel.type !== GUILD_TEXT_CHANNEL_TYPE) {
     checklist.push(
       item(key, label, 'error', `${formatChannelName(channel)} must be a standard text channel.`)
     );
-    return;
+    return [];
   }
   checklist.push(
     hasRequiredChannelPermissions({
@@ -333,19 +367,20 @@ function addCoreChannelChecklistItem(args: CoreChannelChecklistArgs) {
       : item(key, label, 'error', `${formatChannelName(channel)} ${args.permissionErrorDetail}`)
   );
 
-  if (args.warnOnBroadVisibility) {
-    for (const warning of getAdminChannelVisibilityWarnings(
-      channel,
-      args.roles,
-      args.guildId,
-      args.botRoleIds,
-      args.botUserId
-    )) {
-      checklist.push(
-        item(`${key}-privacy-${warning.key}`, `${label} privacy`, 'warning', warning.detail)
-      );
-    }
+  if (!args.warnOnBroadVisibility) return [];
+  const warnings = getAdminChannelVisibilityWarnings(
+    channel,
+    args.roles,
+    args.guildId,
+    args.botRoleIds,
+    args.botUserId
+  );
+  for (const warning of warnings) {
+    checklist.push(
+      item(`${key}-privacy-${warning.key}`, `${label} privacy`, 'warning', warning.detail)
+    );
   }
+  return warnings;
 }
 
 function addGuildPermissionChecklistItems(args: GuildPermissionChecklistArgs) {
@@ -435,7 +470,7 @@ function buildChecklist(args: BuildChecklistArgs) {
         args.resourcesError ?? 'Drasil could not load live guild diagnostics with the bot token.'
       )
     );
-    return checklist;
+    return { checklist, adminChannelWarnings: [] };
   }
 
   checklist.push(item('bot-installed', 'Bot installation', 'ok', 'Drasil can access this guild.'));
@@ -526,7 +561,7 @@ function buildChecklist(args: BuildChecklistArgs) {
     server?.settings.observed_detection_notification_channel_id
   );
 
-  addCoreChannelChecklistItem({
+  const adminChannelWarnings = addCoreChannelChecklistItem({
     checklist,
     guildId: guild.id,
     botUserId: resources.botUser.id,
@@ -650,7 +685,7 @@ function buildChecklist(args: BuildChecklistArgs) {
         )
   );
 
-  return checklist;
+  return { checklist, adminChannelWarnings };
 }
 
 function hasCoreConfiguration(server: SetupServerRecord | null, guildId: string): boolean {
@@ -726,7 +761,7 @@ export class SetupDashboardService {
         !(error instanceof DiscordApiError) || (error.status !== 403 && error.status !== 404);
     }
 
-    const checklist = buildChecklist({
+    const { checklist, adminChannelWarnings } = buildChecklist({
       guild: manageableGuild,
       server,
       resources,
@@ -734,6 +769,7 @@ export class SetupDashboardService {
     });
 
     return {
+      adminChannelWarnings,
       canApplySetup:
         manageableGuild.owner ||
         hasPermission(

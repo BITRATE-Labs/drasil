@@ -47,6 +47,51 @@ function messageIdentity(url: string | null): { channelId: string; messageId: st
   return match ? { channelId: match[1], messageId: match[2] } : null;
 }
 
+interface CaseReadingOrder {
+  readonly statement: {
+    readonly text: string;
+    readonly caseCopy?: CaseDetail['evidenceItems'][number];
+    readonly reportCopy?: ReportDetail['evidence'][number];
+  } | null;
+  readonly detail: CaseDetail;
+  readonly report: ReportDetail | null;
+}
+
+// Lead with one verbatim statement. Only pair an identical, unlinked copy across the two
+// collections. Keep distinct statements, attachments and message links in their original groups.
+export function caseReadingOrder(
+  detail: CaseDetail,
+  report: ReportDetail | null
+): CaseReadingOrder {
+  const reportCopy = report?.evidence.find(
+    (item) =>
+      item.kind === 'reporter_text' &&
+      !item.sourceMessageUrl &&
+      !item.attachment &&
+      item.source?.versionState !== 'superseded' &&
+      item.content?.trim()
+  );
+  const caseCopy = detail.evidenceItems.find(
+    (item) =>
+      item.kind === 'reporter_text' &&
+      !item.url &&
+      item.content?.trim() &&
+      (!reportCopy || item.content === reportCopy.content)
+  );
+  const text = reportCopy?.content ?? caseCopy?.content;
+  if (!text) return { statement: null, detail, report };
+  return {
+    statement: { text, caseCopy, reportCopy },
+    detail: caseCopy
+      ? { ...detail, evidenceItems: detail.evidenceItems.filter((item) => item !== caseCopy) }
+      : detail,
+    report:
+      report && reportCopy
+        ? { ...report, evidence: report.evidence.filter((item) => item !== reportCopy) }
+        : report,
+  };
+}
+
 export function groupEvidenceSources({
   detail,
   report,
