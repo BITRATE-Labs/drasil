@@ -1,5 +1,5 @@
 import { expect, test, fixtures } from './workspaceTest';
-import { workspaceIds as id } from './workspaceFixtures';
+import { fullSource, workspaceIds as id } from './workspaceFixtures';
 
 test('server navigation and old queue URLs adopt the inbox views', async ({ page }) => {
   await page.goto('/admin');
@@ -13,6 +13,44 @@ test('server navigation and old queue URLs adopt the inbox views', async ({ page
     await expect(page).toHaveURL(`/admin/guild/${id.guild}/inbox?kind=${kind}`);
     await expect(page.getByRole('combobox', { name: 'Inbox kind' })).toHaveValue(kind);
   }
+});
+
+test('embedded cases keep one back control, readable evidence and reachable actions across panel widths', async ({
+  page,
+}) => {
+  await page.goto(`/admin/guild/${id.guild}/inbox?kind=case&selected=case:${id.case}`);
+  const detail = page.getByRole('region', { name: 'Selected inbox item' });
+  const source = detail.getByText(fullSource, { exact: true }).first();
+  await expect(source).toBeVisible();
+  await expect(detail.getByText('Saved with case', { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Back to inbox' })).toHaveCount(1);
+  await expect(page.getByRole('link', { name: /Back to inbox/ })).toHaveCount(0);
+  for (const width of [780, 1024, 1280, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const box = await source.boundingBox();
+    expect(box?.width, 'reading width at ' + width).toBeGreaterThan(275);
+    expect(box?.height, 'source height at ' + width).toBeLessThan(220);
+    const jumps = detail.getByRole('navigation', { name: 'Evidence sources' });
+    for (const label of ['Checks', 'History']) {
+      const text = jumps.getByText(label, { exact: true });
+      await expect(text).toBeVisible();
+      expect(
+        await text.evaluate(
+          (element) => element.clientHeight / parseFloat(getComputedStyle(element).lineHeight)
+        )
+      ).toBeLessThan(1.5);
+    }
+    await expect(page.getByRole('button', { name: 'Refresh item' })).toBeInViewport();
+    await expect(detail.getByRole('button', { name: 'Verify member', exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width
+    );
+  }
+  const open = page.getByRole('link', { name: 'Open case', exact: true });
+  await open.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('link', { name: /Back to inbox/ })).toHaveCount(1);
+  await expect(page.getByRole('link', { name: 'Rules for future cases' })).toBeVisible();
 });
 
 test('history and member destinations still open the canonical resolved workspace', async ({

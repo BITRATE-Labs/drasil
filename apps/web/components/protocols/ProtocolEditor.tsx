@@ -10,6 +10,7 @@ import {
 import { ActionButton } from '../workspace/Foundation';
 import { AnsweredDetails, Clarification, Comparison, ruleSummary } from './ProtocolReview';
 import {
+  ComparisonExpired,
   editedAnswers,
   editorRequest,
   type EditorAnswers,
@@ -31,7 +32,7 @@ const manualAdvertising = 'Handle advertising manually.';
 interface Review<Draft, Rehearsal> {
   readonly result: ComparisonResult<Draft>;
   readonly revision: number;
-  readonly request: EditorRequest;
+  readonly request: EditorRequest | { kind: 'suggestion'; authorId: string; caseHref?: string };
   readonly rehearsal?: Rehearsal;
 }
 
@@ -43,6 +44,9 @@ export function ProtocolEditor<Draft, Rehearsal>({
   canActivate,
   initialText,
   acceptedExample,
+  suggestions,
+  prerequisites = [],
+  disabled = false,
   compare,
   rehearse,
   activate,
@@ -126,6 +130,8 @@ export function ProtocolEditor<Draft, Rehearsal>({
     try {
       await work();
     } catch (failure) {
+      // Setup and case changes invalidate rehearsal even when the rule version is unchanged.
+      if (failure instanceof ComparisonExpired) setReview(undefined);
       setError(
         failure instanceof Error ? failure.message : 'The rule could not be checked. Try again.'
       );
@@ -139,6 +145,18 @@ export function ProtocolEditor<Draft, Rehearsal>({
       if (review?.result.kind === 'comparison') setReview(undefined);
       const result = await compare(request, revision);
       setReview({ request, revision, result });
+    });
+  }
+  function reviewSuggestion(id: string) {
+    if (!suggestions || !canActivate) return;
+    void perform(async () => {
+      setReview(undefined);
+      const { comparison, draft, authorId, caseHref } = await suggestions.review(id, revision);
+      setReview({
+        revision,
+        request: { kind: 'suggestion', authorId, caseHref },
+        result: { kind: 'comparison', draft, comparison },
+      });
     });
   }
   function runExamples() {
@@ -161,7 +179,7 @@ export function ProtocolEditor<Draft, Rehearsal>({
       if (guidance) setGuidance(String(guidance.after ?? ''));
       setMode('rule');
       setUndo(undefined);
-      setWritten(undefined);
+      setWritten(practice ? undefined : '');
       setSuggestAds(
         changes.some(
           ({ field }) => field === 'channelId' || field === 'repeat' || field === 'invitedReplies'
@@ -175,11 +193,18 @@ export function ProtocolEditor<Draft, Rehearsal>({
     });
   }
   const result = review?.result;
+  const suggested = review && 'kind' in review.request && review.request.kind === 'suggestion';
+  const changes = result?.kind === 'comparison' ? result.comparison.changes : [];
+  const proposedTrap = changes.find(({ field }) => field === 'trap')?.after ?? rule.trap;
+  const needsSetup =
+    prerequisites.length > 0 &&
+    proposedTrap !== 'manual' &&
+    !changes.some(({ field, after }) => field === 'channelId' && after === null);
   return (
     <fieldset
       className={styles.editor}
-      disabled={pending}
-      aria-busy={pending}
+      disabled={pending || disabled}
+      aria-busy={pending || disabled}
       aria-label="Rules for future cases"
     >
       <div className={styles.current}>
@@ -187,6 +212,42 @@ export function ProtocolEditor<Draft, Rehearsal>({
           {practice ? 'Practice rule' : 'Server rule'} · Version {revision}
         </h2>
         <p>{ruleSummary(rule, channels)}</p>
+        {!available ? (
+          <p>
+            The saved advertising channel is unavailable. Choose a replacement or return to manual
+            handling.
+          </p>
+        ) : (
+          !channels.length && <p>No channel is visible for an advertising exception.</p>
+        )}
+        {prerequisites.length > 0 && (
+          <details className={styles.versions}>
+            <summary>Trap checks unavailable</summary>
+            <ul>
+              {prerequisites.map((note) => (
+                <li key={note}>{note}</li>
+              ))}
+            </ul>
+          </details>
+        )}
+        {canActivate && suggestions && suggestions.entries.length > 0 && (
+          <section className={styles.versions} aria-label="Staff suggestions">
+            <h3>Staff suggestions</h3>
+            {suggestions.entries.map(({ id, authorId, fromCase }, index) => (
+              <div key={id}>
+                <p>
+                  {fromCase ? 'From a case' : 'From settings'} · Staff ID {authorId}
+                </p>
+                <ActionButton
+                  onClick={() => reviewSuggestion(id)}
+                  aria-label={`Review suggestion ${index + 1} from ${authorId}`}
+                >
+                  Review suggestion
+                </ActionButton>
+              </div>
+            ))}
+          </section>
+        )}
         {previous.length > 0 && (
           <details className={styles.versions}>
             <summary>Previous versions</summary>
@@ -301,7 +362,7 @@ export function ProtocolEditor<Draft, Rehearsal>({
             )}
             {review && (
               <button type="button" className={styles.link} onClick={() => revise(mode)}>
-                Revise draft
+                {suggested ? 'Back to my draft' : 'Revise draft'}
               </button>
             )}
           </div>
@@ -342,16 +403,34 @@ export function ProtocolEditor<Draft, Rehearsal>({
           result?.kind === 'comparison' &&
           review && (
             <>
-              {'kind' in review.request && (
-                <p>Restore version {review.request.revision} for future cases</p>
-              )}
+              {'kind' in review.request &&
+                (review.request.kind === 'rollback' ? (
+                  <p>Restore version {review.request.revision} for future cases</p>
+                ) : (
+                  <p>
+                    Suggested by staff ID {review.request.authorId}
+                    {review.request.caseHref && (
+                      <>
+                        {' '}
+                        ·{' '}
+                        <a href={review.request.caseHref} target="_blank" rel="noreferrer">
+                          View source case
+                        </a>
+                      </>
+                    )}
+                  </p>
+                ))}
               <Comparison comparison={result.comparison} channels={channels} />
               <div className={styles.commit}>
                 {review.rehearsal === undefined ? (
                   <>
-                    <p>Run these examples without changing any member’s access.</p>
+                    <p>
+                      {canActivate
+                        ? 'Rehearse on fixed examples. No member access changes.'
+                        : 'Rehearsing sends this suggestion to an administrator. Server rules stay unchanged.'}
+                    </p>
                     <ActionButton className={styles.primary} onClick={runExamples}>
-                      Rehearse rule
+                      {canActivate ? 'Rehearse rule' : 'Rehearse and send suggestion'}
                     </ActionButton>
                   </>
                 ) : (
@@ -359,10 +438,12 @@ export function ProtocolEditor<Draft, Rehearsal>({
                     <p role="status" tabIndex={-1} ref={confirmation}>
                       Rehearsed on {result.comparison.examples.length} examples.{' '}
                       {canActivate
-                        ? 'Only future cases will use this rule.'
-                        : 'An administrator can review and activate this draft.'}
+                        ? needsSetup
+                          ? 'Finish trap check setup and compare again before activation.'
+                          : 'Only future cases will use this rule.'
+                        : 'Suggestion sent for administrator review. Server rules are unchanged.'}
                     </p>
-                    {canActivate && (
+                    {canActivate && !needsSetup && (
                       <ActionButton className={styles.primary} onClick={accept}>
                         {practice ? 'Accept in practice' : 'Activate for this server'}
                       </ActionButton>

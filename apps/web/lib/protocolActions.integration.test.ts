@@ -300,6 +300,25 @@ it('keeps staff submissions separate from active settings, unpublished drafts an
   ).toEqual({ case_revision: 0, status: 'pending', notes: 'private notes' });
 });
 
+it('does not compare a draft or review a suggestion under a different signed-in actor or role', async () => {
+  const before = { actorId: staff, canActivate: false };
+  currentUser = staff;
+  const draft = await draftFor(scope);
+  result(await rehearseProtocolEdit(scope, draft));
+  currentUser = admin;
+  expect(await compareProtocolEdit(scope, checks, 0, before)).toMatchObject({
+    ok: false,
+    code: 'access_denied',
+  });
+  expect(
+    await compareProtocolEdit(scope, checks, 0, { actorId: admin, canActivate: false })
+  ).toMatchObject({ ok: false, code: 'access_denied' });
+  expect(await reviewProtocolSuggestion(scope, draft, 0, before)).toMatchObject({
+    ok: false,
+    code: 'access_denied',
+  });
+});
+
 it('checks current case visibility and rejects changes while the case is under review', async () => {
   currentUser = staff;
   api.channel.mockResolvedValueOnce({

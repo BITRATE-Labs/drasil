@@ -108,6 +108,12 @@ export function Comparison({ comparison: { changes, examples }, channels }: Comp
           </p>
         </div>
       ))}
+      {changes.some(({ field, after }) => field === 'trap' && after === 'restore') && (
+        <p className={styles.note}>
+          A clean pass can lift the restriction. Staff still decide if there’s a missing access
+          role, a report, another quarantine action or an uncertain result.
+        </p>
+      )}
       {changes.some((change) => change.field === 'guidance') && (
         <p className={styles.note}>
           These examples use fixed check results and pitch classifications. Changing guidance does

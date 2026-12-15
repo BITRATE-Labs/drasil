@@ -173,8 +173,14 @@ export function createModerationWorkspaceDataAdapter(
     if (!inScope(guildId)) return null;
     const [initialDetail, linkage] = await Promise.all([
       cases.getCaseDetail(guildId, caseId),
-      getPostgresPool().query<{ report_id: string | null; detection_id: string | null }>(
-        `select de.metadata->>'reportIntakeId' as report_id, de.id::text as detection_id
+      getPostgresPool().query<{
+        report_id: string | null;
+        detection_id: string | null;
+        detection_type: string;
+        advertising_review: boolean | null;
+      }>(
+        `select de.metadata->>'reportIntakeId' as report_id, de.id::text as detection_id,
+                de.detection_type, de.metadata->'advertising_review_only' = 'true'::jsonb as advertising_review
          from verification_events ve join detection_events de on de.server_id = ve.server_id and de.user_id = ve.user_id
            and (de.id = ve.detection_event_id or de.latest_verification_event_id = ve.id)
          where ve.server_id = $1 and ve.id::text = $2 order by (de.id = ve.detection_event_id) desc, de.detected_at desc nulls last`,
@@ -261,7 +267,16 @@ export function createModerationWorkspaceDataAdapter(
         ? report
         : null;
     const configured = await settings();
+    // Member-wide detection history can include unrelated cases. Only use a directly linked event.
     return caseWorkspaceDataSchema.parse({
+      protocolSource:
+        linked?.detection_type === 'user_report' || linked?.report_id
+          ? 'report'
+          : linked?.detection_type === 'honeypot_role'
+            ? 'trap'
+            : linked?.advertising_review
+              ? 'advertising'
+              : undefined,
       securityCheckConfiguration: configured
         ? {
             method: getEffectiveCaptchaMethod(configured),

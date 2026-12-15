@@ -54,6 +54,14 @@
 .versions button {
   margin-top: 8px;
 }
+.versions ul {
+  color: var(--dr-muted);
+  font-size: 13px;
+  padding: 8px 0 0 18px;
+}
+.versions li + li {
+  margin-top: 6px;
+}
 .compose {
   padding: var(--pad);
 }
@@ -142,6 +150,9 @@
 }
 .response:focus {
   outline: 0;
+}
+.response a {
+  text-decoration: underline;
 }
 .response [role='alert'] {
   color: var(--dr-danger);
@@ -261,6 +272,16 @@
 .commit p {
   margin: 0;
   flex: 1 1 245px;
+}
+@container rules (max-width: 750px) {
+  .editor {
+    display: block;
+    --pad: 18px;
+  }
+  .current {
+    border: 0;
+    border-bottom: 1px solid var(--dr-line);
+  }
 }
 @media (max-width: 750px) {
   .editor {

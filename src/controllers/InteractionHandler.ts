@@ -113,7 +113,11 @@ import {
   parseOpenCaseMessageContextModalCustomId,
 } from './CaseCommandHandler';
 import { SetupVerificationModalHandler } from './SetupVerificationModalHandler';
-import { buildAdminCaseDetailUrl, buildAdminModerationInboxUrl } from '../utils/publicWebLinks';
+import {
+  buildAdminCaseDetailUrl,
+  buildAdminModerationInboxUrl,
+  buildCaseRulesUrl,
+} from '../utils/publicWebLinks';
 import {
   handleSlashCommandConfirmationButton,
   isSlashCommandConfirmationCustomId,
@@ -888,6 +892,8 @@ export class InteractionHandler implements IInteractionHandler {
     const webCaseUrl = buildAdminCaseDetailUrl(guildId, selectedCase.id);
     if (webCaseUrl) {
       buttons.push(this.webLinkButton('Web Case', webCaseUrl));
+      const rulesUrl = selectedCase.thread_id && buildCaseRulesUrl(guildId, selectedCase.id);
+      if (rulesUrl) buttons.push(this.webLinkButton('Rules for future cases', rulesUrl));
     }
 
     const adminChannelId = await this.getAdminChannelId(guildId);

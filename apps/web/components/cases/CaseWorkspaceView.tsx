@@ -13,6 +13,7 @@ import { explicitInboxReturnHref } from '@/lib/inboxLocation';
 import styles from './CaseWorkspaceView.module.css';
 
 export interface CaseWorkspaceViewProps {
+  readonly embedded?: boolean;
   readonly data: CaseWorkspaceData;
   readonly actionArea: ReactNode;
   readonly tools: ReactNode;
@@ -28,7 +29,14 @@ const presence: Record<CasePresenceState, string> = {
   unknown: 'Member state unknown',
 };
 
+const ruleGuidance = {
+  trap: 'Trap role · Check the pass result and any other reports before lifting the restriction.',
+  advertising: 'Advertising review · Check the original offer, any invitation and earlier pitches.',
+  report: 'Member report · Read the reported message and any reply before deciding access.',
+};
+
 export function CaseWorkspaceView({
+  embedded,
   data,
   actionArea,
   tools,
@@ -37,6 +45,11 @@ export function CaseWorkspaceView({
   onOpenConversation,
 }: CaseWorkspaceViewProps) {
   const { detail, report, membership } = data;
+  const guildPath = `/admin/guild/${encodeURIComponent(detail.guildId)}`;
+  const returnTo = embedded
+    ? returnHref
+    : `${guildPath}/cases/${encodeURIComponent(detail.id)}?${new URLSearchParams({ returnTo: returnHref })}`;
+  const ruleHref = `${guildPath}/rules?${new URLSearchParams({ caseId: detail.id, returnTo })}`;
   const id = useId();
   const identity = useRef<HTMLHeadingElement>(null);
   const bar = useRef<HTMLDivElement>(null);
@@ -86,10 +99,12 @@ export function CaseWorkspaceView({
   const checks = detail.detectionHistory.filter((item) => item.detectionType !== 'user_report');
   return (
     <article ref={root} className={styles.main}>
-      <div className={styles.location}>
-        <a href={explicitInboxReturnHref(detail.guildId, returnHref)}>← Back to inbox</a>
-        <span>Case · {detail.id}</span>
-      </div>
+      {!embedded && (
+        <div className={styles.location}>
+          <a href={explicitInboxReturnHref(detail.guildId, returnHref)}>← Back to inbox</a>
+          <span>Case · {detail.id}</span>
+        </div>
+      )}
       <header className={styles.header}>
         <div className={styles.identity}>
           <h1 ref={identity}>{detail.userIdentity.displayLabel}</h1>
@@ -126,6 +141,18 @@ export function CaseWorkspaceView({
         ) : null}
         {actionArea}
       </div>
+      <section className={styles.future} aria-label="Future cases">
+        {thread ? (
+          <a href={ruleHref}>Rules for future cases</a>
+        ) : (
+          <strong>Case suggestions need a visible case thread.</strong>
+        )}
+        <span>
+          {data.protocolSource && detail.status === 'pending'
+            ? ruleGuidance[data.protocolSource]
+            : 'Changes to server rules leave this case and member access unchanged.'}
+        </span>
+      </section>
       {detail.stale ? (
         <p className={styles.stale}>
           Last queue update <Timestamp value={detail.updatedAt} />. Queue information may be out of

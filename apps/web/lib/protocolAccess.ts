@@ -28,6 +28,7 @@ import {
   type DiscordChannel,
 } from './discordApi';
 import {
+  canManageGuild,
   computeChannelPermissions,
   computeGuildPermissions,
   DISCORD_PERMISSIONS as P,
@@ -223,7 +224,15 @@ function trapPrerequisites(
   return missing;
 }
 
+export interface ProtocolViewer {
+  readonly actorId: string;
+  readonly canActivate: boolean;
+}
+
 interface EditorAccess {
+  readonly guildName: string;
+  readonly username: string;
+  readonly canUseWorkspace: boolean;
   readonly actor: ProtocolActor;
   readonly prerequisites: string[];
 }
@@ -232,7 +241,8 @@ interface EditorAccess {
 export async function runProtocolAction<T>(
   target: ProtocolScope,
   operation: (review: ProtocolReview, access: EditorAccess) => Promise<T>,
-  suggestionId?: string
+  suggestionId?: string,
+  expectedViewer?: ProtocolViewer
 ): Promise<ProtocolResult<T>> {
   const scope = scopeSchema.safeParse(target);
   if (!scope.success) return failure('invalid');
@@ -271,6 +281,12 @@ export async function runProtocolAction<T>(
     // dashboard visibility and staff suggestions, never publication.
     const admin = hasAuthority(facts, ADMINISTRATOR);
     if (suggestionId && !admin) return failure('access_denied');
+    // A tab can outlive its session. The rendered identity can only narrow fresh authority.
+    if (
+      expectedViewer &&
+      (expectedViewer.actorId !== session.userId || expectedViewer.canActivate !== admin)
+    )
+      return failure('access_denied');
 
     const database = createWebDelegationDatabase();
     const resolved = suggestionId
@@ -314,7 +330,13 @@ export async function runProtocolAction<T>(
       const selected = review.current.rule.advertising?.channelId;
       if (selected && !channels.some((channel) => channel.id === selected) && !admin)
         throw new ProtocolReviewError('access_denied');
-      return operation(review, { actor, prerequisites });
+      return operation(review, {
+        actor,
+        prerequisites,
+        guildName: guild.name || 'Selected server',
+        username: session.username,
+        canUseWorkspace: canManageGuild(facts.permissions, facts.owner),
+      });
     });
     return { ok: true, value };
   } catch (error) {

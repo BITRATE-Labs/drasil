@@ -1,3 +1,4 @@
+import { practiceAvailable } from '@/lib/practiceAvailable';
 import { WelcomeCleanupFields } from '@/components/setup/WelcomeCleanupFields';
 import { discordAvatarUrl, fetchGuildBots, type DiscordUser } from '@/lib/discordApi';
 import { LegacyWorkspacePage } from '@/components/workspace/LegacyWorkspacePage';
@@ -331,6 +332,15 @@ export default async function GuildSetupPage({ params }: PageProps) {
             {dashboard.readiness === 'ready' ? 'Ready' : 'Setup incomplete'}
           </span>
           <h1 className="page-title">{dashboard.guildName}</h1>
+          <div className="actions">
+            <a
+              className="button secondary"
+              href={`/admin/guild/${encodeURIComponent(guildId)}/rules`}
+            >
+              Rules for future cases
+            </a>
+            {practiceAvailable() && <a href="/practice">Practice with fictional cases</a>}
+          </div>
           <p className="lede">
             Live setup diagnostics from Discord and the {dashboard.dataProvider} configuration. Last
             checked: {new Date(dashboard.checkedAt).toLocaleString('en-US', { timeZone: 'UTC' })}{' '}

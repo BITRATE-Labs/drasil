@@ -29,6 +29,31 @@ The fixture data is seeded once and retained across restarts. It is separate fro
 database, so synthetic web actions cannot become real Discord moderation jobs. Synthetic action
 requests can remain queued: no live Discord worker consumes this web database.
 
+## Try a moderation rule
+
+From `npm run sandbox -- web`, choose **Practice with fictional cases** on the server picker or
+in Settings. Practice uses fixed examples in memory. Refreshing resets it. With the local sandbox
+already running, run the optional practice checks from the repository root.
+
+```sh
+npx playwright test -c apps/web/components/protocols ProtocolEditor.practice.spec.ts --workers=1
+```
+
+For a saved revision, open **Rules for future cases** from a case or Settings in the signed-in
+sandbox. Try “Allow advertising in #member-chat.” Answer the invitation question, set a repeat
+limit and compare the results. A staff rehearsal sends a suggestion. A server owner or administrator
+must rehearse it independently before activation. Compare a previous version to roll back. A setup
+or case change requires a fresh comparison. The local server keeps revisions in its own database.
+
+Comparisons and rehearsals use fixed sample classifications and call no provider. Activation
+affects only future eligible checks. Existing cases and member access stay unchanged. Opting in
+to advertising review adds fields to the existing eligible scan and increases its output limit
+from 250 to 400 tokens. A clean trap check still needs staff review for reports, missing access
+roles, other quarantine actions or uncertain state.
+
+The signed-in browser scenarios run in the existing isolated workspace suite. On a prepared test
+build with the owned test database, use `npm run web:e2e:workspace -- case-rules.spec.ts case-flow.spec.ts`.
+
 ## One-time preparation
 
 Use Node and Docker versions supported by the repo, and install locked dependencies with `npm ci`.

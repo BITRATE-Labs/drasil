@@ -396,7 +396,8 @@ describe('CaseReviewReminderService (unit)', () => {
     expect(adminSend).toHaveBeenCalledTimes(1);
     const payload = adminSend.mock.calls[0][0];
     expect(payload.content).toContain('Daily moderation reminder <@&123456789012345678>');
-    expect(payload.content).toContain('Case review');
+    expect(payload.content).not.toContain('Case review');
+    expect(payload.content.split('\n')[1]).toBe('1 needs review');
     expect(payload.content).toContain('Membership screening');
     expect(payload.allowedMentions.roles).toEqual(['123456789012345678']);
     expect(payload.components).toHaveLength(1);
@@ -659,10 +660,55 @@ describe('CaseReviewReminderService (unit)', () => {
     });
     await service.runOnce(now);
     const lines = String(adminSend.mock.calls[0][0].content).split('\n');
-    expect(lines[2]).toContain('<@recent> Member replied');
-    expect(lines[3]).toContain('<@older-reply> Decision due');
-    expect(lines[4]).toContain('<@legacy> Access review due');
+    expect(lines[2]).toBe(
+      '- <@recent> · Member replied · [Read reply](<https://discord.com/channels/guild-1/case-thread-1>) · <t:' +
+        recent.getTime() / 1000 +
+        ':f>'
+    );
+    expect(lines[3]).toContain('<@older-reply> · Decision due · [Review access]');
+    expect(lines[4]).toContain('<@legacy> · Access review due');
+    expect(lines).toHaveLength(5);
+    expect(lines.join(' ')).not.toMatch(/Case review|before deciding|Check the evidence/);
     expect(lines.join(' ')).not.toContain('Evidence received');
+  });
+
+  it('labels the actual destination and retains evidence time and departures without extra links', async () => {
+    const now = new Date('2026-06-03T12:00:00Z');
+    const recent = new Date('2026-06-03T11:00:00Z');
+    const adminSend = jest.fn().mockResolvedValue(undefined);
+    const { service } = buildService({
+      server: buildServer({}),
+      pendingCases: [
+        buildPendingCase(
+          recent,
+          {
+            review_activity: { kind: 'reply', at: recent.toISOString() },
+            membership_state: 'left_or_removed',
+          },
+          { id: 'reply', thread_id: null }
+        ),
+        buildPendingCase(
+          recent,
+          {
+            review_activity: { kind: 'evidence', at: recent.toISOString() },
+          },
+          { id: 'proof', user_id: 'member-2' }
+        ),
+      ],
+      adminSend,
+    });
+    await service.runOnce(now);
+    const content = String(adminSend.mock.calls[0][0].content);
+    expect(content).toContain(
+      'Member replied · Left or removed · [Open case](<https://discord.com/channels/guild-1/admin-channel-actual/message-1>)'
+    );
+    expect(content).toContain(
+      '<@member-2> · [Review new evidence](<https://discord.com/channels/guild-1/evidence-thread-1>) · <t:' +
+        recent.getTime() / 1000 +
+        ':f>'
+    );
+    expect(content).not.toContain('[Read reply]');
+    expect(content.match(/https:\/\//g)).toHaveLength(2);
   });
 
   it('keeps all-passive windows quiet and delivers due user reminders during a scheduled staff wait', async () => {

@@ -19,6 +19,21 @@ export type ComparisonResult<Draft> =
       draft: Draft;
     };
 
+export class ComparisonExpired extends Error {}
+
+export interface SuggestionReview<Draft> {
+  readonly entries: readonly { id: string; authorId: string; fromCase: boolean }[];
+  readonly review: (
+    id: string,
+    expectedRevision: number
+  ) => Promise<{
+    readonly authorId: string;
+    readonly caseHref?: string;
+    readonly comparison: ProtocolComparison;
+    readonly draft: Draft;
+  }>;
+}
+
 // Authenticated hosts can use opaque draft and rehearsal IDs. Authority and rehearsal
 // evidence stay with the host, never in user-editable fields.
 export interface ProtocolEditorProps<Draft, Rehearsal> {
@@ -29,6 +44,9 @@ export interface ProtocolEditorProps<Draft, Rehearsal> {
   readonly canActivate: boolean;
   readonly initialText?: string;
   readonly acceptedExample?: ReactNode;
+  readonly suggestions?: SuggestionReview<Draft>;
+  readonly prerequisites?: readonly string[];
+  readonly disabled?: boolean;
   readonly compare: (
     request: EditorRequest,
     expectedRevision: number

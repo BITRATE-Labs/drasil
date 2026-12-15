@@ -1,7 +1,8 @@
 import { notFound } from 'next/navigation';
+import { practiceAvailable } from '@/lib/practiceAvailable';
 import { PracticeQueue } from '@/components/practice/PracticeQueue';
 
 export default function PracticePage() {
-  if (process.env.NODE_ENV !== 'development' || process.env.DRASIL_SANDBOX !== 'true') notFound();
+  if (!practiceAvailable()) notFound();
   return <PracticeQueue />;
 }

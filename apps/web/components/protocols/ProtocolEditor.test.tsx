@@ -114,6 +114,9 @@ it('compares one changed clean pass in five, rehearses, accepts, then rehearses 
   expect(html).toContain('1 of 5');
   expect(html).toContain('Check passed, another report open');
   expect(html).toContain('Restore access');
+  expect(html).toContain('missing access role');
+  expect(html).toContain('quarantine');
+  expect(html).toContain('uncertain');
   const rehearsal = await first.rehearse(result.draft);
   expect(current().rule.trap).toBe('staff');
   await first.activate(rehearsal, first.current.revision);

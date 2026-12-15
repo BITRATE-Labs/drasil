@@ -10,6 +10,58 @@ import { InboxItemDetail, matchingInboxRequests } from './InboxItemDetail';
 import type { WorkspaceActions } from '@/lib/workspaceActionTypes';
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh() {} }) }));
 
+it('distinguishes embedded and standalone case navigation and links to future rules for that case', () => {
+  const item = fixtureModerationInboxItems().find((item) => item.kind === 'case')!;
+  const detail = fixtureCaseDetails.find((detail) => detail.id === item.sourceId)!;
+  const policy = {
+    allowedActions: [],
+    canQueueCaseActions: false,
+    canOpenReportCases: false,
+    canManageCleanup: false,
+    kickReasonRequired: false,
+    banReasonRequired: false,
+  };
+  const model = workspaceItemDetailSchema.parse({
+    kind: 'case',
+    item,
+    policy,
+    data: {
+      detail: { ...detail, allowedActions: [] },
+      policy,
+      report: null,
+      membership: null,
+      cleanup: null,
+      loadedAt: '2026-10-25T12:00:00Z',
+      requests: [],
+    },
+  });
+  const submit = vi.fn();
+  function render(embedded: boolean) {
+    return renderToStaticMarkup(
+      createElement(InboxItemDetail, {
+        detail: model,
+        embedded,
+        loadedAt: '2026-10-25T12:00:00Z',
+        returnHref: '/inbox',
+        trackedRequestId: null,
+        onTrackedRequest() {},
+        actions: {
+          caseAction: submit,
+          observedAction: submit,
+          reportAction: submit,
+          attentionAction: submit,
+        },
+      })
+    );
+  }
+  const embedded = render(true);
+  expect(embedded).not.toContain('Back to inbox');
+  expect(render(false)).toContain('Back to inbox');
+  expect(embedded).toContain('/admin/guild/' + detail.guildId + '/rules?caseId=' + detail.id);
+  expect(embedded).toContain('Rules for future cases');
+  expect(submit).not.toHaveBeenCalled();
+});
+
 it('retains a completed maintenance receipt after reload even when the action is no longer eligible', () => {
   const item = fixtureModerationInboxItems().find((item) => item.kind === 'case')!;
   const detail = fixtureCaseDetails.find((detail) => detail.id === item.sourceId)!;

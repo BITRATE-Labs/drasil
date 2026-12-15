@@ -418,6 +418,7 @@ function Reply({ reply }: { readonly reply: ReplyReadState }) {
   );
 }
 export interface InboxItemDetailProps {
+  readonly embedded?: boolean;
   readonly detail: WorkspaceItemDetail;
   readonly loadedAt: string;
   readonly returnHref: string;
@@ -431,6 +432,7 @@ export function InboxItemDetail(props: InboxItemDetailProps) {
   return <SelectedDetail key={`${props.detail.item.guildId}:${props.detail.item.id}`} {...props} />;
 }
 function SelectedDetail({
+  embedded,
   detail,
   loadedAt,
   returnHref,
@@ -591,6 +593,7 @@ function SelectedDetail({
   if (detail.kind === 'case')
     return (
       <CaseWorkspaceController
+        embedded={embedded}
         data={{ ...detail.data, loadedAt }}
         actions={actions}
         cleanupActions={cleanupActions}

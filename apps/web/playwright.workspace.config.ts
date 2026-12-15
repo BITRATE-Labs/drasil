@@ -9,6 +9,7 @@ export default defineConfig({
     'workspace-access.spec.ts',
     'workspace-entrypoints.spec.ts',
     'case-flow.spec.ts',
+    'case-rules.spec.ts',
     'report-ban.spec.ts',
     'message-cleanup.spec.ts',
     'restriction-audit.spec.ts',

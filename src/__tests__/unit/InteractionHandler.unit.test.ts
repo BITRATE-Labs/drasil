@@ -1130,6 +1130,9 @@ describe('InteractionHandler (unit)', () => {
       expect(current.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
       const { payload, buttons } = readResponse(current);
       expect(payload.content).toContain('Member replied');
+      expect(payload.content).toContain(
+        'Read the reply before deciding whether to restore access.'
+      );
       expect(payload.content).toContain('responder');
       expect(payload.allowedMentions.parse).toEqual([]);
       expect(buttons).toContainEqual(expect.objectContaining({ label: 'Verify User' }));
@@ -1422,6 +1425,12 @@ describe('InteractionHandler (unit)', () => {
     expect(response.content).not.toContain('Mutating actions require a confirmation step');
     const buttons = response.components.flatMap(
       (row: { toJSON(): { components: any[] } }) => row.toJSON().components
+    );
+    expect(buttons).toContainEqual(
+      expect.objectContaining({
+        label: 'Rules for future cases',
+        url: 'https://drasilbot.com/admin/guild/guild-1/rules?caseId=ver-selected',
+      })
     );
     expect(buttons.map((button: { label?: string }) => button.label)).toContain('Web Case');
     expect(buttons.find((button: { label?: string }) => button.label === 'Web Case')).toMatchObject(

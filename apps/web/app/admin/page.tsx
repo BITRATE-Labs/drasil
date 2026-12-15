@@ -1,3 +1,4 @@
+import { practiceAvailable } from '@/lib/practiceAvailable';
 import { AccountControl } from '@/components/AccountControl';
 import { PublicShell } from '@/components/workspace/PublicShell';
 import { getCurrentAdminSession, getCurrentDiscordToken } from '@/lib/session';
@@ -27,6 +28,7 @@ export default async function AdminPage() {
         <section className="panel stack">
           <div className="section-heading server-list-heading">
             <h1 className="page-title">Choose a Server</h1>
+            {practiceAvailable() && <a href="/practice">Practice with fictional cases</a>}
             <p className="lede">Select a server to review moderation, history and settings.</p>
           </div>
           {guilds.length === 0 ? (

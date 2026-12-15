@@ -75,7 +75,15 @@ function discordUrl(guildId: string, ...ids: (string | null)[]): string | null {
   return 'https://discord.com/channels/' + [guildId, ...ids].join('/');
 }
 
-export function reviewLink(review: PendingReview, adminChannelId: string | null): string | null {
+interface ReviewDestination {
+  readonly url: string | null;
+  readonly kind: 'reply' | 'evidence' | 'case' | 'fallback';
+}
+
+function reviewDestination(
+  review: PendingReview,
+  adminChannelId: string | null
+): ReviewDestination {
   const event: VerificationEvent = review.item.event;
   const guild = event.server_id;
   const thread = discordUrl(guild, event.thread_id);
@@ -85,13 +93,38 @@ export function reviewLink(review: PendingReview, adminChannelId: string | null)
     event.notification_channel_id ?? adminChannelId,
     event.notification_message_id
   );
-  const url =
-    (review.reason === 'reply' ? thread : review.reason === 'evidence' ? evidence : admin) ??
-    admin ??
-    evidence ??
-    thread ??
-    buildAdminCaseDetailUrl(guild, event.id);
+  if (review.reason === 'reply' && thread) return { url: thread, kind: 'reply' };
+  if (review.reason === 'evidence' && evidence) return { url: evidence, kind: 'evidence' };
+  if (admin) return { url: admin, kind: 'case' };
+  if (evidence || thread) return { url: evidence ?? thread, kind: 'fallback' };
+  return { url: buildAdminCaseDetailUrl(guild, event.id), kind: 'case' };
+}
+
+export function reviewLink(review: PendingReview, adminChannelId: string | null): string | null {
+  const { url } = reviewDestination(review, adminChannelId);
   return url ? `[Open case](<${url}>)` : null;
+}
+
+function digestRow(review: PendingReview, adminChannelId: string): string {
+  const { item, reason, dueAt } = review;
+  const { url, kind } = reviewDestination(review, adminChannelId);
+  const parts = [`- <@${item.event.user_id}>`];
+  if (kind !== 'evidence' || item.reviewAfter !== undefined) parts.push(reviewCopy[reason][0]);
+  if (item.departed) parts.push('Left or removed');
+  if (url) {
+    let label = 'Open case';
+    if (kind === 'reply') label = 'Read reply';
+    else if (kind === 'evidence') label = 'Review new evidence';
+    else if (kind === 'case' && !item.departed && (reason === 'decision' || reason === 'overdue'))
+      label = 'Review access';
+    parts.push(`[${label}](<${url}>)`);
+  }
+  if (item.ownerId) parts.push(`Owner <@${item.ownerId}>`);
+  if (item.reviewAfter !== undefined) parts.push('Due ' + reviewTime(dueAt));
+  else if (reason === 'evidence' || reason === 'reply') {
+    if (item.activityAt !== undefined) parts.push(reviewTime(item.activityAt));
+  } else if (!item.failure) parts.push(reviewTime(dueAt));
+  return parts.join(' · ');
 }
 
 function caseSummary(actionable: PendingReview[], waiting: number): string {
@@ -106,7 +139,7 @@ function caseSummary(actionable: PendingReview[], waiting: number): string {
   if (older) breakdown.push(`${older} overdue access review${older === 1 ? '' : 's'}`);
   if (assigned) breakdown.push(`${assigned} assigned review${assigned === 1 ? '' : 's'} due`);
   return (
-    `Case review · ${count} ${count === 1 ? 'needs' : 'need'} review` +
+    `${count} ${count === 1 ? 'needs' : 'need'} review` +
     (breakdown.length ? ` (${breakdown.join(', ')})` : '') +
     (waiting ? ` · ${waiting} waiting` : '')
   );
@@ -143,8 +176,7 @@ export function digestContent(input: {
     lines.splice(1, 0, caseSummary(actionable, waiting.length));
     let visible = 0;
     for (const review of actionable.slice(0, MAX_VISIBLE_CASES)) {
-      const link = reviewLink(review, adminChannelId);
-      const line = `- <@${review.item.event.user_id}> ${reviewDescription(review)}. ${reviewInstruction(review)}${link ? ' ' + link : ''}`;
+      const line = digestRow(review, adminChannelId);
       if (lines.join('\n').length + 1 + line.length > MESSAGE_LIMIT) break;
       lines.splice(2 + visible++, 0, line);
     }

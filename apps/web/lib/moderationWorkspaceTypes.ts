@@ -124,6 +124,7 @@ export const securityCheckConfigurationSchema = z.object({
 });
 export type SecurityCheckConfiguration = z.infer<typeof securityCheckConfigurationSchema>;
 export const caseWorkspaceDataSchema = z.object({
+  protocolSource: z.enum(['report', 'trap', 'advertising']).optional(),
   securityCheckConfiguration: securityCheckConfigurationSchema.nullable().default(null),
   actorUserId: z.string().nullable().default(null),
   recoveryAttention: z.array(moderationInboxItemSchema).optional(),

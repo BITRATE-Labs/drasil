@@ -8,7 +8,12 @@ import type {
   EditorRequest,
   ProtocolEditorProps,
 } from '../components/protocols/editorRequest';
-import { failure, runProtocolAction, type ProtocolResult } from './protocolAccess';
+import {
+  failure,
+  runProtocolAction,
+  type ProtocolResult,
+  type ProtocolViewer,
+} from './protocolAccess';
 
 export type { ProtocolScope, ProtocolResult };
 
@@ -17,6 +22,9 @@ export interface ProtocolEditorData extends Pick<
   'current' | 'history' | 'channels' | 'canActivate'
 > {
   readonly actorId: string;
+  readonly guildName: string;
+  readonly username: string;
+  readonly canUseWorkspace: boolean;
   readonly prerequisites: string[];
   readonly suggestions: { id: string; authorId: string; fromCase: boolean }[];
 }
@@ -38,25 +46,37 @@ const requestSchema = z.union([
 export async function loadProtocolEditor(
   scope: ProtocolScope
 ): Promise<ProtocolResult<ProtocolEditorData>> {
-  return runProtocolAction(scope, async (review, { actor, prerequisites }) => ({
-    actorId: actor.userId,
-    current: review.current,
-    history: review.history(),
-    channels: actor.channels,
-    canActivate: review.admin,
-    prerequisites,
-    suggestions: await review.suggestions(),
-  }));
+  return runProtocolAction(
+    scope,
+    async (review, { actor, prerequisites, guildName, username, canUseWorkspace }) => ({
+      actorId: actor.userId,
+      guildName,
+      username,
+      canUseWorkspace,
+      current: review.current,
+      history: review.history(),
+      channels: actor.channels,
+      canActivate: review.admin,
+      prerequisites,
+      suggestions: await review.suggestions(),
+    })
+  );
 }
 
 export async function compareProtocolEdit(
   scope: ProtocolScope,
   request: EditorRequest,
-  expectedRevision: number
+  expectedRevision: number,
+  expectedViewer?: ProtocolViewer
 ): Promise<ProtocolResult<ComparisonResult<string>>> {
   const input = requestSchema.safeParse(request);
   if (!input.success || !revision.safeParse(expectedRevision).success) return failure('invalid');
-  return runProtocolAction(scope, (review) => review.compare(input.data, expectedRevision));
+  return runProtocolAction(
+    scope,
+    (review) => review.compare(input.data, expectedRevision),
+    undefined,
+    expectedViewer
+  );
 }
 
 export async function rehearseProtocolEdit(
@@ -70,11 +90,17 @@ export async function rehearseProtocolEdit(
 export async function reviewProtocolSuggestion(
   scope: ProtocolScope,
   id: string,
-  expectedRevision: number
+  expectedRevision: number,
+  expectedViewer?: ProtocolViewer
 ): Promise<ProtocolResult<ReviewedSuggestion>> {
   if (!handle.safeParse(id).success || !revision.safeParse(expectedRevision).success)
     return failure('invalid');
-  return runProtocolAction(scope, (review) => review.review(id, expectedRevision), id);
+  return runProtocolAction(
+    scope,
+    (review) => review.review(id, expectedRevision),
+    id,
+    expectedViewer
+  );
 }
 
 export async function activateProtocolEdit(

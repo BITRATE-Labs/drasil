@@ -1,9 +1,8 @@
 .main {
+  container: case / inline-size;
   min-width: 0;
   background: var(--dr-surface);
   overflow-wrap: anywhere;
-}
-.main {
   --dr-surface: light-dark(#fbfbfc, #171719);
   --dr-raised: light-dark(#f0f0f3, #242427);
   --dr-line: light-dark(#c7c7cf, #333338);
@@ -101,6 +100,25 @@
 .actionBar:has([role='alert']) {
   position: static;
 }
+.future {
+  margin-inline: 32px;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  padding-block: 12px;
+  color: var(--dr-muted);
+  font-size: 13px;
+  border-bottom: 1px solid var(--dr-line);
+}
+.future a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font-weight: 600;
+}
+.future span {
+  flex: 1 1 300px;
+}
 .stale {
   margin: 0 32px !important;
   padding: 12px 0;
@@ -164,7 +182,7 @@
   white-space: nowrap;
   border: 0;
 }
-@media (min-width: 1000px) {
+@container case (min-width: 820px) {
   .rail {
     position: sticky;
     top: 60px;
@@ -173,15 +191,15 @@
     top: var(--case-command-offset, 88px);
   }
 }
-@media (max-width: 1150px) {
+@container case (max-width: 970px) {
   .columns {
     grid-template-columns: minmax(0, 1fr) 260px;
     gap: 24px;
   }
 }
-@media (max-width: 999px) {
+@container case (width < 820px) {
   .columns {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .rail {
     border-left: 0;
@@ -189,7 +207,7 @@
     padding: 24px 0 0;
   }
 }
-@media (max-width: 699px) {
+@container case (max-width: 699px) {
   .header {
     padding: 18px 22px 8px;
   }
@@ -220,6 +238,7 @@
   .actionBar button {
     flex: 1 1 110px;
   }
+  .future,
   .stale {
     margin-inline: 22px !important;
   }

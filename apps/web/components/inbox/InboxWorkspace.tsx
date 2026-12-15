@@ -595,6 +595,7 @@ function GuildInboxWorkspace({
                     <p className={styles.retained}>This item is outside the current queue.</p>
                   ) : null}
                   <InboxItemDetail
+                    embedded
                     detail={selected.detail}
                     loadedAt={selected.loadedAt}
                     returnHref={returnHref}
