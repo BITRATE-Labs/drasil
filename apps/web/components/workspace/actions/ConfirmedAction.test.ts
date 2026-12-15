@@ -65,6 +65,29 @@ it.each([
   expect(/<textarea[^>]* required/.test(html)).toBe(required);
 });
 
+it.each(['member-1', 'Target member-1'])(
+  'shows the member ID once for generated label %s',
+  (label) => {
+    const html = renderToStaticMarkup(
+      createElement(ConfirmedAction, {
+        target: {
+          guildId: 'guild-1',
+          kind: 'observed_alert',
+          recordId: 'record-1',
+          targetUserId: 'member-1',
+          label,
+          loadedAt: '2026-10-25T12:00:00Z',
+        },
+        action: { id: 'ban_user', label: 'Ban member', description: 'Review.' },
+        durableRequest: null,
+        submit: vi.fn(),
+      })
+    );
+    expect(html).toContain('Member ID member-1');
+    expect(html.match(/member-1/g)).toHaveLength(1);
+  }
+);
+
 it.each([
   'verify_user',
   'quarantine_compromised_account',

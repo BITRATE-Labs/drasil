@@ -11,6 +11,7 @@ import { createModerationAttentionDataAdapter } from './moderationAttentionDataA
 import { createModerationWorkspaceDataAdapter } from './moderationWorkspaceDataAdapter';
 import { PostgresModerationInboxDataAdapter } from './moderationInboxDataAdapter';
 
+vi.stubEnv('DRASIL_SESSION_SECRET', 'test-session-secret');
 vi.stubEnv('DRASIL_WEB_DATABASE_URL', ownedTestDatabase());
 vi.stubEnv('DRASIL_WEB_E2E_FIXTURE_MODE', 'false');
 const pool = getPostgresPool();
@@ -183,6 +184,56 @@ it.each([false, true])(
     });
   }
 );
+it('binds normal case decisions to the displayed episode up to durable submission', async () => {
+  const current = () => adapter().getInboxItemDetail({ guildId, itemId: `case:${caseId}` });
+  const opened = await current();
+  const proof = opened?.policy.decisionProofs?.ban_user;
+  expect(proof).toEqual(expect.any(String));
+  expect(proof).not.toBe(opened?.policy.decisionProofs?.kick_user);
+  expect((await current())?.policy.decisionProofs?.ban_user).toBe(proof);
+  const cases = new PostgresActiveCaseDataAdapter();
+  const request = {
+    guildId,
+    caseId,
+    adminId: reporterId,
+    action: 'ban_user' as const,
+    expectedTargetUserId: targetId,
+    expectedCaseRevision: 0,
+  };
+  expect((await cases.queueCaseAction({ ...request, expectedTargetUserId: 'other' })).status).toBe(
+    'not_allowed'
+  );
+  const first = await cases.queueCaseAction(request);
+  expect(first.status).toBe('queued');
+  await pool.query("update verification_events set status='verified',case_revision=1 where id=$1", [
+    caseId,
+  ]);
+  await pool.query("update verification_events set status='pending',case_revision=2 where id=$1", [
+    caseId,
+  ]);
+  expect((await current())?.policy.decisionProofs?.ban_user).not.toBe(proof);
+  expect((await cases.queueCaseAction(request)).status).toBe('not_allowed');
+  // The worker denies the old revision before the single-active-case guard admits another row.
+  await pool.query(
+    "update moderation_action_requests set status='failed',last_error='Case action denied: stale_state' where id=$1",
+    [first.requestId]
+  );
+  const next = await cases.queueCaseAction({ ...request, expectedCaseRevision: 2 });
+  expect(next.status).toBe('queued');
+  expect(next.requestId).not.toBe(first.requestId);
+  const { rows } = await pool.query(
+    "select actor_id, target_user_id, metadata from moderation_action_requests where server_id=$1 and action_type='ban_case_user' order by metadata->>'expected_case_revision'",
+    [guildId]
+  );
+  expect(rows).toEqual(
+    [0, 2].map((revision) => ({
+      actor_id: reporterId,
+      target_user_id: targetId,
+      metadata: expect.objectContaining({ expected_case_revision: revision }),
+    }))
+  );
+});
+
 it('executes the real inbox and all six selected-read branches with stored linkage', async () => {
   const inbox = await new PostgresModerationInboxDataAdapter().listInboxItems(guildId);
   expect(new Set(inbox.map((item) => item.kind))).toEqual(

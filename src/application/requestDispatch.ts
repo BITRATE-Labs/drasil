@@ -18,7 +18,7 @@ import { dispatchQuarantineAction, type QueuedQuarantineOutcome } from './quaran
 import { dispatchDetectionAction, type QueuedDetectionOutcome } from './detectionDispatch';
 import type { BotApplication } from './createBotApplication';
 import type { ModerationActionRequest } from '../repositories/types';
-import { requireCaseOutcome } from './adapters/cases';
+import { CaseActionDeniedError, requireCaseOutcome } from './adapters/cases';
 
 type CaseReceipt = { readonly target_user_id: string; readonly verification_event_id: string };
 export type QueuedActionOutcome =
@@ -110,7 +110,8 @@ function handler<K extends QueuedCommand['kind'], Actions>(
   execute: (
     actions: Actions,
     context: ActionContext,
-    command: Extract<QueuedCommand, { kind: K }>
+    command: Extract<QueuedCommand, { kind: K }>,
+    request: ModerationActionRequest
   ) => Promise<QueuedActionOutcome>
 ): QueuedHandler {
   return ({ runtime, action, request }) => {
@@ -118,7 +119,7 @@ function handler<K extends QueuedCommand['kind'], Actions>(
     const actions = select(runtime, request);
     // TypeScript cannot narrow a discriminated union against a generic parameter.
     const command = action.command as Extract<QueuedCommand, { kind: K }>;
-    return () => execute(actions, action.context, command);
+    return () => execute(actions, action.context, command, request);
   };
 }
 export const queuedActionHandlers = {
@@ -373,9 +374,27 @@ export function prepareQueuedAction(
 async function dispatchCaseAction(
   actions: QueuedRequestRuntime['cases'],
   context: ActionContext,
-  command: CaseCommand
+  command: CaseCommand,
+  request: ModerationActionRequest
 ): Promise<QueuedActionOutcome> {
-  const outcome = requireCaseOutcome(await actions.execute(context, command));
+  let expectedCase;
+  if (
+    context.source === 'web' &&
+    (command.kind === 'ban_case_user' ||
+      command.kind === 'ban_case_user_by_id' ||
+      command.kind === 'kick_case_user')
+  ) {
+    // A pre-upgrade row has no evidence of which episode the moderator saw.
+    const metadata = request.metadata;
+    const revision =
+      metadata && typeof metadata === 'object' && !Array.isArray(metadata)
+        ? metadata.expected_case_revision
+        : null;
+    if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0)
+      throw new CaseActionDeniedError('stale_state');
+    expectedCase = { caseId: command.caseId, revision };
+  }
+  const outcome = requireCaseOutcome(await actions.execute(context, command, expectedCase));
   const target = { target_user_id: command.targetUserId };
   switch (outcome.kind) {
     case 'open_case_from_observed_detection': {

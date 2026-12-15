@@ -91,7 +91,8 @@ export function ActionConfirmation({
         <h2 id={`${id}-title`}>{actionLabel}</h2>
         {singleMember ? (
           <p id={`${id}-context`} className={styles.memberContext}>
-            {targetLabel !== singleMember.userId ? (
+            {targetLabel !== singleMember.userId &&
+            targetLabel !== `Target ${singleMember.userId}` ? (
               <strong>
                 <bdi>{targetLabel}</bdi>
               </strong>

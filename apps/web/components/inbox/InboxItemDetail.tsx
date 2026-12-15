@@ -562,6 +562,10 @@ function SelectedDetail({
     if (!submit) return null;
     const currentTarget = { ...target, ...requestTarget(detail, action) };
     const actionTarget = { ...target, ...requestTarget(offeredDetail, action) };
+    const proof =
+      action === 'ban_user' || action === 'kick_user' || action === 'ban_by_id'
+        ? detail.policy.decisionProofs?.[action]
+        : undefined;
     const matching = scopedRequests.filter((request) =>
       matchesWorkspaceActionRequest(request, currentTarget, action)
     );
@@ -573,6 +577,7 @@ function SelectedDetail({
         target={actionTarget}
         action={{
           id: action,
+          fields: proof ? [{ name: 'decisionProof', value: proof }] : undefined,
           tone: actionTone(action),
           label: actionLabel(action, detail),
           description: actionEffect(action, detail),

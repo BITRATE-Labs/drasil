@@ -15,7 +15,9 @@ vi.mock('next/navigation', () => ({
     throw Object.assign(new Error(path), { digest: 'NEXT_REDIRECT' });
   },
 }));
+import { workspaceDecisionProof } from '@/lib/workspaceDecision';
 vi.mock('@/lib/session', () => ({
+  getSessionSecret: () => 'test-session-secret',
   getCurrentAdminSession: m.session,
   getCurrentDiscordToken: async () => ({ accessToken: 'token' }),
 }));
@@ -57,6 +59,17 @@ function form(recordId = 'detection-1') {
   data.set('confirmAction', 'on');
   data.set('confirmedRecordId', recordId);
   data.set('confirmedTargetUserId', 'member-1');
+  data.set(
+    'decisionProof',
+    workspaceDecisionProof({
+      guildId: 'guild-1',
+      actorId: 'admin-1',
+      action: 'ban_user',
+      kind: 'observed_alert',
+      recordId,
+      targetUserId: 'member-1',
+    })
+  );
   return data;
 }
 beforeEach(() => {
@@ -147,6 +160,34 @@ it.each([
       form()
     )
   ).toMatchObject({ kind: 'failed' });
+  expect(m.queue).not.toHaveBeenCalled();
+});
+it('rejects an observed ban without a verified decision despite current permissions', async () => {
+  m.resources.mockResolvedValue({
+    botMember: { roles: [] },
+    roles: [{ id: 'guild-1', permissions: '8' }],
+  });
+  const data = form();
+  data.set('reason', 'Reviewed');
+  data.set('decisionProof', 'edited');
+  expect(
+    await submitWorkspaceObservedAction(
+      { guildId: 'guild-1', detectionId: 'detection-1', action: 'ban_user' },
+      data
+    )
+  ).toMatchObject({ kind: 'failed', message: expect.stringContaining('Review') });
+  expect(m.queue).not.toHaveBeenCalled();
+});
+it('rejects an authorized actor switch before observed ban submission', async () => {
+  const data = form();
+  data.set('reason', 'Reviewed');
+  m.session.mockResolvedValue({ userId: 'admin-2' });
+  expect(
+    await submitWorkspaceObservedAction(
+      { guildId: 'guild-1', detectionId: 'detection-1', action: 'ban_user' },
+      data
+    )
+  ).toMatchObject({ kind: 'failed', message: expect.stringContaining('Review') });
   expect(m.queue).not.toHaveBeenCalled();
 });
 it('retains the observed ban reason policy', async () => {

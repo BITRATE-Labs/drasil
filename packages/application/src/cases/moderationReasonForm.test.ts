@@ -1,5 +1,14 @@
 import { moderationReasonFormCopy } from './moderationReasonForm';
 
+it('discloses the pending case resolution on observed kicks', () => {
+  const copy = moderationReasonFormCopy({
+    action: 'kick',
+    source: 'observed',
+    reasonRequired: false,
+  });
+  expect(copy.effect).toContain('resolves pending cases as kicked');
+});
+
 it.each(['report', 'observed'] as const)(
   'describes a queued %s ban without promising immediate enforcement',
   (source) => {

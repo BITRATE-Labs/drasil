@@ -60,7 +60,8 @@ for (const [label, actionType, reason] of [
     const requests = async () =>
       (
         await fixtures.pool.query(
-          `select action_type, target_user_id, status, metadata->>'reason' as reason
+          `select action_type, target_user_id, status, metadata->>'reason' as reason,
+                metadata->'expected_case_revision' as revision, actor_id
          from moderation_action_requests where server_id=$1 and verification_event_id=$2`,
           [id.guild, id.case]
         )
@@ -103,6 +104,8 @@ for (const [label, actionType, reason] of [
       {
         action_type: actionType,
         target_user_id: id.member,
+        actor_id: id.actor,
+        revision: 0,
         status: 'queued',
         // Native form transport can encode the textarea's single line break as CRLF.
         reason:

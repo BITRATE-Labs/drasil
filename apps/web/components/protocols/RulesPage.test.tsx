@@ -72,7 +72,7 @@ it('preserves a validated inbox selection through sign-in and retry only for thi
   await expect(render({ caseId, returnTo })).rejects.toThrow(
     '/api/auth/discord?' + new URLSearchParams({ returnTo: path })
   );
-  expect(await render({ caseId, returnTo })).toContain(path.replaceAll('&', '&amp;'));
+  expect(await render({ caseId, returnTo })).toContain(path.replace(/&/g, '&amp;'));
   expect(
     await render({ caseId, returnTo: prefix + '/inbox?selected=case%3Aanother' })
   ).not.toContain('another');

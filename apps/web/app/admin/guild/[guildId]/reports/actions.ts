@@ -20,6 +20,7 @@ import { getCurrentAdminSession, getCurrentDiscordToken } from '@/lib/session';
 import { createSetupDashboardService } from '@/lib/setupDashboardService';
 import { createSetupDataAdapter } from '@/lib/setupDataAdapter';
 import type { WorkspaceActions } from '@/lib/workspaceActionTypes';
+import { assertWorkspaceDecision } from '@/lib/workspaceDecision';
 import { assertWorkspaceConfirmation, resolveWorkspaceReturnTo } from '@/lib/workspaceConfirmation';
 import type {
   CloseSubmittedReportResult,
@@ -85,6 +86,7 @@ async function performBanSubmittedReport(
   if (
     !detail ||
     detail.guildId !== guildId ||
+    detail.id !== reportId ||
     detail.status !== 'submitted' ||
     !detail.allowedActions.includes('ban_user') ||
     !detail.targetUserId ||
@@ -96,12 +98,14 @@ async function performBanSubmittedReport(
     recordId: detail.id,
     targetUserId: detail.targetUserId,
   });
-  if (
-    formData.get('confirmAction') !== 'on' ||
-    formData.get('confirmedTargetUserId') !== detail.targetUserId
-  ) {
-    throw new Error('Review and confirm the current report target before queueing a ban.');
-  }
+  assertWorkspaceDecision(formData, {
+    guildId,
+    actorId: session.userId,
+    action: 'ban_user',
+    kind: 'submitted_report',
+    recordId: reportId,
+    targetUserId: detail.targetUserId,
+  });
   const server = await createSetupDataAdapter().getServer(guildId);
   if (server?.settings.moderator_ban_action_enabled === false)
     throw new Error('Moderator ban actions are disabled for this server.');

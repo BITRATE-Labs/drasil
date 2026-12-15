@@ -19,7 +19,8 @@ function describeEffect({ action, source, departed }: ModerationReasonFormInput)
   const resolvesCases = source === 'case' || source === 'native';
   if (action === 'kick') {
     if (departed) return 'This account has left the server. Only current members can be kicked.';
-    const resolution = resolvesCases ? ' and resolves pending cases as kicked' : '';
+    const resolution =
+      resolvesCases || source === 'observed' ? ' and resolves pending cases as kicked' : '';
     return `Submit kicks this member${resolution}. They can rejoin.`;
   }
   const submit =

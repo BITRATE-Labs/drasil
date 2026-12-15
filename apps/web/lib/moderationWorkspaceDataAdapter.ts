@@ -2,6 +2,7 @@ import {
   readAutomaticModerationResponse,
   formatAutomaticModerationResponse,
 } from '@drasil/application';
+import { workspaceDecisionProof } from './workspaceDecision';
 import { filterCaseKindActions } from './caseActionEligibility';
 import { caseConversationSources, reportConversationSources } from './conversationTypes';
 import { readAttentionReply } from './conversationDataAdapter';
@@ -101,7 +102,10 @@ export function createModerationWorkspaceDataAdapter(
       );
     return loadedSettings;
   }
-  async function policy(item: ModerationInboxItem): Promise<WorkspaceActionPolicy> {
+  async function policy(
+    item: ModerationInboxItem,
+    caseRevision?: number
+  ): Promise<WorkspaceActionPolicy> {
     const rawSettings = (await settings()) ?? settingsSchema.parse({});
     const current = readCasePolicy(rawSettings);
     const moderate = hasAuthority(actor, MODERATION_PERMISSIONS);
@@ -135,8 +139,31 @@ export function createModerationWorkspaceDataAdapter(
       if (action === 'refresh_notification') return canQueueCaseActions && hasAuthority(actor, 0n);
       return canQueueCaseActions && moderate;
     });
+    const decisionProofs: NonNullable<WorkspaceActionPolicy['decisionProofs']> = {};
+    const targetUserId = item.subject.userId;
+    if (
+      targetUserId &&
+      ((item.kind === 'case' && caseRevision !== undefined) ||
+        item.kind === 'submitted_report' ||
+        item.kind === 'observed_alert')
+    ) {
+      for (const action of allowedActions) {
+        if (action === 'ban_user' || action === 'kick_user' || action === 'ban_by_id') {
+          decisionProofs[action] = workspaceDecisionProof({
+            guildId: item.guildId,
+            actorId: actor.userId,
+            kind: item.kind,
+            recordId: item.sourceId,
+            targetUserId,
+            action,
+            caseRevision,
+          });
+        }
+      }
+    }
     return {
       allowedActions,
+      ...(Object.keys(decisionProofs).length ? { decisionProofs } : {}),
       canQueueCaseActions:
         canQueueCaseActions &&
         hasAuthority(actor, MODERATION_PERMISSIONS | KICK_MEMBERS | BAN_MEMBERS),
@@ -209,7 +236,7 @@ export function createModerationWorkspaceDataAdapter(
       detail.userId !== initialDetail.userId
     )
       return null;
-    const effectivePolicy = await policy(caseSummaryToInboxItem(detail));
+    const effectivePolicy = await policy(caseSummaryToInboxItem(detail), detail.caseRevision);
     const attention =
       detail.caseKind === 'compromised_account'
         ? await getPostgresPool().query<ModerationQueueRow>(

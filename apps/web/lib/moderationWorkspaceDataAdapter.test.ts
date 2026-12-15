@@ -59,6 +59,7 @@ const actor = {
   roleIds: [],
 };
 beforeEach(() => {
+  vi.stubEnv('DRASIL_SESSION_SECRET', 'test-session-secret');
   vi.resetAllMocks();
   state.query.mockResolvedValue({ rows: [] });
   state.detail.mockResolvedValue(null);

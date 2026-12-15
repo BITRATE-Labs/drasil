@@ -174,9 +174,21 @@ const fixtures = {
   manual_flag_user: { family: 'cases', metadata: { reason: 'Reviewed' }, outcome: succeeded },
   verify_case_user: { family: 'cases', outcome: succeeded },
   close_case_no_action: { family: 'cases', outcome: count },
-  kick_case_user: { family: 'cases', metadata: { reason: 'Reviewed' }, outcome: succeeded },
-  ban_case_user: { family: 'cases', metadata: { reason: 'Reviewed' }, outcome: succeeded },
-  ban_case_user_by_id: { family: 'cases', metadata: { reason: 'Reviewed' }, outcome: succeeded },
+  kick_case_user: {
+    family: 'cases',
+    metadata: { reason: 'Reviewed', expected_case_revision: 2 },
+    outcome: succeeded,
+  },
+  ban_case_user: {
+    family: 'cases',
+    metadata: { reason: 'Reviewed', expected_case_revision: 2 },
+    outcome: succeeded,
+  },
+  ban_case_user_by_id: {
+    family: 'cases',
+    metadata: { reason: 'Reviewed', expected_case_revision: 2 },
+    outcome: succeeded,
+  },
   repair_active_case: {
     family: 'cases',
     metadata: { case_action: 'create_thread' },

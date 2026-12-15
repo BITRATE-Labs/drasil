@@ -111,6 +111,13 @@ export const moderationActionRequestSummarySchema: z.ZodType<
     .optional(),
 });
 export const workspaceActionPolicySchema = z.object({
+  decisionProofs: z
+    .object({
+      ban_user: z.string().optional(),
+      kick_user: z.string().optional(),
+      ban_by_id: z.string().optional(),
+    })
+    .optional(),
   allowedActions: z.array(moderationInboxActionSchema).readonly(),
   canQueueCaseActions: z.boolean(),
   canOpenReportCases: z.boolean(),

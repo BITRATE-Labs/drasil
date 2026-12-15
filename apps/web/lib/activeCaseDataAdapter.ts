@@ -63,7 +63,11 @@ export interface CaseActionQueueResult {
   readonly status: CaseActionQueueStatus;
 }
 
+type WebCaseDetail = CaseDetail & { readonly caseRevision?: number };
+
 export interface QueueCaseActionInput {
+  readonly expectedCaseRevision?: number;
+  readonly expectedTargetUserId?: string;
   readonly action: WebCaseAction;
   readonly adminId: string;
   readonly attemptId?: string | null;
@@ -86,7 +90,7 @@ export interface ActiveCaseDataAdapter {
   listResolvedCases(guildId: string, limit?: number): Promise<CaseSummary[]>;
   listCasesForMember(guildId: string, userId: string, limit?: number): Promise<CaseSummary[]>;
   countResolvedCases(guildId: string): Promise<number>;
-  getCaseDetail(guildId: string, caseId: string): Promise<CaseDetail | null>;
+  getCaseDetail(guildId: string, caseId: string): Promise<WebCaseDetail | null>;
   queueCaseAction(input: QueueCaseActionInput): Promise<CaseActionQueueResult>;
 }
 
@@ -676,6 +680,7 @@ export function resolveReportIntakeId(
 const SUMMARY_QUERY = `
   select
     ve.id,
+    ve.case_revision,
     ve.server_id,
     ve.user_id,
     ve.detection_event_id,
@@ -850,8 +855,8 @@ export class PostgresActiveCaseDataAdapter implements ActiveCaseDataAdapter {
     return Number(result.rows[0]?.count ?? 0);
   }
 
-  public async getCaseDetail(guildId: string, caseId: string): Promise<CaseDetail | null> {
-    const summaryResult = await getPostgresPool().query<CaseSummaryRow>(
+  public async getCaseDetail(guildId: string, caseId: string): Promise<WebCaseDetail | null> {
+    const summaryResult = await getPostgresPool().query<CaseSummaryRow & { case_revision: number }>(
       `${SUMMARY_QUERY}
        where ve.server_id = $1 and ve.id::text = $2 and ve.user_id is not null
        limit 1`,
@@ -914,7 +919,7 @@ export class PostgresActiveCaseDataAdapter implements ActiveCaseDataAdapter {
         ),
       ]);
 
-    return caseDetailSchema.parse({
+    const detail = caseDetailSchema.parse({
       ...parseCaseSummaryRow(row),
       notes: row.notes,
       evidenceItems: [
@@ -937,6 +942,7 @@ export class PostgresActiveCaseDataAdapter implements ActiveCaseDataAdapter {
       detectionHistory: detectionHistoryResult.rows.map(parseDetectionHistoryRow),
       moderationOutcomes: outcomesResult.rows.map(parseModerationOutcomeRow),
     });
+    return { ...detail, caseRevision: row.case_revision };
   }
 
   public async queueCaseAction(input: QueueCaseActionInput): Promise<CaseActionQueueResult> {
@@ -949,7 +955,15 @@ export class PostgresActiveCaseDataAdapter implements ActiveCaseDataAdapter {
         status: 'case_not_found',
       };
     }
-    if (!detail.allowedActions.includes(input.action)) {
+    const memberDecision =
+      input.action === 'ban_user' || input.action === 'ban_by_id' || input.action === 'kick_user';
+    if (
+      !detail.allowedActions.includes(input.action) ||
+      (memberDecision &&
+        (input.expectedCaseRevision === undefined ||
+          detail.caseRevision !== input.expectedCaseRevision ||
+          detail.userId !== input.expectedTargetUserId))
+    ) {
       return { action: input.action, caseId: input.caseId, requestId: null, status: 'not_allowed' };
     }
 
@@ -1007,6 +1021,7 @@ export class PostgresActiveCaseDataAdapter implements ActiveCaseDataAdapter {
         source: 'web',
       }),
       command: result.outcome,
+      ...(memberDecision ? { expectedCaseRevision: input.expectedCaseRevision } : {}),
     });
 
     return {

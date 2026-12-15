@@ -5,6 +5,7 @@ import { createWebActionContext } from '@/lib/application/context';
 import { createModerationAttentionDataAdapter } from '@/lib/moderationAttentionDataAdapter';
 import { createModerationWorkspaceDataAdapter } from '@/lib/moderationWorkspaceDataAdapter';
 import type { WorkspaceActions } from '@/lib/workspaceActionTypes';
+import { assertWorkspaceDecision } from '@/lib/workspaceDecision';
 import { assertWorkspaceConfirmation } from '@/lib/workspaceConfirmation';
 import type { AttentionOutcome } from '@drasil/application';
 
@@ -209,6 +210,16 @@ async function performQueueObservedAlertAction(
       recordId: detectionEventId,
       targetUserId,
     });
+    if (parsedAction === 'ban_user' || parsedAction === 'kick_user') {
+      assertWorkspaceDecision(formData, {
+        guildId,
+        actorId: session.userId,
+        action: parsedAction,
+        kind: 'observed_alert',
+        recordId: detectionEventId,
+        targetUserId,
+      });
+    }
   }
   if (!targetUserId) throw new Error('Observed alert has no current member target.');
   const options = await assertCanQueueObservedAlertAction(parsedAction, guild, formData);

@@ -9,7 +9,9 @@ const mocks = vi.hoisted(() => ({
   getServer: vi.fn(),
   queue: vi.fn(),
   detail: vi.fn(),
+  resources: vi.fn(),
 }));
+vi.mock('@/lib/discordApi', () => ({ fetchGuildResources: mocks.resources }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('next/navigation', () => ({
   redirect: (path: string) => {
@@ -18,7 +20,9 @@ vi.mock('next/navigation', () => ({
     throw error;
   },
 }));
+import { workspaceDecisionProof } from '@/lib/workspaceDecision';
 vi.mock('@/lib/session', () => ({
+  getSessionSecret: () => 'test-session-secret',
   getCurrentAdminSession: mocks.session,
   getCurrentDiscordToken: mocks.token,
 }));
@@ -214,6 +218,93 @@ describe.each<Surface>(['case', 'inbox'])('%s CAPTCHA action submission', (surfa
       expect(mocks.queue).not.toHaveBeenCalled();
     });
   });
+});
+
+describe('ordinary case decision consent', () => {
+  const detail = {
+    id: 'case-1',
+    guildId: 'guild-1',
+    userId: 'member-1',
+    caseRevision: 2,
+    allowedActions: ['ban_user', 'ban_by_id', 'kick_user'],
+  };
+  beforeEach(() => {
+    mocks.detail.mockResolvedValue(detail);
+    mocks.assertCanManageGuild.mockResolvedValue({ id: 'guild-1', owner: true, permissions: '8' });
+    mocks.resources.mockResolvedValue({
+      botMember: { roles: [] },
+      roles: [{ id: 'guild-1', permissions: '8' }],
+    });
+  });
+  function decision(action: 'ban_user' | 'ban_by_id' | 'kick_user') {
+    const form = confirmedForm();
+    form.set(
+      'decisionProof',
+      workspaceDecisionProof({
+        guildId: detail.guildId,
+        actorId: 'moderator-1',
+        kind: 'case',
+        recordId: detail.id,
+        targetUserId: detail.userId,
+        caseRevision: detail.caseRevision,
+        action,
+      })
+    );
+    return form;
+  }
+
+  it.each(['ban_user', 'ban_by_id', 'kick_user'] as const)(
+    'submits %s only with the matching moderator, action and displayed episode',
+    async (action) => {
+      const form = decision(action);
+      form.set('reason', '  ');
+      expect(await submit('case', action, form)).toMatchObject({ kind: 'request' });
+      expect(mocks.queue).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action,
+          adminId: 'moderator-1',
+          expectedTargetUserId: detail.userId,
+          expectedCaseRevision: 2,
+        })
+      );
+    }
+  );
+
+  it('rejects an otherwise authorized second moderator using the open dialog', async () => {
+    const form = decision('ban_user');
+    mocks.session.mockResolvedValue({ userId: 'moderator-2' });
+    form.set('actorId', 'moderator-2');
+    await expectDenied('inbox', 'ban_user', form, 'Review');
+    expect(mocks.queue).not.toHaveBeenCalled();
+  });
+
+  it('rejects a reopened case with the same ID and member even if the submitted revision is edited', async () => {
+    const form = decision('kick_user');
+    mocks.detail.mockResolvedValue({ ...detail, caseRevision: 4 });
+    form.set('caseRevision', '4');
+    await expectDenied('case', 'kick_user', form, 'Review');
+    expect(mocks.queue).not.toHaveBeenCalled();
+  });
+
+  it('rejects a different decision and missing confirmation on an otherwise current case', async () => {
+    const form = decision('kick_user');
+    await expectDenied('case', 'ban_user', form, 'Review');
+    form.delete('confirmAction');
+    await expectDenied('case', 'kick_user', form, 'Review');
+    expect(mocks.queue).not.toHaveBeenCalled();
+  });
+
+  it.each(['ban_user', 'ban_by_id', 'kick_user'] as const)(
+    'rejects %s with editable actor and revision fields but no verified decision',
+    async (action) => {
+      const form = confirmedForm();
+      form.set('actorId', 'moderator-1');
+      form.set('caseRevision', '2');
+      form.set('decisionProof', 'edited');
+      await expectDenied('case', action, form, 'Review');
+      expect(mocks.queue).not.toHaveBeenCalled();
+    }
+  );
 });
 
 describe('workspace case confirmation boundary', () => {
