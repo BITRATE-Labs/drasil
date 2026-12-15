@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { ProtocolRehearsal, ProtocolState } from '@drasil/application/protocols';
 import { ActionButton } from '../workspace/Foundation';
 import { outcomeLabels } from '../protocols/ProtocolReview';
@@ -7,13 +8,11 @@ import styles from './PracticeQueue.module.css';
 export function AccessRule({
   state,
   onTry,
-  onContinue,
-  next,
+  children,
 }: {
   readonly state: ProtocolState;
   readonly onTry: (rehearsal: ProtocolRehearsal) => void;
-  readonly onContinue: () => void;
-  readonly next: string;
+  readonly children: ReactNode;
 }) {
   const { comparison, rehearsal } = previewAutomaticAccess(state);
   const passes = comparison.examples.filter(
@@ -30,8 +29,10 @@ export function AccessRule({
             <dd>
               {before.outcome !== after.outcome ? (
                 <>
+                  <span className="visually-hidden">Current outcome </span>
                   <span className={styles.muted}>{outcomeLabels[before.outcome]}</span>
                   <span aria-hidden="true"> → </span>
+                  <span className="visually-hidden">Proposed outcome </span>
                   <strong className={styles.changed}>{outcomeLabels[after.outcome]}</strong>
                 </>
               ) : (
@@ -45,11 +46,11 @@ export function AccessRule({
   }
   return (
     <>
-      <h2>Restore access automatically?</h2>
-      <p className={styles.context}>
-        Let members back in when they pass verification and have no other reports, warnings or open
-        cases.
+      <p className={styles.intro}>
+        When someone picks the role meant to catch bots, Drasil would let them back in after they
+        pass verification. Reports, warnings and other open cases still need a moderator.
       </p>
+      <h2>What would change</h2>
       {outcomes(passes)}
       <details className={styles.more}>
         <summary>{other.length} more examples</summary>
@@ -59,7 +60,7 @@ export function AccessRule({
         <ActionButton className={styles.primary} onClick={() => onTry(rehearsal)}>
           Try this rule
         </ActionButton>
-        <ActionButton onClick={onContinue}>{next}</ActionButton>
+        {children}
       </div>
     </>
   );
@@ -69,14 +70,19 @@ export function AccessResults({
   state,
   next,
   onContinue,
+  children,
 }: {
   readonly state: ProtocolState;
   readonly next: string;
   readonly onContinue: () => void;
+  readonly children: ReactNode;
 }) {
   const checks = nextAccessChecks(state);
   return (
     <>
+      <p className={styles.intro}>
+        The rule applies to new cases in this demo. Earlier decisions stay the same.
+      </p>
       <h2>Two members passed verification</h2>
       <dl className={styles.outcomes}>
         {checks.map(({ name, summary, decision }) => (
@@ -99,6 +105,7 @@ export function AccessResults({
         <ActionButton className={styles.primary} onClick={onContinue}>
           {next}
         </ActionButton>
+        {children}
       </div>
     </>
   );

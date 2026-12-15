@@ -92,9 +92,7 @@ test('Undo restores unsubmitted revisions, leaving invalid fields editable until
   await expect(page.getByRole('button', { name: 'Use in demo' })).toHaveCount(0);
 });
 
-test('the decision leads to a rule and only the exception returns to a moderator', async ({
-  page,
-}) => {
+async function restoreRiver(page: Page) {
   await expect(page.getByRole('heading', { level: 1 })).toContainText(
     'Let Drasil handle routine checks'
   );
@@ -102,21 +100,83 @@ test('the decision leads to a rule and only the exception returns to a moderator
   const dialog = page.getByRole('dialog', { name: 'Restore access for River Fern?' });
   await expect(dialog.getByText('920000000000000011')).toBeHidden();
   await dialog.getByRole('button', { name: 'Restore access' }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-    'You restored River Fern’s access'
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Cases for review');
+  await expect(page.getByText('River Fern’s case is closed.')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Current case' })).toContainText('Moss Kite');
+  await expect(page.getByRole('button', { name: 'Try this rule' })).toHaveCount(0);
+}
+
+test('moderators can keep reviewing cases without making a rule decision', async ({ page }) => {
+  await restoreRiver(page);
+  const offer = page.getByRole('button', { name: 'Preview rule' });
+  await expect(offer).toBeVisible();
+  await page.getByRole('button', { name: 'Follow up in 30 minutes' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Schedule follow-up' }).click();
+  await expect(page.getByRole('region', { name: 'Current case' })).toContainText('Orbit Finch');
+  await expect(page.getByRole('complementary')).toContainText(
+    'Moss Kite · Follow-up in 30 minutes'
   );
-  const preview = page.getByRole('region', { name: 'Automatic access' });
+  await expect(page.getByText(/Ash Reed|Juniper Cove/)).toHaveCount(0);
+  await expect(offer).toHaveCount(0);
+});
+
+test('leaving a rule preview keeps the selected case and the current rule', async ({ page }) => {
+  await restoreRiver(page);
+  const offer = page.getByRole('button', { name: 'Preview rule' });
+  await page.getByRole('button', { name: /Orbit Finch/ }).click();
+  await offer.press('Enter');
+  const edit = page.getByRole('button', { name: 'Edit rule' });
+  await edit.click();
+  await expect(page.getByRole('textbox')).toHaveValue('Restore access after a clean check.');
+  await page.getByRole('button', { name: 'Back to preview' }).click();
+  await expect(edit).toBeFocused();
+  await page.getByRole('button', { name: 'Back to cases' }).click();
+  await expect(offer).toBeFocused();
+  await expect(page.getByRole('region', { name: 'Current case' })).toContainText('Orbit Finch');
+  await expect(page.getByRole('complementary')).toContainText('Moss Kite');
+  await expect(page.getByText(/Ash Reed|Juniper Cove/)).toHaveCount(0);
+  await offer.click();
+  await expect(page.getByRole('button', { name: 'Try this rule' })).toBeVisible();
+});
+
+test('back from results keeps the original case even when a new report takes priority', async ({
+  page,
+}) => {
+  await restoreRiver(page);
+  await page.getByRole('button', { name: 'Preview rule' }).click();
+  await page.getByRole('button', { name: 'Try this rule' }).click();
+  await page.getByRole('button', { name: 'Back to cases' }).click();
+  await expect(page.getByRole('region', { name: 'Current case' })).toContainText('Moss Kite');
+  const queue = page.getByRole('complementary');
+  await expect(queue.getByRole('button', { name: /Ash Reed/ })).toHaveCount(1);
+  await expect(queue).not.toContainText('Juniper Cove');
+  await expect(page.getByRole('button', { name: 'Preview rule' })).toHaveCount(0);
+});
+
+test('the rule opens separately and only its exception returns to the queue', async ({ page }) => {
+  await restoreRiver(page);
+  await page.getByRole('button', { name: 'Preview rule' }).click();
+  const queue = page.getByRole('complementary');
+  const current = page.getByRole('region', { name: 'Current case' });
+  await expect(queue).toHaveCount(0);
+  await expect(current).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Ban', exact: true })).toHaveCount(0);
+  await expect(
+    page.getByRole('heading', { level: 1, name: /Rules for future cases/ })
+  ).toBeFocused();
+  const preview = page.getByRole('region', { name: 'Rules for future cases' });
   await expect(preview).toContainText('Check passed, another report open');
   await expect(preview.getByText('Check could not be delivered')).toBeHidden();
   await preview.getByText('3 more examples').click();
   await expect(preview.getByText('Check could not be delivered')).toBeVisible();
   await page.getByRole('button', { name: 'Try this rule' }).click();
   await expect(preview).toContainText('Access restored automatically');
-  const queue = page.getByRole('complementary');
-  await expect(queue).not.toContainText('Juniper Cove');
-  await expect(queue.getByRole('button', { name: /Ash Reed/ })).toHaveCount(1);
+  await expect(preview).toContainText('Needs a moderator');
+  await expect(current).toHaveCount(0);
+  await expect(queue).toHaveCount(0);
   await page.getByRole('button', { name: 'Review Ash Reed' }).click();
-  const current = page.getByRole('region', { name: 'Current case' });
+  await expect(queue).not.toContainText('Juniper Cove');
+  await expect(page.getByRole('button', { name: 'Preview rule' })).toHaveCount(0);
   await expect(current).toContainText('Ash sent me an invite');
   await page.getByRole('button', { name: 'Start over' }).click();
   await expect(current).toContainText('River Fern');
@@ -142,6 +202,7 @@ test('the name and action are visible, IDs are optional and only a named confirm
   await dialog.getByRole('button', { name: 'Ban member' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole('complementary')).toContainText('River Fern · banned');
+  await expect(page.getByRole('button', { name: 'Preview rule' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Try this rule' })).toHaveCount(0);
   await page.getByRole('button', { name: /Orbit Finch/ }).click();
   await page.getByRole('button', { name: 'Kick', exact: true }).click();

@@ -39,10 +39,11 @@ export function PracticeQueue() {
   const [practice, setPractice] = useState(createPractice);
   const [selected, setSelected] = useState<string>();
   const [action, setAction] = useState<PracticeAction>();
-  const [editing, setEditing] = useState(false);
+  const [editingRevision, setEditingRevision] = useState<number>();
+  const [offerRule, setOfferRule] = useState(false);
   const [view, setView] = useState<'case' | 'preview' | 'results'>('case');
   const [session, setSession] = useState(0);
-  const previewRevision = useRef(0);
+  const offerTrigger = useRef<HTMLButtonElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const ruleTrigger = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -50,16 +51,24 @@ export function PracticeQueue() {
   const item = (actionable.find((review) => review.item.id === selected) ?? actionable[0])?.item;
   const editor = practiceEditor(practice.state, (state) => {
     setPractice((previous) => ({ ...previous, state }));
+    setOfferRule(false);
   });
   const last = practice.decisions.at(-1);
   const reviewing = view === 'case';
+  const editing = editingRevision !== undefined;
+  const ruleChanged = editing && editingRevision !== editor.current.revision;
   const entry = ruleEntry(reviewing ? item : last?.item, editor.current.rule);
   const showAccessDemo = item?.kind === 'trap' && editor.current.rule.trap === 'staff';
   const nextReview =
     view === 'results'
       ? (actionable.find(({ item }) => item.kind === 'reportedPass')?.item ?? item)
       : item;
-  const next = nextReview ? 'Review ' + nextReview.name : 'Back to queue';
+  const next = nextReview ? 'Review ' + nextReview.name : 'Back to cases';
+  const editRule = (
+    <ActionButton disabled={!ready} ref={ruleTrigger} onClick={toggleEditor}>
+      {entry.action}
+    </ActionButton>
+  );
   const example = futureCase(practice.state);
   const fresh = example && (
     <section className={styles.history} aria-label="New example">
@@ -73,13 +82,16 @@ export function PracticeQueue() {
     </section>
   );
 
-  const nextFocus = useRef<'heading' | 'rule' | 'trigger' | null>(null);
+  const nextFocus = useRef<'heading' | 'rule' | 'trigger' | 'offer' | null>(null);
   useEffect(() => {
     const target = nextFocus.current;
     if (!target) return;
     nextFocus.current = null;
     if (target === 'trigger') trigger.current?.focus();
-    else if (target === 'rule') ruleTrigger.current?.focus();
+    else if (target === 'rule') {
+      ruleTrigger.current?.focus({ preventScroll: true });
+      ruleTrigger.current?.scrollIntoView({ block: 'nearest' });
+    } else if (target === 'offer') offerTrigger.current?.focus();
     else {
       heading.current?.focus({ preventScroll: true });
       heading.current?.scrollIntoView({ block: 'nearest' });
@@ -90,18 +102,15 @@ export function PracticeQueue() {
     nextFocus.current = 'heading';
     setPractice(createPractice());
     setSession((value) => value + 1);
-    setEditing(false);
+    setEditingRevision(undefined);
+    setOfferRule(false);
     setView('case');
     setSelected(undefined);
   }
-  function changeView() {
-    nextFocus.current = editing ? 'rule' : 'heading';
-    if (editing && !reviewing && editor.current.revision !== previewRevision.current) {
-      setView('case');
-      nextFocus.current = 'heading';
-    }
-    if (!editing) previewRevision.current = editor.current.revision;
-    setEditing(!editing);
+  function toggleEditor() {
+    nextFocus.current = editing && !ruleChanged ? 'rule' : 'heading';
+    if (ruleChanged) setView('case');
+    setEditingRevision(editing ? undefined : editor.current.revision);
   }
   function choose(next?: PracticeCase) {
     nextFocus.current = 'heading';
@@ -124,190 +133,221 @@ export function PracticeQueue() {
         </div>
       </header>
       <main className={styles.main} id="practice" aria-busy={!ready}>
-        <div className={styles.title}>
-          <div>
+        {editing && (
+          <div className={styles.title}>
             <h1 tabIndex={-1} ref={heading}>
-              {editing
-                ? 'Set a moderation rule'
-                : view === 'preview'
-                  ? 'You restored ' + last?.item.name + '’s access'
-                  : view === 'results'
-                    ? 'Who still needs a moderator?'
-                    : showAccessDemo
-                      ? 'Let Drasil handle routine checks'
-                      : 'Cases for review'}
+              Set a moderation rule
             </h1>
-            {!editing && (
-              <p className={styles.intro}>
-                {view === 'preview'
-                  ? 'The case is closed. The next person who passes will still have to wait for a moderator.'
-                  : view === 'results'
-                    ? 'Your new rule applies to future checks in this demo. Earlier decisions stay the same.'
-                    : showAccessDemo
-                      ? 'Decide whether to restore River’s access. Then see when Drasil can do it for you.'
-                      : actionable.length +
-                        (actionable.length === 1 ? ' case needs' : ' cases need') +
-                        ' a decision. ' +
-                        waiting.length +
-                        ' waiting for a reply or follow-up.'}
-              </p>
-            )}
+            <ActionButton onClick={toggleEditor}>
+              {reviewing || ruleChanged
+                ? 'Back to cases'
+                : view === 'preview'
+                  ? 'Back to preview'
+                  : 'Back to results'}
+            </ActionButton>
           </div>
-          {editing && <ActionButton onClick={changeView}>Back to cases</ActionButton>}
-        </div>
-        <div hidden={editing}>
-          <div role="status" className={styles.receipt}>
-            {last && reviewing && !selected && (
-              <span>
-                {last.item.name} · {receipts[last.action]}
-              </span>
-            )}
-          </div>
-          <div className={styles.workspace} key={session}>
-            <section
-              className={styles.case}
-              aria-label={reviewing ? 'Current case' : 'Automatic access'}
+        )}
+        {!editing && !reviewing && (
+          <section className={styles.policy} aria-labelledby="rule-scope">
+            <button
+              type="button"
+              className={styles.back}
+              onClick={() => {
+                nextFocus.current = view === 'preview' ? 'offer' : 'heading';
+                setView('case');
+              }}
             >
-              {editing ? null : view === 'preview' ? (
-                <AccessRule
-                  state={practice.state}
-                  next={next}
-                  onContinue={() => choose(item)}
-                  onTry={(rehearsal) => {
-                    nextFocus.current = 'heading';
-                    setPractice((previous) => tryAutomaticAccess(previous, rehearsal));
-                    setView('results');
-                  }}
-                />
-              ) : view === 'results' ? (
-                <AccessResults
-                  state={practice.state}
-                  next={next}
-                  onContinue={() => choose(nextReview)}
-                />
-              ) : item ? (
-                <>
-                  <div className={styles.tag}>
-                    <span>{item.name}</span>
-                    {item.reasonRequired && (
-                      <span className={styles.warn}>Reason required to kick or ban</span>
-                    )}
-                  </div>
-                  <h2>{item.summary}</h2>
-                  <p className={styles.context}>{item.context}</p>
-                  <blockquote>
-                    {item.evidence}
-                    <footer>{item.source}</footer>
-                  </blockquote>
-                  <div className={styles.actions}>
-                    {([item.alternative, 'kick', 'ban'] as const).map((option) => (
-                      <ActionButton
-                        key={option}
-                        disabled={!ready}
-                        className={option === item.alternative ? styles.primary : ''}
-                        tone={
-                          option === 'ban' ? 'danger' : option === 'kick' ? 'warning' : 'neutral'
-                        }
-                        onClick={(event) => {
-                          trigger.current = event.currentTarget;
-                          setAction(option);
-                        }}
-                      >
-                        {labels[option]}
-                      </ActionButton>
-                    ))}
-                  </div>
-                  {action && (
-                    <PracticeDialog
-                      item={item}
-                      action={action}
-                      onCancel={() => {
-                        nextFocus.current = 'trigger';
-                        setAction(undefined);
-                      }}
-                      onSubmit={(reason) => {
-                        nextFocus.current = 'heading';
-                        setPractice((previous) => decideCase(previous, item.id, action, reason));
-                        setAction(undefined);
-                        setSelected(undefined);
-                        if (action === 'restore' && showAccessDemo) setView('preview');
-                      }}
-                    />
-                  )}
-                </>
-              ) : (
-                <>
-                  <h2>All caught up</h2>
-                  <p className={styles.context}>
-                    No more decisions due. {waiting.length} waiting for a reply or follow-up.
-                  </p>
-                </>
-              )}
-            </section>
-            <aside className={styles.queue}>
-              <h2>{reviewing ? 'Other cases' : 'Still in your queue'}</h2>
-              {actionable
-                .filter((review) => !reviewing || review.item !== item)
-                .map(({ item: next }) => (
-                  <button
-                    type="button"
-                    key={next.id}
-                    disabled={!ready}
-                    className={styles.row}
-                    onClick={() => choose(next)}
-                  >
-                    <strong>{next.name}</strong>
-                    <span>{next.summary}</span>
-                    {next.reasonRequired && <span className={styles.warn}>Reason required</span>}
-                  </button>
-                ))}
-              {actionable.length <= (reviewing ? 1 : 0) && (
-                <p className={styles.muted}>No other cases due.</p>
-              )}
-              {waiting.length > 0 && (
-                <details className={styles.waiting}>
-                  <summary>Waiting ({waiting.length})</summary>
-                  {waiting.map(({ item: pending }) => (
-                    <p key={pending.id}>
-                      {pending.name} ·{' '}
-                      {pending.reviewAfter ? 'Follow-up in 30 minutes' : 'Awaiting reply'}
-                    </p>
-                  ))}
-                </details>
-              )}
-              {practice.decisions.length > 0 && (
-                <div className={styles.history}>
-                  <h2>Decisions</h2>
-                  {practice.decisions.map(({ item: past, action: decision, reason }) => (
-                    <p key={past.id}>
-                      {past.name} · {receipts[decision]}
-                      {reason && <span>{reason}</span>}
-                    </p>
-                  ))}
-                </div>
-              )}
-            </aside>
-            <section className={styles.rules}>
+              Back to cases
+            </button>
+            <h1 ref={heading} tabIndex={-1}>
+              <span className={styles.scope} id="rule-scope">
+                Rules for future cases
+              </span>
+              {view === 'preview' ? 'Restore access automatically?' : 'Automatic access is on'}
+            </h1>
+            {view === 'preview' ? (
+              <AccessRule
+                state={practice.state}
+                onTry={(rehearsal) => {
+                  nextFocus.current = 'heading';
+                  setPractice((previous) => tryAutomaticAccess(previous, rehearsal));
+                  setOfferRule(false);
+                  setView('results');
+                }}
+              >
+                {editRule}
+              </AccessRule>
+            ) : (
+              <AccessResults
+                state={practice.state}
+                next={next}
+                onContinue={() => choose(nextReview)}
+              >
+                {editRule}
+              </AccessResults>
+            )}
+          </section>
+        )}
+        {!editing && reviewing && (
+          <div>
+            <div className={styles.title}>
               <div>
-                <h2>
-                  {view === 'preview'
-                    ? 'Prefer a different rule?'
-                    : item?.kind === 'pitch' && reviewing
-                      ? 'Advertising rules'
-                      : 'Current rule'}
-                </h2>
-                <p className={styles.muted}>
-                  {view === 'preview'
-                    ? 'Describe the change in your own words and compare the results.'
-                    : entry.prompt}
+                <h1 tabIndex={-1} ref={heading}>
+                  {showAccessDemo ? 'Let Drasil handle routine checks' : 'Cases for review'}
+                </h1>
+                <p className={styles.intro}>
+                  {showAccessDemo
+                    ? 'Decide whether to restore River’s access. Then see when Drasil can do it for you.'
+                    : actionable.length +
+                      (actionable.length === 1 ? ' case needs' : ' cases need') +
+                      ' a decision. ' +
+                      waiting.length +
+                      ' waiting for a reply or follow-up.'}
                 </p>
               </div>
-              <ActionButton disabled={!ready} ref={ruleTrigger} onClick={changeView}>
-                {entry.action}
-              </ActionButton>
-            </section>
+            </div>
+            {last && offerRule ? (
+              <div className={styles.offer}>
+                <div role="status">
+                  <strong>{last.item.name}’s case is closed.</strong>
+                  <p>
+                    Drasil could restore access automatically after verification if nothing else
+                    needs review.
+                  </p>
+                </div>
+                <ActionButton
+                  ref={offerTrigger}
+                  onClick={() => {
+                    nextFocus.current = 'heading';
+                    // A new exception can move ahead of the current case when the rule runs.
+                    setSelected(item?.id);
+                    setView('preview');
+                  }}
+                >
+                  Preview rule
+                </ActionButton>
+              </div>
+            ) : (
+              <div role="status" className={styles.receipt}>
+                {last && !selected && (
+                  <span>
+                    {last.item.name} · {receipts[last.action]}
+                  </span>
+                )}
+              </div>
+            )}
+            <div className={styles.workspace} key={session}>
+              <section className={styles.case} aria-label="Current case">
+                {item ? (
+                  <>
+                    <div className={styles.tag}>
+                      <span>{item.name}</span>
+                      {item.reasonRequired && (
+                        <span className={styles.warn}>Reason required to kick or ban</span>
+                      )}
+                    </div>
+                    <h2>{item.summary}</h2>
+                    <p className={styles.context}>{item.context}</p>
+                    <blockquote>
+                      {item.evidence}
+                      <footer>{item.source}</footer>
+                    </blockquote>
+                    <div className={styles.actions}>
+                      {([item.alternative, 'kick', 'ban'] as const).map((option) => (
+                        <ActionButton
+                          key={option}
+                          disabled={!ready}
+                          className={option === item.alternative ? styles.primary : ''}
+                          tone={
+                            option === 'ban' ? 'danger' : option === 'kick' ? 'warning' : 'neutral'
+                          }
+                          onClick={(event) => {
+                            trigger.current = event.currentTarget;
+                            setAction(option);
+                          }}
+                        >
+                          {labels[option]}
+                        </ActionButton>
+                      ))}
+                    </div>
+                    {action && (
+                      <PracticeDialog
+                        item={item}
+                        action={action}
+                        onCancel={() => {
+                          nextFocus.current = 'trigger';
+                          setAction(undefined);
+                        }}
+                        onSubmit={(reason) => {
+                          nextFocus.current = 'heading';
+                          setPractice((previous) => decideCase(previous, item.id, action, reason));
+                          setAction(undefined);
+                          setSelected(undefined);
+                          setOfferRule(action === 'restore' && showAccessDemo);
+                        }}
+                      />
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <h2>All caught up</h2>
+                    <p className={styles.context}>
+                      No more decisions due. {waiting.length} waiting for a reply or follow-up.
+                    </p>
+                  </>
+                )}
+              </section>
+              <aside className={styles.queue}>
+                <h2>Other cases</h2>
+                {actionable
+                  .filter((review) => review.item !== item)
+                  .map(({ item: next }) => (
+                    <button
+                      type="button"
+                      key={next.id}
+                      disabled={!ready}
+                      className={styles.row}
+                      onClick={() => choose(next)}
+                    >
+                      <strong>{next.name}</strong>
+                      <span>{next.summary}</span>
+                      {next.reasonRequired && <span className={styles.warn}>Reason required</span>}
+                    </button>
+                  ))}
+                {actionable.length <= 1 && <p className={styles.muted}>No other cases due.</p>}
+                {waiting.length > 0 && (
+                  <details className={styles.waiting}>
+                    <summary>Waiting ({waiting.length})</summary>
+                    {waiting.map(({ item: pending }) => (
+                      <p key={pending.id}>
+                        {pending.name} ·{' '}
+                        {pending.reviewAfter ? 'Follow-up in 30 minutes' : 'Awaiting reply'}
+                      </p>
+                    ))}
+                  </details>
+                )}
+                {practice.decisions.length > 0 && (
+                  <div className={styles.history}>
+                    <h2>Decisions</h2>
+                    {practice.decisions.map(({ item: past, action: decision, reason }) => (
+                      <p key={past.id}>
+                        {past.name} · {receipts[decision]}
+                        {reason && <span>{reason}</span>}
+                      </p>
+                    ))}
+                  </div>
+                )}
+              </aside>
+              <section className={styles.rules}>
+                <div>
+                  <h2>{item?.kind === 'pitch' ? 'Advertising rules' : 'Current rule'}</h2>
+                  <p className={styles.muted}>{entry.prompt}</p>
+                </div>
+                {editRule}
+              </section>
+            </div>
           </div>
-        </div>
+        )}
         <div hidden={!editing}>
           <ProtocolEditor
             key={session + '-' + (reviewing ? item?.kind : last?.item.kind)}

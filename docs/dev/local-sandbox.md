@@ -35,10 +35,13 @@ With `npm run sandbox -- web` running, choose **Try the moderation demo** on the
 or in Settings. You can also open [the demo](http://localhost:3000/practice) without signing in.
 The cases are fictional. Refresh or choose **Start over** to reset your decisions.
 
-Restore River Fern’s access. The comparison shows what Drasil would do if a successful check
-could restore access automatically. Choose **Try this rule**. Juniper gets access back, while
-Ash’s open report keeps the restriction in place. Choose **Review Ash Reed** to see why.
-Only the demo queue changes. **Edit rule** opens the full editor for a different approach.
+Restore River Fern’s access. River’s case closes and Moss Kite’s report is next. You can
+keep reviewing cases or choose **Preview rule** to compare outcomes for future checks.
+**Back to cases** returns to the selected case without changing the rule.
+
+Choose **Try this rule** in the preview. Juniper gets access back, while Ash’s open report
+keeps the restriction in place. Choose **Review Ash Reed** to see why. Only the demo queue
+changes. **Edit rule** opens the full editor for a different approach.
 
 From the repository root, run the optional browser checks against the local sandbox.
 
