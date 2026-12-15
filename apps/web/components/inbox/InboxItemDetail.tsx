@@ -29,6 +29,7 @@ import type { WorkspaceActions, WorkspaceMutation } from '@/lib/workspaceActionT
 import {
   moderationInboxActionSchema,
   type ModerationInboxAction,
+  type ModerationInboxItem,
   type ReportEvidenceItem,
 } from '@drasil/contracts';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -177,10 +178,11 @@ function actionLabel(action: ModerationInboxAction, detail: WorkspaceItemDetail)
 function actionEffect(action: ModerationInboxAction, detail: WorkspaceItemDetail): string {
   switch (action) {
     case 'ban_user':
+      return 'Ban this member from the server and resolve their pending cases here. No message deletion requested.';
     case 'ban_by_id':
-      return 'Ban this member from the server. No message deletion requested.';
+      return 'Ban this account by its Discord ID even if it has left the server. Resolve its pending cases here. No message deletion requested.';
     case 'kick_user':
-      return 'Remove this member from the server.';
+      return 'Remove this member from the server and resolve their pending cases here. They can rejoin with a valid invite.';
     case 'verify_user':
       return verificationEffect(
         detail.kind === 'case' && detail.data.detail.caseKind === 'compromised_account'
@@ -419,6 +421,8 @@ function Reply({ reply }: { readonly reply: ReplyReadState }) {
 }
 export interface InboxItemDetailProps {
   readonly embedded?: boolean;
+  readonly guildName?: string;
+  readonly queueItem?: ModerationInboxItem;
   readonly detail: WorkspaceItemDetail;
   readonly loadedAt: string;
   readonly returnHref: string;
@@ -433,6 +437,8 @@ export function InboxItemDetail(props: InboxItemDetailProps) {
 }
 function SelectedDetail({
   embedded,
+  guildName,
+  queueItem,
   detail,
   loadedAt,
   returnHref,
@@ -501,9 +507,21 @@ function SelectedDetail({
     )
       onTrackedRequest(pendingTrack);
   }, [pendingTrack, scopedRequests, trackedRequestId, onTrackedRequest]);
+  // Observed details can carry only an ID. Never borrow a name from a different target.
+  const memberLabel =
+    item.kind === 'observed_alert' &&
+    item.subject.displayLabel === item.subject.userId &&
+    queueItem?.kind === item.kind &&
+    queueItem.guildId === item.guildId &&
+    queueItem.sourceId === item.sourceId &&
+    queueItem.subject.userId === item.subject.userId
+      ? queueItem.subject.displayLabel
+      : item.subject.displayLabel;
   const target = {
     ...requestTarget(detail),
     guildId: item.guildId,
+    guildName,
+    memberLabel,
     label: `${item.subject.displayLabel}${item.subject.userId ? ` · ${item.subject.userId}` : ''} · ${item.sourceId}`,
     loadedAt,
     returnTo: returnHref,

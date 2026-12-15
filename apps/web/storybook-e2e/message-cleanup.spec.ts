@@ -10,7 +10,9 @@ async function event(page: Page, value: string) {
 async function review(page: Page, label: string) {
   await page.getByRole('button', { name: label, exact: true }).click();
   const dialog = page.getByRole('dialog', { name: label, exact: true });
-  await dialog.getByRole('checkbox').check();
+  const confirmation = dialog.getByRole('checkbox', { name: `Confirm ${label}`, exact: true });
+  await expect(confirmation).not.toBeChecked();
+  await confirmation.check();
   return dialog;
 }
 async function payloads(page: Page) {
@@ -90,12 +92,22 @@ for (const story of ['denied', 'indexing', 'partial-window', 'too-many'])
   });
 test('ordinary ban stays independent of cleanup', async ({ page }) => {
   await page.goto(url());
-  const dialog = await review(page, 'Ban member');
+  await page.getByRole('button', { name: 'Ban member', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Ban member' });
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0);
   await dialog.getByRole('textbox').fill('Reviewed ban');
-  await dialog.getByRole('button', { name: 'Confirm Ban member' }).click();
+  await dialog.getByRole('button', { name: 'Ban member', exact: true }).click();
   await expect(page.getByTestId('submission-count')).toHaveText('1');
   const calls = await payloads(page);
-  expect(calls[0].actionType).toBe('ban_case_user');
+  expect(calls[0]).toMatchObject({
+    actionType: 'ban_case_user',
+    fields: {
+      confirmAction: 'on',
+      confirmedRecordId: 'case-stale',
+      confirmedTargetUserId: 'user-100',
+      reason: 'Reviewed ban',
+    },
+  });
   expect(calls[0].fields.jobId).toBeUndefined();
 });
 test('combined completion retries only finalization on the same job', async ({ page }) => {

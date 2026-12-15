@@ -31,6 +31,7 @@ import styles from './InboxWorkspace.module.css';
 
 export interface InboxWorkspaceProps {
   readonly guildId: string;
+  readonly guildName?: string;
   readonly items: readonly ModerationInboxItem[];
   readonly parkedCases?: readonly CaseSummary[];
   readonly initialLocation: InboxLocation;
@@ -160,6 +161,7 @@ export function InboxWorkspace(props: InboxWorkspaceProps) {
 }
 function GuildInboxWorkspace({
   guildId,
+  guildName,
   items,
   parkedCases = [],
   initialLocation,
@@ -414,6 +416,9 @@ function GuildInboxWorkspace({
     if (tracked && !requests.some((request) => request.id === tracked))
       navigate({ ...location, trackedRequestId: null }, true);
   }, [selected, location, navigate]);
+  const selectedItem = selected
+    ? items.find((item) => item.guildId === guildId && item.id === selected.itemId)
+    : undefined;
   const returnHref = `/admin/guild/${encodeURIComponent(guildId)}/inbox?${serializeInboxLocation(location)}`;
   function select(id: string): void {
     ordering.current = visible.map((item) => item.id);
@@ -595,6 +600,7 @@ function GuildInboxWorkspace({
                     <p className={styles.retained}>This item is outside the current queue.</p>
                   ) : null}
                   <InboxItemDetail
+                    guildName={guildName}
                     embedded
                     detail={selected.detail}
                     loadedAt={selected.loadedAt}
@@ -602,9 +608,8 @@ function GuildInboxWorkspace({
                     trackedRequestId={location.trackedRequestId}
                     actions={actions}
                     cleanupActions={cleanupActions}
-                    available={items.some(
-                      (item) => item.guildId === guildId && item.id === selected.itemId
-                    )}
+                    queueItem={selectedItem}
+                    available={Boolean(selectedItem)}
                     onTrackedRequest={(id) => {
                       if (
                         inboxDetailRequests(selected.detail).some((request) => request.id === id) &&

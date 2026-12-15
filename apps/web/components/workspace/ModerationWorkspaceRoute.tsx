@@ -37,11 +37,13 @@ const cleanupActions = {
 
 export function ModerationInboxRoute({
   guildId,
+  guildName,
   items,
   parkedCases,
   initialLocation,
 }: {
   readonly guildId: string;
+  readonly guildName: string;
   readonly items: readonly ModerationInboxItem[];
   readonly parkedCases: readonly CaseSummary[];
   readonly initialLocation: InboxLocation;
@@ -60,6 +62,7 @@ export function ModerationInboxRoute({
   return (
     <InboxWorkspace
       guildId={guildId}
+      guildName={guildName}
       items={items}
       parkedCases={parkedCases}
       initialLocation={initialLocation}
@@ -71,10 +74,12 @@ export function ModerationInboxRoute({
 }
 
 export function ModerationRecordRoute({
+  guildName,
   detail,
   loadedAt,
   returnHref,
 }: {
+  readonly guildName: string;
   readonly detail: WorkspaceItemDetail;
   readonly loadedAt: string;
   readonly returnHref: string;
@@ -85,6 +90,7 @@ export function ModerationRecordRoute({
         <a href={explicitInboxReturnHref(detail.item.guildId, returnHref)}>← Back to inbox</a>
       ) : null}
       <InboxItemDetail
+        guildName={guildName}
         detail={detail}
         loadedAt={loadedAt}
         returnHref={returnHref}

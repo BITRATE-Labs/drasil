@@ -33,6 +33,7 @@ export default async function ModerationInboxPage({
     >
       <ModerationInboxRoute
         guildId={guildId}
+        guildName={guild.name}
         items={items}
         parkedCases={parkedCases}
         initialLocation={parseInboxLocation(query)}

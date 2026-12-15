@@ -16,6 +16,7 @@ for (const surface of ['inbox', 'canonical'] as const)
     for (const label of ['Verify member', 'Close case']) {
       await page.getByRole('button', { name: label, exact: true }).click();
       const dialog = page.getByRole('dialog');
+      await expect(dialog.getByRole('checkbox', { name: `Confirm ${label}` })).not.toBeChecked();
       await expect(dialog).toContainText(`Server ID ${id.guild}`);
       await expect(dialog).toContainText('all pending cases for this member in this server');
       await expect(dialog).toContainText(
@@ -40,6 +41,91 @@ for (const surface of ['inbox', 'canonical'] as const)
     await expect(page.getByRole('dialog')).toContainText(`Server ID ${id.guild}`);
     await page.screenshot({ path: testInfo.outputPath('confirmation.png'), fullPage: true });
   });
+
+for (const [label, actionType, reason] of [
+  ['Ban member', 'ban_case_user', 'Repeated links\nafter a warning'],
+  ['Kick member', 'kick_case_user', null],
+] as const)
+  test(`the final ${label} press queues one case request with the server's reason policy`, async ({
+    page,
+  }) => {
+    const path = reason ? `inbox?selected=case:${id.case}` : `cases/${id.case}`;
+    await page.goto(`/admin/guild/${id.guild}/${path}`);
+    const trigger = page
+      .getByRole('region', { name: 'Case decisions' })
+      .getByRole('button', { name: label, exact: true });
+    const dialog = page.getByRole('dialog', { name: label, exact: true });
+    const submit = dialog.getByRole('button', { name: label, exact: true });
+    const editor = dialog.getByLabel('Reason', { exact: true });
+    const requests = async () =>
+      (
+        await fixtures.pool.query(
+          `select action_type, target_user_id, status, metadata->>'reason' as reason
+         from moderation_action_requests where server_id=$1 and verification_event_id=$2`,
+          [id.guild, id.case]
+        )
+      ).rows;
+
+    await trigger.press('Enter');
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+    await expect(dialog).toContainText('Case member');
+    await expect(dialog).toContainText('Moderation test server');
+    await expect(dialog).toContainText(`Member ID ${id.member}`);
+    await expect(dialog).toContainText(`Server ID ${id.guild}`);
+    await expect(dialog).toContainText(`Case ID ${id.case}`);
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+    await trigger.click();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(trigger).toBeFocused();
+    expect(await requests()).toEqual([]);
+
+    await trigger.click();
+    if (reason) {
+      await submit.click();
+      await expect(editor).toBeFocused();
+      await editor.fill('Repeated links');
+      await editor.press('End');
+      await editor.press('Enter');
+      await editor.pressSequentially('after a warning');
+      await expect(editor).toHaveValue(reason);
+      expect(await requests()).toEqual([]);
+      await submit.press('Enter');
+    } else {
+      await expect(editor).toHaveValue('');
+      await submit.click();
+    }
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole('status').filter({ hasText: 'Request queued.' })).toBeVisible();
+    await expect(trigger).toBeDisabled();
+    expect(await requests()).toEqual([
+      { action_type: actionType, target_user_id: id.member, status: 'queued', reason },
+    ]);
+  });
+
+test('observed alert actions identify the queued member and use the current reason policy', async ({
+  page,
+}) => {
+  await fixtures.pool.query(
+    `update servers set settings=settings || '{"observed_action_kick_enabled":true}'::jsonb where guild_id=$1`,
+    [id.guild]
+  );
+  await page.goto(`/admin/guild/${id.guild}/inbox?selected=detection:${id.observed}`);
+  for (const [label, reason] of [
+    ['Ban member', 'required'],
+    ['Kick member', 'optional'],
+  ]) {
+    await page.getByRole('button', { name: label, exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: label, exact: true });
+    await expect(dialog).toContainText('Case member');
+    await expect(dialog).toContainText(`Member ID ${id.member}`);
+    await expect(dialog).toContainText(`Alert ID ${id.observed}`);
+    await expect(dialog).toContainText(`Reason (${reason})`);
+    await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+  }
+});
 
 test('recovery and breach links select actual attention records with labelled source dates', async ({
   page,
@@ -502,8 +588,9 @@ for (const outcome of ['failed', 'unknown'] as const)
       .getByRole('dialog')
       .getByLabel('Reason', { exact: true })
       .fill('Reviewed the complete source.');
-    await page.getByRole('dialog').getByRole('checkbox').check();
-    await page.getByRole('button', { name: 'Confirm Ban member', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Ban member', exact: true }).click();
     await expect
       .poll(async () =>
         Number(

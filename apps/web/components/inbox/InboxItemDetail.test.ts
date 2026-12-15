@@ -2,6 +2,7 @@ import { fixtureReportDetails, fixtureReportQueueItems } from '@/lib/reportFixtu
 import { reportQueueItemToInboxItem } from '@/lib/moderationInboxDataAdapter';
 import { fixtureCaseDetails } from '@/lib/caseFixtures';
 import { fixtureModerationInboxItems } from '@/lib/inboxFixtures';
+import { fixtureMemberProfile } from '@/lib/memberProfileFixtures';
 import { workspaceItemDetailSchema } from '@/lib/moderationWorkspaceTypes';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -60,6 +61,56 @@ it('distinguishes embedded and standalone case navigation and links to future ru
   expect(embedded).toContain('/admin/guild/' + detail.guildId + '/rules?caseId=' + detail.id);
   expect(embedded).toContain('Rules for future cases');
   expect(submit).not.toHaveBeenCalled();
+});
+
+it('uses a matching queue name for observed decisions when the detail contains only a user ID', () => {
+  const queueItem = fixtureModerationInboxItems().find((item) => item.kind === 'observed_alert')!;
+  const { userId } = queueItem.subject;
+  const detail = workspaceItemDetailSchema.parse({
+    kind: 'observed_alert',
+    item: { ...queueItem, subject: { ...queueItem.subject, displayLabel: userId } },
+    policy: {
+      allowedActions: ['kick_user', 'ban_user'],
+      canQueueCaseActions: true,
+      canOpenReportCases: false,
+      canManageCleanup: false,
+      kickReasonRequired: true,
+      banReasonRequired: false,
+    },
+    detection: fixtureMemberProfile('guild-1', 'user-500')!.detections[0],
+    requests: [],
+  });
+  const submit = vi.fn();
+  function render(item: typeof queueItem) {
+    return renderToStaticMarkup(
+      createElement(InboxItemDetail, {
+        detail,
+        queueItem: item,
+        guildName: 'Example server',
+        loadedAt: '2026-10-25T12:00:00Z',
+        returnHref: '/inbox',
+        trackedRequestId: null,
+        onTrackedRequest() {},
+        actions: {
+          caseAction: submit,
+          observedAction: submit,
+          reportAction: submit,
+          attentionAction: submit,
+        },
+      })
+    );
+  }
+  const html = render(queueItem);
+  expect(html.match(/Observed User/g)).toHaveLength(2);
+  expect(html).toContain('Member ID user-500');
+  expect(html).toContain('Alert ID det-observed-1');
+  expect(html).toMatch(/Kick member<\/h2>[^]*?Reason \(required\)/);
+  expect(html).toMatch(/Ban member<\/h2>[^]*?Reason \(optional\)/);
+  expect(render({ ...queueItem, guildId: 'another-server' })).not.toContain('Observed User');
+  expect(render({ ...queueItem, sourceId: 'another-record' })).not.toContain('Observed User');
+  expect(
+    render({ ...queueItem, subject: { ...queueItem.subject, userId: 'another-member' } })
+  ).not.toContain('Observed User');
 });
 
 it('retains a completed maintenance receipt after reload even when the action is no longer eligible', () => {

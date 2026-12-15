@@ -176,7 +176,7 @@ test('eligibility loss closes confirmation and explains the change without submi
   await page.getByRole('button', { name: 'Ban member', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Reason', { exact: true }).fill('Preserve this draft');
-  await dialog.getByLabel('Confirm Ban member').check();
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0);
   // A live update may arrive while the modal owns focus.
   await page.getByRole('button', { name: 'Revoke selected eligibility' }).evaluate((button) => {
     if (button instanceof HTMLButtonElement) button.click();
