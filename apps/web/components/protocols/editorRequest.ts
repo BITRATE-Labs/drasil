@@ -48,16 +48,18 @@ export function suggestedLimit(rule: ProtocolRule): ProtocolEditRequest['repeat'
 }
 
 export type EditorMode = 'rule' | 'guidance';
-export function editorRequest(
-  mode: EditorMode,
-  text: string,
-  previous?: ProtocolEditRequest,
-  fields?: FormData
-): ProtocolEditRequest {
-  if (mode === 'guidance') return { text: 'Guidance: ' + text.trim() };
-  if (previous?.text !== text) return { text };
+
+// Preserve editable input (including an empty number field) until actual submission.
+export interface EditorAnswers extends Omit<ProtocolEditRequest, 'repeat'> {
+  repeat?: { count: number | string; windowMinutes: number | string };
+}
+
+export function editedAnswers(
+  previous: EditorAnswers,
+  fields: FormData,
+  question?: Extract<ProtocolEditResult, { kind: 'question' }>['field']
+): EditorAnswers {
   const request = { ...previous };
-  if (!fields) return request;
   // Only reopen details that the rule actually asked this moderator to supply.
   const pass = fields.get('pass');
   if (request.pass && (pass === 'staff' || pass === 'restore')) request.pass = pass;
@@ -65,11 +67,28 @@ export function editorRequest(
   if (request.invitedReplies && (invited === 'allow' || invited === 'review'))
     request.invitedReplies = invited;
   const channelId = fields.get('channelId');
-  if (request.channelId && typeof channelId === 'string') request.channelId = channelId;
-  if (request.repeat && fields.has('count') && fields.has('minutes'))
+  if ((request.channelId || question === 'channelId') && typeof channelId === 'string' && channelId)
+    request.channelId = channelId;
+  if ((request.repeat || question === 'repeat') && fields.has('count') && fields.has('minutes'))
     request.repeat = {
-      count: Number(fields.get('count')),
-      windowMinutes: Number(fields.get('minutes')),
+      count: String(fields.get('count')),
+      windowMinutes: String(fields.get('minutes')),
     };
   return request;
+}
+
+export function editorRequest(
+  mode: EditorMode,
+  text: string,
+  previous?: EditorAnswers,
+  fields?: FormData
+): ProtocolEditRequest {
+  if (mode === 'guidance') return { text: 'Guidance: ' + text.trim() };
+  if (previous?.text !== text) return { text };
+  const { repeat, ...request } = fields ? editedAnswers(previous, fields) : previous;
+  if (!repeat) return request;
+  return {
+    ...request,
+    repeat: { count: Number(repeat.count), windowMinutes: Number(repeat.windowMinutes) },
+  };
 }

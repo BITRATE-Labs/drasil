@@ -6,12 +6,13 @@ import {
   currentProtocol,
   emptyProtocolState,
   PROTOCOL_GUIDANCE_LIMIT,
-  type ProtocolEditRequest,
 } from '@drasil/application/protocols';
 import { ActionButton } from '../workspace/Foundation';
 import { AnsweredDetails, Clarification, Comparison, ruleSummary } from './ProtocolReview';
 import {
+  editedAnswers,
   editorRequest,
+  type EditorAnswers,
   suggestedLimit,
   type EditorMode,
   type EditorRequest,
@@ -67,14 +68,15 @@ export function ProtocolEditor<Draft, Rehearsal>({
     initialText === stricterRequest && !stricter ? undefined : initialText
   );
   const text = written ?? (!available ? manualAdvertising : suggestAds ? nextAdvertising : clean);
-  const [undo, setUndo] = useState<{ text: string; answers?: ProtocolEditRequest }>();
+  const [undo, setUndo] = useState<{ text: string; answers?: EditorAnswers }>();
   const [guidance, setGuidance] = useState(rule.guidance);
-  const [answers, setAnswers] = useState<ProtocolEditRequest>();
+  const [answers, setAnswers] = useState<EditorAnswers>();
   const [review, setReview] = useState<Review<Draft, Rehearsal>>();
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const input = useRef<HTMLTextAreaElement>(null);
+  const questionForm = useRef<HTMLFormElement>(null);
   const response = useRef<HTMLDivElement>(null);
   const confirmation = useRef<HTMLParagraphElement>(null);
   const instruction = mode === 'guidance' ? guidance : text;
@@ -103,13 +105,17 @@ export function ProtocolEditor<Draft, Rehearsal>({
     setMessage('');
   }
   function revise(nextMode: EditorMode, example?: string) {
+    const form = questionForm.current ?? input.current?.form;
+    const field = review?.result.kind === 'question' ? review.result.field : undefined;
+    const currentAnswers =
+      answers && form ? editedAnswers(answers, new FormData(form), field) : answers;
     clear();
     setMode(nextMode);
     if (example && example !== text) {
-      setUndo(undo ?? { text, answers });
+      setUndo({ text, answers: currentAnswers });
       setAnswers(undefined);
       setWritten(example);
-    }
+    } else setAnswers(currentAnswers);
     input.current?.focus();
   }
 
@@ -325,6 +331,7 @@ export function ProtocolEditor<Draft, Rehearsal>({
           <p role="alert">{result.message}</p>
         ) : result?.kind === 'question' && review && 'text' in review.request ? (
           <Clarification
+            formRef={questionForm}
             question={result}
             current={rule}
             channels={channels}

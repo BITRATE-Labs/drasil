@@ -1,3 +1,4 @@
+import type { Ref } from 'react';
 import {
   PROTOCOL_REPEAT_LIMITS,
   protocolChannelSelection,
@@ -10,7 +11,7 @@ import {
   type ProtocolRule,
 } from '@drasil/application/protocols';
 import { ActionButton } from '../workspace/Foundation';
-import { suggestedLimit } from './editorRequest';
+import { suggestedLimit, type EditorAnswers } from './editorRequest';
 import styles from './ProtocolEditor.module.css';
 
 export const outcomeLabels: Record<ProtocolDecision['outcome'], string> = {
@@ -185,7 +186,7 @@ function ChannelField({
   );
 }
 
-function RepeatFields({ repeat }: { readonly repeat: NonNullable<ProtocolEditRequest['repeat']> }) {
+function RepeatFields({ repeat }: { readonly repeat: NonNullable<EditorAnswers['repeat']> }) {
   const limits = PROTOCOL_REPEAT_LIMITS;
   return (
     <>
@@ -218,7 +219,10 @@ function RepeatFields({ repeat }: { readonly repeat: NonNullable<ProtocolEditReq
 export function AnsweredDetails({
   request,
   channels,
-}: Pick<ClarificationProps, 'request' | 'channels'>) {
+}: {
+  readonly request: EditorAnswers;
+  readonly channels: readonly ProtocolChannel[];
+}) {
   if (!request.pass && !request.channelId && !request.invitedReplies && !request.repeat)
     return null;
   return (
@@ -253,6 +257,7 @@ export function AnsweredDetails({
 }
 
 interface ClarificationProps {
+  readonly formRef?: Ref<HTMLFormElement>;
   readonly question: Extract<ProtocolEditResult, { kind: 'question' }>;
   readonly request: ProtocolEditRequest;
   readonly channels: readonly ProtocolChannel[];
@@ -261,6 +266,7 @@ interface ClarificationProps {
 }
 
 export function Clarification({
+  formRef,
   question,
   request,
   channels,
@@ -315,6 +321,7 @@ export function Clarification({
         {selection &&
           (selection.explicit ? (
             <form
+              ref={formRef}
               className={styles.threshold}
               onSubmit={(event) => {
                 event.preventDefault();
@@ -334,6 +341,7 @@ export function Clarification({
           ))}
         {field === 'repeat' && suggestion && (
           <form
+            ref={formRef}
             className={styles.threshold}
             onSubmit={(event) => {
               event.preventDefault();
