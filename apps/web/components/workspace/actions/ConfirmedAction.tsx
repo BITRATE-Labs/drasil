@@ -65,10 +65,21 @@ type SubmissionState =
 
 function singleMemberDecision(
   action: ConfirmedActionDescriptor,
-  target: ConfirmedActionTarget
+  target: ConfirmedActionTarget,
+  record: ConfirmedActionProps['record']
 ): ActionConfirmationProps['singleMember'] {
   if (!target.targetUserId || target.kind === 'attention') return;
+  const standardDecision =
+    target.kind === 'case' &&
+    (action.id === 'verify_user' || action.id === 'close_no_action') &&
+    record &&
+    'caseKind' in record &&
+    record.caseKind === 'standard' &&
+    record.id === target.recordId &&
+    record.guildId === target.guildId &&
+    record.userId === target.targetUserId;
   const ordinary =
+    standardDecision ||
     action.id === 'ban_user' ||
     (action.id === 'kick_user' && target.kind !== 'submitted_report') ||
     (action.id === 'ban_by_id' && target.kind === 'case');
@@ -79,7 +90,13 @@ function singleMemberDecision(
     recordLabel:
       target.kind === 'case' ? 'Case' : target.kind === 'observed_alert' ? 'Alert' : 'Report',
     recordId: target.recordId,
-    tone: action.id === 'kick_user' ? 'warning' : 'danger',
+    tone: standardDecision
+      ? action.id === 'verify_user'
+        ? 'positive'
+        : 'neutral'
+      : action.id === 'kick_user'
+        ? 'warning'
+        : 'danger',
   };
 }
 
@@ -110,9 +127,12 @@ function ConfirmedActionIntent({
     readonly submit: WorkspaceMutation;
   } | null>(null);
   const intent = openedIntent ?? { action, target, submit };
-  const singleMember = singleMemberDecision(intent.action, intent.target);
+  const singleMember = singleMemberDecision(intent.action, intent.target, record);
   const intentChanged =
-    open && JSON.stringify(intent.action.fields ?? []) !== JSON.stringify(action.fields ?? []);
+    open &&
+    (intent.action.label !== action.label ||
+      intent.action.description !== action.description ||
+      JSON.stringify(intent.action.fields ?? []) !== JSON.stringify(action.fields ?? []));
   const [reason, setReason] = useState('');
   const [localResult, setLocalResult] = useState<WorkspaceMutationResult | null>(null);
   const [submission, setSubmission] = useState<SubmissionState>({ kind: 'ready' });
@@ -265,6 +285,15 @@ function ConfirmedActionIntent({
     inSubmit.current = false;
     router.refresh();
   }
+  // Keep the original action instance for receipts and uncertain submissions after resolution.
+  if (
+    hideTrigger &&
+    !open &&
+    !invalidation &&
+    submission.kind === 'ready' &&
+    presentation.kind === 'idle'
+  )
+    return null;
   return (
     <div>
       {hideTrigger ? null : (

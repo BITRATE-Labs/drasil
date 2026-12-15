@@ -102,6 +102,7 @@ export const caseStatusSchema = z.enum([
 
 export const caseSummarySchema = z.object({
   status: caseStatusSchema,
+  verificationSource: z.enum(['security_check', 'moderator']).optional(),
   id: z.string(),
   guildId: z.string(),
   userId: z.string(),

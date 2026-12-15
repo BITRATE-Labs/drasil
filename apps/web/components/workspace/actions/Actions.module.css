@@ -79,6 +79,14 @@
   max-width: 42rem;
   overflow-wrap: anywhere;
 }
+.audit {
+  font-size: 13px;
+  color: var(--dr-muted);
+}
+.audit summary {
+  cursor: pointer;
+  padding-block: 6px;
+}
 .receipt p + p {
   margin-top: 6px;
 }

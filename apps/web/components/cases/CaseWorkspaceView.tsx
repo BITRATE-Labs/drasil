@@ -8,6 +8,7 @@ import { CaseEvidenceReader } from './CaseEvidenceReader';
 import type { CaseEvidenceReaderProps } from './CaseEvidenceReader';
 import { CaseChecks } from './CaseChecks';
 import { CaseHistory } from './CaseHistory';
+import { pendingTrapReview } from '@/lib/caseActionEffects';
 import { recordLabel } from './caseRecordLabel';
 import { explicitInboxReturnHref } from '@/lib/inboxLocation';
 import styles from './CaseWorkspaceView.module.css';
@@ -30,9 +31,9 @@ const presence: Record<CasePresenceState, string> = {
 };
 
 const ruleGuidance = {
-  trap: 'Trap role · Check the pass result and any other reports before lifting the restriction.',
-  advertising: 'Advertising review · Check the original offer, any invitation and earlier pitches.',
-  report: 'Member report · Read the reported message and any reply before deciding access.',
+  trap: 'Review the security check and any reports before lifting the restriction.',
+  advertising: 'Check the original offer, any invitation and earlier pitches.',
+  report: 'Read the reported message and any reply before deciding access.',
 };
 
 export function CaseWorkspaceView({
@@ -45,6 +46,9 @@ export function CaseWorkspaceView({
   onOpenConversation,
 }: CaseWorkspaceViewProps) {
   const { detail, report, membership } = data;
+  const review = pendingTrapReview(data);
+  const guidance =
+    detail.status === 'pending' && data.protocolSource ? ruleGuidance[data.protocolSource] : null;
   const guildPath = `/admin/guild/${encodeURIComponent(detail.guildId)}`;
   const returnTo = embedded
     ? returnHref
@@ -102,20 +106,18 @@ export function CaseWorkspaceView({
       {!embedded && (
         <div className={styles.location}>
           <a href={explicitInboxReturnHref(detail.guildId, returnHref)}>← Back to inbox</a>
-          <span>Case · {detail.id}</span>
         </div>
       )}
       <header className={styles.header}>
         <div className={styles.identity}>
-          <h1 ref={identity}>{detail.userIdentity.displayLabel}</h1>
+          <h1 ref={identity}>
+            <bdi>{detail.userIdentity.displayLabel}</bdi>
+          </h1>
           <p>
             Opened <Timestamp value={detail.createdAt} />
           </p>
         </div>
         <div className={styles.member}>
-          <span>
-            Member ID <strong>{detail.userId}</strong>
-          </span>
           <span>{presence[detail.presenceState]}</span>
           <span>{recordLabel(detail.status)}</span>
           <a href={`/admin/guild/${detail.guildId}/members/${detail.userId}`}>Member history</a>
@@ -125,6 +127,14 @@ export function CaseWorkspaceView({
             </a>
           ) : null}
         </div>
+        {review ? (
+          <div className={styles.review}>
+            <strong>Security check passed</strong>
+            <p>{review.summary}</p>
+          </div>
+        ) : guidance ? (
+          <p className={styles.review}>{guidance}</p>
+        ) : null}
         {detail.caseKind === 'compromised_account' ? (
           <p className={styles.containment}>
             Compromised account · {recordLabel(detail.containmentStatus ?? 'not_applicable')}
@@ -135,24 +145,21 @@ export function CaseWorkspaceView({
       <div ref={bar} className={styles.actionBar}>
         {identityOutside ? (
           <p className={styles.actionIdentity} aria-label="Member for these actions">
-            <strong>{detail.userIdentity.displayLabel}</strong>
-            <span>{detail.userId}</span>
+            <strong>
+              <bdi>{detail.userIdentity.displayLabel}</bdi>
+            </strong>
+            {detail.userIdentity.displayLabel !== detail.userId && (
+              <span className={styles.srOnly}>Member ID {detail.userId}</span>
+            )}
           </p>
         ) : null}
         {actionArea}
       </div>
-      <section className={styles.future} aria-label="Future cases">
-        {thread ? (
+      {thread && (
+        <nav className={styles.future} aria-label="Future cases">
           <a href={ruleHref}>Rules for future cases</a>
-        ) : (
-          <strong>Case suggestions need a visible case thread.</strong>
-        )}
-        <span>
-          {data.protocolSource && detail.status === 'pending'
-            ? ruleGuidance[data.protocolSource]
-            : 'Changes to server rules leave this case and member access unchanged.'}
-        </span>
-      </section>
+        </nav>
+      )}
       {detail.stale ? (
         <p className={styles.stale}>
           Last queue update <Timestamp value={detail.updatedAt} />. Queue information may be out of

@@ -211,6 +211,26 @@ describe('case action admission and submission', () => {
 });
 
 describe('activeCaseDataAdapter', () => {
+  it.each([
+    ['verified', 'drasil:captcha', 'drasil:captcha', 'security_check'],
+    ['verified', '910000000000000003', '910000000000000003', 'moderator'],
+    ['verified', '910000000000000003', '910000000000000004', undefined],
+    ['verified', null, null, undefined],
+    ['verified', 'drasil:other', 'drasil:other', undefined],
+    ['pending', 'drasil:captcha', 'drasil:captcha', undefined],
+  ] as const)(
+    'attributes %s to the recorded resolver %s with action by %s',
+    (status, resolver, actor, source) => {
+      const summary = parseCaseSummaryRow({
+        ...baseRow,
+        status,
+        resolved_by: resolver,
+        last_actor_id: actor,
+        last_action_type: 'verify',
+      });
+      expect(summary.verificationSource).toBe(source);
+    }
+  );
   it('preserves failed queue receipts for inline action feedback', () => {
     expect(resolveCaseActionQueueStatus('queued')).toBe('queued');
     expect(resolveCaseActionQueueStatus('processing')).toBe('queued');

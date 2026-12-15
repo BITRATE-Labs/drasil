@@ -100,6 +100,14 @@ const baseQueueRow: ModerationQueueRow = {
 };
 
 describe('moderationInboxDataAdapter', () => {
+  it.each(['user_report', 'honeypot_role'])(
+    'does not present a %s event as certainty of misconduct',
+    (latestDetectionType) => {
+      const item = caseSummaryToInboxItem({ ...baseCase, latestDetectionType, confidence: 1 });
+      expect(item.signalLabel).toBeNull();
+      expect(item.summary).toBeTruthy();
+    }
+  );
   it('converts active case summaries into inbox case items', () => {
     const item = caseSummaryToInboxItem({
       ...baseCase,

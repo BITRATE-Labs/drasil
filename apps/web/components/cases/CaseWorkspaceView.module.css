@@ -23,9 +23,6 @@
   align-items: center;
   text-decoration: none;
 }
-.location span {
-  color: var(--dr-muted);
-}
 .header {
   padding: 24px 32px 8px;
 }
@@ -53,11 +50,19 @@
   padding-top: 8px;
   font-size: 12px;
 }
-.member strong {
-  font-weight: 500;
-  color: var(--dr-text);
+.review {
+  padding: 8px 0 12px;
+  font-size: 14px;
+  line-height: 1.5;
 }
-.member span:first-child {
+.review strong {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.review p,
+p.review {
   color: var(--dr-muted);
 }
 .member a {
@@ -91,10 +96,6 @@
   display: block;
   font-weight: 600;
 }
-.actionIdentity span {
-  color: var(--dr-muted);
-  font-size: 10px;
-}
 .actionBar:has(form:not(dialog:not([open]) form)),
 .actionBar:has([role='status']),
 .actionBar:has([role='alert']) {
@@ -102,22 +103,23 @@
 }
 .future {
   margin-inline: 32px;
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 4px 20px;
-  padding-block: 12px;
-  color: var(--dr-muted);
-  font-size: 13px;
   border-bottom: 1px solid var(--dr-line);
+  font-size: 13px;
 }
 .future a {
-  text-decoration: underline;
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
   text-underline-offset: 3px;
-  font-weight: 600;
 }
-.future span {
-  flex: 1 1 300px;
+.future a::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-top: 1px solid;
+  border-right: 1px solid;
+  transform: rotate(45deg);
 }
 .stale {
   margin: 0 32px !important;
@@ -214,9 +216,6 @@
   .location {
     padding: 0 22px;
     min-height: 44px;
-  }
-  .location span {
-    display: none;
   }
   .columns {
     padding: 0 22px 40px;

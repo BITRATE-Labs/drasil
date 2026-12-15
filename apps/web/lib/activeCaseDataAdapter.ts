@@ -132,6 +132,8 @@ interface CaseSummaryRow {
   source_channel_id: string | null;
   source_message_id: string | null;
   last_action_type: string | null;
+  resolved_by?: string | null;
+  last_actor_id?: string | null;
   last_action_at: unknown;
   latest_outcome_type: string | null;
   latest_outcome_source: string | null;
@@ -488,6 +490,19 @@ function appendRefreshNotificationAction(
   return actionList;
 }
 
+// A passed check alone is not an automatic decision. Staff can verify the same case later.
+function verificationSource(row: CaseSummaryRow): CaseSummary['verificationSource'] {
+  if (row.status !== 'verified') return;
+  if (row.resolved_by === 'drasil:captcha') return 'security_check';
+  if (
+    row.last_action_type === 'verify' &&
+    row.resolved_by &&
+    row.resolved_by === row.last_actor_id &&
+    /^\d{17,20}$/.test(row.resolved_by)
+  )
+    return 'moderator';
+}
+
 export function parseCaseSummaryRow(row: CaseSummaryRow, now = new Date()): CaseSummary {
   const updatedAt = new Date(toIsoString(row.updated_at));
   const staleHours = Math.max(0, Math.floor((now.getTime() - updatedAt.getTime()) / 3_600_000));
@@ -508,6 +523,7 @@ export function parseCaseSummaryRow(row: CaseSummaryRow, now = new Date()): Case
   return caseSummarySchema.parse({
     id: row.id,
     status: row.status,
+    verificationSource: verificationSource(row),
     guildId: row.server_id,
     userId: row.user_id,
     userIdentity: resolveUserIdentity(row),
@@ -689,6 +705,7 @@ const SUMMARY_QUERY = `
     ve.notification_channel_id,
     ve.notification_message_id,
     ve.status,
+    ve.resolved_by,
     ve.case_kind,
     ve.attention_state,
     ve.containment_status,
@@ -708,6 +725,7 @@ const SUMMARY_QUERY = `
     de.channel_id as source_channel_id,
     de.message_id as source_message_id,
     aa.action_type as last_action_type,
+    aa.admin_id as last_actor_id,
     aa.action_at as last_action_at,
     mo.outcome_type as latest_outcome_type,
     mo.source as latest_outcome_source,
@@ -773,7 +791,7 @@ const SUMMARY_QUERY = `
     limit 1
   ) de on true
   left join lateral (
-    select action_type, action_at
+    select action_type, action_at, admin_id
     from admin_actions
     where server_id = ve.server_id and verification_event_id = ve.id
     order by action_at desc nulls last

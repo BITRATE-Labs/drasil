@@ -16,6 +16,7 @@ import { filterCaseKindActions } from '@/lib/caseActionEligibility';
 import {
   caseMaintenanceActions,
   closeCaseEffect,
+  pendingTrapReview,
   verificationEffect,
 } from '@/lib/caseActionEffects';
 import type { ConversationSource } from '@/lib/conversationTypes';
@@ -141,9 +142,11 @@ function detailActions(detail: WorkspaceItemDetail): readonly ModerationInboxAct
 function actionLabel(action: ModerationInboxAction, detail: WorkspaceItemDetail): string {
   switch (action) {
     case 'verify_user':
-      return detail.kind === 'case' && detail.data.detail.caseKind === 'compromised_account'
-        ? 'Verify and release'
-        : 'Verify member';
+      if (detail.kind === 'case') {
+        if (detail.data.detail.caseKind === 'compromised_account') return 'Verify and release';
+        if (pendingTrapReview(detail.data)?.restore) return 'Restore access';
+      }
+      return 'Verify member';
     case 'kick_user':
       return 'Kick member';
     case 'ban_user':
@@ -574,6 +577,12 @@ function SelectedDetail({
     return (
       <ConfirmedAction
         key={action}
+        hideTrigger={
+          detail.kind === 'case' &&
+          detail.data.detail.status !== 'pending' &&
+          routineCaseActions.includes(action) &&
+          !isAllowed(detail, action)
+        }
         target={actionTarget}
         action={{
           id: action,

@@ -95,9 +95,7 @@ test('parked recovery shows recorded effects and eligible release without close'
   await expect(page.getByText('Parked by moderator-1')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Close case', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Verify and release', exact: true }).click();
-  await expect(page.getByRole('dialog')).toContainText(
-    'eligible snapshotted roles under current role policy'
-  );
+  await expect(page.getByRole('dialog')).toContainText('try to restore eligible roles');
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
   await expect(page.getByTestId('submission-count')).toHaveText('0');
 });

@@ -13,7 +13,7 @@ export interface ActionConfirmationProps {
     readonly guildName?: string;
     readonly recordLabel: 'Case' | 'Alert' | 'Report';
     readonly recordId: string;
-    readonly tone?: 'warning' | 'danger';
+    readonly tone?: 'positive' | 'neutral' | 'warning' | 'danger';
   };
   readonly actionLabel: string;
   readonly description: string;

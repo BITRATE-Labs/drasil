@@ -38,7 +38,15 @@ function ScopedRules({ scope, initial, practice, backHref }: RulesProps) {
             ? 'Compare and rehearse before activation. Only future checks will change.'
             : 'Send a suggestion for administrator review. Only a server owner or administrator can activate a rule.'}
         </p>
-        {scope.caseId && <p>Case {scope.caseId} · This member’s access and case stay unchanged.</p>}
+        {scope.caseId && <p>This member’s access and case stay unchanged.</p>}
+        {scope.caseId && !backHref && (
+          <details className={styles.reference}>
+            <summary>Case reference</summary>
+            <p>
+              Case <code>{scope.caseId}</code>
+            </p>
+          </details>
+        )}
         {practice && (
           <p>
             Rules save to this local sandbox. <a href="/practice">Try the moderation demo</a>{' '}

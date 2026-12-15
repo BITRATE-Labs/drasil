@@ -16,16 +16,22 @@ for (const surface of ['inbox', 'canonical'] as const)
     for (const label of ['Verify member', 'Close case']) {
       await page.getByRole('button', { name: label, exact: true }).click();
       const dialog = page.getByRole('dialog');
-      await expect(dialog.getByRole('checkbox', { name: `Confirm ${label}` })).not.toBeChecked();
-      await expect(dialog).toContainText(`Server ID ${id.guild}`);
-      await expect(dialog).toContainText('all pending cases for this member in this server');
-      await expect(dialog).toContainText(
-        'restore eligible snapshotted roles under current role policy'
+      await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+      await expect(dialog.getByRole('button', { name: label, exact: true })).toHaveAttribute(
+        'name',
+        'confirmAction'
       );
+      await expect(dialog).toContainText('Case member');
+      await expect(dialog).toContainText('Moderation test server');
+      for (const value of [id.guild, id.member, id.case]) {
+        await expect(dialog.getByText(value, { exact: true })).toBeHidden();
+      }
+      await dialog.getByText('Account details', { exact: true }).click();
+      await expect(dialog).toContainText(`Server ID ${id.guild}`);
+      await expect(dialog).toContainText('all open cases for this member on this server');
+      await expect(dialog).toContainText('try to restore eligible roles');
       if (label === 'Close case')
-        await expect(dialog).toContainText(
-          'Close cannot release active compromised-account quarantine'
-        );
+        await expect(dialog).toContainText('Account recovery restrictions stay in place');
       await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
     }
     await fixtures.pool.query(
@@ -34,9 +40,10 @@ for (const surface of ['inbox', 'canonical'] as const)
     );
     await page.reload();
     await page.getByRole('button', { name: 'Verify and release', exact: true }).first().click();
+    await expect(page.getByRole('dialog').getByRole('checkbox')).not.toBeChecked();
     await expect(page.getByRole('dialog')).toContainText('Confirm account recovery');
     await expect(page.getByRole('dialog')).toContainText(
-      'all pending cases for this member in this server'
+      'all open cases for this member on this server'
     );
     await expect(page.getByRole('dialog')).toContainText(`Server ID ${id.guild}`);
     await page.screenshot({ path: testInfo.outputPath('confirmation.png'), fullPage: true });
@@ -384,8 +391,10 @@ test('review report, cancel then confirm dismissal, explicitly continue to a cas
   ).toBeVisible();
   await page.getByRole('button', { name: 'Back to source', exact: true }).click();
   await page.getByRole('button', { name: 'Verify member', exact: true }).click();
-  await page.getByRole('checkbox').check();
-  await page.getByRole('button', { name: 'Confirm Verify member' }).click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Verify member', exact: true })
+    .click();
   await expect
     .poll(async () =>
       Number(
@@ -567,8 +576,10 @@ test('concurrent resolution rejects the captured decision and keeps selected evi
     "update verification_events set status='verified',resolved_at=now() where id=$1",
     [id.case]
   );
-  await page.getByRole('dialog').getByRole('checkbox').check();
-  await page.getByRole('button', { name: 'Confirm Verify member', exact: true }).click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Verify member', exact: true })
+    .click();
   await expect(page.getByText(/Case action is no longer available/)).toBeVisible();
   await expect(page.getByText(fullSource, { exact: true }).first()).toBeVisible();
   expect(
@@ -952,8 +963,10 @@ test('selected reads and confirmed mutations reauthorize after initial page acce
   expect(response.status()).toBe(403);
   fixtures.setSelectedAuthority(true, '8');
   fixtures.setUnauthorized(true);
-  await page.getByRole('dialog').getByRole('checkbox').check();
-  await page.getByRole('button', { name: 'Confirm Verify member', exact: true }).click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Verify member', exact: true })
+    .click();
   await expect(page.getByRole('alert')).toBeVisible();
   expect(
     Number(

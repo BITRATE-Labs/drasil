@@ -572,7 +572,9 @@ function GuildInboxWorkspace({
                 </a>
               ) : null}
               <ActionButton onClick={back}>Back to inbox</ActionButton>
-              <ActionButton onClick={next}>Next item</ActionButton>
+              {visible.some((item) => item.id !== location.selectedItemId) && (
+                <ActionButton onClick={next}>Next item</ActionButton>
+              )}
               <ActionButton onClick={() => setRefresh((value) => value + 1)}>
                 Refresh item
               </ActionButton>
@@ -596,7 +598,11 @@ function GuildInboxWorkspace({
                   enabled
                   serverRequests={matchingInboxRequests(selected.detail)}
                 >
-                  {!visible.some((item) => item.id === selected.itemId) ? (
+                  {!visible.some((item) => item.id === selected.itemId) &&
+                  !(
+                    selected.detail.kind === 'case' &&
+                    selected.detail.data.detail.status !== 'pending'
+                  ) ? (
                     <p className={styles.retained}>This item is outside the current queue.</p>
                   ) : null}
                   <InboxItemDetail

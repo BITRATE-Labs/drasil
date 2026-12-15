@@ -23,6 +23,7 @@ import { createActiveCaseDataAdapter } from './activeCaseDataAdapter';
 import { filterCaseKindActions } from './caseActionEligibility';
 import { discordMessageUrl } from './discordUrls';
 import { recordLabel } from './recordLabel';
+import { caseSignal } from './casePresentation';
 import { createReportQueueDataAdapter } from './reportQueueDataAdapter';
 import { resolveReportSummarySource } from './reportSummaryProvenance';
 import { getPostgresPool } from './setupDataAdapter';
@@ -275,7 +276,22 @@ function queueAllowedActions(
   return staticActions ? [...staticActions] : observedAlertActions(row);
 }
 
+function trapPassSummary(item: CaseSummary): string | null {
+  const check = item.captchaChallenge;
+  if (
+    item.status !== 'pending' ||
+    item.caseKind !== 'standard' ||
+    check?.requestSource !== 'automatic_trap_role' ||
+    check.status !== 'passed'
+  )
+    return null;
+  if (item.latestDetectionType === 'user_report') return 'Check passed. Review the member report.';
+  if (item.latestDetectionType === 'honeypot_role') return 'Trap role · Security check passed.';
+  return null;
+}
+
 export function caseSummaryToInboxItem(item: CaseSummary): ModerationInboxItem {
+  const pass = trapPassSummary(item);
   const staleHours = item.staleHours;
   return moderationInboxItemSchema.parse({
     id: `case:${item.id}`,
@@ -290,14 +306,16 @@ export function caseSummaryToInboxItem(item: CaseSummary): ModerationInboxItem {
       avatarUrl: item.userIdentity.avatarUrl,
     },
     title: item.status === 'pending' ? 'Pending moderation case' : 'Moderation case',
-    summary: item.latestDetectionType
-      ? `Latest detection: ${recordLabel(item.latestDetectionType)}.`
-      : item.status === 'pending'
-        ? 'Pending case needs moderator review.'
-        : null,
+    summary:
+      pass ??
+      (item.latestDetectionType
+        ? `Latest detection: ${recordLabel(item.latestDetectionType)}.`
+        : item.status === 'pending'
+          ? 'Pending case needs moderator review.'
+          : null),
     summarySource: 'other',
     statusLabel: item.status,
-    signalLabel: confidenceSignal(item.confidence),
+    signalLabel: confidenceSignal(caseSignal(item)),
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
     stale: item.stale,

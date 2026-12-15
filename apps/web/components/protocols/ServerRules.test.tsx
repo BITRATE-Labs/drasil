@@ -61,6 +61,14 @@ it('keeps blank case drafts neutral and separates staff suggestions from activat
   const staff = { ...data, canActivate: false, suggestions: [] };
   const html = renderToStaticMarkup(<ServerRules scope={fromCase} initial={staff} />);
   expect(html).toContain('Rules for future cases');
+  expect(html).toContain('This member’s access and case stay unchanged.');
+  expect(html).toContain(
+    '<summary>Case reference</summary><p>Case <code>' + fromCase.caseId + '</code></p>'
+  );
+  const withReturn = renderToStaticMarkup(
+    <ServerRules scope={fromCase} initial={staff} backHref="/case" />
+  );
+  expect(withReturn).not.toContain(fromCase.caseId);
   expect(html).toContain('administrator');
   expect(html).toContain('Enable a security check.');
   expect(html).toContain('No channel is visible for an advertising exception.');

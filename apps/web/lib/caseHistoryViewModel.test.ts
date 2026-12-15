@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { fixtureResolvedCaseSummaries } from './caseFixtures';
-import { buildVisibleHistoryExportText, getVisibleHistoryCases } from './caseHistoryViewModel';
+import {
+  buildVisibleHistoryExportText,
+  getVisibleHistoryCases,
+  historyActionLabel,
+} from './caseHistoryViewModel';
 
 describe('caseHistoryViewModel', () => {
   it('filters resolved cases by presence and search text', () => {
@@ -14,6 +18,32 @@ describe('caseHistoryViewModel', () => {
         userIdentity: expect.objectContaining({ displayLabel: 'Resolved Ban' }),
       }),
     ]);
+  });
+
+  it('distinguishes a check from a staff decision in history, search and export', () => {
+    const verified = {
+      ...fixtureResolvedCaseSummaries()[0],
+      status: 'verified',
+      lastActionType: 'verify',
+    } as const;
+    const automatic = { ...verified, verificationSource: 'security_check' } as const;
+    const manual = { ...verified, verificationSource: 'moderator' } as const;
+    expect(historyActionLabel(verified)).toBe('Verified');
+    expect(historyActionLabel({ ...automatic, lastActionType: 'ban' })).toBe('Ban');
+    expect(
+      getVisibleHistoryCases([automatic, manual, verified], 'all', 'by staff', 'newest')
+    ).toEqual([manual]);
+    expect(buildVisibleHistoryExportText('guild-1', [automatic, manual])).toMatch(
+      /Verified automatically[\s\S]*Verified by staff/
+    );
+  });
+
+  it('does not rank the certainty of a submitted report above a scored concern', () => {
+    const [source] = fixtureResolvedCaseSummaries();
+    const report = { ...source, latestDetectionType: 'user_report', confidence: 1 };
+    const scored = { ...source, latestDetectionType: 'suspicious_content', confidence: 0.65 };
+    expect(getVisibleHistoryCases([report, scored], 'all', '', 'signal')).toEqual([scored, report]);
+    expect(buildVisibleHistoryExportText('guild-1', [report])).toContain('No Signal');
   });
 
   it('sorts visible resolved cases by signal', () => {

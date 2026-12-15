@@ -29,3 +29,12 @@
   align-items: center;
   min-height: 44px;
 }
+
+.reference summary {
+  display: list-item;
+  padding-block: 10px;
+  cursor: pointer;
+}
+.reference code {
+  overflow-wrap: anywhere;
+}

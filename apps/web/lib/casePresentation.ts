@@ -4,6 +4,7 @@ import type {
   CaseAction,
   CasePresenceState,
   CaseSurfaceKind,
+  CaseSummary,
 } from '@drasil/contracts';
 
 const actionLabels: Record<CaseAction, string> = {
@@ -188,6 +189,13 @@ export function formatUtc(value: string | null): string {
     return 'Unknown';
   }
   return `${new Date(timestamp).toLocaleString('en-US', { timeZone: 'UTC' })} UTC`;
+}
+
+// A role assignment or a submitted report is an event, not an estimate of misconduct.
+export function caseSignal(item: CaseSummary): number | null {
+  return item.latestDetectionType === 'user_report' || item.latestDetectionType === 'honeypot_role'
+    ? null
+    : item.confidence;
 }
 
 export function formatConfidence(value: number | null): string {

@@ -15,9 +15,8 @@ function uniqueIdentityFacts(identity: CaseUserIdentity): Array<[string, string]
     ['Nickname', identity.nickname],
     ['Username', identity.username ? `@${identity.username}` : null],
     ['Global name', identity.globalName],
-    ['Discord ID', identity.id],
   ];
-  const seen = new Set<string>();
+  const seen = new Set([identity.displayLabel.trim().toLowerCase()]);
 
   return facts.flatMap(([label, value]) => {
     const normalized = value?.trim();
@@ -56,15 +55,29 @@ export function CaseIdentity({ identity, href, headingLevel }: CaseIdentityProps
       )}
       <div className="case-identity-copy">
         <Heading className={headingLevel === 1 ? 'page-title' : undefined}>
-          {href ? <a href={href}>{identity.displayLabel}</a> : identity.displayLabel}
+          {href ? (
+            <a href={href}>
+              <bdi>{identity.displayLabel}</bdi>
+            </a>
+          ) : (
+            <bdi>{identity.displayLabel}</bdi>
+          )}
         </Heading>
         <div className="identity-facts" aria-label="Discord identity">
           {facts.map(([label, value]) => (
             <span className="identity-fact" key={`${label}-${value}`}>
               <span className="muted">{label}</span>
-              <strong>{value}</strong>
+              <strong>
+                <bdi>{value}</bdi>
+              </strong>
             </span>
           ))}
+          {identity.displayLabel !== identity.id && (
+            <details className="identity-fact">
+              <summary className="muted">Discord ID</summary>
+              <code>{identity.id}</code>
+            </details>
+          )}
         </div>
       </div>
     </div>

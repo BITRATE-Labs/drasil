@@ -6,6 +6,7 @@ import type { CaseSummary } from '@drasil/contracts';
 import { CaseIdentity } from './CaseIdentity';
 import { DiscordExternalLink } from './DiscordExternalLink';
 import {
+  caseSignal,
   confidenceStatusClass,
   formatConfidence,
   formatDetectionType,
@@ -20,6 +21,7 @@ import {
   caseHistoryPresenceFilterOptions,
   caseHistorySortOptions,
   getVisibleHistoryCases,
+  historyActionLabel,
   type CaseHistoryPresenceFilter,
   type CaseHistorySortMode,
 } from '@/lib/caseHistoryViewModel';
@@ -61,6 +63,7 @@ function ResolvedCaseRow({
   readonly guildId: string;
   readonly item: CaseSummary;
 }) {
+  const signal = caseSignal(item);
   return (
     <article className="inbox-row">
       <div className="inbox-main">
@@ -80,21 +83,19 @@ function ResolvedCaseRow({
             <span className="muted">Latest detection</span>
             <strong>{formatDetectionType(item.latestDetectionType)}</strong>
           </div>
-          <div>
-            <span className="muted">Signal</span>
-            <span className={confidenceStatusClass(item.confidence)}>
-              {formatConfidence(item.confidence)}
-            </span>
-          </div>
+          {signal !== null && (
+            <div>
+              <span className="muted">Signal</span>
+              <span className={confidenceStatusClass(signal)}>{formatConfidence(signal)}</span>
+            </div>
+          )}
           <div>
             <span className="muted">Resolved or updated</span>
             <strong>{formatUtc(item.updatedAt)}</strong>
           </div>
           <div>
-            <span className="muted">Last moderator action</span>
-            <strong>
-              {item.lastActionType ? formatDetectionType(item.lastActionType) : 'None recorded'}
-            </strong>
+            <span className="muted">Last action</span>
+            <strong>{historyActionLabel(item)}</strong>
           </div>
         </div>
 

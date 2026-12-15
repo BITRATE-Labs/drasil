@@ -176,7 +176,15 @@ test('a named responder can only suggest while their case access lasts', async (
   await expect(page.getByRole('heading', { name: 'Server access required' })).toBeVisible();
   // This is the private thread URL emitted by the Admin Actions control in InteractionHandler.
   await page.goto(fromCase);
+  const reference = page.getByText('Case reference', { exact: true });
+  const caseId = page.getByText(id.case, { exact: true });
+  await expect(reference).toBeVisible();
+  await expect(caseId).toBeHidden();
+  await reference.click();
+  await expect(caseId).toBeVisible();
   await expect(page.getByRole('main')).toContainText('Case ' + id.case);
+  await reference.click();
+  await expect(caseId).toBeHidden();
   await expect(page.getByRole('main')).not.toContainText(fullSource);
   await expect(page.getByRole('main')).not.toContainText(fullStatement);
   await expect(page.getByRole('link', { name: /Back to (case|settings)/ })).toHaveCount(0);
