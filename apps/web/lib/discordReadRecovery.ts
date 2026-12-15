@@ -3,10 +3,13 @@ import { recordReadDependency, type ReadDependencyEvent } from './readDiagnostic
 import {
   createReadRecoveryBudget,
   currentReadRequestContext,
+  withReadRequestContext,
   type ReadRecoveryBudget,
 } from './readRequestContext';
 
 const INITIAL_ATTEMPT_TIMEOUT_MS = 2000;
+// One Discord response can contain the full list of 200 servers and permissions.
+const SERVER_LIST_INITIAL_TIMEOUT_MS = 10000;
 const TRANSIENT_HTTP_STATUSES = new Set([502, 503, 504]);
 const TRANSIENT_TRANSPORT_CODES = new Set([
   'ECONNRESET',
@@ -21,6 +24,7 @@ const TRANSIENT_TRANSPORT_CODES = new Set([
 ]);
 
 export interface DiscordReadDependencies {
+  readonly operation?: 'list_guilds';
   readonly fetch?: typeof fetch;
   readonly now?: () => number;
   readonly sleep?: (milliseconds: number, signal: AbortSignal) => Promise<void>;
@@ -137,16 +141,22 @@ async function attempt<T>(args: {
   budget: ReadRecoveryBudget;
   signal: AbortSignal;
   number: number;
+  firstAttemptTimeoutMs?: number;
 }): Promise<AttemptResult<T>> {
   const { signal, budget } = args;
   signal.throwIfAborted();
   const remaining = budget.remainingReadRecoveryMs();
   if (remaining <= 0) throw new ReadDependencyUnavailableError({});
+  const timeoutMs =
+    args.number === 1
+      ? (args.firstAttemptTimeoutMs ?? Math.min(INITIAL_ATTEMPT_TIMEOUT_MS, remaining))
+      : remaining;
   const controller = new AbortController();
   const started = args.now();
   let response: Response | undefined;
   let category: ReadDependencyEvent['category'] = 'unknown';
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let expire = (): void => undefined;
   let abort = (): void => undefined;
   try {
     const interrupted = new Promise<never>((_resolve, reject) => {
@@ -155,14 +165,12 @@ async function attempt<T>(args: {
         reject(signal.reason);
       };
       signal.addEventListener('abort', abort, { once: true });
-      timer = setTimeout(
-        () => {
-          const error = new AttemptTimeoutError();
-          controller.abort(error);
-          reject(error);
-        },
-        Math.min(args.number === 1 ? INITIAL_ATTEMPT_TIMEOUT_MS : remaining, remaining)
-      );
+      expire = () => {
+        const error = new AttemptTimeoutError();
+        controller.abort(error);
+        reject(error);
+      };
+      timer = setTimeout(expire, timeoutMs);
     });
     const work = async (): Promise<AttemptResult<T>> => {
       response = await args.fetch(args.input, {
@@ -186,6 +194,12 @@ async function attempt<T>(args: {
               : 'invalid_response';
       if (status === 429) {
         budget.startReadRecovery();
+        // Reading rate-limit advice is part of recovery, even on a long first attempt.
+        const recoveryMs = budget.remainingReadRecoveryMs();
+        if (timeoutMs - (args.now() - started) > recoveryMs) {
+          clearTimeout(timer);
+          timer = setTimeout(expire, recoveryMs);
+        }
         return { kind: 'recoverable', delayMs: await rateLimitDelay(response) };
       }
       if (TRANSIENT_HTTP_STATUSES.has(status)) {
@@ -247,6 +261,22 @@ export async function fetchDiscordRead<T>(
 ): Promise<T> {
   if ((init.method ?? 'GET').toUpperCase() !== 'GET')
     throw new Error('Discord read recovery requires GET.');
+  // Nested reads keep the caller's deadline, cancellation and diagnostic context.
+  if (deps.operation === 'list_guilds' && !currentReadRequestContext()) {
+    return withReadRequestContext({ operation: deps.operation }, () =>
+      readWithRecovery(input, init, decode, deps, SERVER_LIST_INITIAL_TIMEOUT_MS)
+    );
+  }
+  return readWithRecovery(input, init, decode, deps);
+}
+
+async function readWithRecovery<T>(
+  input: URL,
+  init: RequestInit,
+  decode: (response: Response) => Promise<T>,
+  deps: DiscordReadDependencies,
+  firstAttemptTimeoutMs?: number
+): Promise<T> {
   const context = currentReadRequestContext();
   const now = deps.now ?? (() => performance.now());
   const budget = context ?? createReadRecoveryBudget(now);
@@ -266,6 +296,7 @@ export async function fetchDiscordRead<T>(
       budget,
       signal,
       number,
+      firstAttemptTimeoutMs,
     });
     if (result.kind === 'success') return result.value;
     signal.throwIfAborted();

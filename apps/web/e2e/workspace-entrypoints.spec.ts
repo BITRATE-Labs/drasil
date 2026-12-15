@@ -67,6 +67,37 @@ test('entrypoints retain brand, account and active workspace destinations', asyn
   await expect(page.getByRole('heading', { name: 'Choose a Server' })).toBeVisible();
 });
 
+test('the server picker shows progress until permissions arrive', async ({ page }) => {
+  const release = fixtures.pauseDirectory();
+  const status = page.getByRole('status').filter({ hasText: 'Checking your Discord servers' });
+  try {
+    await page.goto('/admin', { waitUntil: 'commit' });
+    await expect(status).toBeVisible();
+    await expect(page.getByText('No servers available')).toHaveCount(0);
+    await expect(page.getByRole('article')).toHaveCount(0);
+  } finally {
+    release();
+  }
+  await expect(page.getByRole('article').getByText('Moderation test server')).toBeVisible();
+  await expect(status).toHaveCount(0);
+  expect(fixtures.calls.filter((call) => call.includes('/users/@me/guilds'))).toHaveLength(1);
+});
+
+test('a temporary directory outage offers a fresh lookup instead of an empty server list', async ({
+  page,
+}) => {
+  fixtures.setProviderFailure('directory', 503);
+  await page.goto('/admin');
+  await expect(
+    page.getByRole('alert').getByRole('heading', { name: 'Couldn’t load your Discord servers' })
+  ).toBeVisible();
+  await expect(page.getByText('No servers available')).toHaveCount(0);
+  await expect(page.getByRole('article')).toHaveCount(0);
+  fixtures.setProviderFailure('directory');
+  await page.getByRole('link', { name: 'Try again' }).click();
+  await expect(page.getByRole('article').getByText('Moderation test server')).toBeVisible();
+});
+
 test('signed-out visitors return to their original destination after Discord sign-in', async ({
   context,
   page,

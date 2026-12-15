@@ -165,7 +165,8 @@ export async function fetchDiscordGuilds(accessToken: string): Promise<DiscordGu
       const guilds = await readDiscordJson<DiscordGuildSummary[]>(response);
       if (!Array.isArray(guilds)) throw new ReadDependencyUnavailableError({});
       return guilds;
-    }
+    },
+    { operation: 'list_guilds' }
   );
 }
 
