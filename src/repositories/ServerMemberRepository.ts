@@ -13,7 +13,6 @@ export interface DiscordMemberPendingStateUpdate {
 }
 
 export interface VerifiedMemberStateInput {
-  expectedJoinDate?: Date;
   lastStatusChange?: Date;
   lastVerifiedAt: string;
   updatedBy: string;
@@ -335,8 +334,6 @@ export class ServerMemberRepository implements IServerMemberRepository {
           updated_by = ${input.updatedBy}
         WHERE member.server_id = ${serverId}
           AND member.user_id = ${userId}
-          AND (${input.expectedJoinDate ?? null}::timestamptz IS NULL OR
-            (member.join_date=${input.expectedJoinDate ?? null}::timestamptz AND member.verification_status IN ('pending','verified')))
           AND NOT EXISTS (
             SELECT 1
             FROM verification_events AS pending_case

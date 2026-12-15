@@ -53,13 +53,28 @@ export async function trapProtocolRevision(
 
 // Match report-ban admission, then setup and CAPTCHA completion. Read the evidence again
 // after waiting for locks. No transaction spans a network operation.
-async function lockTrapCheck(tx: Prisma.TransactionClient, target: TrapCheckTarget): Promise<void> {
+async function lockTrapCheck(
+  tx: Prisma.TransactionClient,
+  target: TrapCheckTarget
+): Promise<boolean> {
   const { serverId, userId, verificationEventId } = target;
   await tx.$queryRaw`SELECT id FROM moderation_action_requests
     WHERE server_id=${serverId} AND target_user_id=${userId} AND action_type='ban_observed_detection'
     ORDER BY id FOR UPDATE`;
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify(['report-ban-case-admission', serverId, userId])},0))`;
+  // Opening an observed case locks its intake before its detection. Queue writers also
+  // hold the intake while taking a server FK lock. Wait here before locking either row.
+  const candidate = Prisma.sql`server_id=${serverId}
+    AND (confirmed_target_user_id=${userId} OR status IN ('collecting_evidence','needs_reporter_confirmation','needs_admin_confirmation','submitted'))`;
+  const intakes = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT id FROM report_intakes WHERE ${candidate} ORDER BY id FOR SHARE`;
   await tx.$queryRaw`SELECT guild_id FROM servers WHERE guild_id=${serverId} FOR UPDATE`;
+  // The server lock fences inserts. Refuse an intake admitted during the wait without
+  // taking another intake lock in the reverse order, even if its target is still unset.
+  const admitted = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT id FROM report_intakes WHERE ${candidate}
+      AND NOT (id::text = ANY(${intakes.map(({ id }) => id)}::text[])) LIMIT 1`;
+  if (admitted.length) return false;
   await tx.$queryRaw`SELECT id FROM verification_events WHERE server_id=${serverId} AND user_id=${userId}
     ORDER BY id FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM captcha_challenges WHERE verification_event_id=${verificationEventId}::uuid FOR UPDATE`;
@@ -67,16 +82,13 @@ async function lockTrapCheck(tx: Prisma.TransactionClient, target: TrapCheckTarg
   await tx.$queryRaw`SELECT user_id FROM server_members WHERE server_id=${serverId} AND user_id=${userId} FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM detection_events WHERE (server_id=${serverId} AND user_id=${userId})
     OR latest_verification_event_id=${verificationEventId}::uuid ORDER BY id FOR SHARE`;
-  // The confirmed target can be assigned to an already open intake without inserting any row.
-  await tx.$queryRaw`SELECT id FROM report_intakes WHERE server_id=${serverId}
-    AND (confirmed_target_user_id=${userId} OR status IN ('collecting_evidence','needs_reporter_confirmation','needs_admin_confirmation','submitted'))
-    ORDER BY id FOR SHARE`;
   await tx.$queryRaw`SELECT id FROM role_quarantine_snapshots WHERE server_id=${serverId} AND user_id=${userId}
     AND status='active' FOR UPDATE`;
   if (target.phase !== 'issue') {
     await tx.$queryRaw`SELECT id FROM captcha_challenge_requests WHERE captcha_challenge_id=${target.challengeId}::uuid FOR SHARE`;
     await tx.$queryRaw`SELECT id FROM captcha_challenge_attempts WHERE captcha_challenge_id=${target.challengeId}::uuid FOR SHARE`;
   }
+  return true;
 }
 
 interface TrapEvidence {
@@ -154,13 +166,23 @@ async function readEvidence(
   return row;
 }
 
-// A verified case is immediately visible to the independent restoration sweep. Record the
-// policy-managed skip in the very same transaction so recovery cannot regrant a trap role.
-export async function settleTrapSnapshot(
+// Commit the membership and the exact quarantine with the case. The sweep and a receipt
+// retry must never see a verified case that still needs role or member changes.
+export async function settleTrapRelease(
   tx: Prisma.TransactionClient,
   binding: TrapCheckBinding,
   actorId: string
 ): Promise<void> {
+  const verified = await tx.$executeRaw`
+    UPDATE server_members SET case_role_active=false,verification_status='verified',
+      last_verified_at=now(),last_status_change=now(),updated_by=${actorId}
+    WHERE server_id=${binding.serverId} AND user_id=${binding.userId}
+      AND join_date=${new Date(binding.joinedAt)}::timestamptz
+      AND case_role_active IS TRUE AND verification_status='pending' AND NOT discord_member_pending
+      AND NOT EXISTS(SELECT 1 FROM verification_events WHERE server_id=${binding.serverId}
+        AND user_id=${binding.userId} AND status='pending')
+  `;
+  if (verified !== 1) throw new Error('The trap case membership changed before verification.');
   if (!binding.snapshotId) return;
   const updated = await tx.$executeRaw`
     UPDATE role_quarantine_snapshots SET status='restored',updated_at=now(),restored_at=now(),restored_by=${actorId},
@@ -226,7 +248,7 @@ export async function reviewTrapCheck(
   expected?: TrapCheckBinding
 ): Promise<TrapCheckReview> {
   if (target.caseRevision !== 0) return unavailable;
-  await lockTrapCheck(tx, target);
+  if (!(await lockTrapCheck(tx, target))) return unavailable;
   const state = await loadPublishedProtocol(createBotQueryClient(tx), target.serverId);
   const active = currentProtocol(state);
   if (active.rule.trap === 'manual') return unavailable;

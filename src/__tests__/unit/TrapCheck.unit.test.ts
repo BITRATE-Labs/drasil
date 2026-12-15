@@ -1,6 +1,10 @@
 import { trapFixture, trapMember } from '../fakes/trapMember';
 import { checkTrapMember } from '../../services/captcha/trapMember';
-import type { IRoleManager } from '../../services/RoleManager';
+import { RoleManager, type IRoleManager } from '../../services/RoleManager';
+import { PermissionFlagsBits as P } from 'discord.js';
+import type { IConfigService } from '../../config/ConfigService';
+import type { IVerificationEventRepository } from '../../repositories/VerificationEventRepository';
+import { compensateTrapRelease } from '../../services/captcha/trapRelease';
 
 describe('Fresh trap-role execution prerequisites', () => {
   const trap = trapFixture();
@@ -45,6 +49,44 @@ describe('Fresh trap-role execution prerequisites', () => {
     if (reason === 'lost safety')
       jest.mocked(rolesManager.assertSafeCaseRole).mockRejectedValue(new Error('changed'));
     expect(await read()).toBeNull();
+  });
+  const manager = new RoleManager({
+    getServerConfig: jest.fn().mockResolvedValue({
+      verification_channel_id: trap.verificationChannelId,
+      case_role_id: trap.caseRoleId,
+    }),
+  } as unknown as IConfigService);
+  it.each(['issue', 'pass', 'cleaned'] as const)(
+    'checks fresh case-role overwrites during %s',
+    async (phase) => {
+      const { member, caseAllows, held } = trapMember(trap);
+      if (phase === 'cleaned') held.delete(trap.roleId);
+      caseAllows.set(
+        trap.verificationChannelId,
+        P.ViewChannel | P.ReadMessageHistory | P.SendMessagesInThreads
+      );
+      expect(await checkTrapMember(member, trap, manager, phase)).toBe(member);
+      caseAllows.set(trap.adminChannelId, P.ViewChannel);
+      expect(await checkTrapMember(member, trap, manager, phase)).toBeNull();
+      caseAllows.set(trap.adminChannelId, 0n);
+      caseAllows.set(trap.verificationChannelId, P.AttachFiles);
+      expect(await checkTrapMember(member, trap, manager, phase)).toBeNull();
+    }
+  );
+  it('refuses an unsafe compensation after a previously safe role gains channel access', async () => {
+    const { member, caseAllows, held } = trapMember(trap);
+    expect(await checkTrapMember(member, trap, manager, 'pass')).toBe(member);
+    held.delete(trap.caseRoleId);
+    held.delete(trap.roleId);
+    caseAllows.set(trap.adminChannelId, P.SendMessages);
+    const events = {
+      findByUserAndServer: jest.fn().mockResolvedValue([{ status: 'pending' }]),
+    } as unknown as IVerificationEventRepository;
+    expect(await compensateTrapRelease(member, trap, events, manager)).toBe(
+      'trap_compensation_failed'
+    );
+    expect(member.roles.add).not.toHaveBeenCalled();
+    expect(held.has(trap.caseRoleId)).toBe(false);
   });
   it('never authorizes adding a separate access role or regranting a quarantined trap', async () => {
     const binding = { ...trap, memberAccessRoleId: '910000000000000088', snapshotId: 'snapshot' };

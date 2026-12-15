@@ -105,7 +105,11 @@ export async function compensateTrapRelease(
   const fresh = await sameMembership(member, trap);
   if (!fresh) return 'trap_compensation_failed';
   if (fresh.roles.cache.has(trap.caseRoleId)) return 'trap_role_review';
-  if (!(await roles.assignCaseRole(fresh, trap.caseRoleId).catch(() => false)))
+  if (
+    !(await roles
+      .assignCaseRole(fresh, trap.caseRoleId, { verificationChannelId: trap.verificationChannelId })
+      .catch(() => false))
+  )
     return 'trap_compensation_failed';
   const restored = await sameMembership(member, trap);
   return restored?.roles.cache.has(trap.caseRoleId)

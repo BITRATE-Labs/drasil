@@ -97,6 +97,9 @@ integration('Trap check admission and release', () => {
     'delivery',
     'delivery race',
     'recovery',
+    'newer snapshot',
+    'newer pending snapshot',
+    'newer restriction',
     'commit race',
     'handoff retry',
   ] as const)('runs a real trap case through the bound queue with %s', async (scenario) => {
@@ -231,6 +234,9 @@ integration('Trap check admission and release', () => {
       responseMode: 'restrict',
     });
     const event = await cases.findActiveByUserAndServer(userId, serverId);
+    expect(
+      (event?.metadata as { action_failures?: unknown[] } | null)?.action_failures ?? []
+    ).toEqual([]);
     expect(event?.metadata).toMatchObject({
       trap_protocol_revision: 1,
       trap_case_role_id: caseRoleId,
@@ -284,18 +290,27 @@ integration('Trap check admission and release', () => {
         },
       })
     ).toBe('passed');
-    if (scenario !== 'staff')
-      expect(
-        await challenges.reviewTrapCheck({
-          phase: 'pass',
-          serverId,
-          userId,
-          verificationEventId: event.id,
-          caseRevision: event.case_revision,
-          challengeId: challenge.id,
-          generation: 1,
-        })
-      ).toMatchObject({ outcome: 'restore' });
+    if (scenario !== 'staff') {
+      const initial = await challenges.reviewTrapCheck({
+        phase: 'pass',
+        serverId,
+        userId,
+        verificationEventId: event.id,
+        caseRevision: event.case_revision,
+        challengeId: challenge.id,
+        generation: 1,
+      });
+      if (initial.outcome !== 'restore') {
+        const evidence = await prisma.$queryRaw`
+          SELECT c.requested_at,c.delivered_at,a.created_at,a.validated_at,c.passed_at,clock_timestamp() AS examined_at,
+            c.requested_at=r.requested_at AS same_request,a.validated_at=c.passed_at AS same_validation
+          FROM captcha_challenges c JOIN captcha_challenge_requests r ON r.captcha_challenge_id=c.id
+          JOIN captcha_challenge_attempts a ON a.captcha_challenge_id=c.id WHERE c.id=${challenge.id}::uuid`;
+        throw new Error(
+          `Expected an eligible release before injecting the scenario. ${initial.reason} ${JSON.stringify(evidence)}`
+        );
+      }
+    }
     const runtime = createBotCaptchaRuntime({
       client,
       configService: config,
@@ -307,6 +322,7 @@ integration('Trap check admission and release', () => {
       userModerationService: moderation,
       confirmations: { verify: jest.fn().mockResolvedValue(false) },
     });
+    const reviews = jest.spyOn(challenges, 'reviewTrapCheck');
     async function run() {
       const row = await prisma.moderation_action_requests.findFirstOrThrow({
         where: { action_type: 'apply_captcha_pass' },
@@ -315,7 +331,12 @@ integration('Trap check admission and release', () => {
       if (!request) throw new Error('Missing queue item');
       const { context: requestContext, command } = await runtime.decodeRequest(request);
       if (command.kind !== 'apply_captcha_pass') throw new Error('Unexpected queue command');
-      return runtime.forRequest(request).execute(requestContext, command);
+      const result = await runtime.forRequest(request).execute(requestContext, command);
+      // The runtime safely holds on a failed read. A test must never count that as policy coverage.
+      for (const review of reviews.mock.results) {
+        if (review.type === 'return') await review.value;
+      }
+      return result;
     }
     if (scenario === 'permission') permission.mockReturnValue(false);
     if (scenario === 'report') await signal('user_report');
@@ -325,9 +346,81 @@ integration('Trap check admission and release', () => {
       await expect(run()).rejects.toThrow('Failed to notify moderators');
       permission.mockReturnValue(true);
     }
-    if (scenario === 'recovery') {
+    if (
+      scenario === 'recovery' ||
+      scenario === 'newer restriction' ||
+      scenario === 'newer snapshot' ||
+      scenario === 'newer pending snapshot'
+    ) {
       threads.resolveVerificationThread.mockRejectedValueOnce(new Error('Thread unavailable'));
       await expect(run()).rejects.toThrow('Thread unavailable');
+    }
+    if (scenario === 'newer restriction') {
+      // A different restriction can be active before there is another pending case row.
+      const laterRole = '910000000000000098';
+      held.set(laterRole, { ...roles.get(caseRoleId)!, id: laterRole });
+      await prisma.servers.update({
+        where: { guild_id: serverId },
+        data: { case_role_id: laterRole },
+      });
+      await prisma.server_members.updateMany({
+        data: {
+          case_role_active: true,
+          verification_status: 'pending',
+          updated_by: 'later-staff',
+        },
+      });
+      const before = await prisma.server_members.findFirstOrThrow();
+      expect(await run()).toMatchObject({
+        kind: 'outcome',
+        outcome: { effect: 'held', resolved: false },
+      });
+      expect(notifications.notifyCaptchaAttention).toHaveBeenCalledWith(
+        expect.objectContaining({ id: event.id }),
+        'trap_role_review'
+      );
+      expect(await prisma.server_members.findFirstOrThrow()).toEqual(before);
+      expect(held.has(laterRole)).toBe(true);
+      expect(roleManager.removeCaseRole).toHaveBeenCalledTimes(1);
+      expect(roleManager.assignCaseRole).toHaveBeenCalledTimes(1);
+      return;
+    }
+    if (scenario === 'newer snapshot' || scenario === 'newer pending snapshot') {
+      const pending = scenario === 'newer pending snapshot';
+      // A later case may already own a fresh active snapshot before this receipt is retried.
+      const newer = await cases.createFromDetection(
+        null,
+        serverId,
+        userId,
+        pending ? VerificationStatus.PENDING : VerificationStatus.VERIFIED
+      );
+      await prisma.$executeRaw`UPDATE server_members SET last_verified_at=clock_timestamp(),updated_by='later-staff'
+        WHERE server_id=${serverId} AND user_id=${userId}`;
+      const audit = await prisma.server_members.findFirstOrThrow();
+      const before = await prisma.role_quarantine_snapshots.create({
+        data: {
+          server_id: serverId,
+          user_id: userId,
+          verification_event_id: newer.id,
+          mode: 'on',
+          original_role_ids: [roleId],
+          planned_role_ids: [roleId],
+          removed_role_ids: [roleId],
+          metadata: { owner: 'newer' },
+        },
+      });
+      expect(await run()).toMatchObject({
+        kind: 'outcome',
+        outcome: { effect: pending ? 'held' : 'resolved', resolved: !pending },
+      });
+      expect(roleManager.assignCaseRole).toHaveBeenCalledTimes(1);
+      expect(
+        await prisma.role_quarantine_snapshots.findUnique({ where: { id: before.id } })
+      ).toEqual(before);
+      expect(await prisma.server_members.findFirstOrThrow()).toEqual(audit);
+      expect(member.roles.add).not.toHaveBeenCalled();
+      expect(roleManager.removeCaseRole).toHaveBeenCalledTimes(1);
+      return;
     }
     const outcome = await run();
     if (['staff', 'report', 'permission', 'commit race', 'handoff retry'].includes(scenario)) {
@@ -513,6 +606,17 @@ integration('Trap check admission and release', () => {
         captcha_resolution: { challenge_id: challenge.id, generation: 1, protocol_revision: 1 },
       },
     });
+    expect(await prisma.server_members.findFirstOrThrow()).toMatchObject({
+      verification_status: 'verified',
+      case_role_active: false,
+      updated_by: 'drasil:captcha',
+    });
+    expect(
+      await prisma.$queryRaw`
+      SELECT v.resolved_at=m.last_verified_at AND v.resolved_at=m.last_status_change AND v.resolved_at>=c.passed_at AS committed
+      FROM verification_events v JOIN server_members m ON m.server_id=v.server_id AND m.user_id=v.user_id
+      JOIN captcha_challenges c ON c.verification_event_id=v.id WHERE v.id=${completion.id}::uuid`
+    ).toEqual([{ committed: true }]);
     expect(await cases.completeCaptchaVerification(completion)).toBeNull();
   });
 
@@ -558,6 +662,89 @@ integration('Trap check admission and release', () => {
     });
     expect(await challenges.reviewTrapCheck(input)).toMatchObject({ outcome: 'staff' });
   });
+
+  it.each([
+    'observed detection',
+    'unrelated queue item',
+    'newly admitted report',
+    'untargeted intake',
+  ] as const)(
+    'serializes a concurrent report writer before resolving a trap case with %s',
+    async (scenario) => {
+      const { completion } = await pass();
+      const reporter = '910000000000000080';
+      await prisma.users.create({ data: { discord_id: reporter, username: 'Example reporter' } });
+      const intake = await prisma.report_intakes.create({
+        data: {
+          server_id: serverId,
+          reporter_id: reporter,
+          status: scenario === 'observed detection' ? 'submitted' : 'collecting_evidence',
+          thread_id: 'report-thread',
+          confirmed_target_user_id: scenario === 'observed detection' ? userId : null,
+        },
+      });
+      const detection =
+        scenario === 'observed detection'
+          ? await prisma.detection_events.create({
+              data: {
+                server_id: serverId,
+                user_id: userId,
+                detection_type: 'user_report',
+                confidence: 1,
+                reasons: [],
+                metadata: { reportIntakeId: intake.id },
+              },
+            })
+          : null;
+      let resolution!: ReturnType<VerificationEventRepository['completeCaptchaVerification']>;
+      await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM report_intakes WHERE id=${intake.id}::uuid FOR UPDATE`;
+        resolution = cases.completeCaptchaVerification(completion);
+        void resolution.catch(() => undefined);
+        // Observe the other transaction waiting on this writer before taking the next lock.
+        let waiting = false;
+        for (let i = 0; i < 100 && !waiting; i++) {
+          const rows = await tx.$queryRaw<Array<{ waiting: boolean }>>`
+            SELECT EXISTS(SELECT 1 FROM pg_locks
+              WHERE NOT granted AND pid<>pg_backend_pid() AND pg_backend_pid()=ANY(pg_blocking_pids(pid))) AS waiting`;
+          waiting = rows[0].waiting;
+        }
+        expect(waiting).toBe(true);
+        if (detection) {
+          await tx.$executeRaw`UPDATE detection_events SET metadata=metadata||'{"observed_action":"open_case"}'::jsonb WHERE id=${detection.id}::uuid`;
+        } else if (scenario === 'unrelated queue item') {
+          await tx.moderation_queue_items.create({
+            data: {
+              server_id: serverId,
+              user_id: reporter,
+              item_type: 'report_thread_attention',
+              report_intake_id: intake.id,
+              source_thread_id: intake.thread_id,
+            },
+          });
+        } else {
+          await tx.report_intakes.create({
+            data: {
+              server_id: serverId,
+              reporter_id: reporter,
+              status: scenario === 'untargeted intake' ? 'collecting_evidence' : 'submitted',
+              confirmed_target_user_id: scenario === 'untargeted intake' ? null : userId,
+            },
+          });
+        }
+      });
+      const result = await resolution;
+      if (scenario === 'unrelated queue item') {
+        expect(result?.status).toBe(VerificationStatus.VERIFIED);
+        expect(
+          await prisma.moderation_queue_items.count({ where: { report_intake_id: intake.id } })
+        ).toBe(1);
+      } else {
+        expect(result).toBeNull();
+        expect((await cases.findById(completion.id))?.status).toBe(VerificationStatus.PENDING);
+      }
+    }
+  );
 
   const mutations = {
     'missing evidence': async ({ detection }: Fixture) => {

@@ -60,10 +60,12 @@ method, and outages never substitute another method.
   Another pending case, an outstanding report, competing evidence or uncertain
   role work keeps the case with staff. A moderator retry is evidence only.
 - For an eligible release, the role gate clears the trap role before Drasil
-  removes the case role. It grants no roles. An exact trap-only quarantine is
-  closed with a recorded skip so recovery cannot restore the trap role. A
-  refused commit restores the same restriction for a still-pending membership.
-  Staff receive a reason if they need to check the case or repair the role.
+  removes the case role. It grants no access roles. One transaction verifies
+  the case and membership and closes an exact trap-only quarantine with a
+  recorded skip. Retrying a receipt leaves later roles, snapshots and member
+  history alone. If the commit fails, Drasil attempts to reapply the original
+  restriction only while the case role and verification channel remain safe.
+  A changed channel permission or an unconfirmed repair goes to staff.
 - Failure, expiry, delivery failure, and bypass keep the case pending. No CAPTCHA
   outcome kicks or bans a member. Defaults remain 24 hours, five invalid
   submissions, and `evidence_only`; selecting a method does not enable resolution.

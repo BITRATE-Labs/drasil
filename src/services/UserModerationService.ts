@@ -1695,6 +1695,29 @@ export class UserModerationService implements IUserModerationService, ICombinedB
     const storedMember = alreadyResolvedByCaptcha
       ? await this.serverMemberRepository.findByServerAndUser(member.guild.id, member.id)
       : null;
+    if (trapCase) {
+      // Trap releases already settled the bound membership and snapshot at commit.
+      // Recovery owns only the original case receipts, never a later restriction or audit.
+      if (remainingPending.length) return { status: 'held', reason: 'other_pending_case' };
+      if (
+        alreadyResolvedByCaptcha &&
+        (!storedMember ||
+          storedMember.join_date?.toISOString() !== captchaResolution.joined_at ||
+          storedMember.case_role_active !== false ||
+          storedMember.verification_status !== VerificationStatus.VERIFIED ||
+          storedMember.discord_member_pending !== false)
+      )
+        return { status: 'held', reason: 'trap_role_review' };
+      return this.finalizeCommittedCaptchaResolution(
+        member,
+        completed,
+        input,
+        completed.resolved_at ?? resolvedAt,
+        actorId,
+        actorLabel,
+        null
+      );
+    }
     if (
       remainingPending.length > 0 &&
       (!alreadyResolvedByCaptcha || storedMember?.case_role_active !== true)
@@ -1705,7 +1728,6 @@ export class UserModerationService implements IUserModerationService, ICombinedB
       }
     } else if (
       alreadyResolvedByCaptcha &&
-      !trapCase &&
       remainingPending.length === 0 &&
       storedMember?.case_role_active === true
     ) {
@@ -1717,9 +1739,7 @@ export class UserModerationService implements IUserModerationService, ICombinedB
     const restoreResult =
       remainingPending.length === 0
         ? await this.tryRestoreRoleQuarantine(member, completed, { id: actorId } as User, {
-            // Trap policy can retain an existing removal. It never authorizes a grant.
             canRestoreRole: async () =>
-              !trapCase &&
               !(
                 await this.verificationEventRepository.findByUserAndServer(
                   member.id,
@@ -1729,8 +1749,6 @@ export class UserModerationService implements IUserModerationService, ICombinedB
           })
         : { verificationEvent: completed, metadata: null };
     completed = restoreResult.verificationEvent ?? completed;
-    if (trapCase && restoreResult.metadata && restoreResult.metadata.status !== 'restored')
-      return { status: 'held', reason: 'trap_role_review' };
     const pendingAfterRestoration = (
       await this.verificationEventRepository.findByUserAndServer(member.id, member.guild.id)
     ).filter((event) => event.status === VerificationStatus.PENDING);
@@ -1775,7 +1793,6 @@ export class UserModerationService implements IUserModerationService, ICombinedB
       member.guild.id,
       member.id,
       {
-        ...(trapCase ? { expectedJoinDate: member.joinedAt ?? undefined } : {}),
         ...(memberStateChanged ? { lastStatusChange: new Date() } : {}),
         lastVerifiedAt: resolvedAt.toISOString(),
         updatedBy: actorId,
@@ -1786,7 +1803,6 @@ export class UserModerationService implements IUserModerationService, ICombinedB
         await this.verificationEventRepository.findByUserAndServer(member.id, member.guild.id)
       ).filter((event) => event.status === VerificationStatus.PENDING);
       if (pendingAtFinalWrite.length === 0) {
-        if (trapCase) return { status: 'held', reason: 'trap_role_review' };
         throw new Error(`Failed to finalize member state for CAPTCHA case ${completed.id}.`);
       }
       const roleRestored = await this.roleManager.assignCaseRole(member);

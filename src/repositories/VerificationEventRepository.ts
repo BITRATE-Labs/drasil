@@ -1,4 +1,4 @@
-import { reviewTrapCheck, settleTrapSnapshot, type TrapCheckBinding } from './trapCheck';
+import { reviewTrapCheck, settleTrapRelease, type TrapCheckBinding } from './trapCheck';
 import type { ExpectedCaseRevision } from '@drasil/application';
 import {
   reportBanPhases,
@@ -721,10 +721,10 @@ export class VerificationEventRepository implements IVerificationEventRepository
           // The complete trap decision, including independent reports, is locked above.
           const resolved = await transaction.$queryRaw<VerificationEvent[]>`
             UPDATE verification_events AS v SET status='verified',resolved_by=${input.resolvedBy},
-              resolved_at=${input.resolvedAt},notes='Security check completed.',updated_at=now(),
+              resolved_at=now(),notes='Security check completed.',updated_at=now(),
               metadata=v.metadata || jsonb_build_object('captcha_resolution',jsonb_build_object(
                 'challenge_id',${input.challengeId}::text,'generation',${input.generation}::integer,
-                'resolved_at',${input.resolvedAt.toISOString()}::text,
+                'resolved_at',to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
                 'protocol_revision',${review.binding.revision}::integer,
                 'case_role_id',${review.binding.caseRoleId}::text,
                 'trap_role_id',${review.binding.roleId}::text,
@@ -738,7 +738,7 @@ export class VerificationEventRepository implements IVerificationEventRepository
             RETURNING v.*
           `;
           const completed = resolved.at(0);
-          if (completed) await settleTrapSnapshot(transaction, review.binding, input.resolvedBy);
+          if (completed) await settleTrapRelease(transaction, review.binding, input.resolvedBy);
           return completed ?? null;
         }
         // Separate lock statements preserve the parent order and force a fresh snapshot after waits.

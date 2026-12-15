@@ -7,7 +7,7 @@ import { getDetectionResponseSettings } from '../utils/detectionResponseSettings
 import { getCaseResponderSettings } from '../utils/caseResponderSettings';
 import { getManualIntakeSettings } from '../utils/manualIntakeSettings';
 import { getRoleGateSettings } from '../utils/roleGateSettings';
-import { CASE_ROLE_VERIFICATION_MANAGED_PERMISSION_BITS } from '../utils/verificationChannelPermissions';
+import { hasUnsafeCaseRoleChannelAllow } from '../utils/verificationChannelPermissions';
 
 export type SetupDiagnosticSeverity = 'error' | 'warning';
 
@@ -560,11 +560,7 @@ export class SetupDiagnosticsService implements ISetupDiagnosticsService {
       };
       const overwrite = candidate.permissionOverwrites?.cache?.get?.(caseRoleId);
       const allow = overwrite?.allow?.bitfield ?? 0n;
-      const unmanagedAllow =
-        candidate.id === verificationChannelId
-          ? allow & ~CASE_ROLE_VERIFICATION_MANAGED_PERMISSION_BITS
-          : allow;
-      if (unmanagedAllow !== 0n) {
+      if (hasUnsafeCaseRoleChannelAllow(allow, candidate.id, verificationChannelId)) {
         return true;
       }
     }

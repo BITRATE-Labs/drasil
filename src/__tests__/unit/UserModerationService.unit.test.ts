@@ -364,11 +364,13 @@ describe('UserModerationService (unit)', () => {
         expect(result).toEqual({ status: 'resolved' });
         expect(commit).toHaveBeenCalledWith(expect.objectContaining({ trap }));
         expect(roleManager.removeCaseRole).toHaveBeenCalledWith(member, trap.caseRoleId);
-        expect(await quarantine.restoreMemberRoles.mock.calls[0][2]?.canRestoreRole()).toBe(false);
+        expect(quarantine.restoreMemberRoles).not.toHaveBeenCalled();
       } else {
         expect(result.status).toBe('held');
         if (scenario === 'stale commit' || scenario === 'failed compensation') {
-          expect(roleManager.assignCaseRole).toHaveBeenCalledWith(member, trap.caseRoleId);
+          expect(roleManager.assignCaseRole).toHaveBeenCalledWith(member, trap.caseRoleId, {
+            verificationChannelId: trap.verificationChannelId,
+          });
           if (scenario === 'failed compensation')
             expect(result.reason).toBe('trap_compensation_failed');
         } else {

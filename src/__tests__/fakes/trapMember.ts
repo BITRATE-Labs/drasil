@@ -1,4 +1,4 @@
-import { ChannelType, type GuildMember } from 'discord.js';
+import { ChannelType, PermissionsBitField, type GuildMember } from 'discord.js';
 import { CaptchaChallengePassEffect } from '../../repositories/types';
 import type { TrapCheckBinding } from '../../repositories/trapCheck';
 
@@ -70,6 +70,10 @@ export function trapMember(trap: TrapCheckBinding) {
   const held = new Map(roles);
   if (trap.snapshotId) held.delete(trap.roleId);
   const fetchMember = jest.fn();
+  const caseAllows = new Map<string, bigint>([
+    [trap.adminChannelId, 0n],
+    [trap.verificationChannelId, 0n],
+  ]);
   const member = {
     id: trap.userId,
     user: { id: trap.userId, bot: false, username: 'example', tag: 'example' },
@@ -88,7 +92,23 @@ export function trapMember(trap: TrapCheckBinding) {
       roles: { cache: roles, fetch: jest.fn(async (id: string) => roles.get(id)) },
       members: { me: bot, fetchMe: jest.fn().mockResolvedValue(bot), fetch: fetchMember },
       channels: {
-        fetch: jest.fn(async (id: string) => (id === trap.threadId ? thread : channel(id))),
+        fetch: jest.fn(async (id?: string) =>
+          id
+            ? id === trap.threadId
+              ? thread
+              : channel(id)
+            : new Map(
+                Array.from(caseAllows, ([channelId, bits]) => [
+                  channelId,
+                  {
+                    ...channel(channelId),
+                    permissionOverwrites: {
+                      cache: new Map([[trap.caseRoleId, { allow: new PermissionsBitField(bits) }]]),
+                    },
+                  },
+                ])
+              )
+        ),
       },
     },
   };
@@ -101,5 +121,6 @@ export function trapMember(trap: TrapCheckBinding) {
     bot,
     thread,
     fetchMember,
+    caseAllows,
   };
 }

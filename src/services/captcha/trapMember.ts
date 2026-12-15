@@ -86,7 +86,9 @@ export async function checkTrapMember(
       )
         return null;
     }
-    await roleManager.assertSafeCaseRole(member, trap.caseRoleId);
+    await roleManager.assertSafeCaseRole(member, trap.caseRoleId, {
+      verificationChannelId: trap.verificationChannelId,
+    });
     return member;
   } catch {
     return null;
