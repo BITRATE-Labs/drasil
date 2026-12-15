@@ -109,7 +109,7 @@ for (const status of [401, 403]) {
     fixtures.setProviderFailure('directory', status);
     await page.goto('/admin');
     const signIn = page.getByRole('alert').getByRole('link', { name: 'Sign in with Discord' });
-    await expect(signIn).toHaveAttribute('href', '/api/auth/discord?returnTo=/admin');
+    await expect(signIn).toHaveAttribute('href', '/api/auth/discord?returnTo=%2Fadmin');
     await expect(page.getByRole('article')).toHaveCount(0);
     await expect(page.getByText('Controlled provider failure')).toHaveCount(0);
     await signIn.hover();
@@ -118,12 +118,66 @@ for (const status of [401, 403]) {
   });
 }
 
+for (const [section, failure] of [
+  ['history', 500],
+  ['setup', 524],
+] as const) {
+  const destination = `/admin/guild/${id.guild}/${section}`;
+
+  test(`${section} waits for access before showing any server information`, async ({ page }) => {
+    const release = fixtures.pauseDirectory();
+    const status = page.getByRole('status').filter({ hasText: 'Checking your access' });
+    try {
+      await page.goto(destination, { waitUntil: 'commit' });
+      await expect(status).toBeVisible();
+      await expect(page.getByText('Moderation test server', { exact: true })).toHaveCount(0);
+      await expect(page.getByRole('navigation', { name: 'Workspace' })).toHaveCount(0);
+    } finally {
+      release();
+    }
+    await expect(page.getByRole('navigation', { name: 'Workspace' })).toBeVisible();
+    await expect(status).toHaveCount(0);
+  });
+
+  test(`${section} can recover in place after a Discord ${failure}`, async ({ page }) => {
+    fixtures.setProviderFailure('directory', failure);
+    await page.goto(destination);
+    const retry = page.getByRole('alert').getByRole('link', { name: 'Try again' });
+    await expect(retry).toHaveAttribute('href', destination);
+    await expect(page.getByText('Controlled provider failure')).toHaveCount(0);
+    await expect(page.getByRole('navigation', { name: 'Workspace' })).toHaveCount(0);
+    expect(fixtures.calls.filter((call) => call.includes('/users/@me/guilds'))).toHaveLength(1);
+    fixtures.setProviderFailure('directory');
+    await retry.click();
+    await expect(page).toHaveURL(destination);
+    await expect(page.getByRole('navigation', { name: 'Workspace' })).toBeVisible();
+  });
+
+  test(`${section} preserves the sign-in destination when Discord declines access`, async ({
+    page,
+  }) => {
+    fixtures.setProviderFailure('directory', 401);
+    await page.goto(destination);
+    const link = page.getByRole('alert').getByRole('link', { name: 'Sign in with Discord' });
+    await expect(link).toBeVisible();
+    const target = new URL((await link.getAttribute('href'))!, page.url());
+    expect(target.pathname).toBe('/api/auth/discord');
+    expect(target.searchParams.get('returnTo')).toBe(destination);
+    await expect(page.getByRole('navigation', { name: 'Workspace' })).toHaveCount(0);
+  });
+}
+
 test('signed-out visitors return to their original destination after Discord sign-in', async ({
   context,
   page,
 }) => {
   await context.clearCookies();
-  for (const destination of ['/admin', '/report']) {
+  for (const destination of [
+    '/admin',
+    '/report',
+    `/admin/guild/${id.guild}/history`,
+    `/admin/guild/${id.guild}/setup`,
+  ]) {
     const response = await page.request.get(destination, { maxRedirects: 0 });
     expect(response.status()).toBe(307);
     const signIn = new URL(response.headers().location, response.url());
@@ -166,7 +220,8 @@ test('missing pages remain 404 and unexpected reads recover with a fresh GET', a
   expect(response?.status()).toBe(404);
   await chrome(page);
   await expect(page.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible();
-  fixtures.setProviderFailure('directory', 500);
+  // A non-authentication client error still exercises the segment's generic error boundary.
+  fixtures.setProviderFailure('directory', 400);
   await page.goto('/admin');
   await chrome(page);
   await expect(
