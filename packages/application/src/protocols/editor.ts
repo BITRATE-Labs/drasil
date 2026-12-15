@@ -264,7 +264,8 @@ export function resolveProtocolEdit(
     return {
       kind: 'question',
       field: 'invitedReplies',
-      question: 'Should staff review an artist answering a commission request in another channel?',
+      question:
+        'Should staff review replies to commission requests in any channel, including the selected one?',
     };
   const threshold = repeat ?? existing?.repeat;
   if (!threshold) return repeatQuestion;

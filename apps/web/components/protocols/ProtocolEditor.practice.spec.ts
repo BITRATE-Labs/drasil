@@ -43,7 +43,7 @@ test('Undo restores the latest sentence, clarified answers and unsubmitted limit
   await minutes.fill('82');
   await replaceAndUndo(page);
   await expect(page.getByLabel('Permitted channel')).toHaveValue(second);
-  await expect(page.getByLabel('Invited replies elsewhere')).toHaveValue('allow');
+  await expect(page.getByLabel('Invited replies in any channel')).toHaveValue('allow');
   await expect(count).toHaveValue('7');
   await expect(minutes).toHaveValue('82');
   await page.getByRole('button', { name: 'Compare outcomes' }).click();
@@ -60,7 +60,7 @@ test('Undo restores unsubmitted revisions, leaving invalid fields editable until
   await page.getByRole('button', { name: 'Rehearse rule' }).click();
   await page.getByRole('button', { name: 'Revise draft' }).click();
   const channel = page.getByLabel('Permitted channel');
-  const invited = page.getByLabel('Invited replies elsewhere');
+  const invited = page.getByLabel('Invited replies in any channel');
   const count = page.getByLabel('Distinct pitches');
   const minutes = page.getByLabel('Time window (minutes)');
   await channel.selectOption(first);

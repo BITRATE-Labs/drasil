@@ -62,6 +62,22 @@ it('authenticates real rules in the sandbox and preserves the case through Disco
   expect(loadProtocolEditor).toHaveBeenCalledWith({ guildId, caseId });
 });
 
+it('preserves a validated inbox selection through sign-in and retry only for this case', async () => {
+  const prefix = '/admin/guild/' + guildId;
+  const returnTo = prefix + '/inbox?selected=case%3A' + caseId + '&filter=active';
+  const path = prefix + '/rules?' + new URLSearchParams({ caseId, returnTo });
+  vi.mocked(loadProtocolEditor)
+    .mockResolvedValueOnce({ ok: false, code: 'authentication_required', message: 'Sign in.' })
+    .mockResolvedValue({ ok: false, code: 'unavailable', message: 'Try later.' });
+  await expect(render({ caseId, returnTo })).rejects.toThrow(
+    '/api/auth/discord?' + new URLSearchParams({ returnTo: path })
+  );
+  expect(await render({ caseId, returnTo })).toContain(path.replaceAll('&', '&amp;'));
+  expect(
+    await render({ caseId, returnTo: prefix + '/inbox?selected=case%3Aanother' })
+  ).not.toContain('another');
+});
+
 it('never shows editor, case details or setup behind a failed staff visibility check', async () => {
   vi.mocked(loadProtocolEditor).mockResolvedValue({
     ok: false,

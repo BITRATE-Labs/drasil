@@ -153,7 +153,7 @@ test('on mobile a stale rehearsal requires a fresh comparison and preserves the 
   await activate.click();
   await expect(page.getByRole('main').getByRole('alert')).toContainText('Compare again');
   await expect(text).toHaveValue(request);
-  await expect(page.getByLabel('Invited replies elsewhere')).toHaveValue('allow');
+  await expect(page.getByLabel('Invited replies in any channel')).toHaveValue('allow');
   await expect(activate).toHaveCount(0);
   await expect(rehearse).toHaveCount(0);
   await compare.click();

@@ -19,6 +19,7 @@ import type { JevProfileAnalysis } from './JevService';
 export interface AdvertisingSource {
   message: Message;
   history?: MessageContext[];
+  earlierPostPending?: boolean;
   channel: Message[];
   repository: IMessageContextRepository;
 }
@@ -169,7 +170,7 @@ export async function prepareAdvertising(
     console.warn('The published advertising rule could not be loaded.');
     return { source, guildId, evidence, revision: null, complete: false };
   }
-  if (!policy.rule.advertising) return;
+  if (!policy.rule.advertising && !policy.rule.manualAdvertising) return;
   if (!current.text)
     return { source, guildId, evidence, revision: policy.revision, complete: false };
   let complete =
@@ -202,7 +203,9 @@ export async function prepareAdvertising(
     source,
     guildId,
     revision: policy.revision,
-    windowStart: current.ref.at - policy.rule.advertising.repeat.windowMinutes * 60_000,
+    windowStart: policy.rule.advertising
+      ? current.ref.at - policy.rule.advertising.repeat.windowMinutes * 60_000
+      : undefined,
     evidence,
     complete,
     prompt: {
@@ -302,6 +305,14 @@ export async function decidePitch(
       outcome: 'staff',
       evidenceIds: [message.id],
       reason: 'The published advertising rule is unavailable.',
+    };
+  if (source.earlierPostPending && assessment.kind === 'pitch' && independent === 'clear')
+    return {
+      revision,
+      outcome: 'staff',
+      evidenceIds: [message.id],
+      reason:
+        'An earlier post may still be processing. Check recent offers before allowing this pitch.',
     };
   let state: ProtocolState;
   let verified: boolean;

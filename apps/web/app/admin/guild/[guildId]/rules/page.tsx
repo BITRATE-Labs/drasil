@@ -35,7 +35,12 @@ export default async function RulesPage({ params, searchParams }: PageProps) {
   const result = await loadProtocolEditor(scope);
   if (!result.ok) {
     if (result.code === 'invalid') notFound();
-    const path = prefix + '/rules' + (caseId ? '?' + new URLSearchParams({ caseId }) : '');
+    const query = new URLSearchParams();
+    if (caseId) {
+      query.set('caseId', caseId);
+      if (returnTo) query.set('returnTo', returnPath(prefix, caseId, returnTo));
+    }
+    const path = prefix + '/rules' + (caseId ? '?' + query : '');
     if (result.code === 'authentication_required')
       redirect('/api/auth/discord?' + new URLSearchParams({ returnTo: path }));
     return (

@@ -70,7 +70,22 @@ describe('protocol lifecycle', () => {
     expect(restored.history[3]).toEqual(revised.history[3]);
     expect(currentProtocol(first).rule.advertising).toBeNull();
     const manual = publish(restored, { kind: 'manualAdvertising' });
-    expect(currentProtocol(manual).rule).toMatchObject({ trap: 'staff', advertising: null });
+    expect(currentProtocol(manual).rule).toMatchObject({
+      trap: 'staff',
+      advertising: null,
+      manualAdvertising: true,
+    });
+    expect(
+      replayProtocol(manual, currentProtocol(manual).revision).examples.find(
+        (e) => e.id === 'portfolio'
+      )?.after.outcome
+    ).toBe('staff');
+    const resumed = publish(manual, advertising);
+    expect(currentProtocol(resumed).rule.manualAdvertising).toBeUndefined();
+    const back = publish(resumed, { kind: 'rollback', revision: currentProtocol(manual).revision });
+    expect(currentProtocol(back).rule.manualAdvertising).toBe(true);
+    const reset = publish(back, { kind: 'rollback', revision: 0 });
+    expect(currentProtocol(reset).rule.manualAdvertising).toBeUndefined();
   });
   it('requires a separate rehearsal, matching scope, active authority and the exact expected revision', () => {
     const state = emptyProtocolState(guildId);

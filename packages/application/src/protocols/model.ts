@@ -27,11 +27,15 @@ const advertisingSchema = z.strictObject({
 });
 const trapMode = z.enum(['manual', 'staff', 'restore']);
 const guidance = z.string().max(PROTOCOL_GUIDANCE_LIMIT);
-const ruleSchema = z.strictObject({
-  trap: trapMode,
-  advertising: advertisingSchema.nullable(),
-  guidance,
-});
+const ruleSchema = z
+  .strictObject({
+    trap: trapMode,
+    advertising: advertisingSchema.nullable(),
+    guidance,
+    // Absence preserves the original message response on never-configured servers.
+    manualAdvertising: z.literal(true).optional(),
+  })
+  .refine((rule) => !rule.manualAdvertising || !rule.advertising);
 export type ProtocolRule = z.infer<typeof ruleSchema>;
 
 export const protocolEditSchema = z.discriminatedUnion('kind', [
@@ -69,12 +73,13 @@ export function applyEdit(
       return { ...rule, trap: edit.mode };
     case 'advertising':
       return {
-        ...rule,
+        trap: rule.trap,
         advertising: {
           channelId: edit.channelId,
           invitedReplies: edit.invitedReplies,
           repeat: edit.repeat,
         },
+        guidance: rule.guidance,
       };
     case 'repeat':
       return (
@@ -87,7 +92,7 @@ export function applyEdit(
         }
       );
     case 'manualAdvertising':
-      return { ...rule, advertising: null };
+      return { ...rule, advertising: null, manualAdvertising: true };
     case 'guidance':
       return { ...rule, guidance: edit.text };
     case 'rollback':

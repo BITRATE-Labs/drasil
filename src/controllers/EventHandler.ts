@@ -107,6 +107,7 @@ import { buildAdminGuildOnboardingUrl } from '../utils/publicWebLinks';
 import { runSerializedGuildSetup } from '../services/SetupProvisioningService';
 
 const CHANNEL_CONTEXT_MESSAGE_LIMIT = 5;
+const PENDING_MESSAGE_SENDER_LIMIT = 1024;
 const MESSAGE_CONTEXT_PRUNE_INTERVAL_MS = 60 * 60 * 1000;
 const GLOBAL_MESSAGE_WATCHLIST_CACHE_TTL_MS = 30_000;
 const GLOBAL_MESSAGE_WATCHLIST_INITIAL_FAILURE_RETRY_MS = 5_000;
@@ -174,6 +175,7 @@ export class EventHandler implements IEventHandler {
   private manualIntakeTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private configInitializePromise: Promise<void> | null = null;
   private lastMessageContextPruneAt = 0;
+  private readonly pendingMessageSenders = new Map<string, Set<string>>();
   private globalMessageWatchlistCache: readonly GlobalMessageWatchlistEntry[] = [];
   private globalMessageWatchlistLoadedAt = 0;
   private globalMessageWatchlistRetryAfter = 0;
@@ -460,6 +462,34 @@ export class EventHandler implements IEventHandler {
     }
     if (!message.guild || !message.member) return;
 
+    // A later provider result may arrive before the prior post is durable.
+    // Track only overlapping messages, never their contents or a backlog of scans.
+    const key = message.guild.id + ':' + message.author.id;
+    if (!this.messageContextRepository || !message.content.trim())
+      return this.processMemberMessage(message, []);
+    const pending = this.pendingMessageSenders.get(key) ?? new Set<string>();
+    if (
+      pending.size >= MESSAGE_CONTEXT_USER_LIMIT ||
+      pending.has(message.id) ||
+      (!pending.size && this.pendingMessageSenders.size >= PENDING_MESSAGE_SENDER_LIMIT)
+    )
+      return this.processMemberMessage(message, null);
+    const earlier = [...pending];
+    pending.add(message.id);
+    this.pendingMessageSenders.set(key, pending);
+    try {
+      await this.processMemberMessage(message, earlier);
+    } finally {
+      pending.delete(message.id);
+      if (!pending.size) this.pendingMessageSenders.delete(key);
+    }
+  }
+
+  private async processMemberMessage(
+    message: Message,
+    earlier: readonly string[] | null
+  ): Promise<void> {
+    if (!message.guild || !message.member) return;
     await this.recordParkedQuarantineBreach(message);
 
     if (message.channel.isThread()) {
@@ -471,13 +501,13 @@ export class EventHandler implements IEventHandler {
           if (!getReportIntakeSettings(config.settings).stagedEnabled) {
             this.reportIntakeAgentService?.scheduleAnalysisForThreadMessage(message);
           }
-          this.rememberRecentMessage(message);
+          void this.rememberRecentMessage(message);
           return;
         }
       } catch (error) {
         console.error('Error handling report intake thread message:', error);
         if (this.isLikelyReportIntakeThread(message)) {
-          this.rememberRecentMessage(message);
+          void this.rememberRecentMessage(message);
           return;
         }
       }
@@ -555,8 +585,14 @@ export class EventHandler implements IEventHandler {
           const recentMessages = history?.map((row) => row.content_preview) ?? [];
           const channel = this.getCachedChannelContext(message);
           const gptMessageCheckCount = this.getGptMessageCheckCount(serverConfig.settings);
+          // Reserve each first-message slot once, even across concurrent scans.
+          const outstanding =
+            earlier?.filter((id) => !history?.some((row) => row.message_id === id)).length ??
+            MESSAGE_CONTEXT_USER_LIMIT;
+          const earlierPostPending = outstanding > 0;
           const forceGpt =
-            gptMessageCheckCount !== null && recentMessages.length < gptMessageCheckCount;
+            gptMessageCheckCount !== null &&
+            recentMessages.length + outstanding < gptMessageCheckCount;
           const actionThreshold =
             serverConfig.settings.min_confidence_threshold ??
             globalConfig.getSettings().defaultServerSettings.minConfidenceThreshold;
@@ -582,6 +618,7 @@ export class EventHandler implements IEventHandler {
                     history,
                     channel,
                     repository: this.messageContextRepository,
+                    ...(earlierPostPending ? { earlierPostPending } : {}),
                   },
                 }
               : {}),
@@ -668,7 +705,7 @@ export class EventHandler implements IEventHandler {
         );
       }
     } finally {
-      this.rememberRecentMessage(message, advertising);
+      await this.rememberRecentMessage(message, advertising);
     }
   }
 
@@ -1930,7 +1967,7 @@ export class EventHandler implements IEventHandler {
   private rememberRecentMessage(
     message: Message,
     advertising?: DetectionResult['advertising']
-  ): void {
+  ): Promise<void> | undefined {
     if (!this.messageContextRepository || !message.guild || message.author.bot) {
       return;
     }
@@ -1943,7 +1980,7 @@ export class EventHandler implements IEventHandler {
     const now = Date.now();
     const expiresAt = new Date(now + MESSAGE_CONTEXT_RETENTION_DAYS * 24 * 60 * 60 * 1000);
 
-    void this.messageContextRepository
+    const persisted = this.messageContextRepository
       .recordMessage({
         serverId: message.guild.id,
         userId: message.author.id,
@@ -1971,6 +2008,7 @@ export class EventHandler implements IEventHandler {
         console.warn('Failed to prune expired message context:', error);
       });
     }
+    return persisted;
   }
 
   private extractMessageContextFeatures(

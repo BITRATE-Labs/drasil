@@ -26,7 +26,8 @@ export const outcomeLabels: Record<ProtocolDecision['outcome'], string> = {
 const fieldLabels = {
   trap: 'Trap role',
   channelId: 'Portfolio posts',
-  invitedReplies: 'Invited replies elsewhere',
+  advertisingMode: 'Advertising',
+  invitedReplies: 'Invited replies in any channel',
   repeat: 'Review threshold',
   guidance: 'Assessment guidance',
 };
@@ -67,6 +68,8 @@ export function ruleSummary(rule: ProtocolRule, channels: readonly ProtocolChann
   const ad = rule.advertising;
   return [
     trapLabels[rule.trap],
+    rule.manualAdvertising &&
+      'Staff review advertising. Promotion alone never triggers a restriction or kick.',
     ad &&
       'Allow portfolios in ' +
         channelName(ad.channelId, channels) +
@@ -86,7 +89,10 @@ interface ComparisonProps {
   readonly channels: readonly ProtocolChannel[];
 }
 
-export function Comparison({ comparison: { changes, examples }, channels }: ComparisonProps) {
+export function Comparison({
+  comparison: { changes, examples, advertisingNotice },
+  channels,
+}: ComparisonProps) {
   // A manual decision or the server’s existing handling has no known disposition.
   const comparable = examples.every(({ before, after }) =>
     [before, after].every(({ outcome }) => outcome !== 'manual' && outcome !== 'unchanged')
@@ -97,6 +103,7 @@ export function Comparison({ comparison: { changes, examples }, channels }: Comp
   return (
     <section className={styles.comparison} aria-label="Proposed rule">
       <h3>What changes</h3>
+      {advertisingNotice && <p className={styles.note}>{advertisingNotice}</p>}
       {changes.map(({ field, before, after }) => (
         <div className={styles.change} key={field}>
           <strong>{fieldLabels[field]}</strong>
@@ -250,7 +257,7 @@ export function AnsweredDetails({
       )}
       {request.invitedReplies && (
         <label>
-          Invited replies elsewhere
+          Invited replies in any channel
           <select name="invitedReplies" defaultValue={request.invitedReplies}>
             <option value="allow">Allow invited replies</option>
             <option value="review">Send to staff</option>

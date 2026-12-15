@@ -1,4 +1,12 @@
-import { emptyProtocolState, type ProtocolState } from '@drasil/application';
+import {
+  activateProtocol,
+  currentProtocol,
+  draftProtocol,
+  emptyProtocolState,
+  rehearseProtocol,
+  type ProtocolEdit,
+  type ProtocolState,
+} from '@drasil/application';
 import { PermissionsBitField, type Message } from 'discord.js';
 import { mock } from 'jest-mock-extended';
 import type OpenAI from 'openai';
@@ -60,6 +68,23 @@ const withGuidance: ProtocolState = {
     },
   ],
 };
+
+function publish(state: ProtocolState, edit: ProtocolEdit): ProtocolState {
+  const admin = {
+    guildId,
+    userId: other,
+    authority: 'admin' as const,
+    channels: [{ id: gallery, name: 'gallery' }],
+    trapReady: true,
+  };
+  const draft = draftProtocol(state, edit, admin);
+  return activateProtocol(
+    state,
+    rehearseProtocol(state, draft, admin),
+    admin,
+    currentProtocol(state).revision
+  );
+}
 
 const pitch = { kind: 'pitch', current_index: 0, prior_pitch_indices: [], invitation_index: null };
 const clean = {
@@ -199,6 +224,7 @@ function harness(advertising: unknown = pitch, extra: Record<string, unknown> = 
   }
   return {
     scan,
+    handler,
     settings,
     actions,
     events,
@@ -476,6 +502,101 @@ it('respects record-only settings for staff reviews outside the approved channel
   await expect(h.scan()).resolves.toMatchObject({ outcome: 'staff' });
   expect(h.actions.handleSuspiciousMessage).not.toHaveBeenCalled();
   expect(h.actions.observeSuspiciousMessage).not.toHaveBeenCalled();
+});
+
+it.each(['restrict', 'record_only'])(
+  'keeps explicit manual pitches within %s even with automatic kicks enabled',
+  async (mode) => {
+    const h = harness();
+    h.settings.detection_response_mode = mode;
+    const manual = publish(published, { kind: 'manualAdvertising' });
+    h.loadPublishedProtocol.mockResolvedValue(manual);
+    await expect(h.scan()).resolves.toMatchObject({
+      outcome: 'staff',
+      reason: expect.stringContaining('staff'),
+    });
+    expect(h.actions.handleSuspiciousMessage).not.toHaveBeenCalled();
+    expect(h.actions.observeSuspiciousMessage).toHaveBeenCalledTimes(mode === 'restrict' ? 1 : 0);
+    expect(await h.events.findCountedByServerAndUser(guildId, userId)).toHaveLength(0);
+    expect(h.create).toHaveBeenCalledTimes(1);
+  }
+);
+
+it('restores the ordinary server response only when rolling back to a rule with no advertising policy', async () => {
+  const h = harness();
+  const manual = publish(published, { kind: 'manualAdvertising' });
+  h.loadPublishedProtocol.mockResolvedValue(publish(manual, { kind: 'rollback', revision: 0 }));
+  h.create.mockResolvedValue(response(clean));
+  await expect(h.scan()).resolves.toBeUndefined();
+  expect(h.actions.handleSuspiciousMessage).toHaveBeenCalledTimes(1);
+});
+
+it('keeps independent fraud actionable during explicit manual handling', async () => {
+  const h = harness(pitch, {
+    result: 'SUSPICIOUS',
+    primary_signal: 'message_content',
+    reason_codes: ['impersonation'],
+    confidence: 0.99,
+  });
+  h.loadPublishedProtocol.mockResolvedValue(publish(published, { kind: 'manualAdvertising' }));
+  await h.scan();
+  expect(h.actions.handleSuspiciousMessage).toHaveBeenCalledTimes(1);
+});
+
+async function overlappingOffers(limit: number) {
+  const h = harness();
+  h.settings.gpt_message_check_count = limit;
+  h.loadPublishedProtocol.mockResolvedValue(
+    publish(published, { kind: 'repeat', count: 2, windowMinutes: 30 })
+  );
+  let firstStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    firstStarted = resolve;
+  });
+  let finish!: () => void;
+  h.create.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve(response({ ...clean, advertising: pitch }));
+        firstStarted();
+      })
+  );
+  const earlier = h.scan();
+  await started;
+  const later = { ...h.message, id: second, createdTimestamp: at + 1 };
+  h.cache.set(second, later);
+  await h.handler['handleMessage'](later as unknown as Message);
+  finish();
+  await earlier;
+  return h;
+}
+
+it('never allows both overlapping pitches when the later provider scan finishes first', async () => {
+  const h = await overlappingOffers(2);
+  const traces = h.contexts.recordMessage.mock.calls.map(([row]) => [
+    row.messageId,
+    row.contentFeatures?.advertising,
+  ]);
+  expect(traces).toEqual([
+    [
+      second,
+      expect.objectContaining({
+        outcome: 'staff',
+        reason: expect.stringMatching(/earlier|previous/i),
+      }),
+    ],
+    [current, expect.objectContaining({ outcome: 'allow' })],
+  ]);
+  expect(h.actions.observeSuspiciousMessage).toHaveBeenCalledTimes(1);
+  expect(h.actions.handleSuspiciousMessage).not.toHaveBeenCalled();
+  expect(h.create).toHaveBeenCalledTimes(2);
+  expect(h.jev.analyzeProfile).toHaveBeenCalledTimes(2);
+});
+
+it('does not spend the same forced first-message slot on overlapping offers', async () => {
+  const h = await overlappingOffers(1);
+  expect(h.create).toHaveBeenCalledTimes(1);
+  expect(h.jev.analyzeProfile).toHaveBeenCalledTimes(1);
 });
 
 it('keeps ordinary promotion detection and the original provider format without publication', async () => {

@@ -8,7 +8,8 @@ import {
 import { type ActiveProtocol, type ProtocolRule } from './model';
 
 export interface ProtocolChange {
-  readonly field: 'trap' | 'channelId' | 'invitedReplies' | 'repeat' | 'guidance';
+  readonly field:
+    'trap' | 'channelId' | 'invitedReplies' | 'repeat' | 'guidance' | 'advertisingMode';
   readonly before: string | NonNullable<ProtocolRule['advertising']>['repeat'] | null;
   readonly after: ProtocolChange['before'];
 }
@@ -19,6 +20,8 @@ export interface ProtocolExample {
   readonly after: ProtocolDecision;
 }
 export interface ProtocolComparison {
+  readonly requiresTrapSetup?: boolean;
+  readonly advertisingNotice?: string;
   readonly changes: ProtocolChange[];
   readonly examples: ProtocolExample[];
 }
@@ -182,6 +185,15 @@ function advertisingExamples(before: ActiveProtocol, after: ActiveProtocol): Pro
 
 export function compareRules(previous: ProtocolRule, next: ProtocolRule): ProtocolComparison {
   const changes: ProtocolChange[] = [];
+  if (previous.manualAdvertising !== next.manualAdvertising) {
+    const mode = (rule: ProtocolRule): string =>
+      rule.manualAdvertising
+        ? 'Staff review only'
+        : rule.advertising
+          ? 'Channel and invitation rules'
+          : 'Server message settings';
+    changes.push({ field: 'advertisingMode', before: mode(previous), after: mode(next) });
+  }
   for (const field of ['trap', 'channelId', 'invitedReplies', 'repeat', 'guidance'] as const) {
     const before =
       field === 'trap' || field === 'guidance'

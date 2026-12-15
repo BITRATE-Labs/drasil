@@ -198,13 +198,49 @@ class ProtocolReview {
     return rows.map((row) => ({ id: row.id, authorId: row.reviewer_id, fromCase: row.from_case }));
   }
 
+  private requiresTrapSetup(draft: ProtocolDraft): boolean {
+    return draft.rule.trap !== 'manual' && draft.edit.kind !== 'manualAdvertising';
+  }
+
+  private comparison(draft: ProtocolDraft): ProtocolComparison {
+    const comparison = compareProtocol(this.state, draft);
+    const current = this.current.rule;
+    const reverting =
+      draft.edit.kind === 'rollback' &&
+      (current.advertising || current.manualAdvertising) &&
+      !draft.rule.advertising &&
+      !draft.rule.manualAdvertising;
+    const settings = this.source.settings;
+    const mode =
+      settings.message_detection_response_mode ?? settings.detection_response_mode ?? 'restrict';
+    const consequences = {
+      off: 'Automatic message checks are off.',
+      record_only:
+        'Drasil records flagged messages without notifying staff or restricting members.',
+      notify_only: 'Flagged messages can notify staff without restricting members.',
+      restrict: settings.message_detection_auto_kick_enabled
+        ? 'A promotion alone can automatically restrict the member or kick them when the configured thresholds are met.'
+        : 'A promotion alone can automatically restrict the member and open a case when the configured threshold is met.',
+    };
+    return {
+      ...comparison,
+      requiresTrapSetup: this.requiresTrapSetup(draft),
+      ...(reverting
+        ? {
+            advertisingNotice:
+              'This rollback restores the server’s message settings. ' + consequences[mode],
+          }
+        : {}),
+    };
+  }
+
   // Include the displayed names as well as IDs, both rules, and the exact examples shown.
   private digest(draft: ProtocolDraft): string {
     return canonicalDigest([
       this.source.digest,
       this.current,
       draft,
-      compareProtocol(this.state, draft),
+      this.comparison(draft),
       this.channel(this.current.rule),
       this.channel(draft.rule),
     ]);
@@ -227,7 +263,7 @@ class ProtocolReview {
         this.digest(draft),
       ]
     );
-    return { kind: 'comparison', draft: row.id, comparison: compareProtocol(this.state, draft) };
+    return { kind: 'comparison', draft: row.id, comparison: this.comparison(draft) };
   }
 
   async compare(request: Request, expectedRevision: number): Promise<Result> {
@@ -321,11 +357,7 @@ class ProtocolReview {
       canonicalDigest(rehearseProtocol(this.state, draft, this.actor))
     )
       changed();
-    if (
-      !this.actor.trapReady &&
-      draft.rule.trap !== 'manual' &&
-      draft.edit.kind !== 'manualAdvertising'
-    )
+    if (!this.actor.trapReady && this.requiresTrapSetup(draft))
       throw new ProtocolReviewError('setup_required');
     const next = activateProtocol(this.state, rehearsal, this.actor, expectedRevision);
     const {

@@ -451,6 +451,42 @@ it.each([
   expect((await active()).rule.advertising?.channelId).toBe(channel.id);
 });
 
+it('distinguishes an explicit staff-only edit from a rollback that restores automated message enforcement', async () => {
+  await updateSettings({
+    message_detection_response_mode: 'restrict',
+    message_detection_auto_kick_enabled: true,
+  });
+  result(await activateProtocolEdit(scope, await rehearse(), 0));
+  result(
+    await activateProtocolEdit(
+      scope,
+      result(await rehearseProtocolEdit(scope, await draftFor(scope, ads, 1))),
+      1
+    )
+  );
+  await updateSettings({ captcha_mode: 'off' });
+  api.channels.mockResolvedValue([staffChannel]);
+  const rollback = result(await compareProtocolEdit(scope, { kind: 'rollback', revision: 1 }, 2));
+  if (rollback.kind !== 'comparison') throw new Error(rollback.kind);
+  expect(rollback.comparison).toMatchObject({
+    requiresTrapSetup: true,
+    advertisingNotice: expect.stringMatching(/restrict.*kick/i),
+  });
+  expect(
+    await activateProtocolEdit(scope, result(await rehearseProtocolEdit(scope, rollback.draft)), 2)
+  ).toMatchObject({ ok: false, code: 'setup_required' });
+  const manual = result(
+    await compareProtocolEdit(scope, { text: 'Handle advertising manually.' }, 2)
+  );
+  if (manual.kind !== 'comparison') throw new Error(manual.kind);
+  expect(manual.comparison).toMatchObject({ requiresTrapSetup: false });
+  expect(manual.comparison.examples.find((e) => e.id === 'portfolio')?.after.outcome).toBe('staff');
+  result(
+    await activateProtocolEdit(scope, result(await rehearseProtocolEdit(scope, manual.draft)), 2)
+  );
+  expect((await active()).rule).toMatchObject({ manualAdvertising: true, advertising: null });
+});
+
 it('serializes competing publications, consumes rehearsal IDs and reverts through a fresh revision', async () => {
   const first = await rehearse();
   const second = await rehearse(scope, { text: 'Send clean passes to staff.' });

@@ -12,6 +12,27 @@ import { editorRequest } from './editorRequest';
 
 const restore = 'Restore access after a clean check.';
 
+it('shows the server rollback consequence throughout comparison and rehearsal', () => {
+  const advertisingNotice = 'A promotion can automatically restrict the member or kick them.';
+  const html = renderToStaticMarkup(
+    <Comparison
+      channels={[]}
+      comparison={{
+        changes: [
+          {
+            field: 'advertisingMode',
+            before: 'Staff review only',
+            after: 'Server message settings',
+          },
+        ],
+        examples: [],
+        advertisingNotice,
+      }}
+    />
+  );
+  expect(html).toContain(advertisingNotice);
+});
+
 it('offers the manual baseline after first activation and rehearses a return to version zero', async () => {
   let state = emptyProtocolState(createPractice().state.guildId);
   const editor = () =>

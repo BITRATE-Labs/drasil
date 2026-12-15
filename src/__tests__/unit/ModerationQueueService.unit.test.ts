@@ -1273,6 +1273,26 @@ describe('ModerationQueueService', () => {
     }
   });
 
+  it('shows the advertising review reason without a suspicious content score', async () => {
+    const { channel, service } = buildService();
+    const event = buildDetectionEvent();
+    const reason = 'Two unsolicited pitches within the review window.';
+    await service.upsertObservedAlertMirror({
+      ...event,
+      confidence: 0,
+      reasons: [reason],
+      metadata: {
+        ...(event.metadata as Record<string, string>),
+        advertising_review_only: true,
+        advertising: { reason },
+      },
+    });
+    const embed = channel.sentMessages[0].embeds[0];
+    expect(embed.title).toBe('Review advertising');
+    expect(JSON.stringify(embed)).toContain(reason);
+    expect(JSON.stringify(embed)).not.toMatch(/suspicious|confidence|0%/i);
+  });
+
   it('does not create observed mirrors for detections without observed notifications', async () => {
     const { channel, queueRepository, service } = buildService();
     const detectionEvent = { ...buildDetectionEvent(), metadata: {} };

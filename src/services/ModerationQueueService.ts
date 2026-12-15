@@ -1,3 +1,4 @@
+import { isAdvertisingReview } from '../utils/detectionEventAccounting';
 import { formatReportIdentity } from '../utils/reportIdentityPresentation';
 import { buildReportIntakeAdminActionsCustomId } from '../utils/reportIntakeAdminActions';
 import { getCaseResponderSettings } from '../utils/caseResponderSettings';
@@ -1122,10 +1123,15 @@ export class ModerationQueueService implements IModerationQueueService {
       };
     }
     const detectedAt = new Date(detectionEvent.detected_at);
+    const advertising = isAdvertisingReview(detectionEvent);
     const embed = new EmbedBuilder()
       .setColor(0xffc107)
-      .setTitle('Observed Alert Pending Review')
-      .setDescription(`<@${detectionEvent.user_id}> has an un-actioned observed suspicious alert.`)
+      .setTitle(advertising ? 'Review advertising' : 'Observed Alert Pending Review')
+      .setDescription(
+        advertising
+          ? `Check <@${detectionEvent.user_id}>'s offer against the advertising rule. No case was opened.`
+          : `<@${detectionEvent.user_id}> has an un-actioned observed suspicious alert.`
+      )
       .addFields(
         {
           name: 'User',
@@ -1133,12 +1139,16 @@ export class ModerationQueueService implements IModerationQueueService {
           inline: false,
         },
         { name: 'Detection', value: `\`${detectionEvent.id}\``, inline: false },
-        { name: 'Type', value: `\`${detectionEvent.detection_type}\``, inline: true },
-        {
-          name: 'Confidence',
-          value: `${Math.round(detectionEvent.confidence * 100)}%`,
-          inline: true,
-        },
+        ...(advertising
+          ? []
+          : [
+              { name: 'Type', value: `\`${detectionEvent.detection_type}\``, inline: true },
+              {
+                name: 'Confidence',
+                value: `${Math.round(detectionEvent.confidence * 100)}%`,
+                inline: true,
+              },
+            ]),
         { name: 'Detected', value: this.formatTimestamp(detectedAt), inline: true },
         {
           name: 'Reasons',

@@ -93,7 +93,7 @@ export function ProtocolEditor<Draft, Rehearsal>({
   // The manual baseline predates the first stored revision and remains a legal rollback.
   if (
     revision > 0 &&
-    (rule.trap !== 'manual' || ad || rule.guidance) &&
+    (rule.trap !== 'manual' || ad || rule.manualAdvertising || rule.guidance) &&
     !previous.some((entry) => entry.revision === 0)
   )
     previous.push(currentProtocol(emptyProtocolState(current.guildId)));
@@ -198,8 +198,8 @@ export function ProtocolEditor<Draft, Rehearsal>({
   const proposedTrap = changes.find(({ field }) => field === 'trap')?.after ?? rule.trap;
   const needsSetup =
     prerequisites.length > 0 &&
-    proposedTrap !== 'manual' &&
-    !changes.some(({ field, after }) => field === 'channelId' && after === null);
+    result?.kind === 'comparison' &&
+    (result.comparison.requiresTrapSetup ?? proposedTrap !== 'manual');
   return (
     <fieldset
       className={styles.editor}
@@ -285,7 +285,7 @@ export function ProtocolEditor<Draft, Rehearsal>({
             )}
             {ad && available && <option>{changeLimit}</option>}
             {ad && available && <option>{replies}</option>}
-            {ad && <option>{manualAdvertising}</option>}
+            {!rule.manualAdvertising && <option>{manualAdvertising}</option>}
           </select>
           <button
             type="button"
@@ -339,7 +339,7 @@ export function ProtocolEditor<Draft, Rehearsal>({
               }}
             />
           </label>
-          {mode === 'guidance' && !ad && (
+          {mode === 'guidance' && !ad && !rule.manualAdvertising && (
             <p className={styles.note}>
               This guidance takes effect when you set an advertising rule.
             </p>

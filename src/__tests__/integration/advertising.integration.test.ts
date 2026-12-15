@@ -1,4 +1,12 @@
 import { emptyProtocolState, type ProtocolState } from '@drasil/application';
+import type { Message } from 'discord.js';
+import { mock } from 'jest-mock-extended';
+import { DetectionOrchestrator } from '../../services/DetectionOrchestrator';
+import type { IGPTService } from '../../services/GPTService';
+import type { IHeuristicService } from '../../services/HeuristicService';
+import { DetectionEventsRepository } from '../../repositories/DetectionEventsRepository';
+import { ServerRepository } from '../../repositories/ServerRepository';
+import { UserRepository } from '../../repositories/UserRepository';
 import { MessageContextRepository } from '../../repositories/MessageContextRepository';
 import { getPrismaClient } from '../testDb';
 
@@ -51,6 +59,90 @@ describeIntegration('published advertising protocol', () => {
     const rows = await repository.findRecentByServerAndUser(guildId, userId);
     expect(rows[0].content_features.advertising).toEqual(trace);
     expect(await db.detection_events.count()).toBe(0);
+    const earlier = await db.detection_events.create({
+      data: {
+        server_id: guildId,
+        user_id: userId,
+        detection_type: 'suspicious_content',
+        confidence: 0,
+        reasons: ['Repeat pitch'],
+        metadata: {
+          advertising_review_only: true,
+          excluded_from_accounting: true,
+          observed_notification_message_id: 'still-open',
+        },
+      },
+    });
+    const heuristic = mock<IHeuristicService>();
+    heuristic.analyzeMessage.mockReturnValue({ result: 'OK', reasons: [] });
+    const gpt = mock<IGPTService>();
+    gpt.analyzeProfile.mockResolvedValue({
+      result: 'OK',
+      confidence: 0.1,
+      reasons: [],
+      reasonCodes: [],
+      primarySignal: 'none',
+      summary: 'Invited offer',
+      model: 'test',
+      promptVersion: 'test',
+      isFallback: false,
+      advertising: {
+        kind: 'pitch',
+        current_index: 0,
+        prior_pitch_indices: [1],
+        invitation_index: 2,
+      },
+    });
+    const detector = new DetectionOrchestrator(
+      heuristic,
+      gpt,
+      new DetectionEventsRepository(db),
+      new UserRepository(db),
+      new ServerRepository(db)
+    );
+    const cache = new Map<string, Message>();
+    const post = (id: string, authorId: string, createdTimestamp: number, content: string) => {
+      const message = {
+        id,
+        guildId,
+        channelId,
+        createdTimestamp,
+        content,
+        member: { id: authorId },
+        author: { id: authorId, bot: false },
+        channel: { messages: { cache } },
+      } as unknown as Message;
+      cache.set(id, message);
+      return message;
+    };
+    const time = rows[0].created_at.getTime();
+    const invite = post(
+      '910000000000000005',
+      '910000000000000006',
+      time + 1,
+      'May I see your work?'
+    );
+    const reply = post('910000000000000007', userId, time + 2, 'Here is my portfolio.');
+    const result = await detector.detectMessage(
+      guildId,
+      userId,
+      reply.content,
+      {
+        username: 'Sample',
+        recentMessages: [],
+        accountCreatedAt: new Date(0),
+        joinedServerAt: new Date(0),
+      },
+      {
+        forceGpt: true,
+        advertising: { message: reply, channel: [invite], history: rows, repository },
+      }
+    );
+    expect(result.advertising).toMatchObject({
+      outcome: 'allow',
+      evidenceIds: [reply.id, invite.id],
+    });
+    expect(await db.detection_events.findMany()).toEqual([earlier]);
     await db.$executeRaw`UPDATE moderation_protocols SET revision=2 WHERE server_id=${guildId}`;
     await expect(repository.loadPublishedProtocol(guildId)).rejects.toThrow();
   });

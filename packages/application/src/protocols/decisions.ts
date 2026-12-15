@@ -131,8 +131,12 @@ export function decideAdvertising(
   const stale = changed(active, facts);
   if (stale) return stale;
   const rule = active.rule.advertising;
-  if (!rule)
-    return { outcome: 'unchanged', reason: 'No advertising exception is active.', evidenceIds: [] };
+  if (!rule && !active.rule.manualAdvertising)
+    return {
+      outcome: 'unchanged',
+      reason: 'The server’s ordinary message response applies.',
+      evidenceIds: [],
+    };
   const { message, assessment, context, independent } = facts;
   const evidenceIds = [message.id];
   if (independent !== 'clear')
@@ -159,6 +163,7 @@ export function decideAdvertising(
       reason: 'This message is unrelated to advertising.',
       evidenceIds,
     };
+  if (!rule) return staff('Advertising goes to staff for review.', evidenceIds);
   const windowStart = message.at - rule.repeat.windowMinutes * 60_000;
   for (const id of new Set(assessment.priorPitchIds)) {
     if (id === message.id) continue;
