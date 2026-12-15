@@ -54,6 +54,7 @@ import {
   DetectionType,
   VerificationStatus,
   type GlobalMessageWatchlistEntry,
+  type MessageContext,
   type Server,
   type ServerSettings,
   type VerificationEvent,
@@ -490,6 +491,7 @@ export class EventHandler implements IEventHandler {
     const userId = message.author.id;
     const serverId = message.guild.id;
     const content = message.content;
+    let advertising: DetectionResult['advertising'];
 
     try {
       // Ensure the config cache init attempt has completed before processing messages.
@@ -547,9 +549,11 @@ export class EventHandler implements IEventHandler {
         'message-moderation',
         'chain',
         async (): Promise<void> => {
-          const recentMessages = await withObservation('collect-context', 'retriever', () =>
+          const history = await withObservation('collect-context', 'retriever', () =>
             this.getRecentUserMessages(serverId, userId)
           );
+          const recentMessages = history?.map((row) => row.content_preview) ?? [];
+          const channel = this.getCachedChannelContext(message);
           const gptMessageCheckCount = this.getGptMessageCheckCount(serverConfig.settings);
           const forceGpt =
             gptMessageCheckCount !== null && recentMessages.length < gptMessageCheckCount;
@@ -562,14 +566,26 @@ export class EventHandler implements IEventHandler {
           // Get user profile data for detection context
           const profileData = this.extractUserProfileData(member, {
             recentMessages,
-            channelContext: this.getCachedChannelContext(message),
+            channelContext: channel.map((item) => 'other_user: ' + item.content.trim()),
           });
 
           if (!responseSettings.automaticDetectionExemptModerators || !hasExemptPermissions) {
             this.messageScamShadow.observe(serverId, message.id, content, profileData);
           }
 
-          // Use the detection orchestrator unless a high-confidence watchlist entry matched.
+          const options = {
+            ...(forceGpt ? { forceGpt: true } : {}),
+            ...(this.messageContextRepository && message.guildId
+              ? {
+                  advertising: {
+                    message,
+                    history,
+                    channel,
+                    repository: this.messageContextRepository,
+                  },
+                }
+              : {}),
+          };
           const detectionResult = watchlistMatch
             ? this.createWatchlistDetectionResult(
                 content,
@@ -578,22 +594,14 @@ export class EventHandler implements IEventHandler {
                   !hasExemptPermissions &&
                   watchlistMatchOpensCase
               )
-            : forceGpt
-              ? await this.detectionOrchestrator.detectMessage(
-                  serverId,
-                  userId,
-                  content,
-                  profileData,
-                  {
-                    forceGpt: true,
-                  }
-                )
-              : await this.detectionOrchestrator.detectMessage(
-                  serverId,
-                  userId,
-                  content,
-                  profileData
-                );
+            : await this.detectionOrchestrator.detectMessage(
+                serverId,
+                userId,
+                content,
+                profileData,
+                ...(forceGpt || options.advertising ? [options] : [])
+              );
+          advertising = detectionResult.advertising;
 
           if (forceGpt && !watchlistMatch) {
             this.captureForcedGptMessageAnalytics(
@@ -603,6 +611,18 @@ export class EventHandler implements IEventHandler {
               recentMessages.length,
               gptMessageCheckCount
             );
+          }
+
+          // A policy review never enters the case, role, deletion or auto-kick routes.
+          if (advertising?.outcome === 'staff' && detectionResult.label === 'OK') {
+            if (responseSettings.mode !== 'record_only') {
+              await this.securityActionService.observeSuspiciousMessage(
+                member,
+                detectionResult,
+                message
+              );
+            }
+            return;
           }
 
           // Source deletion never applies to staff/admin posters; the general exemption
@@ -648,7 +668,7 @@ export class EventHandler implements IEventHandler {
         );
       }
     } finally {
-      this.rememberRecentMessage(message);
+      this.rememberRecentMessage(message, advertising);
     }
   }
 
@@ -1835,24 +1855,24 @@ export class EventHandler implements IEventHandler {
     return permissions.filter(({ flag }) => member.permissions.has(flag)).map(({ label }) => label);
   }
 
-  private async getRecentUserMessages(serverId: string, userId: string): Promise<string[]> {
-    if (!this.messageContextRepository) {
-      return [];
-    }
+  private async getRecentUserMessages(
+    serverId: string,
+    userId: string
+  ): Promise<MessageContext[] | undefined> {
+    if (!this.messageContextRepository) return undefined;
 
     try {
-      const messages = await this.messageContextRepository.findRecentByServerAndUser(
+      return await this.messageContextRepository.findRecentByServerAndUser(
         serverId,
         userId,
         MESSAGE_CONTEXT_USER_LIMIT
       );
-      return messages.map((message) => message.content_preview);
     } catch (error) {
       console.warn(
         `Failed to load persistent message context for user ${userId} in guild ${serverId}:`,
         error
       );
-      return [];
+      return undefined;
     }
   }
 
@@ -1907,7 +1927,10 @@ export class EventHandler implements IEventHandler {
     );
   }
 
-  private rememberRecentMessage(message: Message): void {
+  private rememberRecentMessage(
+    message: Message,
+    advertising?: DetectionResult['advertising']
+  ): void {
     if (!this.messageContextRepository || !message.guild || message.author.bot) {
       return;
     }
@@ -1927,7 +1950,10 @@ export class EventHandler implements IEventHandler {
         messageId: message.id,
         channelId: message.channelId,
         contentPreview: content.slice(0, MESSAGE_CONTEXT_PREVIEW_MAX_LENGTH),
-        contentFeatures: this.extractMessageContextFeatures(message, content),
+        contentFeatures: {
+          ...this.extractMessageContextFeatures(message, content),
+          ...(advertising ? { advertising } : {}),
+        },
         createdAt: new Date(message.createdTimestamp || now),
         observedAt: new Date(now),
         expiresAt,
@@ -1965,7 +1991,7 @@ export class EventHandler implements IEventHandler {
     };
   }
 
-  private getCachedChannelContext(message: Message): string[] {
+  private getCachedChannelContext(message: Message): Message[] {
     try {
       const cachedMessages = (message.channel as CachedMessageChannel).messages.cache;
 
@@ -1980,8 +2006,7 @@ export class EventHandler implements IEventHandler {
         )
         .sort((a, b) => b.createdTimestamp - a.createdTimestamp)
         .slice(0, CHANNEL_CONTEXT_MESSAGE_LIMIT)
-        .sort((a, b) => a.createdTimestamp - b.createdTimestamp)
-        .map((contextMessage) => `other_user: ${contextMessage.content.trim()}`);
+        .sort((a, b) => a.createdTimestamp - b.createdTimestamp);
     } catch {
       return [];
     }

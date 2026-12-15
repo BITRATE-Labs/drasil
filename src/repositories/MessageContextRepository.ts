@@ -1,3 +1,6 @@
+import type { ProtocolState } from '@drasil/application';
+import { loadPublishedProtocol } from '@drasil/application/postgres';
+import { createBotQueryClient } from '../application/adapters/delegationDatabase';
 import { injectable, inject } from 'inversify';
 import { PrismaClient } from '../db/prisma';
 import { TYPES } from '../di/symbols';
@@ -10,6 +13,7 @@ export const MESSAGE_CONTEXT_SERVER_LIMIT = 50_000;
 export const MESSAGE_CONTEXT_PREVIEW_MAX_LENGTH = 500;
 
 export interface IMessageContextRepository {
+  loadPublishedProtocol(serverId: string): Promise<ProtocolState>;
   recordMessage(data: MessageContextCreate): Promise<void>;
   findRecentByServerAndUser(
     serverId: string,
@@ -30,6 +34,10 @@ export class MessageContextRepository implements IMessageContextRepository {
     }
 
     throw new RepositoryError(`Unknown error during ${operation}`, error);
+  }
+
+  loadPublishedProtocol(serverId: string): Promise<ProtocolState> {
+    return loadPublishedProtocol(createBotQueryClient(this.prisma), serverId);
   }
 
   async recordMessage(data: MessageContextCreate): Promise<void> {

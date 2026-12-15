@@ -1,4 +1,5 @@
 import { readAutomaticModerationResponse } from '@drasil/application';
+import { isAdvertisingReview } from '../utils/detectionEventAccounting';
 import { injectable, inject, unmanaged } from 'inversify';
 import {
   Client,
@@ -386,8 +387,12 @@ export class NotificationManager implements INotificationManager {
         member.id
       );
 
+      const currentEvent = detectionEvents.find(
+        (event) => event.id === detectionResult.detectionEventId
+      );
+      const reviewOnly = !!currentEvent && isAdvertisingReview(currentEvent);
       const existingNotification = this.findRecentObservedDetectionNotification(
-        detectionEvents,
+        detectionEvents.filter((event) => isAdvertisingReview(event) === reviewOnly),
         responseSettings.observedNotificationWindowMinutes
       );
       const embed = this.presentationBuilder.createObservedDetectionEmbed(

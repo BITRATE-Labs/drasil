@@ -35,7 +35,10 @@ import {
   buildObservedAdminActionsCustomId,
 } from '../utils/adminActionCustomIds';
 import { getCaseResponderSettings } from '../utils/caseResponderSettings';
-import { isDetectionEventExcludedFromAccounting } from '../utils/detectionEventAccounting';
+import {
+  isAdvertisingReview,
+  isDetectionEventExcludedFromAccounting,
+} from '../utils/detectionEventAccounting';
 import { formatDiscordUserIdentity } from '../utils/discordUserIdentity';
 import { buildAdminCaseDetailUrl, buildAdminModerationInboxUrl } from '../utils/publicWebLinks';
 import { getVerificationActionFailures } from '../utils/verificationActionFailures';
@@ -281,7 +284,11 @@ export class NotificationPresentationBuilder {
     const isUserReport = detectionResult.triggerSource === DetectionType.USER_REPORT;
     const signalField = this.formatSignalField(detectionResult);
     const reasonsFormatted = detectionResult.reasons.map((reason) => `• ${reason}`).join('\n');
-    const recentEvents = detectionEvents.slice(0, 5);
+    const currentEvent = detectionEvents.find(
+      (event) => event.id === detectionResult.detectionEventId
+    );
+    const reviewOnly = !!currentEvent && isAdvertisingReview(currentEvent);
+    const recentEvents = detectionEvents.filter((event) => !isAdvertisingReview(event)).slice(0, 5);
     const detectionHistory = recentEvents
       .map((event) => {
         const timestamp = Math.floor(new Date(event.detected_at).getTime() / 1000);
@@ -291,11 +298,13 @@ export class NotificationPresentationBuilder {
 
     const embed = new EmbedBuilder()
       .setColor(0xffc107)
-      .setTitle('Suspicious Activity Observed')
+      .setTitle(reviewOnly ? 'Review advertising' : 'Suspicious Activity Observed')
       .setDescription(
-        isUserReport
-          ? `<@${member.id}> was reported by a user. No case was opened automatically.`
-          : `Drasil observed suspicious activity from <@${member.id}>. No case was opened automatically.`
+        reviewOnly
+          ? `Check <@${member.id}>'s offer against the advertising rule. No case was opened.`
+          : isUserReport
+            ? `<@${member.id}> was reported by a user. No case was opened automatically.`
+            : `Drasil observed suspicious activity from <@${member.id}>. No case was opened automatically.`
       )
       .setThumbnail(member.user.displayAvatarURL())
       .addFields(
@@ -325,7 +334,7 @@ export class NotificationPresentationBuilder {
               },
             ]
           : [
-              signalField,
+              ...(reviewOnly ? [] : [signalField]),
               {
                 name: 'Trigger',
                 value: this.truncateEmbedFieldValue(
@@ -342,14 +351,12 @@ export class NotificationPresentationBuilder {
       )
       .setTimestamp();
 
-    const response = readAutomaticModerationResponse(
-      detectionEvents.find((event) => event.id === detectionResult.detectionEventId)?.metadata
-    );
+    const response = readAutomaticModerationResponse(currentEvent?.metadata);
     if (response) {
       embed.setTitle('Automatic Response Needs Review');
       embed.setDescription(formatAutomaticModerationResponse(response));
     }
-    this.addOptionalAnalysisFields(embed, detectionResult, detectionEvents);
+    if (!reviewOnly) this.addOptionalAnalysisFields(embed, detectionResult, detectionEvents);
 
     if (detectionHistory && (!isUserReport || detectionEvents.length > 1)) {
       embed.addFields({
