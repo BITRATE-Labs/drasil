@@ -78,67 +78,100 @@ function trapExamples(before: ActiveProtocol, after: ActiveProtocol): ProtocolEx
   }));
 }
 
-function advertisingExamples(before: ActiveProtocol, after: ActiveProtocol): ProtocolExample[] {
-  const message = {
-    id: '910000000000000004',
-    authorId: '910000000000000005',
-    channelId: exampleChannel,
-    at: 31 * 86_400_000,
+type AdvertisingExample = [string, string, AdvertisingFacts];
+
+function pitch(id: string, channelId = exampleChannel): AdvertisingFacts {
+  return {
+    ...binding,
+    message: { id, authorId: '910000000000000005', channelId, at: 31 * 86_400_000 },
+    context: [],
+    independent: 'clear',
+    assessment: { kind: 'pitch', messageId: id, invitationId: null, priorPitchIds: [] },
   };
+}
+
+function repeatExample(
+  id: 'repeated' | 'spaced',
+  count: number,
+  minutes: number,
+  outsideMinutes = 0
+): AdvertisingExample {
+  // Each scenario has its own range of IDs, including its latest message.
+  const base = id === 'repeated' ? 910000000000000100n : 910000000000000200n;
+  const facts = pitch(String(base));
+  // For a shorter window, place every prior pitch strictly between the two limits.
+  // Otherwise put the oldest exactly on the inclusive boundary.
+  const ages = Array.from({ length: count - 1 }, (_, i) =>
+    outsideMinutes
+      ? outsideMinutes + ((i + 1) * (minutes - outsideMinutes)) / count
+      : ((i + 1) * minutes) / (count - 1)
+  );
+  const context = ages.map((age, i) => ({
+    ...facts.message,
+    id: String(base + BigInt(i + 1)),
+    channelId: outside,
+    at: facts.message.at - Math.round(age * 60_000),
+  }));
+  const timing = !outsideMinutes
+    ? 'First pitch ' + minutes + (minutes === 1 ? ' minute ago.' : ' minutes ago.')
+    : ages.length === 2 && ages.every(Number.isInteger)
+      ? 'Earlier pitches ' + ages.join(' and ') + ' minutes ago.'
+      : 'All earlier pitches between ' + outsideMinutes + ' and ' + minutes + ' minutes ago.';
+  return [
+    id,
+    count + ' unsolicited pitches including this post. ' + timing,
+    {
+      ...facts,
+      context,
+      assessment: {
+        kind: 'pitch',
+        messageId: facts.message.id,
+        invitationId: null,
+        priorPitchIds: context.map((item) => item.id),
+      },
+    },
+  ];
+}
+
+function advertisingExamples(before: ActiveProtocol, after: ActiveProtocol): ProtocolExample[] {
+  const reply = pitch('910000000000000008', outside);
   const invitation = {
     id: '910000000000000006',
     authorId: '910000000000000007',
     channelId: outside,
-    at: message.at - 30_000,
+    at: reply.message.at - 30_000,
   };
-  const pitch = {
-    kind: 'pitch' as const,
-    messageId: message.id,
-    invitationId: null,
-    priorPitchIds: [],
-  };
-  const ad: AdvertisingFacts = {
-    ...binding,
-    message,
-    context: [],
-    independent: 'clear',
-    assessment: pitch,
-  };
-  // Exercise the boundary that changes when the count or time window is revised.
-  const limits = [before.rule.advertising?.repeat, after.rule.advertising?.repeat].filter(
-    (limit) => limit != null
-  );
-  const count = limits.length ? Math.min(...limits.map((limit) => limit.count)) : 3;
-  const minutes = limits.length ? Math.max(...limits.map((limit) => limit.windowMinutes)) : 30;
-  const offers = Array.from({ length: count - 1 }, (_, i) => ({
-    ...message,
-    id: String(910000000000000010n + BigInt(i)),
-    channelId: outside,
-    at: message.at - minutes * 60_000 + i,
-  }));
-  const cases: [string, string, AdvertisingFacts][] = [
-    ['portfolio', 'One portfolio post in the selected channel', ad],
+  const cases: AdvertisingExample[] = [
+    ['portfolio', 'One portfolio post in the selected channel', pitch('910000000000000004')],
     [
       'invited',
       'Reply to a commission request elsewhere',
       {
-        ...ad,
-        message: { ...message, channelId: outside },
+        ...reply,
         context: [invitation],
-        assessment: { ...pitch, invitationId: invitation.id },
+        assessment: {
+          kind: 'pitch',
+          messageId: reply.message.id,
+          invitationId: invitation.id,
+          priorPitchIds: [],
+        },
       },
     ],
-    [
-      'repeated',
-      count + ' unsolicited pitches across channels in ' + minutes + ' minutes',
-      {
-        ...ad,
-        context: offers,
-        assessment: { ...pitch, priorPitchIds: offers.map((offer) => offer.id) },
-      },
-    ],
-    ['fraud', 'Payment scam reported in the selected channel', { ...ad, independent: 'fraud' }],
   ];
+  const limits = [before.rule.advertising?.repeat, after.rule.advertising?.repeat]
+    .filter((limit) => limit != null)
+    .sort((a, b) => a.count - b.count);
+  const [lower = { count: 3, windowMinutes: 30 }, higher = lower] = limits;
+  const equalCount = lower.count === higher.count;
+  const minutes = equalCount ? Math.max(lower.windowMinutes, higher.windowMinutes) : 1;
+  cases.push(repeatExample('repeated', lower.count, minutes));
+  if (!equalCount && lower.windowMinutes < higher.windowMinutes)
+    cases.push(repeatExample('spaced', higher.count, higher.windowMinutes, lower.windowMinutes));
+  cases.push([
+    'fraud',
+    'Payment scam reported in the selected channel',
+    { ...pitch('910000000000000009'), independent: 'fraud' },
+  ]);
   return cases.map(([id, label, facts]) => ({
     id,
     label,

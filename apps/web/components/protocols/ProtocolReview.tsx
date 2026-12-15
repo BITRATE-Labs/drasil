@@ -1,5 +1,6 @@
 import {
   PROTOCOL_REPEAT_LIMITS,
+  protocolChannelSelection,
   type ProtocolChange,
   type ProtocolChannel,
   type ProtocolComparison,
@@ -37,9 +38,7 @@ const trapLabels: Record<ProtocolRule['trap'], string> = {
 function channelName(id: string, channels: readonly ProtocolChannel[]): string {
   const channel = channels.find((entry) => entry.id === id);
   if (!channel) return 'Channel ' + id;
-  const duplicate = channels.some(
-    (other) => other.id !== id && other.name.toLowerCase() === channel.name.toLowerCase()
-  );
+  const duplicate = channels.some((other) => other.id !== id && other.name === channel.name);
   return '#' + channel.name + (duplicate ? ' (' + id + ')' : '');
 }
 
@@ -117,6 +116,11 @@ export function Comparison({ comparison: { changes, examples }, channels }: Comp
       {changes.length === 1 && changes[0].field === 'repeat' && (
         <p className={styles.note}>The permitted channel and invitation rule stay the same.</p>
       )}
+      {changes.some(({ field }) => field === 'repeat') && (
+        <p className={styles.note}>
+          The new pitch counts toward the limit. Earlier alerts stay open.
+        </p>
+      )}
       <h3>
         {comparable
           ? count + ' of ' + examples.length + ' outcomes would change'
@@ -156,9 +160,29 @@ export function Comparison({ comparison: { changes, examples }, channels }: Comp
   );
 }
 
-function matchingChannels(text: string, channels: readonly ProtocolChannel[]) {
-  const requestedName = /\bin\s+#?([a-z0-9_-]+)/i.exec(text)?.[1].toLowerCase();
-  return channels.filter((channel) => channel.name.toLowerCase() === requestedName);
+function ChannelField({
+  matches,
+  selected,
+}: {
+  matches: readonly ProtocolChannel[];
+  selected?: string;
+}) {
+  const value = matches.some(({ id }) => id === selected) ? selected : '';
+  return (
+    <label>
+      Permitted channel
+      <select name="channelId" required defaultValue={value}>
+        <option value="" disabled>
+          Choose a channel
+        </option>
+        {matches.map((channel) => (
+          <option key={channel.id} value={channel.id}>
+            {channelName(channel.id, matches)}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
 }
 
 function RepeatFields({ repeat }: { readonly repeat: NonNullable<ProtocolEditRequest['repeat']> }) {
@@ -209,16 +233,10 @@ export function AnsweredDetails({
         </label>
       )}
       {request.channelId && (
-        <label>
-          Permitted channel
-          <select name="channelId" defaultValue={request.channelId}>
-            {matchingChannels(request.text, channels).map((channel) => (
-              <option value={channel.id} key={channel.id}>
-                {channelName(channel.id, channels)}
-              </option>
-            ))}
-          </select>
-        </label>
+        <ChannelField
+          matches={protocolChannelSelection(request.text, channels)?.matches ?? []}
+          selected={request.channelId}
+        />
       )}
       {request.invitedReplies && (
         <label>
@@ -252,8 +270,14 @@ export function Clarification({
   const { field } = question;
   const repeat = current.advertising?.repeat;
   const answer = (details: Partial<ProtocolEditRequest>) => onAnswer({ ...request, ...details });
-  const matched = matchingChannels(request.text, channels);
-  const suggestion = suggestedLimit(current);
+  const selection = field === 'channelId' ? protocolChannelSelection(request.text, channels) : null;
+  const suggestion = question.stricter || !repeat ? suggestedLimit(current) : repeat;
+  if (field === 'channelId' && !selection?.matches.length)
+    return (
+      <p role="alert">
+        No matching channel is visible. Revise the draft to choose another channel.
+      </p>
+    );
   if (field === 'repeat' && !suggestion)
     return <p role="alert">This rule already uses the lowest count and longest window.</p>;
   return (
@@ -263,7 +287,7 @@ export function Clarification({
         <p>{valueLabel('invitedReplies', request.invitedReplies, channels)}</p>
       )}
       <h3>{question.question}</h3>
-      {field === 'repeat' && request.repeat && repeat && (
+      {question.stricter && request.repeat && repeat && (
         <p role="alert">
           Use a lower count or a longer window than {valueLabel('repeat', repeat, channels)}. Keep
           the other limit at least as strict.
@@ -288,11 +312,25 @@ export function Clarification({
             </ActionButton>
           </>
         )}
-        {field === 'channelId' &&
-          matched.map((channel) => (
-            <ActionButton key={channel.id} onClick={() => answer({ channelId: channel.id })}>
-              {channelName(channel.id, channels)}
-            </ActionButton>
+        {selection &&
+          (selection.explicit ? (
+            <form
+              className={styles.threshold}
+              onSubmit={(event) => {
+                event.preventDefault();
+                const channelId = new FormData(event.currentTarget).get('channelId');
+                if (typeof channelId === 'string' && channelId) answer({ channelId });
+              }}
+            >
+              <ChannelField matches={selection.matches} />
+              <ActionButton type="submit">Continue</ActionButton>
+            </form>
+          ) : (
+            selection.matches.map((channel) => (
+              <ActionButton key={channel.id} onClick={() => answer({ channelId: channel.id })}>
+                {channelName(channel.id, channels)}
+              </ActionButton>
+            ))
           ))}
         {field === 'repeat' && suggestion && (
           <form

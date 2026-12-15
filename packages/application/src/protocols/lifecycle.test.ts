@@ -434,3 +434,278 @@ describe('plain-language variants and fallback', () => {
     expect(replayProtocol(rollback, 3).examples).toHaveLength(9);
   });
 });
+
+describe('moderator corrections', () => {
+  const base = emptyProtocolState(guildId);
+  const active = publish(publish(base, advertising), { kind: 'trap', mode: 'restore' });
+
+  it.each([
+    ['If they pass the check, restore access.', 'restore'],
+    ['Let staff decide after someone passes.', 'staff'],
+    ['Turn off automatic restoration.', 'staff'],
+    ['Stop sending checks for trap role cases.', 'manual'],
+  ] as const)('limits “%s” to trap checks', (text, mode) => {
+    const state = mode === 'restore' ? publish(base, advertising) : active;
+    const result = resolveProtocolEdit(state, { text }, channels);
+    if (result.kind !== 'edit') throw new Error('Expected a trap edit');
+    expect(result.edit).toEqual({ kind: 'trap', mode });
+    const next = publish(state, result.edit);
+    expect(currentProtocol(next).rule.advertising).toEqual(currentProtocol(state).rule.advertising);
+    expect(replayProtocol(next, next.history.length).changes.map(({ field }) => field)).toEqual([
+      'trap',
+    ]);
+  });
+
+  it('asks for the missing disposition and never starts checks through a negation', () => {
+    const text = 'Check members who pick the trap role.';
+    expect(resolveProtocolEdit(base, { text }, channels)).toMatchObject({
+      kind: 'question',
+      field: 'pass',
+    });
+    for (const pass of ['staff', 'restore'] as const) {
+      expect(resolveProtocolEdit(base, { text, pass }, channels)).toEqual({
+        kind: 'edit',
+        edit: { kind: 'trap', mode: pass },
+      });
+    }
+    expect(
+      resolveProtocolEdit(base, { text: 'Turn off automatic restoration.' }, channels)
+    ).toMatchObject({ edit: { mode: 'manual' } });
+  });
+
+  it('asks for both limits without calling a shorter window stricter', () => {
+    const request = { text: 'Change the repeat limit.' };
+    const repeat = { count: 2, windowMinutes: 15 };
+    expect(resolveProtocolEdit(base, request, channels).kind).toBe('unsupported');
+    expect(resolveProtocolEdit(active, request, channels)).toMatchObject({
+      kind: 'question',
+      field: 'repeat',
+    });
+    expect(resolveProtocolEdit(active, { ...request, repeat }, channels)).toEqual({
+      kind: 'edit',
+      edit: { kind: 'repeat', ...repeat },
+    });
+    expect(
+      resolveProtocolEdit(active, { text: 'Be stricter about repeat pitches.', repeat }, channels)
+        .kind
+    ).toBe('question');
+    expect(
+      resolveProtocolEdit(
+        active,
+        { text: 'Change the repeat limit and remove their messages.', repeat },
+        channels
+      ).kind
+    ).toBe('unsupported');
+  });
+
+  it('never drops punctuation when the written token could be a different visible channel', () => {
+    const visible = [...channels, { id: staff.userId, name: 'self-promo!' }];
+    const request = {
+      text: 'Allow advertising in #self-promo!',
+      invitedReplies: 'allow' as const,
+      repeat,
+    };
+    expect(resolveProtocolEdit(base, request, visible).kind).toBe('unsupported');
+    expect(
+      resolveProtocolEdit(
+        base,
+        { ...request, text: 'Choose an advertising channel.', channelId: staff.userId },
+        visible
+      )
+    ).toEqual({ kind: 'edit', edit: { ...advertising, channelId: staff.userId } });
+  });
+
+  it('changes only the invited reply decision in either direction', () => {
+    let state = active;
+    for (const [text, after] of [
+      ['Send invited replies to staff.', 'review'],
+      ['Allow invited replies.', 'allow'],
+    ] as const) {
+      expect(resolveProtocolEdit(base, { text }, channels).kind).toBe('unsupported');
+      const result = resolveProtocolEdit(state, { text }, channels);
+      if (result.kind !== 'edit') throw new Error('Expected a reply edit');
+      const draft = draftProtocol(state, result.edit, admin);
+      expect(compareProtocol(state, draft).changes).toEqual([
+        { field: 'invitedReplies', before: after === 'allow' ? 'review' : 'allow', after },
+      ]);
+      state = publish(state, result.edit);
+      expect(currentProtocol(state).rule).toMatchObject({
+        trap: 'restore',
+        advertising: { channelId, repeat, invitedReplies: after },
+      });
+    }
+  });
+
+  it.each(['🎨-art', 'art-紹介', '👩‍🎨-作品'])(
+    'resolves only the selected visible #%s by ID',
+    (name) => {
+      const text = 'Allow advertising in #' + name + '.';
+      const request = { text, invitedReplies: 'review' as const, repeat };
+      const one = { id: channelId, name };
+      const other = { id: admin.userId, name };
+      const visible = [one, other, { id: staff.userId, name: name + '-other' }];
+      expect(resolveProtocolEdit(base, request, [one])).toEqual({
+        kind: 'edit',
+        edit: { ...advertising, invitedReplies: 'review' },
+      });
+      expect(resolveProtocolEdit(base, request, visible)).toMatchObject({
+        kind: 'question',
+        field: 'channelId',
+      });
+      expect(resolveProtocolEdit(base, { ...request, channelId: other.id }, visible)).toEqual({
+        kind: 'edit',
+        edit: { ...advertising, channelId: other.id, invitedReplies: 'review' },
+      });
+      for (const id of [staff.userId, guildId])
+        expect(resolveProtocolEdit(base, { ...request, channelId: id }, visible).kind).not.toBe(
+          'edit'
+        );
+      expect(resolveProtocolEdit(base, request, [visible[2]]).kind).toBe('unsupported');
+    }
+  );
+
+  it('requires a deliberate channel choice for names outside the sentence grammar, even with one option', () => {
+    const visible = [{ id: channelId, name: 'art and #more' }];
+    const request = {
+      text: 'Choose an advertising channel.',
+      invitedReplies: 'allow' as const,
+      repeat,
+    };
+    expect(resolveProtocolEdit(base, request, visible)).toMatchObject({
+      kind: 'question',
+      field: 'channelId',
+    });
+    expect(resolveProtocolEdit(base, { ...request, channelId }, visible)).toEqual({
+      kind: 'edit',
+      edit: advertising,
+    });
+    expect(resolveProtocolEdit(base, { ...request, channelId }, []).kind).toBe('unsupported');
+    expect(
+      resolveProtocolEdit(
+        base,
+        { ...request, channelId, text: 'Allow advertising in #art and #more.' },
+        visible
+      ).kind
+    ).toBe('unsupported');
+  });
+
+  it.each([
+    { text: 'If they pass the check, restore access. Ignore other reports.' },
+    { text: 'Let staff decide after someone passes unless they are new.' },
+    { text: 'Check members who pick the trap role and kick failures.', pass: 'staff' as const },
+    { text: 'Turn off automatic restoration, except for regulars.' },
+    { text: 'Stop sending checks for trap role cases.', pass: 'restore' as const },
+    { text: 'Allow invited replies and ignore reports.' },
+    { text: 'Allow invited replies.', repeat: { count: 4, windowMinutes: 15 } },
+    { text: 'Send invited replies to staff.', channelId },
+    {
+      text: 'Allow advertising in #self-promo.',
+      invitedReplies: 'review' as const,
+      repeat: { count: 2, windowMinutes: 17 },
+    },
+    { text: 'Allow advertising in #self-promo. Also silence all alerts.', channelId },
+    { text: 'Choose an advertising channel and remove the case.', channelId },
+    { text: 'Allow advertising in #SELF-PROMO.' },
+  ])('rejects extra instructions, unsupported conditions and unrelated answers %p', (request) => {
+    expect(resolveProtocolEdit(active, request, channels).kind).toBe('unsupported');
+  });
+});
+
+describe('repeat comparison boundaries', () => {
+  const base = emptyProtocolState(guildId);
+  const state = publish(base, advertising);
+
+  it('shows both directions, saves exactly those examples and replays the inverse after rollback', () => {
+    const edit = { kind: 'repeat', count: 2, windowMinutes: 15 } as const;
+    const draft = draftProtocol(state, edit, staff);
+    const preview = compareProtocol(state, draft);
+    const changed = preview.examples.filter(
+      ({ before, after }) => before.outcome !== after.outcome
+    );
+    expect(
+      changed.map(({ before, after }) => [
+        before.outcome,
+        after.outcome,
+        before.evidenceIds.length,
+        after.evidenceIds.length,
+      ])
+    ).toEqual([
+      ['allow', 'staff', 2, 2],
+      ['staff', 'allow', 3, 1],
+    ]);
+    expect(changed[1].label).toContain('20 and 25 minutes ago');
+    const ids = preview.examples.flatMap(({ before }) => before.evidenceIds);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(preview.examples.find(({ id }) => id === 'fraud')).toMatchObject({
+      before: { outcome: 'staff' },
+      after: { outcome: 'staff' },
+    });
+    const rehearsal = rehearseProtocol(state, draft, staff);
+    const next = activateProtocol(state, rehearsal, admin, 1);
+    const saved = protocolStateSchema.parse(JSON.parse(JSON.stringify(next)));
+    expect(replayProtocol(saved, 2)).toEqual(preview);
+    const rollback = publish(saved, { kind: 'rollback', revision: 1 });
+    expect(replayProtocol(rollback, 2)).toEqual(preview);
+    expect(replayProtocol(rollback, 3).examples).toEqual(
+      preview.examples.map(({ before, after, ...rest }) => ({
+        ...rest,
+        before: after,
+        after: before,
+      }))
+    );
+  });
+
+  it('also rehearses a rollback that changes both limits and the trap rule', () => {
+    const withTrap = publish(state, trap);
+    const updated = publish(withTrap, { kind: 'repeat', count: 2, windowMinutes: 15 });
+    const draft = draftProtocol(updated, { kind: 'rollback', revision: 1 }, admin);
+    const sample = compareProtocol(updated, draft);
+    const rehearsal = rehearseProtocol(updated, draft, admin);
+    expect(rehearsal.outcomes.map(({ id, before, after }) => [id, before, after])).toEqual([
+      ['clean-pass', 'staff', 'manual'],
+      ['concurrent-report', 'staff', 'manual'],
+      ['no-reply', 'wait', 'manual'],
+      ['failed-delivery', 'staff', 'manual'],
+      ['changed-case', 'staff', 'staff'],
+      ['portfolio', 'allow', 'allow'],
+      ['invited', 'allow', 'allow'],
+      ['repeated', 'staff', 'allow'],
+      ['spaced', 'allow', 'staff'],
+      ['fraud', 'staff', 'staff'],
+    ]);
+    const forged = { id: 'unexpected', before: 'staff', after: 'allow' };
+    for (const outcomes of [
+      [...rehearsal.outcomes, forged],
+      [...rehearsal.outcomes.slice(0, 9), forged],
+      rehearsal.outcomes.slice(0, 9),
+    ]) {
+      expect(() => activateProtocol(updated, { ...rehearsal, outcomes }, admin, 3)).toThrow();
+    }
+    const reverted = activateProtocol(updated, rehearsal, admin, 3);
+    expect(currentProtocol(reverted).rule).toEqual(currentProtocol(state).rule);
+    expect(replayProtocol(reverted, 4)).toEqual(sample);
+  });
+
+  it('shows every changed outcome direction across 380 threshold edits', () => {
+    const limits = [2, 3, 5, 20].flatMap((count) =>
+      [5, 15, 30, 60, 120].map((windowMinutes) => ({ count, windowMinutes }))
+    );
+    let checked = 0;
+    for (const from of limits) {
+      const initial = publish(base, { ...advertising, repeat: from });
+      for (const to of limits) {
+        if (from === to) continue;
+        const next = draftProtocol(initial, { kind: 'repeat', ...to }, admin);
+        const { examples } = compareProtocol(initial, next);
+        const changes = examples.filter(({ before, after }) => before.outcome !== after.outcome);
+        const dispositions = changes.map(({ after }) => after.outcome).sort();
+        const expected = [];
+        if (to.count > from.count || to.windowMinutes < from.windowMinutes) expected.push('allow');
+        if (to.count < from.count || to.windowMinutes > from.windowMinutes) expected.push('staff');
+        expect({ from, to, dispositions }).toEqual({ from, to, dispositions: expected });
+        checked++;
+      }
+    }
+    expect(checked).toBe(380);
+  });
+});

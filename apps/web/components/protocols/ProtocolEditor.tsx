@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import {
+  CHOOSE_ADVERTISING_CHANNEL,
   currentProtocol,
   emptyProtocolState,
   PROTOCOL_GUIDANCE_LIMIT,
@@ -21,9 +22,10 @@ import styles from './ProtocolEditor.module.css';
 
 export type { ProtocolEditorProps, EditorRequest, ComparisonResult } from './editorRequest';
 
-function cleanExample(restores: boolean): string {
-  return restores ? 'Send clean passes to staff.' : 'Restore access after a clean check.';
-}
+const changeLimit = 'Change the repeat limit.';
+const stricterRequest = 'Be stricter about repeat pitches.';
+const manualChecks = 'Stop sending checks for trap role cases.';
+const manualAdvertising = 'Handle advertising manually.';
 
 interface Review<Draft, Rehearsal> {
   readonly result: ComparisonResult<Draft>;
@@ -46,11 +48,26 @@ export function ProtocolEditor<Draft, Rehearsal>({
 }: ProtocolEditorProps<Draft, Rehearsal>) {
   const practice = scope === 'practice';
   const { rule, revision } = current;
-  const clean = cleanExample(rule.trap === 'restore');
-  const stricter = rule.advertising && suggestedLimit(rule);
-  const channel = channels.find((entry) => entry.name === 'self-promo') ?? channels[0];
+  const ad = rule.advertising;
+  const available = !ad || channels.some(({ id }) => id === ad.channelId);
+  const stricter = available && ad && suggestedLimit(rule);
+  const clean =
+    rule.trap === 'restore' ? 'Send clean passes to staff.' : 'Restore access after a clean check.';
+  const replies =
+    ad?.invitedReplies === 'allow' ? 'Send invited replies to staff.' : 'Allow invited replies.';
+  const practiceChannel = practice && channels.find(({ name }) => name === 'self-promo');
+  const newAd = practiceChannel
+    ? 'Allow advertising in #' + practiceChannel.name + '.'
+    : CHOOSE_ADVERTISING_CHANNEL;
+  const nextAdvertising = ad ? changeLimit : channels.length ? newAd : clean;
   const [mode, setMode] = useState<EditorMode>('rule');
-  const [text, setText] = useState(initialText ?? clean);
+  // Keep authored words separate from suggestions, which follow the active revision.
+  const [suggestAds, setSuggestAds] = useState(initialText === stricterRequest);
+  const [written, setWritten] = useState(
+    initialText === stricterRequest && !stricter ? undefined : initialText
+  );
+  const text = written ?? (!available ? manualAdvertising : suggestAds ? nextAdvertising : clean);
+  const [undo, setUndo] = useState<{ text: string; answers?: ProtocolEditRequest }>();
   const [guidance, setGuidance] = useState(rule.guidance);
   const [answers, setAnswers] = useState<ProtocolEditRequest>();
   const [review, setReview] = useState<Review<Draft, Rehearsal>>();
@@ -62,9 +79,17 @@ export function ProtocolEditor<Draft, Rehearsal>({
   const confirmation = useRef<HTMLParagraphElement>(null);
   const instruction = mode === 'guidance' ? guidance : text;
   const stale = review && review.revision !== revision;
-  const previous = history.filter((entry) => entry.revision < revision).reverse();
+  const previous = history
+    .filter(
+      (entry) => entry.revision < revision && JSON.stringify(entry.rule) !== JSON.stringify(rule)
+    )
+    .reverse();
   // The manual baseline predates the first stored revision and remains a legal rollback.
-  if (revision > 0 && !previous.some((entry) => entry.revision === 0))
+  if (
+    revision > 0 &&
+    (rule.trap !== 'manual' || ad || rule.guidance) &&
+    !previous.some((entry) => entry.revision === 0)
+  )
     previous.push(currentProtocol(emptyProtocolState(current.guildId)));
 
   useEffect(() => {
@@ -79,9 +104,12 @@ export function ProtocolEditor<Draft, Rehearsal>({
   }
   function revise(nextMode: EditorMode, example?: string) {
     clear();
-    if (nextMode !== mode || example !== undefined) setAnswers(undefined);
     setMode(nextMode);
-    if (example) setText(example);
+    if (example && example !== text) {
+      setUndo(undo ?? { text, answers });
+      setAnswers(undefined);
+      setWritten(example);
+    }
     input.current?.focus();
   }
 
@@ -100,7 +128,7 @@ export function ProtocolEditor<Draft, Rehearsal>({
     }
   }
   function propose(request: EditorRequest) {
-    setAnswers('text' in request ? request : undefined);
+    if ('text' in request && mode === 'rule') setAnswers(request);
     void perform(async () => {
       if (review?.result.kind === 'comparison') setReview(undefined);
       const result = await compare(request, revision);
@@ -123,12 +151,16 @@ export function ProtocolEditor<Draft, Rehearsal>({
       await activate(rehearsal, review.revision);
       setAnswers(undefined);
       setReview(undefined);
-      const trap = changes.find((change) => change.field === 'trap');
       const guidance = changes.find((change) => change.field === 'guidance');
       if (guidance) setGuidance(String(guidance.after ?? ''));
-      if (trap) setText(cleanExample(trap.after === 'restore'));
-      else if (changes.some((change) => change.field === 'channelId' && change.after))
-        setText('Be stricter about repeat pitches.');
+      setMode('rule');
+      setUndo(undefined);
+      setWritten(undefined);
+      setSuggestAds(
+        changes.some(
+          ({ field }) => field === 'channelId' || field === 'repeat' || field === 'invitedReplies'
+        )
+      );
       setMessage(
         practice
           ? 'Rule accepted for future practice cases. Existing cases and decisions are unchanged.'
@@ -136,9 +168,6 @@ export function ProtocolEditor<Draft, Rehearsal>({
       );
     });
   }
-  const suggestedAd = rule.advertising
-    ? 'Be stricter about repeat pitches.'
-    : 'Allow advertising in #' + channel?.name + '.';
   const result = review?.result;
   return (
     <fieldset
@@ -172,29 +201,45 @@ export function ProtocolEditor<Draft, Rehearsal>({
       </div>
       <div className={styles.compose}>
         <div className={styles.examples}>
-          <button
-            type="button"
-            aria-pressed={mode === 'rule' && text === clean}
-            onClick={() => revise('rule', clean)}
+          <select
+            aria-label="Choose a change"
+            value=""
+            onChange={(event) => revise('rule', event.target.value)}
           >
-            Clean checks
-          </button>
-          {channel && (
-            <button
-              type="button"
-              aria-pressed={mode === 'rule' && text === suggestedAd}
-              onClick={() => revise('rule', suggestedAd)}
-            >
-              {rule.advertising ? 'Repeat pitches' : 'Advertising in #' + channel.name}
-            </button>
-          )}
+            <option value="" disabled>
+              Choose a change
+            </option>
+            {available && <option>{clean}</option>}
+            {available && rule.trap === 'manual' && <option>Send clean passes to staff.</option>}
+            {rule.trap !== 'manual' && <option>{manualChecks}</option>}
+            {practiceChannel && !ad && <option>{newAd}</option>}
+            {channels.some(({ id }) => id !== ad?.channelId) && (
+              <option>{CHOOSE_ADVERTISING_CHANNEL}</option>
+            )}
+            {ad && available && <option>{changeLimit}</option>}
+            {ad && available && <option>{replies}</option>}
+            {ad && <option>{manualAdvertising}</option>}
+          </select>
           <button
             type="button"
             aria-pressed={mode === 'guidance'}
-            onClick={() => revise('guidance')}
+            onClick={() => revise(mode === 'guidance' ? 'rule' : 'guidance')}
           >
-            Guidance
+            {mode === 'guidance' ? 'Back to rule' : 'Guidance'}
           </button>
+          {undo && mode === 'rule' && (
+            <button
+              type="button"
+              onClick={() => {
+                revise('rule');
+                setWritten(undo.text);
+                setAnswers(undo.answers);
+                setUndo(undefined);
+              }}
+            >
+              Undo choice
+            </button>
+          )}
         </div>
         <form
           onSubmit={(event) => {
@@ -219,16 +264,23 @@ export function ProtocolEditor<Draft, Rehearsal>({
               value={instruction}
               onChange={(event) => {
                 clear();
-                setAnswers(undefined);
                 if (mode === 'guidance') setGuidance(event.target.value);
-                else setText(event.target.value);
+                else {
+                  setAnswers(undefined);
+                  setWritten(event.target.value);
+                }
               }}
             />
           </label>
+          {mode === 'guidance' && !ad && (
+            <p className={styles.note}>
+              This guidance takes effect when you set an advertising rule.
+            </p>
+          )}
           {mode === 'rule' && !review && answers && (
             <AnsweredDetails request={answers} channels={channels} />
           )}
-          {mode === 'rule' && stricter && (
+          {mode === 'rule' && !review && text === stricterRequest && stricter && (
             <p className={styles.note}>
               To keep the channel and invitation exceptions, change only the limit. Try “Flag{' '}
               {stricter.count} pitches in {stricter.windowMinutes}{' '}

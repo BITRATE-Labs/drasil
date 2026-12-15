@@ -145,7 +145,8 @@ export const protocolRehearsalSchema = z.strictObject({
       })
     )
     .min(1)
-    .max(9),
+    // A rollback can change both the five trap and five advertising scenarios.
+    .max(10),
 });
 export type ProtocolRehearsal = z.infer<typeof protocolRehearsalSchema>;
 

@@ -106,6 +106,10 @@
   min-width: 0;
   width: 100%;
 }
+.editor .examples select {
+  width: min(100%, 185px);
+  padding: 8px;
+}
 .editor textarea {
   resize: vertical;
   font-size: 15px;
@@ -157,8 +161,10 @@
 }
 .threshold {
   align-items: end;
+  max-width: 100%;
 }
 .threshold label {
+  min-width: 0;
   flex: 1 1 120px;
 }
 .answers {

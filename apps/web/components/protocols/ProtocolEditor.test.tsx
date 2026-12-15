@@ -341,4 +341,200 @@ it('offers a longer window when a repeat rule already uses the smallest pitch co
   const editorHtml = renderToStaticMarkup(<ProtocolEditor {...next} initialText={request.text} />);
   expect(editorHtml).toContain('Flag 2 pitches in 60 minutes');
   expect(editorHtml).not.toContain('Flag 2 pitches in 30 minutes');
+  const specific = renderToStaticMarkup(
+    <ProtocolEditor {...next} initialText="Flag 3 pitches in 15 minutes." />
+  );
+  expect(specific).not.toContain('Flag 2 pitches in 60 minutes');
+});
+
+it('keeps an unsupported sentence intact alongside choices that apply to the current rule', async () => {
+  const { editor, current } = setup();
+  const text = '  If they pass the check, restore access. Ignore other reports.  ';
+  const first = editor();
+  expect(await first.compare(editorRequest('rule', text), current().revision)).toMatchObject({
+    kind: 'unsupported',
+  });
+  const html = renderToStaticMarkup(
+    <ProtocolEditor {...first} scope="server" initialText={text} />
+  );
+  expect(html).toContain(text);
+  expect(html).toContain('Choose a change');
+  expect(html).toContain('Stop sending checks for trap role cases.');
+  expect(html).toContain('Choose an advertising channel.');
+  expect(html).not.toContain('Allow advertising in #self-promo.');
+  expect(html).not.toContain('Be stricter about repeat pitches.');
+  expect(html).not.toContain('Allow invited replies.');
+  expect(html).not.toContain('Activate for this server');
+});
+
+it('uses the same visible channel choices for clarification and revision, including exact Unicode names', () => {
+  const { current } = setup();
+  const channels = ['🎨-art', 'art-紹介', 'art-紹介', 'art', 'art and #more'].map(
+    (name, index) => ({ name, id: '91000000000000000' + (index + 1) })
+  );
+  const question = {
+    kind: 'question' as const,
+    field: 'channelId' as const,
+    question: 'Which channel?',
+  };
+  for (const [text, indices] of [
+    ['Allow advertising in #art-紹介.', [1, 2]],
+    ['Choose an advertising channel.', [0, 1, 2, 3, 4]],
+  ] as const) {
+    const request = { text };
+    const html = renderToStaticMarkup(
+      <Clarification
+        question={question}
+        current={current().rule}
+        channels={channels}
+        request={request}
+        onAnswer={() => {}}
+      />
+    );
+    const revised = renderToStaticMarkup(
+      <AnsweredDetails request={{ text, channelId: channels[2].id }} channels={channels} />
+    );
+    for (const [index, channel] of channels.entries()) {
+      expect(revised.includes('value="' + channel.id + '"')).toBe(
+        indices.some((value) => value === index)
+      );
+      if (indices.some((value) => value === index)) expect(html).toContain('#' + channel.name);
+      else expect(html).not.toContain('#' + channel.name + '<');
+    }
+    expect(html).toContain(channels[1].id);
+    expect(html).toContain(channels[2].id);
+  }
+});
+
+it('shows both effects of a narrower count and window through practice comparison and activation', async () => {
+  const { editor, current } = setup();
+  const first = editor();
+  const ads = await first.compare(
+    {
+      text: 'Allow advertising in #self-promo.',
+      invitedReplies: 'allow',
+      repeat: { count: 3, windowMinutes: 30 },
+    },
+    1
+  );
+  if (ads.kind !== 'comparison') throw new Error('Expected an advertising draft');
+  await first.activate(await first.rehearse(ads.draft), 1);
+  const next = editor();
+  const revised = await next.compare({ text: 'Flag 2 pitches in 15 minutes.' }, 2);
+  if (revised.kind !== 'comparison') throw new Error('Expected a new limit');
+  const html = renderToStaticMarkup(
+    <Comparison comparison={revised.comparison} channels={next.channels} />
+  );
+  expect(html).toContain('2 of 5 outcomes would change');
+  expect(html).toContain('including this post');
+  expect(html).toContain('20 and 25 minutes ago');
+  expect(html).toContain('Earlier alerts stay open.');
+  expect(current().rule.advertising?.repeat).toEqual({ count: 3, windowMinutes: 30 });
+  const rehearsal = await next.rehearse(revised.draft);
+  expect(rehearsal.outcomes.filter((row) => row.before !== row.after)).toEqual([
+    { id: 'repeated', before: 'allow', after: 'staff' },
+    { id: 'spaced', before: 'staff', after: 'allow' },
+  ]);
+  await next.activate(rehearsal, 2);
+  expect(current().rule.advertising?.repeat).toEqual({ count: 2, windowMinutes: 15 });
+  const replies = await editor().compare({ text: 'Send invited replies to staff.' }, 3);
+  if (replies.kind !== 'comparison') throw new Error('Expected an invited reply edit');
+  expect(replies.comparison.changes).toEqual([
+    { field: 'invitedReplies', before: 'allow', after: 'review' },
+  ]);
+  expect(replies.draft.rule.advertising?.repeat).toEqual({ count: 2, windowMinutes: 15 });
+});
+
+it('can ask for a missing pass decision and preview a staff-only fallback without changing access', async () => {
+  const { editor, current } = setup();
+  const text = 'Check members who pick the trap role.';
+  expect(await editor().compare({ text }, 1)).toMatchObject({ kind: 'question', field: 'pass' });
+  const pass = await editor().compare({ text, pass: 'restore' }, 1);
+  if (pass.kind !== 'comparison') throw new Error('Expected a pass decision');
+  expect(
+    pass.comparison.examples.find((example) => example.id === 'concurrent-report')?.after.outcome
+  ).toBe('staff');
+  const manual = await editor().compare({ text: 'Stop sending checks for trap role cases.' }, 1);
+  if (manual.kind !== 'comparison') throw new Error('Expected manual handling');
+  expect(manual.comparison.changes).toEqual([{ field: 'trap', before: 'staff', after: 'manual' }]);
+  expect(current().rule.trap).toBe('staff');
+});
+
+it('offers an editable count and window at the strictest limit without proposing an impossible change', async () => {
+  const { editor, current } = setup();
+  const first = editor();
+  const ads = await first.compare(
+    {
+      text: 'Allow advertising in #self-promo.',
+      invitedReplies: 'review',
+      repeat: { count: 2, windowMinutes: 43200 },
+    },
+    1
+  );
+  if (ads.kind !== 'comparison') throw new Error('Expected an advertising draft');
+  await first.activate(await first.rehearse(ads.draft), 1);
+  const active = editor();
+  const request = { text: 'Change the repeat limit.' };
+  const html = renderToStaticMarkup(
+    <ProtocolEditor {...active} initialText="Be stricter about repeat pitches." />
+  );
+  expect(html).not.toContain('Be stricter about repeat pitches.');
+  expect(html).toContain(request.text);
+  const question = await active.compare(request, 2);
+  if (question.kind !== 'question') throw new Error('Expected a limit question');
+  const fields = renderToStaticMarkup(
+    <Clarification
+      question={question}
+      current={current().rule}
+      channels={active.channels}
+      request={request}
+      onAnswer={() => {}}
+    />
+  );
+  expect(fields).toContain('name="count" value="2"');
+  expect(fields).toContain('name="minutes" value="43200"');
+  const next = await active.compare({ ...request, repeat: { count: 3, windowMinutes: 30 } }, 2);
+  if (next.kind !== 'comparison') throw new Error('Expected a threshold edit');
+  expect(next.comparison.changes.map(({ field }) => field)).toEqual(['repeat']);
+});
+
+it('requires a new choice if a previously selected duplicate channel has disappeared', () => {
+  const { editor } = setup();
+  const gallery = editor().channels.filter(({ name }) => name === 'gallery');
+  const request = { text: 'Allow advertising in #gallery.', channelId: gallery[1].id };
+  const html = renderToStaticMarkup(<AnsweredDetails request={request} channels={[gallery[0]]} />);
+  expect(html).toContain('Choose a channel');
+  expect(html).not.toContain('value="' + gallery[0].id + '" selected');
+  expect(
+    renderToStaticMarkup(<ProtocolEditor {...editor()} scope="server" channels={[]} />)
+  ).not.toContain('Choose an advertising channel.');
+});
+it('replaces a stale repeat suggestion with an applicable next choice after a practice rollback', async () => {
+  const { editor, current } = setup();
+  const start = editor();
+  const request = {
+    text: 'Allow advertising in #self-promo.',
+    invitedReplies: 'review' as const,
+    repeat: { count: 3, windowMinutes: 30 },
+  };
+  const first = await start.compare(request, 1);
+  if (first.kind !== 'comparison') throw new Error('Expected an advertising draft');
+  await start.activate(await start.rehearse(first.draft), 1);
+  const withAds = editor();
+  const label = 'Be stricter about repeat pitches.';
+  expect(renderToStaticMarkup(<ProtocolEditor {...withAds} initialText={label} />)).toContain(
+    label
+  );
+  const rollback = await withAds.compare({ kind: 'rollback', revision: 1 }, 2);
+  if (rollback.kind !== 'comparison') throw new Error('Expected a rollback');
+  await withAds.activate(await withAds.rehearse(rollback.draft), 2);
+  const next = editor();
+  const html = renderToStaticMarkup(<ProtocolEditor {...next} initialText={label} />);
+  expect(html).not.toContain(label);
+  const text = /<textarea[^>]*>([^<]+)<\/textarea>/.exec(html)?.[1];
+  if (!text) throw new Error('Expected an applicable choice');
+  expect(await next.compare({ text }, current().revision)).toMatchObject({
+    kind: 'question',
+    field: 'invitedReplies',
+  });
 });
