@@ -394,7 +394,11 @@ async function dispatchCaseAction(
       throw new CaseActionDeniedError('stale_state');
     expectedCase = { caseId: command.caseId, revision };
   }
-  const outcome = requireCaseOutcome(await actions.execute(context, command, expectedCase));
+  const outcome = requireCaseOutcome(
+    expectedCase
+      ? await actions.execute(context, command, expectedCase)
+      : await actions.execute(context, command)
+  );
   const target = { target_user_id: command.targetUserId };
   switch (outcome.kind) {
     case 'open_case_from_observed_detection': {
