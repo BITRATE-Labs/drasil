@@ -578,6 +578,81 @@ describe('UserModerationService (unit)', () => {
     );
   });
 
+  it('retries a committed trap receipt without changing newer roles, membership or audit time', async () => {
+    const trap = trapFixture();
+    const { member } = trapMember(trap);
+    await serverRepository.getOrCreateServer(trap.serverId);
+    await userRepository.getOrCreateUser(trap.userId, 'example');
+    const original = await createPendingCase(trap.serverId, trap.userId);
+    const resolvedAt = new Date('2026-02-01T00:01:00Z');
+    const input = {
+      verificationEventId: original.id,
+      challengeId: 'original-trap',
+      generation: 1,
+      expectedCaseRevision: original.case_revision,
+    };
+    await verificationEventRepository.completeCaptchaVerification({
+      id: original.id,
+      serverId: trap.serverId,
+      userId: trap.userId,
+      ...input,
+      resolvedBy: 'drasil:captcha',
+      resolvedAt,
+    });
+    await verificationEventRepository.patchMetadata(original.id, {
+      trap_protocol_revision: trap.revision,
+      captcha_resolution: {
+        challenge_id: input.challengeId,
+        generation: input.generation,
+        protocol_revision: trap.revision,
+        decision: 'restore',
+        joined_at: trap.joinedAt,
+        case_role_id: trap.caseRoleId,
+        trap_role_id: trap.roleId,
+      },
+    });
+    const newer = await createPendingCase(trap.serverId, trap.userId);
+    const service = buildService();
+    jest.spyOn(verificationEventRepository, 'claimCaptchaFinalization').mockResolvedValueOnce(null);
+    await expect(service.resolveCaptchaCase(member, input)).rejects.toThrow(
+      'Failed to claim CAPTCHA finalization'
+    );
+    expect(threadManager.resolveVerificationThread).not.toHaveBeenCalled();
+    threadManager.resolveVerificationThread.mockResolvedValueOnce(false);
+    await expect(service.resolveCaptchaCase(member, input)).rejects.toThrow(
+      'Failed to resolve CAPTCHA case thread'
+    );
+    await expect(
+      adminActionRepository.findByUserAndServer(trap.userId, trap.serverId)
+    ).resolves.toHaveLength(0);
+    const held = { status: 'held', reason: 'other_pending_case', caseFinalized: true };
+    await expect(service.resolveCaptchaCase(member, input)).resolves.toEqual(held);
+    await expect(service.resolveCaptchaCase(member, input)).resolves.toEqual(held);
+    expect(threadManager.resolveVerificationThread).toHaveBeenCalledTimes(2);
+    expect(threadManager.resolveVerificationThread).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: original.id }),
+      VerificationStatus.VERIFIED,
+      'Drasil security check'
+    );
+    expect(
+      await moderationOutcomeRepository.findByUserAndServer(trap.userId, trap.serverId)
+    ).toEqual([
+      expect.objectContaining({
+        verification_event_id: original.id,
+        occurred_at: resolvedAt,
+        actor_id: 'drasil:captcha',
+      }),
+    ]);
+    await expect(
+      adminActionRepository.findByUserAndServer(trap.userId, trap.serverId)
+    ).resolves.toHaveLength(1);
+    await expect(verificationEventRepository.findById(newer.id)).resolves.toEqual(newer);
+    expect(roleManager.assignCaseRole).not.toHaveBeenCalled();
+    expect(roleManager.removeCaseRole).not.toHaveBeenCalled();
+    expect(member.roles.add).not.toHaveBeenCalled();
+    expect(member.roles.remove).not.toHaveBeenCalled();
+  });
+
   it('resumes unfinished CAPTCHA resolution effects after the case commit', async () => {
     const guildId = 'guild-captcha-resume';
     const userId = 'user-captcha-resume';

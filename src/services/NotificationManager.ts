@@ -34,6 +34,7 @@ import {
   type VerificationChannelPermissionSyncState,
 } from '../repositories/types';
 import { DetectionHistoryFormatter } from '../utils/DetectionHistoryFormatter';
+import { isTrapCheckResolution } from '../utils/verificationResolution';
 import type { VerificationThreadAnalysisResult } from './GPTService';
 import { getDetectionResponseSettings } from '../utils/detectionResponseSettings';
 import { getReportAiSettings, type ReportAttachmentMetadata } from '../utils/reportAiSettings';
@@ -74,6 +75,7 @@ export type CaptchaAttentionReason =
   | 'submission_limit'
   | 'evidence_only_pass'
   | 'trap_check_held'
+  | 'trap_restriction_review'
   | 'trap_role_review'
   | 'trap_compensation_failed'
   | 'automatic_resolution_held';
@@ -765,6 +767,8 @@ export class NotificationManager implements INotificationManager {
         evidence_only_pass: 'A security check was completed. Review the pending case.',
         trap_check_held:
           'Review the trap-role case, linked evidence and check delivery before restoring access.',
+        trap_restriction_review:
+          'This case was verified. Review the member’s current cases and restrictions separately before changing access.',
         trap_role_review:
           'Check the member’s current trap, case and access roles and Drasil’s role permissions before restoring access.',
         trap_compensation_failed:
@@ -823,13 +827,17 @@ export class NotificationManager implements INotificationManager {
       // Create a new embed based on the existing one
       const updatedEmbed = EmbedBuilder.from(existingEmbed);
 
+      const trapReceipt =
+        actionTaken === AdminActionType.VERIFY && isTrapCheckResolution(verificationEvent);
+      const actionTime = trapReceipt ? verificationEvent.resolved_at?.getTime() : undefined;
       this.presentationBuilder.upsertAdminActionLog(
         updatedEmbed,
         actionTaken,
         admin.id,
-        Math.floor(Date.now() / 1000),
+        Math.floor((actionTime ?? Date.now()) / 1000),
         thread?.url,
-        Boolean(message.guildId)
+        Boolean(message.guildId),
+        trapReceipt ? verificationEvent : undefined
       );
 
       // Update the message embed. Let button updates be handled separately.

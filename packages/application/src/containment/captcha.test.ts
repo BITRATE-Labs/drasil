@@ -1,6 +1,7 @@
 import {
   createCaptchaActions,
   captchaCommandSchema,
+  captchaOutcomeSchema,
   type CaptchaActions,
   type CaptchaOutcome,
   type CaptchaDependencies,
@@ -116,6 +117,21 @@ function setup(): {
     },
   };
 }
+
+test('a held pass preserves completion of the original case without asserting current access', () => {
+  const receipt = {
+    action_type: 'apply_captcha_pass',
+    challenge_id: 'challenge',
+    generation: 2,
+    target_user_id: target.targetUserId,
+    verification_event_id: target.caseId,
+    effect: 'held',
+    held_reason: 'other_pending_case',
+    resolved: false,
+    case_finalized: true,
+  };
+  expect(captchaOutcomeSchema.parse(receipt)).toEqual(receipt);
+});
 
 test('stale_generation_cannot_apply_pass', async () => {
   const { actions, applied } = setup();

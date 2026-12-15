@@ -1925,6 +1925,29 @@ describe('ThreadManager (unit)', () => {
     expect(thread.setInvitable).toHaveBeenCalledWith(false, expect.any(String));
   });
 
+  it('limits a committed trap receipt to this case and requires the main thread to close', async () => {
+    const evidence = buildThread('evidence-thread-1');
+    (channel.threads.fetch as jest.Mock).mockImplementation(async (id: string) =>
+      id === 'evidence-thread-1' ? evidence : thread
+    );
+    const event = buildVerificationEvent({
+      thread_id: 'thread-1',
+      private_evidence_thread_id: 'evidence-thread-1',
+      status: VerificationStatus.VERIFIED,
+      resolved_by: 'drasil:captcha',
+      metadata: { captcha_resolution: { decision: 'restore', protocol_revision: 1 } },
+    });
+    thread.setLocked.mockRejectedValueOnce(new Error('Thread unavailable'));
+    const manager = createManager();
+    await expect(
+      manager.resolveVerificationThread(event, VerificationStatus.VERIFIED, 'Drasil security check')
+    ).resolves.toBe(false);
+    expect(evidence.setArchived).toHaveBeenCalledWith(true);
+    const message = thread.send.mock.calls[0][0] as { content: string };
+    expect(message.content).toContain('Other cases and restrictions are unchanged.');
+    expect(message.content).not.toContain('No further moderator action is pending.');
+  });
+
   it('resolves verification thread and locks it', async () => {
     const evidenceThread = buildThread('evidence-thread-1');
     (channel.threads.fetch as jest.Mock).mockImplementation((threadId: string) =>

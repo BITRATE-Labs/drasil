@@ -99,6 +99,7 @@ integration('Trap check admission and release', () => {
     'recovery',
     'newer snapshot',
     'newer pending snapshot',
+    'newer case role',
     'newer restriction',
     'commit race',
     'handoff retry',
@@ -338,6 +339,52 @@ integration('Trap check admission and release', () => {
       }
       return result;
     }
+    const expectOriginalReceipts = async () => {
+      const original = expect.objectContaining({ id: event.id, thread_id: binding.threadId });
+      const committed = await cases.findById(event.id);
+      expect(committed?.resolved_at).toBeInstanceOf(Date);
+      expect(committed?.metadata).not.toHaveProperty('trap_check_hold');
+      expect(threads.resolveVerificationThread).toHaveBeenCalledTimes(2);
+      expect(threads.resolveVerificationThread).toHaveBeenLastCalledWith(
+        original,
+        VerificationStatus.VERIFIED,
+        'Drasil security check'
+      );
+      expect(notifications.logActionToMessage).toHaveBeenCalledTimes(1);
+      expect(notifications.logActionToMessage).toHaveBeenCalledWith(original, 'verify', {
+        id: 'drasil:captcha',
+      });
+      expect(notifications.updateNotificationButtons).toHaveBeenCalledWith(
+        original,
+        VerificationStatus.VERIFIED
+      );
+      expect(await prisma.admin_actions.findMany({ where: { action_type: 'verify' } })).toEqual([
+        expect.objectContaining({
+          verification_event_id: event.id,
+          admin_id: 'drasil:captcha',
+          previous_status: 'pending',
+          new_status: 'verified',
+          metadata: {
+            actor_kind: 'system',
+            actor_label: 'Drasil security check',
+            captcha_resolved_at: committed?.resolved_at?.toISOString(),
+          },
+        }),
+      ]);
+      expect(committed).toMatchObject({
+        status: 'verified',
+        resolved_by: 'drasil:captcha',
+        quarantine_attempt_id: null,
+        containment_status: 'not_applicable',
+        metadata: {
+          captcha_resolution: {
+            challenge_id: challenge.id,
+            generation: challenge.generation,
+            decision: 'restore',
+          },
+        },
+      });
+    };
     if (scenario === 'permission') permission.mockReturnValue(false);
     if (scenario === 'report') await signal('user_report');
     if (scenario === 'handoff retry') {
@@ -349,6 +396,7 @@ integration('Trap check admission and release', () => {
     if (
       scenario === 'recovery' ||
       scenario === 'newer restriction' ||
+      scenario === 'newer case role' ||
       scenario === 'newer snapshot' ||
       scenario === 'newer pending snapshot'
     ) {
@@ -373,20 +421,30 @@ integration('Trap check admission and release', () => {
       const before = await prisma.server_members.findFirstOrThrow();
       expect(await run()).toMatchObject({
         kind: 'outcome',
-        outcome: { effect: 'held', resolved: false },
+        outcome: {
+          effect: 'held',
+          resolved: false,
+          case_finalized: true,
+          held_reason: 'trap_role_review',
+        },
       });
       expect(notifications.notifyCaptchaAttention).toHaveBeenCalledWith(
         expect.objectContaining({ id: event.id }),
-        'trap_role_review'
+        'trap_restriction_review'
       );
+      await expectOriginalReceipts();
       expect(await prisma.server_members.findFirstOrThrow()).toEqual(before);
       expect(held.has(laterRole)).toBe(true);
       expect(roleManager.removeCaseRole).toHaveBeenCalledTimes(1);
       expect(roleManager.assignCaseRole).toHaveBeenCalledTimes(1);
       return;
     }
-    if (scenario === 'newer snapshot' || scenario === 'newer pending snapshot') {
-      const pending = scenario === 'newer pending snapshot';
+    if (
+      scenario === 'newer snapshot' ||
+      scenario === 'newer pending snapshot' ||
+      scenario === 'newer case role'
+    ) {
+      const pending = scenario !== 'newer snapshot';
       // A later case may already own a fresh active snapshot before this receipt is retried.
       const newer = await cases.createFromDetection(
         null,
@@ -396,6 +454,12 @@ integration('Trap check admission and release', () => {
       );
       await prisma.$executeRaw`UPDATE server_members SET last_verified_at=clock_timestamp(),updated_by='later-staff'
         WHERE server_id=${serverId} AND user_id=${userId}`;
+      if (scenario === 'newer case role') {
+        held.set(caseRoleId, roles.get(caseRoleId)!);
+        await prisma.server_members.updateMany({
+          data: { case_role_active: true, verification_status: 'pending' },
+        });
+      }
       const audit = await prisma.server_members.findFirstOrThrow();
       const before = await prisma.role_quarantine_snapshots.create({
         data: {
@@ -409,10 +473,30 @@ integration('Trap check admission and release', () => {
           metadata: { owner: 'newer' },
         },
       });
+      if (scenario === 'newer case role') {
+        jest.mocked(notifications.notifyCaptchaAttention!).mockResolvedValueOnce(false);
+        await expect(run()).rejects.toThrow('Failed to notify moderators');
+        await expectOriginalReceipts();
+      }
       expect(await run()).toMatchObject({
         kind: 'outcome',
-        outcome: { effect: pending ? 'held' : 'resolved', resolved: !pending },
+        outcome: pending
+          ? {
+              effect: 'held',
+              resolved: false,
+              case_finalized: true,
+              held_reason: 'other_pending_case',
+            }
+          : { effect: 'resolved', resolved: true },
       });
+      if (pending)
+        expect(notifications.notifyCaptchaAttention).toHaveBeenLastCalledWith(
+          expect.objectContaining({ id: event.id }),
+          'trap_restriction_review'
+        );
+      await expectOriginalReceipts();
+      expect(await cases.findById(newer.id)).toEqual(newer);
+      expect(held.has(caseRoleId)).toBe(scenario === 'newer case role');
       expect(roleManager.assignCaseRole).toHaveBeenCalledTimes(1);
       expect(
         await prisma.role_quarantine_snapshots.findUnique({ where: { id: before.id } })

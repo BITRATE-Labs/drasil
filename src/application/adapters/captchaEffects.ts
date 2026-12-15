@@ -249,7 +249,15 @@ export class CaptchaEffects {
       generation,
       expectedCaseRevision,
     });
-    if (trap && result.status === 'held') {
+    if (trap && result.status === 'held' && result.caseFinalized) {
+      // The original release already committed. A later hold must not overwrite its evidence.
+      await this.requireCaptchaAttention(
+        request,
+        verificationEvent,
+        'trap_restriction_review',
+        `captcha-attention:${challengeId}:${generation}:trap_restriction_review`
+      );
+    } else if (trap && result.status === 'held') {
       await this.requireTrapHold(
         request,
         verificationEvent,
@@ -273,6 +281,7 @@ export class CaptchaEffects {
       action_type: request.action_type,
       challenge_id: challengeId,
       effect: result.status,
+      ...(trap && result.caseFinalized ? { case_finalized: true } : {}),
       generation,
       held_reason: result.status === 'held' ? result.reason : null,
       resolved: result.status === 'resolved',

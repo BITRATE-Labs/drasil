@@ -1113,6 +1113,32 @@ describe('NotificationManager (unit)', () => {
     expect(labels).toEqual(['Reopen', 'History', 'Other Actions']);
   });
 
+  it('identifies a committed trap receipt as a past case when logging and refreshing actions', async () => {
+    const message: MockMessage = {
+      embeds: [new EmbedBuilder().setTitle('Open case').setDescription('Awaiting review')],
+      edit: jest.fn().mockResolvedValue(undefined),
+    };
+    adminChannel.messages.fetch.mockResolvedValue(message as unknown as Message<true>);
+    const manager = createManager();
+    const event = buildVerificationEvent({
+      notification_message_id: 'message-verified',
+      status: VerificationStatus.VERIFIED,
+      resolved_by: 'drasil:captcha',
+      resolved_at: new Date('2026-06-12T15:04:12Z'),
+      metadata: { captcha_resolution: { decision: 'restore', protocol_revision: 1 } },
+    });
+    await manager.logActionToMessage(event, AdminActionType.VERIFY, { id: 'drasil:captcha' });
+    await manager.updateNotificationButtons(event, VerificationStatus.VERIFIED);
+    expect(message.edit).toHaveBeenCalledTimes(2);
+    for (const [args] of message.edit.mock.calls) {
+      const embed = (args as { embeds: EmbedBuilder[] }).embeds[0];
+      const resolution = embed.data.fields?.find((field) => field.name === 'Resolution')?.value;
+      expect(resolution).toContain('<t:1781276652:F>');
+      expect(resolution).toContain('Other cases and restrictions are unchanged.');
+      expect(embed.data.description).toContain('this case');
+    }
+  });
+
   it('reapplies resolved case presentation while updating buttons', async () => {
     const embed = new EmbedBuilder().setTitle('Suspicious User').setColor(0xff0000);
     const message: MockMessage = {

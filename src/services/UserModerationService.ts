@@ -70,6 +70,7 @@ import { appendVerificationActionFailure } from '../utils/verificationActionFail
 import {
   getResolutionAdminActionType,
   getResolutionModerationOutcomeType,
+  isTrapCheckResolution,
   ResolvedVerificationStatus,
 } from '../utils/verificationResolution';
 
@@ -280,6 +281,8 @@ export type ObservedDiscordKickOptions = ObservedDiscordBanOptions;
 export interface CaptchaCaseResolutionResult {
   status: 'resolved' | 'held';
   reason?: 'case_changed' | 'other_pending_case' | TrapReleaseHold;
+  /** Original case receipts are complete, while current access remains held. */
+  caseFinalized?: true;
 }
 
 const ACTIVE_MODERATION_OPERATION_METADATA_KEY = 'active_moderation_operation';
@@ -1556,17 +1559,19 @@ export class UserModerationService implements IUserModerationService, ICombinedB
       !!trap ||
       this.metadataToRecord(verificationEvent.metadata).trap_protocol_revision !== undefined ||
       captchaResolution.protocol_revision !== undefined;
+    let currentRestriction = false;
     if (trapCase && alreadyResolvedByCaptcha) {
-      // Recovery finalizes the prior commit. It cannot release a newly applied role on replay.
       if (
-        typeof captchaResolution.protocol_revision !== 'number' ||
+        !isTrapCheckResolution(verificationEvent) ||
         typeof captchaResolution.case_role_id !== 'string' ||
         typeof captchaResolution.trap_role_id !== 'string' ||
-        member.joinedAt?.toISOString() !== captchaResolution.joined_at ||
-        member.roles.cache.has(captchaResolution.case_role_id) ||
-        member.roles.cache.has(captchaResolution.trap_role_id)
+        typeof captchaResolution.joined_at !== 'string'
       )
         return { status: 'held', reason: 'trap_role_review' };
+      currentRestriction =
+        member.joinedAt?.toISOString() !== captchaResolution.joined_at ||
+        member.roles.cache.has(captchaResolution.case_role_id) ||
+        member.roles.cache.has(captchaResolution.trap_role_id);
     } else if (trapCase && !trap) return { status: 'held', reason: 'trap_check_held' };
     let completed = verificationEvent;
     let resolvedAt = verificationEvent.resolved_at ?? new Date();
@@ -1689,26 +1694,10 @@ export class UserModerationService implements IUserModerationService, ICombinedB
       completed = committed;
     }
 
-    const remainingPending = (
-      await this.verificationEventRepository.findByUserAndServer(member.id, member.guild.id)
-    ).filter((event) => event.status === VerificationStatus.PENDING);
-    const storedMember = alreadyResolvedByCaptcha
-      ? await this.serverMemberRepository.findByServerAndUser(member.guild.id, member.id)
-      : null;
+    // Only the committed trap transaction owns access changes. Finish the original case
+    // before reporting any later restriction, even if it reuses the same Discord role.
     if (trapCase) {
-      // Trap releases already settled the bound membership and snapshot at commit.
-      // Recovery owns only the original case receipts, never a later restriction or audit.
-      if (remainingPending.length) return { status: 'held', reason: 'other_pending_case' };
-      if (
-        alreadyResolvedByCaptcha &&
-        (!storedMember ||
-          storedMember.join_date?.toISOString() !== captchaResolution.joined_at ||
-          storedMember.case_role_active !== false ||
-          storedMember.verification_status !== VerificationStatus.VERIFIED ||
-          storedMember.discord_member_pending !== false)
-      )
-        return { status: 'held', reason: 'trap_role_review' };
-      return this.finalizeCommittedCaptchaResolution(
+      const finalization = await this.finalizeCommittedCaptchaResolution(
         member,
         completed,
         input,
@@ -1717,6 +1706,28 @@ export class UserModerationService implements IUserModerationService, ICombinedB
         actorLabel,
         null
       );
+      if (finalization.status !== 'resolved') return finalization;
+    }
+    const remainingPending = (
+      await this.verificationEventRepository.findByUserAndServer(member.id, member.guild.id)
+    ).filter((event) => event.status === VerificationStatus.PENDING);
+    const storedMember = alreadyResolvedByCaptcha
+      ? await this.serverMemberRepository.findByServerAndUser(member.guild.id, member.id)
+      : null;
+    if (trapCase) {
+      if (remainingPending.length)
+        return { status: 'held', reason: 'other_pending_case', caseFinalized: true };
+      if (
+        alreadyResolvedByCaptcha &&
+        (currentRestriction ||
+          !storedMember ||
+          storedMember.join_date?.toISOString() !== captchaResolution.joined_at ||
+          storedMember.case_role_active !== false ||
+          storedMember.verification_status !== VerificationStatus.VERIFIED ||
+          storedMember.discord_member_pending !== false)
+      )
+        return { status: 'held', reason: 'trap_role_review', caseFinalized: true };
+      return { status: 'resolved' };
     }
     if (
       remainingPending.length > 0 &&
@@ -1894,6 +1905,9 @@ export class UserModerationService implements IUserModerationService, ICombinedB
       new Date(Date.now() - CASE_ROLE_RELEASE_LEASE_MS)
     );
     if (!claimed) {
+      // A completed queue item is not rediscovered. Retry the receipt under a fresh case read.
+      if (isTrapCheckResolution(completed))
+        throw new Error(`Failed to claim CAPTCHA finalization for case ${completed.id}.`);
       return { status: 'held', reason: 'case_changed' };
     }
     try {
@@ -1983,6 +1997,9 @@ export class UserModerationService implements IUserModerationService, ICombinedB
         metadata: {
           actor_kind: 'system',
           actor_label: actorLabel,
+          ...(isTrapCheckResolution(verificationEvent) && verificationEvent.resolved_at
+            ? { captcha_resolved_at: verificationEvent.resolved_at.toISOString() }
+            : {}),
           ...(roleQuarantineMetadata ? { role_quarantine: roleQuarantineMetadata } : {}),
         } as unknown as Prisma.JsonValue,
       });
@@ -2020,6 +2037,9 @@ export class UserModerationService implements IUserModerationService, ICombinedB
       [verificationEvent],
       {
         actorId,
+        ...(isTrapCheckResolution(verificationEvent) && verificationEvent.resolved_at
+          ? { occurredAt: verificationEvent.resolved_at }
+          : {}),
         metadata: {
           captcha_challenge_id: challengeId,
           ...(roleQuarantineMetadata ? { role_quarantine: roleQuarantineMetadata } : {}),

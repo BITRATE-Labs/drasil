@@ -39,6 +39,7 @@ import { isDetectionEventExcludedFromAccounting } from '../utils/detectionEventA
 import { formatDiscordUserIdentity } from '../utils/discordUserIdentity';
 import { buildAdminCaseDetailUrl, buildAdminModerationInboxUrl } from '../utils/publicWebLinks';
 import { getVerificationActionFailures } from '../utils/verificationActionFailures';
+import { isTrapCheckResolution } from '../utils/verificationResolution';
 
 interface AdminActionRowOptions {
   readonly guildId?: string;
@@ -150,7 +151,7 @@ export class NotificationPresentationBuilder {
       )
       .setDescription(
         resolutionPresentation
-          ? `<@${member.id}> has been handled. No further moderator action is pending.`
+          ? this.formatHandledDescription(member.id, verificationEvent)
           : isUserReport
             ? `<@${member.id}> has an open case awaiting moderator review.`
             : countedDetectionEvents.length > 1
@@ -746,7 +747,8 @@ export class NotificationPresentationBuilder {
     adminId: string,
     timestamp: number,
     threadUrl?: string,
-    hasGuild?: boolean
+    hasGuild?: boolean,
+    trapReceipt?: VerificationEvent
   ): void {
     const actionLogField = embed.data.fields?.find((field) => field.name === 'Action Log');
     const previousAction = embed.data.fields?.find(
@@ -768,7 +770,7 @@ export class NotificationPresentationBuilder {
     if (hasGuild && actionTaken === AdminActionType.BAN) {
       embed.setColor(0x000000);
     }
-    this.upsertHandledResolutionField(embed, actionTaken, adminId, timestamp);
+    this.upsertHandledResolutionField(embed, actionTaken, adminId, timestamp, trapReceipt);
 
     const currentAction = this.formatAdminActionEvent(actionTaken, adminId, timestamp);
     const history = [
@@ -989,7 +991,8 @@ export class NotificationPresentationBuilder {
       embed,
       actionTaken,
       verificationEvent.resolved_by,
-      resolvedAt
+      resolvedAt,
+      verificationEvent
     );
 
     if (verificationEvent.resolved_by && resolvedAt) {
@@ -1329,16 +1332,24 @@ export class NotificationPresentationBuilder {
       fieldValue: this.formatResolutionFieldValue(
         actionTaken,
         verificationEvent.resolved_by,
-        resolvedAt
+        resolvedAt,
+        isTrapCheckResolution(verificationEvent)
       ),
     };
+  }
+
+  private formatHandledDescription(userId: string, event: VerificationEvent): string {
+    return isTrapCheckResolution(event)
+      ? `<@${userId}> completed the security check for this case.`
+      : `<@${userId}> has been handled. No further moderator action is pending.`;
   }
 
   private upsertHandledResolutionField(
     embed: EmbedBuilder,
     actionTaken: AdminActionType,
     adminId: string | null,
-    timestamp: number | null
+    timestamp: number | null,
+    event?: VerificationEvent
   ): void {
     if (
       actionTaken !== AdminActionType.VERIFY &&
@@ -1350,9 +1361,12 @@ export class NotificationPresentationBuilder {
     }
 
     embed.setTitle(this.formatHandledTitle(actionTaken));
+    const trapReceipt =
+      actionTaken === AdminActionType.VERIFY && event && isTrapCheckResolution(event);
+    if (trapReceipt) embed.setDescription(this.formatHandledDescription(event.user_id, event));
     const field = {
       name: NotificationPresentationBuilder.RESOLUTION_FIELD_NAME,
-      value: this.formatResolutionFieldValue(actionTaken, adminId, timestamp),
+      value: this.formatResolutionFieldValue(actionTaken, adminId, timestamp, trapReceipt),
       inline: false,
     };
     const fields = (embed.data.fields ?? []).filter(
@@ -1384,11 +1398,15 @@ export class NotificationPresentationBuilder {
   private formatResolutionFieldValue(
     actionTaken: AdminActionType,
     adminId: string | null,
-    timestamp: number | null
+    timestamp: number | null,
+    trapReceipt = false
   ): string {
     const actor = adminId ? ` by ${this.formatActorReference(adminId)}` : '';
     const when = timestamp ? ` at <t:${timestamp}:F>` : '';
-    return `${this.formatAdminActionLabel(actionTaken)}${actor}${when}\nNo further moderator action is pending.`;
+    const scope = trapReceipt
+      ? 'Other cases and restrictions are unchanged.'
+      : 'No further moderator action is pending.';
+    return `${this.formatAdminActionLabel(actionTaken)}${actor}${when}\n${scope}`;
   }
 
   private upsertField(

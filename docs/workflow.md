@@ -62,8 +62,10 @@ method, and outages never substitute another method.
 - For an eligible release, the role gate clears the trap role before Drasil
   removes the case role. It grants no access roles. One transaction verifies
   the case and membership and closes an exact trap-only quarantine with a
-  recorded skip. Retrying a receipt leaves later roles, snapshots and member
-  history alone. If the commit fails, Drasil attempts to reapply the original
+  recorded skip. If a receipt fails after that commit, Drasil retries the
+  original case thread, staff notice and audit. A newer restriction goes to
+  staff separately. The retry leaves later roles, snapshots and member history
+  alone. If the commit fails, Drasil attempts to reapply the original
   restriction only while the case role and verification channel remain safe.
   A changed channel permission or an unconfirmed repair goes to staff.
 - Failure, expiry, delivery failure, and bypass keep the case pending. No CAPTCHA

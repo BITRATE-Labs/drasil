@@ -1,4 +1,30 @@
-import { AdminActionType, ModerationOutcomeType, VerificationStatus } from '../repositories/types';
+import {
+  AdminActionType,
+  ModerationOutcomeType,
+  type VerificationEvent,
+  VerificationStatus,
+} from '../repositories/types';
+
+/** Scopes receipts to the original trap decision. Never authorizes a role change. */
+export function isTrapCheckResolution(event: VerificationEvent): boolean {
+  const { metadata } = event;
+  if (
+    event.status !== VerificationStatus.VERIFIED ||
+    event.resolved_by !== 'drasil:captcha' ||
+    !metadata ||
+    typeof metadata !== 'object' ||
+    Array.isArray(metadata)
+  )
+    return false;
+  const receipt = metadata.captcha_resolution;
+  return (
+    !!receipt &&
+    typeof receipt === 'object' &&
+    !Array.isArray(receipt) &&
+    receipt.decision === 'restore' &&
+    typeof receipt.protocol_revision === 'number'
+  );
+}
 
 export type ResolvedVerificationStatus =
   | VerificationStatus.VERIFIED
