@@ -335,6 +335,7 @@ export function futureCase(state: ProtocolState): FreshCase | null {
         : count + ' unsolicited offers across channels in one minute',
     decision: evaluateAdvertising(state, {
       guildId,
+      repeatHistoryComplete: true,
       revision,
       identityCurrent: true,
       evidenceCurrent: true,

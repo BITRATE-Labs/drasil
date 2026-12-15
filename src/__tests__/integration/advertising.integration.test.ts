@@ -1,18 +1,22 @@
 import { emptyProtocolState, type ProtocolState } from '@drasil/application';
 import type { Message } from 'discord.js';
 import { mock } from 'jest-mock-extended';
+import { decidePitch, prepareAdvertising } from '../../services/advertising';
 import { DetectionOrchestrator } from '../../services/DetectionOrchestrator';
 import type { IGPTService } from '../../services/GPTService';
 import type { IHeuristicService } from '../../services/HeuristicService';
 import { DetectionEventsRepository } from '../../repositories/DetectionEventsRepository';
 import { ServerRepository } from '../../repositories/ServerRepository';
 import { UserRepository } from '../../repositories/UserRepository';
-import { MessageContextRepository } from '../../repositories/MessageContextRepository';
+import {
+  MessageContextRepository,
+  MESSAGE_CONTEXT_USER_LIMIT,
+} from '../../repositories/MessageContextRepository';
 import { getPrismaClient } from '../testDb';
 
 const describeIntegration = process.env.JEST_INTEGRATION === '1' ? describe : describe.skip;
 describeIntegration('published advertising protocol', () => {
-  it('loads the guild-bound revision and stores bounded policy evidence outside suspicious history', async () => {
+  async function setup(count = 2) {
     const db = getPrismaClient();
     const repository = new MessageContextRepository(db);
     const guildId = '910000000000000001';
@@ -24,7 +28,7 @@ describeIntegration('published advertising protocol', () => {
     const advertising = {
       channelId,
       invitedReplies: 'allow',
-      repeat: { count: 2, windowMinutes: 30 },
+      repeat: { count, windowMinutes: 30 },
     } as const;
     const state: ProtocolState = {
       ...emptyProtocolState(guildId),
@@ -41,6 +45,61 @@ describeIntegration('published advertising protocol', () => {
       ],
     };
     await db.$executeRaw`INSERT INTO moderation_protocols (server_id,revision,state) VALUES (${guildId},1,${JSON.stringify(state)}::jsonb)`;
+    return { db, repository, guildId, userId, channelId, messageId, state };
+  }
+
+  it('holds a new pitch after ordinary posts evict two earlier offers within the same window', async () => {
+    const { repository, guildId, userId, channelId, messageId } = await setup(3);
+    const now = Date.now();
+    const total = MESSAGE_CONTEXT_USER_LIMIT + 2;
+    for (let i = 0; i < total; i++) {
+      await repository.recordMessage({
+        serverId: guildId,
+        userId,
+        channelId,
+        messageId: String(910000000000000100n + BigInt(i)),
+        contentPreview: i < 2 ? 'Commissions open.' : 'Thanks for the feedback.',
+        createdAt: new Date(now - (total - i) * 1000),
+        expiresAt: new Date(now + 60_000),
+      });
+    }
+    const history = await repository.findRecentByServerAndUser(guildId, userId);
+    expect(history).toHaveLength(MESSAGE_CONTEXT_USER_LIMIT);
+    expect(history.every((row) => row.content_preview === 'Thanks for the feedback.')).toBe(true);
+
+    const cache = new Map<string, Message>();
+    const message = {
+      id: messageId,
+      guildId,
+      channelId,
+      createdTimestamp: now,
+      author: { id: userId },
+      member: { id: userId },
+      content: 'Commissions open.',
+      channel: { messages: { cache } },
+    } as unknown as Message;
+    cache.set(messageId, message);
+    const scan = await prepareAdvertising(
+      { message, history, repository, channel: [] },
+      guildId,
+      userId,
+      message.content
+    );
+    if (!scan) throw new Error('Expected the published advertising rule to apply');
+    const decision = await decidePitch(
+      scan,
+      { kind: 'pitch', current_index: 0, prior_pitch_indices: [], invitation_index: null },
+      'clear'
+    );
+    expect(decision).toMatchObject({
+      outcome: 'staff',
+      evidenceIds: [messageId],
+      reason: expect.stringMatching(/history/i),
+    });
+  });
+
+  it('loads the guild-bound revision and stores bounded policy evidence outside suspicious history', async () => {
+    const { db, repository, guildId, userId, channelId, messageId, state } = await setup();
     await expect(repository.loadPublishedProtocol(guildId)).resolves.toEqual(state);
     await expect(repository.loadPublishedProtocol(channelId)).resolves.toEqual(
       emptyProtocolState(channelId)

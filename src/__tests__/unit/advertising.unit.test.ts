@@ -255,6 +255,66 @@ it('allows one portfolio post without recording a suspicious event or adding a p
   expect(h.shadow).toHaveBeenCalledTimes(1);
 });
 
+// The first-message check is exhausted at the history limit. A new member still gets a scan.
+function recentlyJoined(observation: unknown = pitch) {
+  const h = harness(observation);
+  h.message.member.joinedAt = new Date(at - 60_000);
+  return h;
+}
+
+function ordinaryHistory(count: number): MessageContext[] {
+  return Array.from({ length: count }, (_, index) => ({
+    ...previous(String(910000000000000100n + BigInt(index)), count - index),
+    content_preview: 'Thanks for the feedback.',
+  }));
+}
+
+it.each([
+  { count: 19, oldest: 19, outcome: 'allow' },
+  { count: 20, oldest: 31, outcome: 'allow' },
+  { count: 20, oldest: 30, outcome: 'staff' },
+  { count: 20, oldest: 20, outcome: 'staff' },
+])(
+  'routes $count messages spanning $oldest minutes to $outcome',
+  async ({ count, oldest, outcome }) => {
+    const h = recentlyJoined();
+    const history = ordinaryHistory(count);
+    history[0].created_at = new Date(at - oldest * 60_000);
+    h.contexts.findRecentByServerAndUser.mockResolvedValue(history);
+    await expect(h.scan()).resolves.toMatchObject({ outcome });
+    expect(h.actions.handleSuspiciousMessage).not.toHaveBeenCalled();
+    expect(h.actions.observeSuspiciousMessage).toHaveBeenCalledTimes(outcome === 'staff' ? 1 : 0);
+  }
+);
+
+it.each(['initial', 'fresh'])(
+  'checks the raw %s history before filtering the current post',
+  async (read) => {
+    const h = recentlyJoined();
+    const earlier = ordinaryHistory(19);
+    const full = [...earlier, previous(current, 0)];
+    h.contexts.findRecentByServerAndUser
+      .mockResolvedValueOnce(read === 'initial' ? full : earlier)
+      .mockResolvedValue(read === 'fresh' ? full : earlier);
+    await expect(h.scan()).resolves.toMatchObject({
+      outcome: 'staff',
+      evidenceIds: [current],
+      reason: expect.stringMatching(/history/i),
+    });
+  }
+);
+
+it('still allows a verified invitation when the repeat count is unknown', async () => {
+  const h = recentlyJoined({ ...pitch, invitation_index: 21 });
+  h.contexts.findRecentByServerAndUser.mockResolvedValue(ordinaryHistory(20));
+  h.message.channelId = outside;
+  h.cache.set(invitation, replyRequest());
+  await expect(h.scan()).resolves.toMatchObject({
+    outcome: 'allow',
+    evidenceIds: [current, invitation],
+  });
+});
+
 it('binds an explicit same-channel invitation and leaves an earlier report untouched', async () => {
   const h = harness({ ...pitch, invitation_index: 1 });
   h.message.channelId = outside;

@@ -114,6 +114,7 @@ const pitch = {
 };
 const ad: AdvertisingFacts = {
   ...binding,
+  repeatHistoryComplete: true,
   message,
   context: [prior],
   independent: 'clear',
@@ -129,6 +130,15 @@ function advertising(): ProtocolState {
 }
 
 describe('advertising', () => {
+  it('keeps verified prior pitches in the review when the repeat history is incomplete', () => {
+    expect(
+      evaluateAdvertising(advertising(), { ...ad, repeatHistoryComplete: false })
+    ).toMatchObject({
+      outcome: 'staff',
+      reason: expect.stringMatching(/history/i),
+      evidenceIds: [message.id, prior.id],
+    });
+  });
   it.each([{ authorId: invitation.authorId }, { channelId: elsewhere }, { at: message.at + 1 }])(
     'holds conflicting current message facts for staff regardless of classification %p',
     (change) => {

@@ -49,6 +49,7 @@ export const advertisingAssessmentSchema = z.discriminatedUnion('kind', [
 export type AdvertisingAssessment = z.infer<typeof advertisingAssessmentSchema>;
 const advertisingFacts = z.strictObject({
   ...binding,
+  repeatHistoryComplete: z.boolean(),
   message,
   context: z.array(message).max(contextLimit),
   independent: z.enum(['clear', 'fraud', 'watchlist', 'report']),
@@ -214,6 +215,11 @@ export function decideAdvertising(
     );
   if (message.channelId !== rule.channelId)
     return staff('Unsolicited pitch outside the permitted channel.', evidenceIds);
+  if (!facts.repeatHistoryComplete)
+    return staff(
+      'Recent message history may be missing earlier offers. Check for repeat pitches.',
+      evidenceIds
+    );
   return {
     outcome: 'allow',
     reason: 'Permitted channel. The repeat limit has not been reached.',

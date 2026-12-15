@@ -86,6 +86,7 @@ type AdvertisingExample = [string, string, AdvertisingFacts];
 function pitch(id: string, channelId = exampleChannel): AdvertisingFacts {
   return {
     ...binding,
+    repeatHistoryComplete: true,
     message: { id, authorId: '910000000000000005', channelId, at: 31 * 86_400_000 },
     context: [],
     independent: 'clear',

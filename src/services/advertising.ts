@@ -58,6 +58,7 @@ interface AdvertisingScan {
   revision: number | null;
   prompt?: AdvertisingPrompt;
   windowStart?: number;
+  repeatHistoryComplete: boolean;
   evidence: Evidence[];
   complete: boolean;
 }
@@ -89,6 +90,17 @@ function storedEvidence(row: MessageContext): Evidence {
       typeof row.content_features.length === 'number' &&
       row.content_features.length > row.content_preview.length,
   };
+}
+
+// Count raw rows before removing the current message or rows with no usable text.
+// Once the per-member cap is reached, an offer at the inclusive boundary may have been evicted.
+function coversRepeatWindow(rows: MessageContext[] | undefined, windowStart?: number): boolean {
+  if (!rows) return false;
+  return (
+    windowStart === undefined ||
+    rows.length < MESSAGE_CONTEXT_USER_LIMIT ||
+    rows.some((row) => row.created_at.getTime() < windowStart)
+  );
 }
 
 function earlierSenderEvidence(
@@ -168,11 +180,25 @@ export async function prepareAdvertising(
   } catch {
     // Unknown is not the same as an unconfigured guild. Do not enforce on promotion alone.
     console.warn('The published advertising rule could not be loaded.');
-    return { source, guildId, evidence, revision: null, complete: false };
+    return {
+      source,
+      guildId,
+      evidence,
+      revision: null,
+      complete: false,
+      repeatHistoryComplete: false,
+    };
   }
   if (!policy.rule.advertising && !policy.rule.manualAdvertising) return;
   if (!current.text)
-    return { source, guildId, evidence, revision: policy.revision, complete: false };
+    return {
+      source,
+      guildId,
+      evidence,
+      revision: policy.revision,
+      complete: false,
+      repeatHistoryComplete: false,
+    };
   let complete =
     source.history !== undefined &&
     source.message.guildId === guildId &&
@@ -199,13 +225,15 @@ export async function prepareAdvertising(
     )
       add(discordEvidence(message));
   }
+  const windowStart = policy.rule.advertising
+    ? current.ref.at - policy.rule.advertising.repeat.windowMinutes * 60_000
+    : undefined;
   return {
     source,
     guildId,
     revision: policy.revision,
-    windowStart: policy.rule.advertising
-      ? current.ref.at - policy.rule.advertising.repeat.windowMinutes * 60_000
-      : undefined,
+    windowStart,
+    repeatHistoryComplete: coversRepeatWindow(source.history, windowStart),
     evidence,
     complete,
     prompt: {
@@ -316,12 +344,15 @@ export async function decidePitch(
     };
   let state: ProtocolState;
   let verified: boolean;
+  let repeatHistoryComplete: boolean;
   try {
     const canAllow = assessment.kind === 'pitch' && independent === 'clear';
     const history = canAllow
       ? await source.repository.findRecentByServerAndUser(guildId, message.authorId)
       : [];
     state = await source.repository.loadPublishedProtocol(guildId);
+    repeatHistoryComplete =
+      scan.repeatHistoryComplete && coversRepeatWindow(history, scan.windowStart);
     verified = !canAllow || evidenceCurrent(scan, context, history);
   } catch {
     return {
@@ -340,6 +371,7 @@ export async function decidePitch(
     independent: independent === 'fraud' ? 'fraud' : 'clear',
     identityCurrent: source.message.member?.id === message.authorId,
     evidenceCurrent: verified,
+    repeatHistoryComplete,
   });
   return {
     revision,
