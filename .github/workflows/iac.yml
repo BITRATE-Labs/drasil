@@ -59,6 +59,16 @@ jobs:
         working-directory: infra/aws/intel
         run: terraform init -backend=false && terraform validate
 
+      # Keep minimum-version validation above. Provider mocks need a newer CLI.
+      - name: Set up Terraform for offline contract tests
+        uses: hashicorp/setup-terraform@v4.0.1
+        with:
+          terraform_version: 1.16.0
+
+      - name: Test bot secret references and execution permissions
+        working-directory: infra/aws/prod
+        run: terraform init -backend=false && terraform test -test-directory=runtime-tests
+
   checkov:
     runs-on: ubuntu-latest
     steps:
