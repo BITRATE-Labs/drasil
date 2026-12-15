@@ -6,7 +6,7 @@ import {
   rehearseProtocol,
   type ProtocolState,
 } from '@drasil/application';
-import type { Client, GuildMember } from 'discord.js';
+import type { Client, GuildMember, User } from 'discord.js';
 import type { IConfigService } from '../../config/ConfigService';
 import type { IThreadManager } from '../../services/ThreadManager';
 import type { INotificationManager } from '../../services/NotificationManager';
@@ -26,7 +26,7 @@ import { RoleQuarantineSnapshotRepository } from '../../repositories/RoleQuarant
 import { AdminActionService } from '../../services/AdminActionService';
 import { RoleGateService } from '../../services/RoleGateService';
 import { RoleQuarantineService } from '../../services/RoleQuarantineService';
-import { UserModerationService } from '../../services/UserModerationService';
+import { KickExecutionError, UserModerationService } from '../../services/UserModerationService';
 import { SecurityActionService } from '../../services/SecurityActionService';
 import { CaptchaChallengeService } from '../../services/CaptchaChallengeService';
 import * as readiness from '../../services/captcha/readiness';
@@ -106,6 +106,9 @@ integration('Trap check admission and release', () => {
     'newer case role',
     'newer restriction',
     'commit race',
+    'linked report',
+    'competing action',
+    'unknown kick',
     'handoff retry',
     'interrupted release',
     'interrupted release then changed rule',
@@ -116,6 +119,7 @@ integration('Trap check admission and release', () => {
     held.delete(caseRoleId);
     const configuration = {
       ...settings,
+      observed_action_kick_enabled: scenario === 'unknown kick',
       role_quarantine_mode: scenario === 'quarantine' ? 'on' : 'off',
     };
     const server = await prisma.servers.create({
@@ -181,6 +185,22 @@ integration('Trap check admission and release', () => {
       removeCaseRole: jest.fn().mockImplementation(async () => {
         expect(held.has(roleId)).toBe(false);
         if (scenario === 'commit race') await signal('user_report');
+        if (scenario === 'linked report') {
+          await actions.handleConfirmedReportIntake(member, { id: 'reporter' } as User, {
+            intakeId: 'new-report-during-release',
+            reason: 'New evidence',
+          });
+        }
+        if (scenario === 'competing action') {
+          const active = await cases.findActiveByUserAndServer(userId, serverId);
+          if (!active) throw new Error('Missing active restriction');
+          await cases.claimTerminalActions(
+            [active.id],
+            serverId,
+            userId,
+            'case-terminal-action:other'
+          );
+        }
         return held.delete(caseRoleId);
       }),
     };
@@ -466,6 +486,23 @@ integration('Trap check admission and release', () => {
     }
     if (scenario === 'permission') permission.mockReturnValue(false);
     if (scenario === 'report') await signal('user_report');
+    if (scenario === 'unknown kick') {
+      const alert = await signal('suspicious_content');
+      const unknown = new KickExecutionError('unknown', 'kick', new Error('No reply'));
+      jest.spyOn(moderation, 'kickUser').mockRejectedValueOnce(unknown);
+      await expect(
+        actions.kickObservedDetection(member, alert.id, { id: 'moderator' } as User, 'Observed')
+      ).rejects.toBe(unknown);
+      expect((await detections.findById(alert.id))?.metadata).toMatchObject({
+        observed_action: 'kick',
+        observed_action_by: 'moderator',
+      });
+      expect(
+        await prisma.admin_actions.count({
+          where: { detection_event_id: alert.id, action_type: 'kick' },
+        })
+      ).toBe(0);
+    }
     if (scenario === 'handoff retry') {
       permission.mockReturnValue(false);
       jest.mocked(notifications.notifyCaptchaAttention!).mockResolvedValueOnce(false);
@@ -586,11 +623,26 @@ integration('Trap check admission and release', () => {
       return;
     }
     const outcome = await run();
-    if (['staff', 'report', 'permission', 'commit race', 'handoff retry'].includes(scenario)) {
+    if (scenario === 'competing action') {
+      expect(outcome).toMatchObject({ kind: 'outcome', outcome: { resolved: false } });
+      expect((await cases.findById(event.id))?.quarantine_attempt_id).toBe(
+        'case-terminal-action:other'
+      );
+      expect(held.has(caseRoleId)).toBe(false);
+      expect(roleManager.assignCaseRole).toHaveBeenCalledTimes(1);
+      expect(notifications.notifyCaptchaAttention).toHaveBeenCalledWith(
+        expect.objectContaining({ id: event.id }),
+        'trap_compensation_failed'
+      );
+      return;
+    }
+    const duringRemoval = scenario === 'commit race' || scenario === 'linked report';
+    const evidence = duringRemoval || scenario === 'report' || scenario === 'unknown kick';
+    if (evidence || ['staff', 'permission', 'handoff retry'].includes(scenario)) {
       const reason =
         scenario === 'staff'
           ? 'evidence_only_pass'
-          : ['report', 'commit race'].includes(scenario)
+          : evidence
             ? 'trap_check_held'
             : 'trap_role_review';
       expect(outcome).toMatchObject({ kind: 'outcome', outcome: { resolved: false } });
@@ -598,11 +650,23 @@ integration('Trap check admission and release', () => {
         expect.objectContaining({ id: event.id }),
         reason
       );
-      expect(roleManager.removeCaseRole).toHaveBeenCalledTimes(scenario === 'commit race' ? 1 : 0);
-      expect(roleManager.assignCaseRole).toHaveBeenCalledTimes(scenario === 'commit race' ? 2 : 1);
+      expect(roleManager.removeCaseRole).toHaveBeenCalledTimes(duringRemoval ? 1 : 0);
+      expect(roleManager.assignCaseRole).toHaveBeenCalledTimes(duringRemoval ? 2 : 1);
       expect(held.has(caseRoleId)).toBe(true);
       const pending = await cases.findById(event.id);
       expect(pending?.status).toBe('pending');
+      if (scenario === 'linked report') {
+        expect(pending).toMatchObject({
+          case_revision: event.case_revision + 1,
+          detection_event_id: event.detection_event_id,
+          metadata: { review_activity: { kind: 'evidence' } },
+        });
+        expect(
+          await prisma.detection_events.count({
+            where: { detection_type: 'user_report', latest_verification_event_id: event.id },
+          })
+        ).toBe(1);
+      }
       if (scenario !== 'staff')
         expect(pending?.metadata).toMatchObject({
           trap_check_hold: { reason, generation: 1, challenge_id: challenge.id },
@@ -835,6 +899,38 @@ integration('Trap check admission and release', () => {
       });
     }
   );
+
+  it('keeps a claimed kick open until a matching moderator action confirms it', async () => {
+    const { subject, detection } = await open();
+    const alert = await signal('suspicious_content');
+    const events = new DetectionEventsRepository(prisma);
+    const claim = await events.claimObservedAction(alert.id, {
+      observed_action: 'kick',
+      observed_action_by: 'moderator',
+      observed_action_at: joinedAt.toISOString(),
+    });
+    expect(claim).not.toBeNull();
+    const review = () => challenges.reviewTrapCheck({ ...subject, phase: 'issue' });
+    expect(await review()).toMatchObject({ outcome: 'staff' });
+    const receipt = {
+      server_id: serverId,
+      user_id: userId,
+      detection_event_id: alert.id,
+      admin_id: 'moderator',
+      action_type: 'kick',
+    } as const;
+    await prisma.admin_actions.createMany({
+      data: [
+        { ...receipt, detection_event_id: detection.id },
+        { ...receipt, admin_id: 'another-moderator' },
+        { ...receipt, action_at: new Date(joinedAt.getTime() - 1000) },
+        { ...receipt, action_type: 'verify' },
+      ],
+    });
+    expect(await review()).toMatchObject({ outcome: 'staff' });
+    await prisma.admin_actions.create({ data: receipt });
+    expect(await review()).toMatchObject({ outcome: 'send_check' });
+  });
 
   it('fences another release, a stale generation and a delayed worker holding weaker evidence', async () => {
     const { subject, challenge, trap, target, completion } = await pass();
@@ -1226,7 +1322,7 @@ integration('Trap check admission and release', () => {
     });
   }
   async function signal(type: DetectionType | `${DetectionType}`, caseId?: string) {
-    await prisma.detection_events.create({
+    return prisma.detection_events.create({
       data: {
         user_id: userId,
         server_id: serverId,

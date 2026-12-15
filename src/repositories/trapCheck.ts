@@ -117,7 +117,10 @@ interface TrapEvidence {
 
 // Only terminal observed dispositions can retire an unlinked signal. A malformed
 // response or a reference to an open case is not evidence of resolution.
-function resolvedAlert(metadata: Prisma.JsonValue | null): boolean {
+function resolvedAlert(
+  metadata: Prisma.JsonValue | null,
+  kicks: readonly { admin_id: string; action_at: Date | null }[]
+): boolean {
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return false;
   if (
     'automatic_moderation_response' in metadata &&
@@ -126,12 +129,21 @@ function resolvedAlert(metadata: Prisma.JsonValue | null): boolean {
     return false;
   if (!('observed_action' in metadata))
     return readAutomaticModerationResponse(metadata)?.attention === 'resolved';
-  return [
-    AdminActionType.FALSE_POSITIVE,
-    AdminActionType.DISMISS,
-    AdminActionType.KICK,
-    AdminActionType.BAN,
-  ].some((action) => action === metadata.observed_action);
+  // A direct kick claims the alert before Discord responds. An unknown result
+  // keeps the claim, but only an acknowledged kick can write its audit record.
+  if (metadata.observed_action === AdminActionType.KICK) {
+    const actor = metadata.observed_action_by;
+    const at = metadata.observed_action_at;
+    if (typeof actor !== 'string' || !actor || typeof at !== 'string') return false;
+    const claimedAt = Date.parse(at);
+    return kicks.some(
+      ({ admin_id, action_at }) =>
+        admin_id === actor && action_at !== null && action_at.getTime() >= claimedAt
+    );
+  }
+  return [AdminActionType.FALSE_POSITIVE, AdminActionType.DISMISS, AdminActionType.BAN].some(
+    (action) => action === metadata.observed_action
+  );
 }
 
 async function readEvidence(
@@ -192,10 +204,17 @@ async function readEvidence(
   if (!row) return;
   const unlinked = await tx.detection_events.findMany({
     where: { server_id: serverId, user_id: userId, latest_verification_event_id: null },
-    select: { detection_type: true, metadata: true },
+    select: {
+      detection_type: true,
+      metadata: true,
+      admin_actions: {
+        where: { server_id: serverId, user_id: userId, action_type: AdminActionType.KICK },
+        select: { admin_id: true, action_at: true },
+      },
+    },
   });
   for (const alert of unlinked) {
-    if (resolvedAlert(alert.metadata)) continue;
+    if (resolvedAlert(alert.metadata, alert.admin_actions)) continue;
     if (alert.detection_type === 'user_report') row.other_report = true;
     else row.other_signal = true;
     if (row.other_report && row.other_signal) break;

@@ -51,12 +51,15 @@ describe('Fresh trap-role execution prerequisites', () => {
       jest.mocked(rolesManager.assertSafeCaseRole).mockRejectedValue(new Error('changed'));
     expect(await read()).toBeNull();
   });
-  const manager = new RoleManager({
-    getServerConfig: jest.fn().mockResolvedValue({
-      verification_channel_id: trap.verificationChannelId,
-      case_role_id: trap.caseRoleId,
-    }),
-  } as unknown as IConfigService);
+  let manager: RoleManager;
+  beforeEach(() => {
+    manager = new RoleManager({
+      getServerConfig: jest.fn().mockResolvedValue({
+        verification_channel_id: trap.verificationChannelId,
+        case_role_id: trap.caseRoleId,
+      }),
+    } as unknown as IConfigService);
+  });
   it.each(['issue', 'pass', 'cleaned'] as const)(
     'checks fresh case-role overwrites during %s',
     async (phase) => {
@@ -80,12 +83,26 @@ describe('Fresh trap-role execution prerequisites', () => {
     held.delete(trap.caseRoleId);
     held.delete(trap.roleId);
     caseAllows.set(trap.adminChannelId, P.SendMessages);
+    const pending = {
+      id: trap.verificationEventId,
+      server_id: trap.serverId,
+      user_id: trap.userId,
+      detection_event_id: trap.detectionId,
+      case_revision: 1,
+      status: 'pending',
+      case_kind: 'standard',
+      containment_status: 'not_applicable',
+      quarantine_attempt_id: null,
+      metadata: {
+        trap_case_role_id: trap.caseRoleId,
+        user_snapshot: { id: trap.userId, joined_at: trap.joinedAt },
+      },
+    };
     const events = {
-      findByUserAndServer: jest
-        .fn()
-        .mockResolvedValue([{ id: trap.verificationEventId, status: 'pending' }]),
-      patchMetadata: jest.fn().mockResolvedValue({ id: trap.verificationEventId }),
+      findByUserAndServer: jest.fn().mockResolvedValue([pending]),
+      patchMetadata: jest.fn().mockResolvedValue(pending),
     } as unknown as IVerificationEventRepository;
+    const safe = jest.spyOn(manager, 'assertSafeCaseRole');
     expect(
       await compensateTrapRelease(
         member,
@@ -95,6 +112,10 @@ describe('Fresh trap-role execution prerequisites', () => {
         trapReleaseMarker(trap, 'check', 1, 'original')
       )
     ).toBe('trap_compensation_failed');
+    expect(safe).toHaveBeenCalledWith(member, trap.caseRoleId, {
+      verificationChannelId: trap.verificationChannelId,
+    });
+    safe.mockRestore();
     expect(member.roles.add).not.toHaveBeenCalled();
     expect(held.has(trap.caseRoleId)).toBe(false);
   });

@@ -2,7 +2,12 @@ import type { GuildMember, User } from 'discord.js';
 import type { ICaptchaChallengeRepository } from '../../repositories/CaptchaChallengeRepository';
 import { trapReleaseMarker, type TrapCheckBinding } from '../../repositories/trapCheck';
 import type { IVerificationEventRepository } from '../../repositories/VerificationEventRepository';
-import { VerificationStatus, type VerificationEvent } from '../../repositories/types';
+import {
+  CaseContainmentStatus,
+  CaseKind,
+  VerificationStatus,
+  type VerificationEvent,
+} from '../../repositories/types';
 import type { IRoleManager } from '../RoleManager';
 import type { IRoleGateService } from '../RoleGateService';
 import { isBotCaptchaMethodConfigured } from './readiness';
@@ -184,6 +189,8 @@ export async function compensateTrapRelease(
     (event) => event.id === trap.verificationEventId && event.status === VerificationStatus.PENDING
   );
   if (!pending) return 'trap_check_held';
+  if (cases.some((event) => event.id !== pending.id && event.status === VerificationStatus.PENDING))
+    return 'trap_compensation_failed';
   const fresh = await sameMembership(member, trap);
   if (!fresh) return 'trap_compensation_failed';
   if (fresh.roles.cache.has(trap.caseRoleId)) return 'trap_role_review';
@@ -192,14 +199,35 @@ export async function compensateTrapRelease(
       pending.id,
       {},
       {
-        expectedCaseRevision: trap.caseRevision,
+        // Linking new evidence advances the case revision and vetoes verification.
+        // Only compensation may use the latest revision, under the original attempt.
+        expectedCaseRevision: pending.case_revision,
+        expectedPendingThreadId: trap.threadId,
+        expectedTrapHold: null,
+        expectedTrapConfirmation: null,
         expectedTrapRelease: marker,
         expectedTrapPass: { id: marker.challenge_id, generation: marker.generation },
         touchUpdatedAt: false,
       }
     )
     .catch(() => null);
-  if (!current) return 'trap_compensation_failed';
+  const metadata = record(current?.metadata);
+  const snapshot = record(metadata?.user_snapshot);
+  if (
+    !current ||
+    current.server_id !== trap.serverId ||
+    current.user_id !== trap.userId ||
+    current.detection_event_id !== trap.detectionId ||
+    current.case_kind !== CaseKind.STANDARD ||
+    current.containment_status !== CaseContainmentStatus.NOT_APPLICABLE ||
+    current.quarantine_attempt_id !== null ||
+    !metadata ||
+    'active_moderation_operation' in metadata ||
+    metadata.trap_case_role_id !== trap.caseRoleId ||
+    snapshot?.id !== trap.userId ||
+    snapshot.joined_at !== trap.joinedAt
+  )
+    return 'trap_compensation_failed';
   if (
     !(await roles
       .assignCaseRole(fresh, trap.caseRoleId, { verificationChannelId: trap.verificationChannelId })
