@@ -276,7 +276,11 @@ describe('UserModerationService (unit)', () => {
       const trap = trapFixture();
       await serverRepository.getOrCreateServer(trap.serverId);
       await userRepository.getOrCreateUser(trap.userId, 'example');
-      const event = await createPendingCase(trap.serverId, trap.userId);
+      const event = await createPendingCase(trap.serverId, trap.userId, trap.detectionId);
+      await verificationEventRepository.setThreadIdentity(event.id, trap.threadId, 'verification', {
+        trap_case_role_id: trap.caseRoleId,
+        user_snapshot: { id: trap.userId, joined_at: trap.joinedAt },
+      });
       trap.verificationEventId = event.id;
       trap.snapshotId = scenario === 'snapshot' ? 'quarantine-1' : null;
       const { member, held, permission, roles } = trapMember(trap);
@@ -379,8 +383,10 @@ describe('UserModerationService (unit)', () => {
           expect(roleManager.assignCaseRole).toHaveBeenCalledWith(member, trap.caseRoleId, {
             verificationChannelId: trap.verificationChannelId,
           });
-          if (scenario === 'failed compensation')
-            expect(result.reason).toBe('trap_compensation_failed');
+          expect(held.has(trap.caseRoleId)).toBe(scenario === 'stale commit');
+          expect(result.reason).toBe(
+            scenario === 'failed compensation' ? 'trap_compensation_failed' : 'trap_check_held'
+          );
         } else {
           expect(roleManager.removeCaseRole).not.toHaveBeenCalled();
           expect(commit).not.toHaveBeenCalled();
