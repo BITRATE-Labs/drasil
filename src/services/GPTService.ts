@@ -136,7 +136,17 @@ function parseAdvertising(raw: unknown): AdvertisingObservation | undefined {
   const part = z.object({ advertising: z.unknown() }).safeParse(raw);
   if (!part.success) return;
   const parsed = advertisingObservationSchema.safeParse(part.data.advertising);
-  if (parsed.success) return parsed.data;
+  if (parsed.success) {
+    const value = parsed.data;
+    if (
+      value.kind === 'unrelated' &&
+      (value.current_index !== 0 ||
+        value.prior_pitch_indices.length ||
+        value.invitation_index !== null)
+    )
+      return;
+    return value;
+  }
   const candidate = z
     .object({ kind: z.enum(['pitch', 'uncertain']) })
     .safeParse(part.data.advertising);

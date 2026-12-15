@@ -56,6 +56,7 @@ interface AdvertisingScan {
   guildId: string;
   revision: number | null;
   prompt?: AdvertisingPrompt;
+  windowStart?: number;
   evidence: Evidence[];
   complete: boolean;
 }
@@ -89,6 +90,27 @@ function storedEvidence(row: MessageContext): Evidence {
   };
 }
 
+function earlierSenderEvidence(
+  rows: MessageContext[],
+  guildId: string,
+  current: Reference
+): Evidence[] {
+  const now = Date.now();
+  return rows
+    .filter(
+      (row) =>
+        row.server_id === guildId &&
+        row.user_id === current.authorId &&
+        row.channel_id &&
+        row.message_id !== current.id &&
+        row.created_at.getTime() < current.at &&
+        row.expires_at.getTime() > now &&
+        row.content_preview.trim()
+    )
+    .slice(-MESSAGE_CONTEXT_USER_LIMIT)
+    .map(storedEvidence);
+}
+
 function sameEvidence(left: Evidence, right: Evidence): boolean {
   return (
     left.ref.id === right.ref.id &&
@@ -104,7 +126,7 @@ export function redactIdentifiers(text: string): string {
   return text.replace(/\d{17,20}/g, '[id removed]');
 }
 
-// Jev needs its usual chronological strings, without private identifiers or unqualified history.
+// Preserve the chronological profile format and redact identifiers even on a failed rule read.
 export function advertisingProfile(
   profile: UserProfileData,
   scan: AdvertisingScan
@@ -166,15 +188,7 @@ export async function prepareAdvertising(
     }
     evidence.push(item);
   }
-  for (const row of source.history?.slice(-MESSAGE_CONTEXT_USER_LIMIT) ?? []) {
-    if (
-      row.server_id === guildId &&
-      row.user_id === userId &&
-      row.channel_id &&
-      row.expires_at.getTime() > Date.now()
-    )
-      add(storedEvidence(row));
-  }
+  earlierSenderEvidence(source.history ?? [], guildId, current.ref).forEach(add);
   for (const message of source.channel) {
     if (
       message.guildId === guildId &&
@@ -188,6 +202,7 @@ export async function prepareAdvertising(
     source,
     guildId,
     revision: policy.revision,
+    windowStart: current.ref.at - policy.rule.advertising.repeat.windowMinutes * 60_000,
     evidence,
     complete,
     prompt: {
@@ -240,19 +255,22 @@ function evidenceCurrent(
   const { source, guildId } = scan;
   const [current] = scan.evidence;
   const userId = current.ref.authorId;
+  const latest = earlierSenderEvidence(history, guildId, current.ref);
+  // Non-cited messages matter too. A new earlier offer could have changed the repeat count.
+  const relevant = (item: Evidence): boolean =>
+    item.ref.authorId === userId && item.ref.at >= (scan.windowStart ?? 0);
+  const before = scan.evidence.slice(1).filter(relevant);
+  const after = latest.filter(relevant);
   return (
     scan.complete &&
+    source.message.channel.messages.cache.get(current.ref.id) === source.message &&
+    before.every((item) => after.some((fresh) => sameEvidence(item, fresh))) &&
+    after.every((item) => before.some((previous) => sameEvidence(item, previous))) &&
     !context.some((item) => item.truncated) &&
     source.message.guildId === guildId &&
     sameEvidence(current, discordEvidence(source.message)) &&
     context.every((item) => {
-      if (item.ref.authorId === userId)
-        return history.some(
-          (row) =>
-            row.server_id === guildId &&
-            row.expires_at.getTime() > Date.now() &&
-            sameEvidence(item, storedEvidence(row))
-        );
+      if (item.ref.authorId === userId) return latest.some((fresh) => sameEvidence(item, fresh));
       const message = source.message.channel.messages.cache.get(item.ref.id);
       return (
         message?.guildId === guildId &&
@@ -288,11 +306,12 @@ export async function decidePitch(
   let state: ProtocolState;
   let verified: boolean;
   try {
-    const history = context.some(({ ref }) => ref.authorId === message.authorId)
+    const canAllow = assessment.kind === 'pitch' && independent === 'clear';
+    const history = canAllow
       ? await source.repository.findRecentByServerAndUser(guildId, message.authorId)
       : [];
     state = await source.repository.loadPublishedProtocol(guildId);
-    verified = evidenceCurrent(scan, context, history);
+    verified = !canAllow || evidenceCurrent(scan, context, history);
   } catch {
     return {
       revision,
@@ -343,12 +362,17 @@ export function separatePromotion(
 } {
   const gptSuspicious = gpt.result === 'SUSPICIOUS';
   const jevSuspicious = jev?.result === 'SUSPICIOUS';
-  const pitch =
-    scan &&
-    ((jevSuspicious && jev.reasonCodes.includes('unsolicited_promotion')) ||
-      (gpt.advertising && gpt.advertising.kind !== 'unrelated'));
-  if (!pitch) return { gptFlagged: gptSuspicious, jevFlagged: jevSuspicious };
+  if (!scan) return { gptFlagged: gptSuspicious, jevFlagged: jevSuspicious };
 
+  const profilePromotion =
+    jevSuspicious && jev.reasonCodes.length === 1 && jev.reasonCodes[0] === 'unsolicited_promotion';
+  const currentPromotion =
+    !!scan.prompt && jevSuspicious && jev.reasonCodes.includes('current_message_promotion');
+  const unrelated = !gpt.isFallback && gpt.advertising?.kind === 'unrelated';
+  if (unrelated && !currentPromotion)
+    return { gptFlagged: gptSuspicious, jevFlagged: jevSuspicious && !profilePromotion };
+
+  // A missing assessment is not an unrelated verdict. Keep only independent risks actionable.
   const gptFlagged = gptSuspicious && gpt.reasonCodes.some((code) => independentSignals.has(code));
   const jevFlagged = jevSuspicious && jev.reasonCodes.some((code) => independentSignals.has(code));
   const fraud =
@@ -356,12 +380,19 @@ export function separatePromotion(
     (jevFlagged && jev.reasonCodes.some((code) => fraudSignals.has(code)));
   const ambiguous =
     (gptSuspicious && !gptFlagged) ||
-    (jevSuspicious &&
-      !jevFlagged &&
-      !(jev.reasonCodes.length === 1 && jev.reasonCodes[0] === 'unsolicited_promotion'));
+    (jevSuspicious && !jevFlagged && !profilePromotion && !currentPromotion);
+  // Without a bound pitch citation, profile context alone cannot identify the current post.
+  const onlyMessageConcern =
+    gptSuspicious &&
+    !gptFlagged &&
+    gpt.primarySignal === 'message_content' &&
+    scan.source.history?.length === 0 &&
+    scan.source.channel.length === 0;
+  if (!scan.evidence[0].text || (!currentPromotion && !gpt.advertising && !onlyMessageConcern))
+    return { gptFlagged, jevFlagged };
   let observation: AdvertisingObservation =
     gpt.isFallback || !gpt.advertising ? { kind: 'unavailable' } : gpt.advertising;
-  if (ambiguous)
+  if (ambiguous && observation.kind !== 'unavailable')
     observation = {
       kind: 'uncertain',
       current_index: 0,

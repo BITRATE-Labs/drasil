@@ -43,6 +43,46 @@ describe('JevService', () => {
     });
     const [, request] = fetchMock.mock.calls[0];
     expect(JSON.parse(String(request?.body)).state.recent_messages).toEqual(profile.recentMessages);
+    expect(
+      JSON.parse(String(request?.body)).questions.primary_reason.criteria.current_message_promotion
+    ).toBeUndefined();
+  });
+
+  it('keeps promotion in sender or channel history separate from the current message in one profile check', async () => {
+    process.env.TYPESAFE_API_KEY = 'test-key';
+    const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        model: 'test',
+        answers: {
+          classification: {
+            type: 'choice',
+            choice: 'SUSPICIOUS',
+            probabilities: { OK: 0.1, SUSPICIOUS: 0.9 },
+          },
+          primary_reason: { type: 'choice', choice: 'current_message_promotion' },
+        },
+      }),
+    } as Response);
+    const result = await new JevService().analyzeProfile(
+      {
+        ...profile,
+        recentMessages: ['Earlier chat', 'My portfolio'],
+        channelContext: ['other_user: My other offer'],
+      },
+      { classifyCurrentPromotion: true }
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const request = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(request.state).toMatchObject({
+      recent_messages: ['Earlier chat'],
+      current_message: 'My portfolio',
+      channel_context: ['other_user: My other offer'],
+    });
+    expect(request.questions.primary_reason.criteria.current_message_promotion).toContain(
+      'current_message'
+    );
+    expect(result.reasonCodes).toEqual(['current_message_promotion']);
   });
 
   it('reports unavailable without a configured key', async () => {

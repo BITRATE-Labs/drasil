@@ -313,13 +313,16 @@ export class DetectionOrchestrator implements IDetectionOrchestrator {
             const scan = options.advertising
               ? await prepareAdvertising(options.advertising, serverId, userId, content)
               : undefined;
+            const providerProfile = scan ? advertisingProfile(profileData, scan) : profileData;
             [gptAnalysis, jevAnalysis] = await Promise.all([
               scan?.prompt
-                ? this.gptService.analyzeProfile(profileData, scan.prompt)
-                : this.gptService.analyzeProfile(profileData),
-              this.jevService?.analyzeProfile(
-                scan ? advertisingProfile(profileData, scan) : profileData
-              ),
+                ? this.gptService.analyzeProfile(providerProfile, scan.prompt)
+                : this.gptService.analyzeProfile(providerProfile),
+              scan?.prompt
+                ? this.jevService?.analyzeProfile(providerProfile, {
+                    classifyCurrentPromotion: true,
+                  })
+                : this.jevService?.analyzeProfile(providerProfile),
             ]);
 
             const { observation, fraud, gptFlagged, jevFlagged } = separatePromotion(

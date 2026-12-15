@@ -192,6 +192,8 @@ function harness(advertising: unknown = pitch, extra: Record<string, unknown> = 
     .spyOn(MessageScamShadow.prototype, 'observe')
     .mockImplementation(() => undefined);
   async function scan() {
+    // MessageCreate inserts this exact object before dispatch.
+    cache.set(message.id, message);
     await handler['handleMessage'](message as unknown as Message);
     return contexts.recordMessage.mock.calls[0]?.[0].contentFeatures?.advertising;
   }
@@ -369,6 +371,10 @@ it.each([
   'cannot grant a permission or take action on conflicting or forged evidence %j',
   async (fields) => {
     const h = harness({ ...pitch, ...fields });
+    h.jev.analyzeProfile.mockResolvedValue({
+      ...promotion,
+      reasonCodes: ['current_message_promotion'],
+    });
     h.contexts.findRecentByServerAndUser.mockResolvedValue([previous(first, 1)]);
     await expect(h.scan()).resolves.toMatchObject({ outcome: 'staff', evidenceIds: [current] });
     expect(h.actions.observeSuspiciousMessage).toHaveBeenCalledTimes(1);
@@ -421,6 +427,10 @@ it.each(['missing', 'malformed', 'unrelated'])(
 
 it('uses a known promotion signal to request staff review on provider failure', async () => {
   const h = harness();
+  h.jev.analyzeProfile.mockResolvedValue({
+    ...promotion,
+    reasonCodes: ['current_message_promotion'],
+  });
   h.create.mockRejectedValue(new Error('offline'));
   await expect(h.scan()).resolves.toMatchObject({
     outcome: 'staff',
@@ -573,13 +583,140 @@ it('keeps an attachment-only message out of pitch interpretation and cannot enfo
   expect(h.create.mock.calls[0][0].text.format.schema.properties.advertising).toBeUndefined();
   expect(h.actions.handleSuspiciousMessage).not.toHaveBeenCalled();
   expect(h.contexts.recordMessage).not.toHaveBeenCalled();
+  expect(h.actions.observeSuspiciousMessage).not.toHaveBeenCalled();
+  expect(await h.events.findByServerAndUser(guildId, userId)).toHaveLength(0);
 });
 
-it('cannot turn a missing policy read into permission to enforce a promotion', async () => {
+it.each(['missing', 'malformed', 'unbound', 'failed'] as const)(
+  'requires evidence beyond a DM request when advertising is %s',
+  async (state) => {
+    for (const result of ['OK', 'UNAVAILABLE'] as const) {
+      const h = harness();
+      h.jev.analyzeProfile.mockResolvedValue({
+        model: 'test',
+        result,
+        reasonCodes: [],
+        suspiciousProbability: null,
+      });
+      if (state === 'failed')
+        h.loadPublishedProtocol.mockRejectedValue(new Error('Rule not available'));
+      const fields =
+        state === 'missing' || state === 'failed'
+          ? {}
+          : {
+              advertising:
+                state === 'unbound' ? { ...pitch, kind: 'unrelated', current_index: 1 } : null,
+            };
+      h.create.mockResolvedValue(
+        response({
+          ...clean,
+          ...fields,
+          result: 'SUSPICIOUS',
+          confidence: 0.99,
+          primary_signal: 'message_content',
+          reason_codes: ['dm_request'],
+        })
+      );
+      await h.scan();
+      expect(h.actions.handleSuspiciousMessage).not.toHaveBeenCalled();
+      expect(h.actions.observeSuspiciousMessage).toHaveBeenCalledTimes(1);
+      expect(await h.events.findCountedByServerAndUser(guildId, userId)).toHaveLength(0);
+    }
+  }
+);
+
+it.each(['unrelated', 'failed'] as const)(
+  'retains actionable independent risk with %s evidence',
+  async (state) => {
+    const h = harness(
+      { ...pitch, kind: 'unrelated' },
+      {
+        result: 'SUSPICIOUS',
+        confidence: 0.95,
+        primary_signal: 'message_content',
+        reason_codes: [state === 'failed' ? 'scam_link' : 'dm_request'],
+      }
+    );
+    h.jev.analyzeProfile.mockResolvedValue({
+      model: 'test',
+      result: 'OK',
+      reasonCodes: [],
+      suspiciousProbability: 0,
+    });
+    if (state === 'failed') h.loadPublishedProtocol.mockRejectedValue(new Error('Offline'));
+    await h.scan();
+    expect(h.actions.handleSuspiciousMessage).toHaveBeenCalledTimes(1);
+    expect(h.actions.observeSuspiciousMessage).not.toHaveBeenCalled();
+  }
+);
+
+it.each(['deleted', 'replaced', 'new prior', 'edited prior'] as const)(
+  'never permits a pitch after the snapshot changes (%s)',
+  async (change) => {
+    const h = harness();
+    const prior = previous(first, 4);
+    h.contexts.findRecentByServerAndUser.mockResolvedValue([prior]);
+    h.create.mockImplementation(async () => {
+      if (change === 'deleted') h.cache.delete(current);
+      if (change === 'replaced')
+        h.cache.set(current, { ...h.message, content: 'Changed in the cache.' });
+      if (change === 'new prior')
+        h.contexts.findRecentByServerAndUser.mockResolvedValue([prior, previous(second, 1)]);
+      if (change === 'edited prior')
+        h.contexts.findRecentByServerAndUser.mockResolvedValue([
+          { ...prior, content_preview: 'New offer' },
+        ]);
+      return response({ ...clean, advertising: pitch });
+    });
+    await expect(h.scan()).resolves.toMatchObject({ outcome: 'staff' });
+    expect(h.actions.observeSuspiciousMessage).toHaveBeenCalledTimes(1);
+    expect(h.actions.handleSuspiciousMessage).not.toHaveBeenCalled();
+  }
+);
+
+it('ignores self-storage, later traffic and earlier rows outside the repeat window', async () => {
   const h = harness();
+  h.contexts.findRecentByServerAndUser
+    .mockResolvedValueOnce([])
+    .mockResolvedValue([previous(first, 31), previous(current, 0), previous(second, -1)]);
+  await expect(h.scan()).resolves.toMatchObject({ outcome: 'allow' });
+  expect(h.contexts.findRecentByServerAndUser).toHaveBeenCalledTimes(2);
+});
+
+it.each(['unavailable', 'unrelated', 'malformed', 'policy read failed'] as const)(
+  'never attributes an earlier profile promotion to a greeting with %s assessment',
+  async (mode) => {
+    const h = harness(mode === 'unrelated' ? { ...pitch, kind: 'unrelated' } : null);
+    h.message.content = 'Good afternoon!';
+    h.contexts.findRecentByServerAndUser.mockResolvedValue([previous(first, 1)]);
+    h.cache.set(invitation, {
+      ...replyRequest(),
+      channelId: gallery,
+      content: 'My portfolio is open.',
+    });
+    h.jev.analyzeProfile.mockResolvedValue({
+      ...promotion,
+      reasonCodes: ['unsolicited_promotion'],
+    });
+    if (mode === 'unavailable') h.create.mockRejectedValue(new Error('Offline'));
+    if (mode === 'policy read failed')
+      h.loadPublishedProtocol.mockRejectedValue(new Error('Offline'));
+    await expect(h.scan()).resolves.toBeUndefined();
+    expect(h.actions.handleSuspiciousMessage).not.toHaveBeenCalled();
+    expect(h.actions.observeSuspiciousMessage).not.toHaveBeenCalled();
+    expect(await h.events.findByServerAndUser(guildId, userId)).toHaveLength(0);
+  }
+);
+
+it('keeps private identifiers out of provider context on a failed rule read', async () => {
+  const h = harness();
+  h.message.content = 'My portfolio <@' + other + '>';
   h.loadPublishedProtocol.mockRejectedValue(new Error('Unavailable'));
   await h.scan();
   expect(h.actions.handleSuspiciousMessage).not.toHaveBeenCalled();
+  expect(h.actions.observeSuspiciousMessage).not.toHaveBeenCalled();
+  expect(JSON.stringify(h.jev.analyzeProfile.mock.calls[0][0])).not.toContain(other);
+  expect(h.create.mock.calls[0][0].input).not.toContain(other);
 });
 
 it('rejects conflicting records with the same message ID', async () => {
