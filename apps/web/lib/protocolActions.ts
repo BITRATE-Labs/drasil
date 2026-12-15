@@ -17,11 +17,10 @@ import {
 
 export type { ProtocolScope, ProtocolResult };
 
-export interface ProtocolEditorData extends Pick<
-  ProtocolEditorProps<string, string>,
-  'current' | 'history' | 'channels' | 'canActivate'
-> {
-  readonly actorId: string;
+export interface ProtocolEditorData
+  extends
+    Pick<ProtocolEditorProps<string, string>, 'current' | 'history' | 'channels'>,
+    ProtocolViewer {
   readonly guildName: string;
   readonly username: string;
   readonly canUseWorkspace: boolean;
@@ -48,8 +47,12 @@ export async function loadProtocolEditor(
 ): Promise<ProtocolResult<ProtocolEditorData>> {
   return runProtocolAction(
     scope,
-    async (review, { actor, prerequisites, guildName, username, canUseWorkspace }) => ({
+    async (
+      review,
+      { actor, prerequisites, guildName, username, canUseWorkspace, channelDigest }
+    ) => ({
       actorId: actor.userId,
+      channelDigest,
       guildName,
       username,
       canUseWorkspace,

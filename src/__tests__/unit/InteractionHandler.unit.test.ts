@@ -22,6 +22,7 @@ import {
 import { ModerationCommandHandler } from '../../controllers/ModerationCommandHandler';
 import { InteractionHandler } from '../../controllers/InteractionHandler';
 import { INotificationManager } from '../../services/NotificationManager';
+import { NotificationPresentationBuilder } from '../../services/NotificationPresentationBuilder';
 import { IUserModerationService, KickExecutionError } from '../../services/UserModerationService';
 import { ISecurityActionService } from '../../services/SecurityActionService';
 import { IRoleGateService } from '../../services/RoleGateService';
@@ -1436,6 +1437,117 @@ describe('InteractionHandler (unit)', () => {
     expect(buttons.find((button: { label?: string }) => button.label === 'Web Case')).toMatchObject(
       {
         url: 'https://drasilbot.com/admin/guild/guild-1/cases/ver-selected',
+      }
+    );
+  });
+
+  describe('case rules entry', () => {
+    // Match the signed-in browser fixture so it exercises this same private Discord link.
+    const guildId = '910000000000000001';
+    const caseId = '91000000-0000-4000-8000-000000000001';
+    const userId = '910000000000000004';
+    const actorId = '910000000000000003';
+    const roleId = '910000000000000020';
+    const threadId = '910000000000000009';
+
+    function threadMenu(roleIds = [roleId]) {
+      process.env.DRASIL_WEB_PUBLIC_URL = 'https://drasilbot.com';
+      const event = {
+        ...buildVerificationEvent(caseId, userId),
+        server_id: guildId,
+        thread_id: threadId,
+        notes: 'Private case notes',
+        private_evidence_thread_id: 'private-evidence',
+      };
+      verificationEventRepository.findById.mockResolvedValue(event);
+      verificationEventRepository.findByUserAndServer.mockResolvedValue([event]);
+      (configService.getServerConfig as jest.Mock).mockResolvedValue({
+        settings: { case_responder_role_ids: [roleId, guildId] },
+      });
+      const member = Object.assign(buildMember(guildId, actorId), {
+        roles: { cache: new Map([...roleIds, guildId].map((id) => [id, { id }])) },
+      });
+      const fetch = jest.fn().mockResolvedValue(member);
+      (client.guilds.fetch as jest.Mock).mockResolvedValue({
+        id: guildId,
+        members: { fetch, me: { permissions: { has: () => true } } },
+        bans: { fetch: jest.fn().mockResolvedValue(null) },
+      });
+      const button = new NotificationPresentationBuilder()
+        .createActionRow(userId, {
+          verificationEventId: caseId,
+        })
+        .toJSON().components[0];
+      if (!('custom_id' in button)) throw new Error('Missing case menu');
+      expect(button.label).toBe('Admin Actions');
+      const interaction = buildInteraction(button.custom_id, guildId, { id: actorId } as User);
+      Object.assign(interaction, { channelId: threadId });
+      return { interaction, fetch };
+    }
+
+    it('offers a private rules link only from a bound thread for a verified responder', async () => {
+      const { interaction, fetch } = threadMenu();
+      await createHandler().handleButtonInteraction(interaction);
+
+      expect(configService.getServerConfig).toHaveBeenCalledWith(guildId, {
+        forceRefresh: true,
+        failOnReadError: true,
+      });
+      expect(fetch).toHaveBeenCalledWith({ user: actorId, force: true });
+      expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+      const response = (interaction.editReply as jest.Mock).mock.calls[0][0];
+      expect(response.content).toBe(
+        'Suggest a rule for administrator review. This case stays unchanged.'
+      );
+      expect(response.allowedMentions).toEqual({ parse: [] });
+      expect(response.components).toHaveLength(1);
+      expect(response.components[0].toJSON().components).toEqual([
+        expect.objectContaining({
+          label: 'Rules for future cases',
+          style: ButtonStyle.Link,
+          url: 'https://drasilbot.com/admin/guild/' + guildId + '/rules?caseId=' + caseId,
+        }),
+      ]);
+      expect(verificationEventRepository.findByUserAndServer).not.toHaveBeenCalled();
+      expect(verificationEventRepository.findActiveByUserAndServer).not.toHaveBeenCalled();
+      expect(notificationManager.handleHistoryButtonClick).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      'role removed',
+      'different thread',
+      'unavailable settings',
+      'membership missing',
+      'missing web URL',
+    ])('denies the rules-only entry on %s', async (reason) => {
+      const { interaction, fetch } = threadMenu(reason === 'role removed' ? [] : [roleId]);
+      if (reason === 'different thread')
+        Object.assign(interaction, { channelId: 'another-thread' });
+      if (reason === 'unavailable settings')
+        configService.getServerConfig.mockRejectedValue(new Error('unavailable'));
+      if (reason === 'membership missing') fetch.mockResolvedValue(null);
+      if (reason === 'missing web URL') delete process.env.DRASIL_WEB_PUBLIC_URL;
+      await createHandler().handleButtonInteraction(interaction);
+      const reply =
+        (interaction.editReply as jest.Mock).mock.calls[0]?.[0] ??
+        (interaction.reply as jest.Mock).mock.calls[0]?.[0];
+      expect(reply.content).toContain('You need moderation permissions');
+      expect(reply.components).toBeUndefined();
+      expect(verificationEventRepository.findByUserAndServer).not.toHaveBeenCalled();
+    });
+
+    it.each([grantOnlyKickMembersPermission, grantOnlyBanMembersPermission])(
+      'keeps the rules link out of a menu with only %p',
+      async (grant) => {
+        const { interaction } = threadMenu([]);
+        grant(interaction);
+        await createHandler().handleButtonInteraction(interaction);
+        const reply = (interaction.reply as jest.Mock).mock.calls[0][0];
+        expect(reply.components).toBeDefined();
+        const labels = reply.components.flatMap((row: ActionRowBuilder<ButtonBuilder>) =>
+          row.toJSON().components.map((button) => ('label' in button ? button.label : undefined))
+        );
+        expect(labels).not.toContain('Rules for future cases');
       }
     );
   });

@@ -21,6 +21,7 @@ const data: ProtocolEditorData = {
   username: 'Example staff',
   guildName: 'Sample server',
   channels: [],
+  channelDigest: 'visible-channels',
   prerequisites: [],
   history: [],
   suggestions: [],

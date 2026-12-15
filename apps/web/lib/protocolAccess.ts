@@ -1,5 +1,6 @@
 import {
   ADMINISTRATOR,
+  canonicalDigest,
   captchaImageSecretConfigured,
   getEffectiveCaptchaMethod,
   hasAuthority,
@@ -225,11 +226,13 @@ function trapPrerequisites(
 }
 
 export interface ProtocolViewer {
+  readonly channelDigest: string;
   readonly actorId: string;
   readonly canActivate: boolean;
 }
 
 interface EditorAccess {
+  readonly channelDigest: string;
   readonly guildName: string;
   readonly username: string;
   readonly canUseWorkspace: boolean;
@@ -316,6 +319,10 @@ export async function runProtocolAction<T>(
     }
     const guildChannels = await fetchDiscordGuildChannels(guildId);
     const channels = visibleChannels(guildChannels, facts);
+    // The editor uses visible names and duplicate-name hints. A channel change can
+    // invalidate the choices on screen without changing the rule revision.
+    const channelDigest = canonicalDigest([...channels].sort((a, b) => a.id.localeCompare(b.id)));
+    if (expectedViewer && expectedViewer.channelDigest !== channelDigest) return failure('changed');
     const prerequisites = trapPrerequisites(source, roles, guildChannels, bot);
     const actor: ProtocolActor = {
       guildId,
@@ -332,6 +339,7 @@ export async function runProtocolAction<T>(
         throw new ProtocolReviewError('access_denied');
       return operation(review, {
         actor,
+        channelDigest,
         prerequisites,
         guildName: guild.name || 'Selected server',
         username: session.username,

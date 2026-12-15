@@ -301,8 +301,8 @@ it('keeps staff submissions separate from active settings, unpublished drafts an
 });
 
 it('does not compare a draft or review a suggestion under a different signed-in actor or role', async () => {
-  const before = { actorId: staff, canActivate: false };
   currentUser = staff;
+  const before = result(await loadProtocolEditor(scope));
   const draft = await draftFor(scope);
   result(await rehearseProtocolEdit(scope, draft));
   currentUser = admin;
@@ -310,9 +310,10 @@ it('does not compare a draft or review a suggestion under a different signed-in 
     ok: false,
     code: 'access_denied',
   });
-  expect(
-    await compareProtocolEdit(scope, checks, 0, { actorId: admin, canActivate: false })
-  ).toMatchObject({ ok: false, code: 'access_denied' });
+  expect(await compareProtocolEdit(scope, checks, 0, { ...before, actorId: admin })).toMatchObject({
+    ok: false,
+    code: 'access_denied',
+  });
   expect(await reviewProtocolSuggestion(scope, draft, 0, before)).toMatchObject({
     ok: false,
     code: 'access_denied',
@@ -339,6 +340,50 @@ it('checks current case visibility and rejects changes while the case is under r
   ]);
   expect(await activateProtocolEdit(fromCase, id, 0)).toMatchObject({ ok: false, code: 'changed' });
   expect((await active()).revision).toBe(0);
+});
+
+it('invalidates an explicit selection renamed before final comparison at the same revision', async () => {
+  const original = result(await loadProtocolEditor(scope));
+  const request = { ...ads, text: 'Choose an advertising channel.', channelId: channel.id };
+  api.channels.mockResolvedValue([staffChannel, channel]);
+  expect(
+    result(await compareProtocolEdit(scope, { text: request.text }, 0, original))
+  ).toMatchObject({
+    kind: 'question',
+    field: 'channelId',
+  });
+  api.channels.mockResolvedValue([staffChannel, { ...channel, name: 'renamed' }]);
+  expect(await compareProtocolEdit(scope, request, 0, original)).toMatchObject({
+    ok: false,
+    code: 'changed',
+  });
+  expect(
+    (await pool.query('select id from moderation_protocol_proposals where server_id=$1', [guildId]))
+      .rows
+  ).toEqual([]);
+  const fresh = result(await loadProtocolEditor(scope));
+  expect(fresh.channels).toContainEqual({ id: channel.id, name: 'renamed' });
+  expect(fresh.current.revision).toBe(0);
+  expect(result(await compareProtocolEdit(scope, request, 0, fresh))).toMatchObject({
+    kind: 'comparison',
+  });
+});
+
+it('rejects a suggestion review with older channel labels than the submitted suggestion', async () => {
+  const original = result(await loadProtocolEditor(scope));
+  api.channels.mockResolvedValue([staffChannel, { ...channel, name: 'renamed' }]);
+  currentUser = staff;
+  const draft = await draftFor(scope, { ...ads, text: 'Allow advertising in #renamed.' });
+  result(await rehearseProtocolEdit(scope, draft));
+  currentUser = admin;
+  expect(await reviewProtocolSuggestion(scope, draft, 0, original)).toMatchObject({
+    ok: false,
+    code: 'changed',
+  });
+  const fresh = result(await loadProtocolEditor(scope));
+  expect(result(await reviewProtocolSuggestion(scope, draft, 0, fresh))).toMatchObject({
+    authorId: staff,
+  });
 });
 
 it('resolves exact visible channels only and binds the reviewed ID and name through publication', async () => {

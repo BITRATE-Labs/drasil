@@ -29,7 +29,7 @@ export function serverEditor(
   events: EditorEvents
 ): ProtocolEditorProps<ServerHandle, ServerHandle> {
   const { current, history, channels, canActivate, actorId, prerequisites } = data;
-  const viewer = { actorId, canActivate };
+  const viewer = { actorId, canActivate, channelDigest: data.channelDigest };
   async function refresh(activated: boolean): Promise<void> {
     const next = await loadProtocolEditor(scope).catch(() => null);
     if (!next?.ok || editorKey(scope, next.value) !== editorKey(scope, data)) {

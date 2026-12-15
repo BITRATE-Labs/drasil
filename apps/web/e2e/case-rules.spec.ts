@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import axe from 'axe-core';
 import { DISCORD_PERMISSIONS as P } from '../lib/discordPermissions';
 import { expect, fixtures, test } from './workspaceTest';
-import { workspaceIds as id } from './workspaceFixtures';
+import { fullSource, fullStatement, workspaceIds as id } from './workspaceFixtures';
 
 const guild = '/admin/guild/' + id.guild;
 const rules = guild + '/rules';
@@ -101,7 +101,7 @@ test('case visibility and responder access are separate from permission to chang
 }) => {
   fixtures.setSelectedAuthority(false, String(P.ModerateMembers));
   await page.goto(fromCase);
-  await expect(page.getByRole('alert')).toContainText('do not have access');
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('do not have access');
   await expect(page.getByRole('textbox')).toHaveCount(0);
   fixtures.setSelectedAuthority(false, String(view | P.ModerateMembers));
   await page.reload();
@@ -111,7 +111,9 @@ test('case visibility and responder access are separate from permission to chang
   fixtures.setSelectedAuthority(false, String(P.Administrator));
   await page.goto(rules);
   await page.getByRole('button', { name: /Review suggestion/ }).click();
-  await expect(page.getByRole('alert')).toContainText('This suggestion is out of date');
+  await expect(page.getByRole('main').getByRole('alert')).toContainText(
+    'This suggestion is out of date'
+  );
   await expect(page.getByRole('button', { name: 'Rehearse rule' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Activate for this server' })).toHaveCount(0);
   await comparePitch(page);
@@ -127,7 +129,7 @@ test('on mobile a stale rehearsal requires a fresh comparison and preserves the 
   await expect(compare).toBeDisabled();
   await text.fill('Try an unrelated change.');
   await compare.click();
-  await expect(page.getByRole('alert')).toContainText('No change proposed');
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('No change proposed');
   await expect(text).toHaveValue('Try an unrelated change.');
   await page.getByRole('button', { name: 'Revise draft' }).click();
   await expect(text).toBeFocused();
@@ -149,7 +151,7 @@ test('on mobile a stale rehearsal requires a fresh comparison and preserves the 
   await expect(activate).toBeVisible();
   await changeSetup();
   await activate.click();
-  await expect(page.getByRole('alert')).toContainText('Compare again');
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('Compare again');
   await expect(text).toHaveValue(request);
   await expect(page.getByLabel('Invited replies elsewhere')).toHaveValue('allow');
   await expect(activate).toHaveCount(0);
@@ -159,7 +161,7 @@ test('on mobile a stale rehearsal requires a fresh comparison and preserves the 
   await expect(activate).toBeVisible();
   fixtures.setIdentity(id.bot);
   await activate.click();
-  await expect(page.getByRole('alert')).toContainText('do not have access');
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('do not have access');
   await expect(text).toHaveCount(0);
 });
 
@@ -170,13 +172,20 @@ test('a named responder can only suggest while their case access lasts', async (
     JSON.stringify({ case_responder_role_ids: [responder] }),
   ]);
   fixtures.setSelectedAuthority(false, String(view), [responder]);
+  await page.goto(guild + '/cases/' + id.case);
+  await expect(page.getByRole('heading', { name: 'Server access required' })).toBeVisible();
+  // This is the private thread URL emitted by the Admin Actions control in InteractionHandler.
   await page.goto(fromCase);
+  await expect(page.getByRole('main')).toContainText('Case ' + id.case);
+  await expect(page.getByRole('main')).not.toContainText(fullSource);
+  await expect(page.getByRole('main')).not.toContainText(fullStatement);
+  await expect(page.getByRole('link', { name: /Back to (case|settings)/ })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Rules for future cases' })).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Workspace' })).toHaveCount(0);
   await comparePitch(page);
   fixtures.setSelectedAuthority(false, String(view));
   await page.getByRole('button', { name: 'Rehearse and send suggestion' }).click();
-  await expect(page.getByRole('alert')).toContainText('do not have access');
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('do not have access');
   await expect(page.getByRole('textbox')).toHaveCount(0);
   expect(
     (

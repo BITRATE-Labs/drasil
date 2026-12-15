@@ -73,6 +73,7 @@ import { IReportIntakeService } from '../services/ReportIntakeService';
 import { IProductAnalyticsService } from '../services/ProductAnalyticsService';
 import { ReportSubmissionService } from '../services/ReportSubmissionService';
 import { getDetectionResponseSettings } from '../utils/detectionResponseSettings';
+import { getCaseResponderSettings } from '../utils/caseResponderSettings';
 import { REPORT_MESSAGE_MODAL_PREFIX } from '../utils/userReportSettings';
 import { SETUP_VERIFICATION_MODAL_ID } from '../constants/setupVerificationWizard';
 import {
@@ -654,6 +655,48 @@ export class InteractionHandler implements IInteractionHandler {
     }
   }
 
+  private async responderRulesLink(
+    interaction: ButtonInteraction | StringSelectMenuInteraction,
+    guildId: string,
+    parsed: ParsedAdminActionCustomId,
+    selectedCase?: VerificationEvent
+  ): Promise<ButtonBuilder | null> {
+    // A responder can suggest from the thread they can see. This grants no menu
+    // privileges, and the web action independently verifies staff and thread access.
+    const config = await this.configService
+      .getServerConfig(guildId, { forceRefresh: true, failOnReadError: true })
+      .catch(() => null);
+    if (!config) return null;
+    const roles = getCaseResponderSettings(config.settings).roleIds.filter((id) => id !== guildId);
+    if (!roles.length) return null;
+    const guild = await this.client.guilds.fetch(guildId).catch(() => null);
+    if (guild?.id !== guildId) return null;
+    const member = await guild.members
+      .fetch({ user: interaction.user.id, force: true })
+      .catch(() => null);
+    if (
+      member?.id !== interaction.user.id ||
+      member.guild.id !== guildId ||
+      !roles.some((id) => member.roles.cache.has(id))
+    )
+      return null;
+    const event =
+      selectedCase ??
+      (parsed.verificationEventId
+        ? await this.verificationEventRepository.findById(parsed.verificationEventId)
+        : await this.verificationEventRepository.findByThreadId(interaction.channelId));
+    if (
+      !event?.thread_id ||
+      event.thread_id !== interaction.channelId ||
+      event.server_id !== guildId ||
+      event.user_id !== parsed.userId ||
+      (parsed.verificationEventId && event.id !== parsed.verificationEventId)
+    )
+      return null;
+    const url = buildCaseRulesUrl(guildId, event.id);
+    return url ? this.webLinkButton('Rules for future cases', url) : null;
+  }
+
   private async showAdminActionsMenu(
     interaction: ButtonInteraction | StringSelectMenuInteraction,
     guildId: string,
@@ -673,6 +716,18 @@ export class InteractionHandler implements IInteractionHandler {
     ]);
 
     if (!hasModerationPermission && !hasBanMembersPermission && !hasKickMembersPermission) {
+      if (parsed.surface === 'case' && !review) {
+        if (!interaction.deferred) await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        const link = await this.responderRulesLink(interaction, guildId, parsed);
+        if (link) {
+          await interaction.editReply({
+            content: 'Suggest a rule for administrator review. This case stays unchanged.',
+            allowedMentions: { parse: [] },
+            components: this.createButtonRows([link]),
+          });
+          return;
+        }
+      }
       await this.replyPermissionDenied(
         interaction,
         'You need moderation permissions to use admin actions.'
@@ -892,8 +947,13 @@ export class InteractionHandler implements IInteractionHandler {
     const webCaseUrl = buildAdminCaseDetailUrl(guildId, selectedCase.id);
     if (webCaseUrl) {
       buttons.push(this.webLinkButton('Web Case', webCaseUrl));
-      const rulesUrl = selectedCase.thread_id && buildCaseRulesUrl(guildId, selectedCase.id);
-      if (rulesUrl) buttons.push(this.webLinkButton('Rules for future cases', rulesUrl));
+      if (hasModerationPermission && selectedCase.thread_id) {
+        const url = buildCaseRulesUrl(guildId, selectedCase.id);
+        if (url) buttons.push(this.webLinkButton('Rules for future cases', url));
+      } else if (!hasModerationPermission && selectedCase.thread_id === interaction.channelId) {
+        const link = await this.responderRulesLink(interaction, guildId, parsed, selectedCase);
+        if (link) buttons.push(link);
+      }
     }
 
     const adminChannelId = await this.getAdminChannelId(guildId);

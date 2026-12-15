@@ -33,6 +33,7 @@ const data: ProtocolEditorData = {
   current,
   history: [],
   channels: [],
+  channelDigest: 'visible-channels',
   actorId,
   canActivate: true,
   guildName: 'Sample server',
@@ -89,6 +90,7 @@ it('reviews a suggestion privately and uses its returned case scope for both sub
   expect(reviewProtocolSuggestion).toHaveBeenCalledWith(scope, 'proposal', 0, {
     actorId,
     canActivate: true,
+    channelDigest: data.channelDigest,
   });
   expect(result.caseHref).toBe('/admin/guild/' + guildId + '/cases/' + fromCase.caseId);
   expect(rehearseProtocolEdit).not.toHaveBeenCalled();
@@ -141,11 +143,50 @@ it('limits staff to submission, binds their comparison, and hides unexpected pro
   expect(compareProtocolEdit).toHaveBeenCalledWith(fromCase, request, 0, {
     actorId,
     canActivate: false,
+    channelDigest: data.channelDigest,
   });
   expect(draft).toMatchObject({ kind: 'comparison', draft: { scope: fromCase, id: 'private' } });
   await expect(editor.compare(request, 0)).rejects.toThrow(/try again/i);
   await expect(editor.activate({ scope, id: 'foreign' }, 0)).rejects.toThrow();
   expect(activateProtocolEdit).not.toHaveBeenCalled();
+});
+
+it('compares the displayed channel names again after a same-revision rename', async () => {
+  const id = '910000000000000007';
+  const initial = { ...data, channels: [{ id, name: 'before' }] };
+  const fresh = { ...initial, channels: [{ id, name: 'after' }], channelDigest: 'renamed' };
+  const request = {
+    text: 'Choose an advertising channel.',
+    channelId: id,
+    invitedReplies: 'allow',
+    repeat: { count: 3, windowMinutes: 30 },
+  } as const;
+  vi.mocked(compareProtocolEdit)
+    .mockResolvedValueOnce(changed)
+    .mockResolvedValueOnce({
+      ok: true,
+      value: { kind: 'comparison', comparison, draft: 'fresh' },
+    });
+  vi.mocked(loadProtocolEditor).mockResolvedValue({ ok: true, value: fresh });
+
+  await expect(serverEditor(scope, initial, calls).compare(request, 0)).rejects.toBeInstanceOf(
+    ComparisonExpired
+  );
+  expect(compareProtocolEdit).toHaveBeenCalledWith(scope, request, 0, {
+    actorId,
+    canActivate: true,
+    channelDigest: initial.channelDigest,
+  });
+  expect(calls.replace).toHaveBeenCalledWith(fresh);
+  expect(rehearseProtocolEdit).not.toHaveBeenCalled();
+  const refreshed = serverEditor(scope, fresh, calls);
+  expect(refreshed.channels).toEqual([{ id, name: 'after' }]);
+  await expect(refreshed.compare(request, 0)).resolves.toMatchObject({ draft: { id: 'fresh' } });
+  expect(compareProtocolEdit).toHaveBeenLastCalledWith(scope, request, 0, {
+    actorId,
+    canActivate: true,
+    channelDigest: fresh.channelDigest,
+  });
 });
 
 it('refreshes setup and requires a new review before reusing a stale rehearsal', async () => {
