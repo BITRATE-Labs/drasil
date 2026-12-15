@@ -4,6 +4,7 @@ import { RoleManager, type IRoleManager } from '../../services/RoleManager';
 import { PermissionFlagsBits as P } from 'discord.js';
 import type { IConfigService } from '../../config/ConfigService';
 import type { IVerificationEventRepository } from '../../repositories/VerificationEventRepository';
+import { trapReleaseMarker } from '../../repositories/trapCheck';
 import { compensateTrapRelease } from '../../services/captcha/trapRelease';
 
 describe('Fresh trap-role execution prerequisites', () => {
@@ -80,11 +81,20 @@ describe('Fresh trap-role execution prerequisites', () => {
     held.delete(trap.roleId);
     caseAllows.set(trap.adminChannelId, P.SendMessages);
     const events = {
-      findByUserAndServer: jest.fn().mockResolvedValue([{ status: 'pending' }]),
+      findByUserAndServer: jest
+        .fn()
+        .mockResolvedValue([{ id: trap.verificationEventId, status: 'pending' }]),
+      patchMetadata: jest.fn().mockResolvedValue({ id: trap.verificationEventId }),
     } as unknown as IVerificationEventRepository;
-    expect(await compensateTrapRelease(member, trap, events, manager)).toBe(
-      'trap_compensation_failed'
-    );
+    expect(
+      await compensateTrapRelease(
+        member,
+        trap,
+        events,
+        manager,
+        trapReleaseMarker(trap, 'check', 1, 'original')
+      )
+    ).toBe('trap_compensation_failed');
     expect(member.roles.add).not.toHaveBeenCalled();
     expect(held.has(trap.caseRoleId)).toBe(false);
   });

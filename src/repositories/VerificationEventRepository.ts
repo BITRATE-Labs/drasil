@@ -55,6 +55,7 @@ export interface TerminalActionCompletion {
 
 export interface CaptchaVerificationCompletionInput {
   trap?: TrapCheckBinding;
+  releaseAttemptId?: string;
   id: string;
   serverId: string;
   userId: string;
@@ -89,6 +90,10 @@ export interface VerificationMetadataPatchOptions {
   expectedRepairState?: VerificationEvent['metadata'];
   /** Compare only the hold so a late alert receipt cannot overwrite a newer decision. */
   expectedTrapHold?: Record<string, unknown> | null;
+  expectedCaseRevision?: number;
+  expectedTrapRelease?: Record<string, unknown> | null;
+  expectedTrapConfirmation?: Record<string, unknown> | null;
+  expectedTrapPass?: { id: string; generation: number };
 }
 
 const reviewCheck = {
@@ -726,6 +731,7 @@ export class VerificationEventRepository implements IVerificationEventRepository
     try {
       return await this.prisma.$transaction(async (transaction) => {
         if (input.trap) {
+          if (!input.releaseAttemptId) return null;
           const review = await reviewTrapCheck(
             transaction,
             {
@@ -736,6 +742,7 @@ export class VerificationEventRepository implements IVerificationEventRepository
               challengeId: input.challengeId,
               generation: input.generation,
               phase: 'pass',
+              releaseAttemptId: input.releaseAttemptId,
             },
             input.trap
           );
@@ -744,7 +751,8 @@ export class VerificationEventRepository implements IVerificationEventRepository
           const resolved = await transaction.$queryRaw<VerificationEvent[]>`
             UPDATE verification_events AS v SET status='verified',resolved_by=${input.resolvedBy},
               resolved_at=now(),notes='Security check completed.',updated_at=now(),
-              metadata=v.metadata || jsonb_build_object('captcha_resolution',jsonb_build_object(
+              metadata=(v.metadata - 'trap_release') || jsonb_build_object('captcha_resolution',jsonb_build_object(
+                'release_attempt_id',${input.releaseAttemptId}::text,
                 'challenge_id',${input.challengeId}::text,'generation',${input.generation}::integer,
                 'resolved_at',to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
                 'protocol_revision',${review.binding.revision}::integer,
@@ -1018,6 +1026,25 @@ export class VerificationEventRepository implements IVerificationEventRepository
           return null;
         }
         const reopenedAt = new Date();
+        // Keep the original challenge and evidence immutable. A reopened case has a
+        // new episode, even when the challenge row and its passed generation survive.
+        await transaction.$executeRaw`
+          WITH retired AS (
+            SELECT v.id, c.id AS challenge_id, c.generation,
+              ARRAY['trap_check','trap_check_hold','trap_release','trap_restriction_confirmed',
+                'trap_protocol_revision','trap_case_role_id','captcha_resolution'] AS keys
+            FROM verification_events v LEFT JOIN captcha_challenges c ON c.verification_event_id=v.id
+            WHERE v.id=${id}::uuid AND (v.metadata ?| ARRAY['trap_check','trap_check_hold','trap_protocol_revision','trap_release']
+              OR c.request_source='automatic_trap_role')
+          )
+          UPDATE verification_events v SET metadata=(v.metadata - r.keys) || jsonb_build_object(
+            'trap_review_history',coalesce(v.metadata->'trap_review_history','[]'::jsonb) ||
+              jsonb_build_array(jsonb_build_object('challenge_id',r.challenge_id,'generation',r.generation,
+                'case_revision',v.case_revision) ||
+                coalesce((SELECT jsonb_object_agg(key,value) FROM jsonb_each(v.metadata)
+                  WHERE key=ANY(r.keys)),'{}'::jsonb)))
+          FROM retired r WHERE v.id=r.id
+        `;
         await transaction.$executeRaw`
           UPDATE verification_events
           SET review_after = NULL,
@@ -1775,7 +1802,10 @@ export class VerificationEventRepository implements IVerificationEventRepository
     options: VerificationMetadataPatchOptions = {}
   ): Promise<VerificationEvent | null> {
     try {
-      const rows = await this.prisma.$queryRaw<VerificationEvent[]>`
+      const pass = options.expectedTrapPass;
+      const write = (tx: Prisma.TransactionClient): Promise<VerificationEvent[]> => tx.$queryRaw<
+        VerificationEvent[]
+      >`
         UPDATE verification_events
         SET metadata = CASE
           WHEN jsonb_typeof(metadata) = 'object' THEN metadata
@@ -1783,6 +1813,23 @@ export class VerificationEventRepository implements IVerificationEventRepository
         END || ${JSON.stringify(patch)}::jsonb,
         updated_at = CASE WHEN ${options.touchUpdatedAt !== false} THEN now() ELSE updated_at END
         WHERE id = ${id}::uuid AND (${options.expectedPendingThreadId === undefined} OR (status = 'pending' AND thread_id = ${options.expectedPendingThreadId ?? null}))
+          AND (${options.expectedCaseRevision === undefined} OR (
+            status='pending' AND resolved_at IS NULL AND case_revision=${options.expectedCaseRevision ?? null}))
+          AND (${options.expectedTrapConfirmation === undefined} OR
+            COALESCE(metadata->'trap_restriction_confirmed','null'::jsonb)=${JSON.stringify(options.expectedTrapConfirmation ?? null)}::jsonb)
+          AND (${options.expectedTrapRelease === undefined} OR (
+            status='pending' AND resolved_at IS NULL AND
+            COALESCE(metadata->'trap_release','null'::jsonb)=${JSON.stringify(options.expectedTrapRelease ?? null)}::jsonb))
+          ${
+            pass
+              ? Prisma.sql`AND EXISTS(SELECT 1 FROM captcha_challenges c
+            WHERE c.id=${pass.id}::uuid AND c.generation=${pass.generation} AND c.status='passed'
+              AND c.request_source='automatic_trap_role' AND c.verification_event_id=verification_events.id
+              AND c.server_id=verification_events.server_id AND c.user_id=verification_events.user_id
+              AND NOT (coalesce(verification_events.metadata->'trap_review_history','[]'::jsonb) @>
+                ${JSON.stringify([{ challenge_id: pass.id, generation: pass.generation }])}::jsonb))`
+              : Prisma.empty
+          }
           AND (${options.expectedTrapHold === undefined} OR (
             status = 'pending' AND resolved_at IS NULL
             AND COALESCE(metadata->'trap_check_hold', 'null'::jsonb) = ${JSON.stringify(options.expectedTrapHold ?? null)}::jsonb))
@@ -1791,6 +1838,15 @@ export class VerificationEventRepository implements IVerificationEventRepository
             AND COALESCE(metadata->'action_failures', 'null'::jsonb) = COALESCE(${JSON.stringify(options.expectedRepairState ?? null)}::jsonb->'action_failures', 'null'::jsonb)))
         RETURNING *
       `;
+      // A retry can reuse the same challenge id. Wait on the parent first, then
+      // evaluate the current generation and prior decision in a fresh snapshot.
+      const rows = pass
+        ? await this.prisma.$transaction(async (tx) => {
+            await tx.$queryRaw`SELECT id FROM verification_events WHERE id=${id}::uuid FOR UPDATE`;
+            await tx.$queryRaw`SELECT id FROM captcha_challenges WHERE verification_event_id=${id}::uuid FOR SHARE`;
+            return write(tx);
+          })
+        : await write(this.prisma);
       return rows[0] ?? null;
     } catch (error) {
       this.handleError(error, 'patchMetadata');

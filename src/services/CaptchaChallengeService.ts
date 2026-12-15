@@ -200,7 +200,10 @@ export class CaptchaChallengeService implements ICaptchaChallengeService {
                 effect: result.delivered ? 'delivered' : 'delivery_failed',
               },
             },
-            { expectedPendingThreadId: binding.threadId }
+            {
+              expectedPendingThreadId: binding.threadId,
+              expectedCaseRevision: binding.caseRevision,
+            }
           );
           if (saved) return;
         }
@@ -210,13 +213,20 @@ export class CaptchaChallengeService implements ICaptchaChallengeService {
     }
     // Save the refusal before contacting staff. A failed or interrupted send must
     // leave a decision for the next moderator, never trigger a second release.
-    const hold = { decision: 'staff', reason, effect: 'held', staff_notice: 'unconfirmed' };
+    const hold = {
+      decision: 'staff',
+      reason,
+      effect: 'held',
+      staff_notice: 'unconfirmed',
+      ...(attention === 'trap_role_review' ? { restriction_unconfirmed: true } : {}),
+    };
     const held = await this.verificationEvents.patchMetadata(
       event.id,
       { trap_check_hold: hold },
       {
         expectedPendingThreadId: event.thread_id ?? undefined,
         expectedTrapHold: null,
+        expectedCaseRevision: event.case_revision,
         touchUpdatedAt: false,
       }
     );
@@ -230,7 +240,7 @@ export class CaptchaChallengeService implements ICaptchaChallengeService {
     await this.verificationEvents.patchMetadata(
       event.id,
       { trap_check_hold: { ...hold, staff_notice: sent ? 'sent' : 'failed' } },
-      { expectedTrapHold: hold, touchUpdatedAt: false }
+      { expectedTrapHold: hold, expectedCaseRevision: event.case_revision, touchUpdatedAt: false }
     );
   }
 

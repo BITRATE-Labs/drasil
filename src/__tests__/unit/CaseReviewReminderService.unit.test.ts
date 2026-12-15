@@ -657,6 +657,44 @@ describe('CaseReviewReminderService (unit)', () => {
     expect(queue.waiting).toHaveLength(2);
   });
 
+  it.each([CaptchaChallengeStatus.FAILED, CaptchaChallengeStatus.EXPIRED])(
+    'sends a delivered %s trap check to staff even before the assigned deadline',
+    (status) => {
+      const now = new Date();
+      const check = {
+        id: 'check',
+        generation: 1,
+        status,
+        request_source: CaptchaChallengeRequestSource.AUTOMATIC_TRAP_ROLE,
+        pass_effect: CaptchaChallengePassEffect.VERIFY_TRAP_ONLY,
+        delivered_at: now,
+        delivery_error_code: null,
+      };
+      const event = buildPendingCase(
+        now,
+        { trap_check: { effect: 'delivered' } },
+        { review_after: new Date(now.getTime() + 3600000) }
+      );
+      const queue = pendingCaseReviews(
+        'guild-1',
+        [
+          { ...event, captcha_challenges: check },
+          {
+            ...event,
+            id: 'waiting',
+            captcha_challenges: { ...check, status: CaptchaChallengeStatus.PENDING },
+          },
+        ],
+        getCaseReviewReminderSettings(),
+        now.getTime()
+      );
+      expect(queue.actionable).toHaveLength(1);
+      expect(reviewOptionDescription(queue.actionable[0], new Map())).toContain(status);
+      expect(reviewInstruction(queue.actionable[0])).toMatch(/review.*access/i);
+      expect(queue.waiting.map(({ item }) => item.id)).toEqual(['waiting']);
+    }
+  );
+
   it('uses the current check after a retry, repair, cancellation or held pass', () => {
     const now = new Date();
     const failed = { effect: 'delivery_failed', challenge_id: 'check', generation: 1 };

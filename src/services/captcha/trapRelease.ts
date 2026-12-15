@@ -1,8 +1,8 @@
 import type { GuildMember, User } from 'discord.js';
 import type { ICaptchaChallengeRepository } from '../../repositories/CaptchaChallengeRepository';
-import type { TrapCheckBinding } from '../../repositories/trapCheck';
+import { trapReleaseMarker, type TrapCheckBinding } from '../../repositories/trapCheck';
 import type { IVerificationEventRepository } from '../../repositories/VerificationEventRepository';
-import { VerificationStatus } from '../../repositories/types';
+import { VerificationStatus, type VerificationEvent } from '../../repositories/types';
 import type { IRoleManager } from '../RoleManager';
 import type { IRoleGateService } from '../RoleGateService';
 import { isBotCaptchaMethodConfigured } from './readiness';
@@ -13,6 +13,8 @@ interface TrapRelease {
   challengeId: string;
   generation: number;
   actorId: string;
+  events: IVerificationEventRepository;
+  releaseAttemptId: string;
   member: GuildMember;
   roles: IRoleManager;
   gate: IRoleGateService;
@@ -26,10 +28,15 @@ export async function prepareTrapRelease(
   input: TrapRelease
 ): Promise<GuildMember | TrapReleaseHold> {
   const { trap, roles, gate, challenges, challengeId, generation, actorId } = input;
+  const { events, releaseAttemptId } = input;
   const current = async (): Promise<boolean> =>
     isBotCaptchaMethodConfigured(trap.method) &&
-    (await challenges.reviewTrapCheck({ ...trap, challengeId, generation, phase: 'pass' }, trap))
-      .outcome === 'restore';
+    (
+      await challenges.reviewTrapCheck(
+        { ...trap, challengeId, generation, phase: 'pass', releaseAttemptId },
+        trap
+      )
+    ).outcome === 'restore';
   const member = await checkTrapMember(input.member, trap, roles, 'pass');
   if (!member) return 'trap_role_review';
   const preview = await gate.previewResolution(member);
@@ -48,7 +55,20 @@ export async function prepareTrapRelease(
       (!preview.memberAccessRole.current || !preview.memberAccessRole.exists))
   )
     return 'trap_role_review';
-  if (!(await current())) return 'trap_check_held';
+  // A lost worker leaves a durable warning. Only its private attempt can pass
+  // the subsequent policy checks and commit the matching release receipt.
+  const saved = await events.patchMetadata(
+    trap.verificationEventId,
+    { trap_release: trapReleaseMarker(trap, challengeId, generation, releaseAttemptId) },
+    {
+      expectedTrapHold: null,
+      expectedTrapRelease: null,
+      expectedCaseRevision: trap.caseRevision,
+      expectedTrapPass: { id: challengeId, generation },
+      touchUpdatedAt: false,
+    }
+  );
+  if (!saved || !(await current())) return 'trap_check_held';
   const cleanup = await gate.applyResolution(member, { id: actorId } as User, 'verify', preview);
   const [effect] = cleanup.results;
   if (
@@ -92,19 +112,94 @@ export async function trapReleaseConfirmed(
   );
 }
 
+function record(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+/** Only acknowledge a repair confirmed on the original membership, under the original hold. */
+export async function confirmTrapRepair(
+  event: VerificationEvent,
+  member: GuildMember,
+  roleId: string,
+  events: IVerificationEventRepository
+): Promise<void> {
+  const metadata = record(event.metadata);
+  const hold = record(metadata?.trap_check_hold);
+  const release = record(metadata?.trap_release);
+  const joinedAt = record(metadata?.user_snapshot)?.joined_at;
+  if (
+    !hold ||
+    metadata?.trap_case_role_id !== roleId ||
+    typeof joinedAt !== 'string' ||
+    (release && release.joined_at !== joinedAt)
+  )
+    return;
+  const fresh = await member.guild.members
+    .fetch({ user: event.user_id, force: true })
+    .catch(() => null);
+  if (
+    !fresh ||
+    fresh.guild.id !== event.server_id ||
+    fresh.id !== event.user_id ||
+    fresh.joinedAt?.toISOString() !== joinedAt ||
+    !fresh.roles.cache.has(roleId)
+  )
+    return;
+  await events.patchMetadata(
+    event.id,
+    {
+      trap_restriction_confirmed: {
+        case_role_id: roleId,
+        joined_at: joinedAt,
+        attempt_id: release?.attempt_id ?? null,
+        challenge_id: hold.challenge_id ?? null,
+        generation: hold.generation ?? null,
+      },
+    },
+    {
+      expectedCaseRevision: event.case_revision,
+      expectedTrapHold: hold,
+      expectedTrapRelease: release,
+      ...(typeof hold.challenge_id === 'string' && typeof hold.generation === 'number'
+        ? { expectedTrapPass: { id: hold.challenge_id, generation: hold.generation } }
+        : {}),
+      touchUpdatedAt: false,
+    }
+  );
+}
+
 /** Pin compensation to the restriction that was actually removed and never cross a rejoin. */
 export async function compensateTrapRelease(
   member: GuildMember,
   trap: TrapCheckBinding,
   events: IVerificationEventRepository,
-  roles: IRoleManager
+  roles: IRoleManager,
+  marker: ReturnType<typeof trapReleaseMarker>
 ): Promise<TrapReleaseHold> {
   const cases = await events.findByUserAndServer(trap.userId, trap.serverId).catch(() => null);
-  if (cases && !cases.some((event) => event.status === VerificationStatus.PENDING))
-    return 'trap_check_held';
+  if (!cases) return 'trap_compensation_failed';
+  const pending = cases.find(
+    (event) => event.id === trap.verificationEventId && event.status === VerificationStatus.PENDING
+  );
+  if (!pending) return 'trap_check_held';
   const fresh = await sameMembership(member, trap);
   if (!fresh) return 'trap_compensation_failed';
   if (fresh.roles.cache.has(trap.caseRoleId)) return 'trap_role_review';
+  const current = await events
+    .patchMetadata(
+      pending.id,
+      {},
+      {
+        expectedCaseRevision: trap.caseRevision,
+        expectedTrapRelease: marker,
+        expectedTrapPass: { id: marker.challenge_id, generation: marker.generation },
+        touchUpdatedAt: false,
+      }
+    )
+    .catch(() => null);
+  if (!current) return 'trap_compensation_failed';
   if (
     !(await roles
       .assignCaseRole(fresh, trap.caseRoleId, { verificationChannelId: trap.verificationChannelId })

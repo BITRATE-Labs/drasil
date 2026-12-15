@@ -125,6 +125,28 @@ export class CaptchaEffects {
       throw new Error('Security-check completion presentation is unavailable.');
     }
     const trap = challenge.request_source === CaptchaChallengeRequestSource.AUTOMATIC_TRAP_ROLE;
+    if (
+      retiredCheck(verificationEvent, challenge) ||
+      challenge.generation !== generation ||
+      challenge.id !== challengeId ||
+      challenge.status !== CaptchaChallengeStatus.PASSED ||
+      challenge.verification_event_id !== command.caseId ||
+      challenge.user_id !== command.targetUserId ||
+      challenge.server_id !== request.server_id ||
+      challenge.case_revision_at_issue !== expectedCaseRevision
+    ) {
+      await this.complete({
+        action_type: request.action_type,
+        challenge_id: challengeId,
+        generation,
+        effect: 'held',
+        held_reason: 'case_changed',
+        resolved: false,
+        target_user_id: command.targetUserId,
+        verification_event_id: command.caseId,
+      });
+      return;
+    }
     // The join resolver must never receive an unbound trap decision, even on a stale queue read.
     if (decision.status === 'eligible' && trap !== Boolean(decision.trap)) {
       decision = { status: 'held', reason: 'trap_check_held' };
@@ -297,30 +319,93 @@ export class CaptchaEffects {
     reason: 'trap_check_held' | 'trap_role_review' | 'trap_compensation_failed',
     detail?: string
   ): Promise<void> {
-    const prior = this.readMetadataRecord(event.metadata, 'trap_check_hold');
-    const same = prior?.challenge_id === challenge.id && prior.generation === challenge.generation;
+    // Re-read after the role call. An interrupted release remains a staff decision
+    // even if policy changed or the retried worker can no longer inspect the member.
+    const current = await this.verificationEventRepository.findById(event.id);
     if (
-      same &&
-      (prior.reason === 'trap_role_review' || prior.reason === 'trap_compensation_failed')
+      !current ||
+      current.status !== VerificationStatus.PENDING ||
+      retiredCheck(current, challenge) ||
+      current.server_id !== challenge.server_id ||
+      current.user_id !== challenge.user_id
+    )
+      return;
+    const prior = this.readMetadataRecord(current.metadata, 'trap_check_hold');
+    const release = this.readMetadataRecord(current.metadata, 'trap_release');
+    const confirmation = this.readMetadataRecord(current.metadata, 'trap_restriction_confirmed');
+    const same = prior?.challenge_id === challenge.id && prior.generation === challenge.generation;
+    if (prior && !same) return;
+    if (release) {
+      if (
+        release.challenge_id !== challenge.id ||
+        release.generation !== challenge.generation ||
+        release.case_id !== event.id ||
+        release.user_id !== challenge.user_id ||
+        release.server_id !== challenge.server_id ||
+        release.case_revision !== challenge.case_revision_at_issue
+      )
+        return;
+      const member = await this.fetchGuildMember(challenge.server_id, challenge.user_id).catch(
+        () => null
+      );
+      const protectedNow =
+        member &&
+        member.id === challenge.user_id &&
+        member.guild.id === challenge.server_id &&
+        member.joinedAt?.toISOString() === release.joined_at &&
+        typeof release.case_role_id === 'string' &&
+        member.roles.cache.has(release.case_role_id);
+      if (!protectedNow) reason = 'trap_compensation_failed';
+      else if (confirmation?.attempt_id === release.attempt_id) return;
+    }
+    if (
+      prior?.reason === 'trap_compensation_failed' ||
+      (prior?.reason === 'trap_role_review' && reason !== 'trap_compensation_failed')
     )
       reason = prior.reason;
-    // Persist the refusal before sending. A notification retry cannot become a fresh release.
-    if (!same) {
-      const saved = await this.verificationEventRepository.patchMetadata(event.id, {
-        trap_check_hold: {
-          challenge_id: challenge.id,
-          generation: challenge.generation,
-          decision: 'staff',
-          effect: 'held',
-          reason,
-          ...(detail ? { detail } : {}),
-        },
-      });
-      if (!saved) throw new Error('Failed to persist the trap-role check handoff.');
+    const hold =
+      same && prior.reason === reason
+        ? prior
+        : {
+            challenge_id: challenge.id,
+            generation: challenge.generation,
+            decision: 'staff',
+            effect: 'held',
+            reason,
+            ...(detail ? { detail } : {}),
+          };
+    // A delayed worker must never replace a newer hold or resurrect a retired check.
+    const saved = await this.verificationEventRepository.patchMetadata(
+      event.id,
+      {
+        trap_check_hold: hold,
+        ...(confirmation && release ? { trap_restriction_confirmed: null } : {}),
+      },
+      {
+        expectedTrapConfirmation: confirmation,
+        expectedCaseRevision: current.case_revision,
+        expectedTrapHold: prior,
+        expectedTrapRelease: release,
+        expectedTrapPass: { id: challenge.id, generation: challenge.generation },
+        touchUpdatedAt: false,
+      }
+    );
+    if (!saved) {
+      const latest = await this.verificationEventRepository.findById(event.id);
+      const latestChallenge = await this.captchaChallengeService.findById(challenge.id);
+      if (
+        latest?.status === VerificationStatus.PENDING &&
+        latestChallenge?.generation === challenge.generation &&
+        !retiredCheck(latest, challenge) &&
+        this.readMetadataRecord(latest.metadata, 'trap_check_hold')?.reason !==
+          'trap_compensation_failed'
+      )
+        throw new Error('Failed to persist the trap-role check handoff.');
+      return;
     }
     await this.requireCaptchaAttention(
       request,
-      event,
+      saved,
       reason,
       `captcha-attention:${challenge.id}:${challenge.generation}:${reason}`
     );
@@ -673,6 +758,24 @@ export class CaptchaEffects {
       ? (value as Record<string, unknown>)
       : null;
   }
+}
+
+function retiredCheck(event: VerificationEvent, challenge: CaptchaChallenge): boolean {
+  const metadata = event.metadata;
+  return Boolean(
+    metadata &&
+    typeof metadata === 'object' &&
+    !Array.isArray(metadata) &&
+    Array.isArray(metadata.trap_review_history) &&
+    metadata.trap_review_history.some(
+      (entry) =>
+        entry &&
+        typeof entry === 'object' &&
+        !Array.isArray(entry) &&
+        entry.challenge_id === challenge.id &&
+        entry.generation === challenge.generation
+    )
+  );
 }
 
 function matchesRecordedCaptchaMutation({

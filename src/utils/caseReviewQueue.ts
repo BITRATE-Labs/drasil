@@ -56,6 +56,15 @@ export function trapReview(
   const hold = metadataRecord(metadata.trap_check_hold);
   const receipt = metadataRecord(metadata.trap_check);
   const current = event.captcha_challenges;
+  const release = metadataRecord(metadata.trap_release);
+  const confirmation = metadataRecord(metadata.trap_restriction_confirmed);
+  const confirmed =
+    confirmation.case_role_id === metadata.trap_case_role_id &&
+    typeof confirmation.case_role_id === 'string' &&
+    confirmation.attempt_id === (release.attempt_id ?? null) &&
+    confirmation.challenge_id === (hold.challenge_id ?? null) &&
+    confirmation.generation === (hold.generation ?? null);
+  if (release.attempt_id && !confirmed) return 'restriction_unconfirmed';
   const held = hold.effect === 'held';
   if (
     !held &&
@@ -70,9 +79,26 @@ export function trapReview(
   const bound = hold.challenge_id !== undefined;
   const matches = (record: Record<string, unknown>): boolean =>
     !current || (record.challenge_id === current.id && record.generation === current.generation);
-  if (held && hold.reason === 'trap_compensation_failed' && (!bound || matches(hold)))
+  if (
+    held &&
+    !confirmed &&
+    (hold.reason === 'trap_compensation_failed' ||
+      hold.reason === 'trap_role_review' ||
+      hold.restriction_unconfirmed === true) &&
+    (!bound || matches(hold))
+  )
     return 'restriction_unconfirmed';
 
+  if (
+    current &&
+    Array.isArray(metadata.trap_review_history) &&
+    metadata.trap_review_history.some((entry) => matches(metadataRecord(entry)))
+  )
+    return;
+  if (current?.delivered_at) {
+    if (current.status === CaptchaChallengeStatus.FAILED) return 'check_failed';
+    if (current.status === CaptchaChallengeStatus.EXPIRED) return 'check_expired';
+  }
   const awaitingDelivery =
     !current || (current.status === CaptchaChallengeStatus.PENDING && !current.delivered_at);
   if (

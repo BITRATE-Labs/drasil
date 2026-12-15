@@ -17,10 +17,11 @@ import {
 import { INotificationManager } from './NotificationManager';
 import { IRoleManager } from './RoleManager';
 import { IVerificationEventRepository } from '../repositories/VerificationEventRepository';
-import type { TrapCheckBinding } from '../repositories/trapCheck';
+import { trapReleaseMarker, type TrapCheckBinding } from '../repositories/trapCheck';
 import type { IRoleGateService } from './RoleGateService';
 import {
   prepareTrapRelease,
+  confirmTrapRepair,
   compensateTrapRelease,
   trapReleaseConfirmed,
   type TrapReleaseHold,
@@ -1205,6 +1206,13 @@ export class UserModerationService implements IUserModerationService, ICombinedB
           member.id,
           completion
         );
+        if (completed && roleId)
+          await confirmTrapRepair(
+            verificationEvent,
+            member,
+            roleId,
+            this.verificationEventRepository
+          );
         if (!completed && roleId)
           await this.releaseSupersededCaseRole(
             member,
@@ -1555,6 +1563,15 @@ export class UserModerationService implements IUserModerationService, ICombinedB
     }
 
     const trap = input.trap;
+    const releaseAttemptId = randomUUID();
+    const compensate = (target: TrapCheckBinding): Promise<TrapReleaseHold> =>
+      compensateTrapRelease(
+        member,
+        target,
+        this.verificationEventRepository,
+        this.roleManager,
+        trapReleaseMarker(target, input.challengeId, input.generation, releaseAttemptId)
+      );
     const trapCase =
       !!trap ||
       this.metadataToRecord(verificationEvent.metadata).trap_protocol_revision !== undefined ||
@@ -1588,12 +1605,16 @@ export class UserModerationService implements IUserModerationService, ICombinedB
           !this.captchaChallengeRepository ||
           !this.roleGateService ||
           trap.verificationEventId !== verificationEvent.id ||
+          trap.serverId !== member.guild.id ||
+          trap.userId !== member.id ||
           trap.caseRevision !== input.expectedCaseRevision ||
           (trap.snapshotId && !this.roleQuarantineService)
         )
           return { status: 'held', reason: 'trap_check_held' };
         const prepared = await prepareTrapRelease({
           member,
+          events: this.verificationEventRepository,
+          releaseAttemptId,
           trap,
           actorId,
           challengeId: input.challengeId,
@@ -1610,12 +1631,7 @@ export class UserModerationService implements IUserModerationService, ICombinedB
         if (!removed || !(await trapReleaseConfirmed(member, trap)))
           return {
             status: 'held',
-            reason: await compensateTrapRelease(
-              member,
-              trap,
-              this.verificationEventRepository,
-              this.roleManager
-            ),
+            reason: await compensate(trap),
           };
       } else {
         const roleRemoved = await this.roleManager.removeCaseRole(member);
@@ -1627,7 +1643,7 @@ export class UserModerationService implements IUserModerationService, ICombinedB
       let committed: VerificationEvent | null;
       try {
         committed = await this.verificationEventRepository.completeCaptchaVerification({
-          ...(trap ? { trap } : {}),
+          ...(trap ? { trap, releaseAttemptId } : {}),
           id: verificationEvent.id,
           serverId: member.guild.id,
           userId: member.id,
@@ -1639,12 +1655,7 @@ export class UserModerationService implements IUserModerationService, ICombinedB
         });
       } catch (error) {
         if (trap) {
-          const reason = await compensateTrapRelease(
-            member,
-            trap,
-            this.verificationEventRepository,
-            this.roleManager
-          );
+          const reason = await compensate(trap);
           if (reason === 'trap_compensation_failed') return { status: 'held', reason };
           // A lost database acknowledgement may already be committed. The worker can rediscover it.
           throw error;
@@ -1673,12 +1684,7 @@ export class UserModerationService implements IUserModerationService, ICombinedB
         if (trap)
           return {
             status: 'held',
-            reason: await compensateTrapRelease(
-              member,
-              trap,
-              this.verificationEventRepository,
-              this.roleManager
-            ),
+            reason: await compensate(trap),
           };
         const currentPendingEvents = (
           await this.verificationEventRepository.findByUserAndServer(member.id, member.guild.id)
@@ -2146,7 +2152,7 @@ export class UserModerationService implements IUserModerationService, ICombinedB
         );
       throw error;
     }
-    console.log(`Banned user ${member.user.tag}. Reason: ${reason}`);
+    console.log(`Banned user ${member.user.tag}.`);
   }
 
   public async performDiscordBanById(
@@ -2185,7 +2191,7 @@ export class UserModerationService implements IUserModerationService, ICombinedB
         );
       throw error;
     }
-    console.log(`Banned user ${userId} for combined message cleanup. Reason: ${reason}`);
+    console.log(`Banned user ${userId} for combined message cleanup.`);
   }
 
   public async finalizeObservedBan(
@@ -2725,7 +2731,7 @@ export class UserModerationService implements IUserModerationService, ICombinedB
           error
         );
       }
-      console.log(`Kicked user ${member.user.tag}. Reason: ${reason}`);
+      console.log(`Kicked user ${member.user.tag}.`);
       let resolvedEvents: Array<{
         event: VerificationEvent;
         previousStatus: VerificationStatus;
@@ -2872,7 +2878,7 @@ export class UserModerationService implements IUserModerationService, ICombinedB
         throw banError;
       }
 
-      console.log(`Banned user ${targetUser.tag} by ID. Reason: ${reason}`);
+      console.log(`Banned user ${targetUser.tag} by ID.`);
       resolvedEvents = await this.completeTerminalVerificationEvents(
         claimedVerificationEvents,
         VerificationStatus.BANNED,

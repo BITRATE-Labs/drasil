@@ -17,6 +17,14 @@ const reviewCopy: Record<CaseReviewReason, [string, string]> = {
     'Restriction unconfirmed',
     'Check current access now and reapply restrictions if needed.',
   ],
+  check_failed: [
+    'Security check failed',
+    'Review the failed attempts and the case before deciding access.',
+  ],
+  check_expired: [
+    'Security check expired',
+    'Review the case and decide whether to retry before restoring access.',
+  ],
   check_delivery: [
     'Security check delivery failed',
     'Check delivery status and review the case before deciding access.',

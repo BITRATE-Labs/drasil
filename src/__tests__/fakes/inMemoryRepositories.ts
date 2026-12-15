@@ -1612,6 +1612,34 @@ export class InMemoryVerificationEventRepository implements IVerificationEventRe
         ? event.metadata
         : {};
     if (
+      options.expectedCaseRevision !== undefined &&
+      (event.status !== VerificationStatus.PENDING ||
+        event.resolved_at ||
+        event.case_revision !== options.expectedCaseRevision)
+    )
+      return null;
+    if (
+      options.expectedTrapConfirmation !== undefined &&
+      !isDeepStrictEqual(
+        metadata.trap_restriction_confirmed ?? null,
+        options.expectedTrapConfirmation
+      )
+    )
+      return null;
+    if (
+      options.expectedTrapRelease !== undefined &&
+      !isDeepStrictEqual(metadata.trap_release ?? null, options.expectedTrapRelease)
+    )
+      return null;
+    if (
+      options.expectedTrapPass &&
+      event.captcha_challenges &&
+      (event.captcha_challenges.id !== options.expectedTrapPass.id ||
+        event.captcha_challenges.generation !== options.expectedTrapPass.generation ||
+        event.captcha_challenges.status !== 'passed')
+    )
+      return null;
+    if (
       options.expectedTrapHold !== undefined &&
       (event.status !== VerificationStatus.PENDING ||
         event.resolved_at ||

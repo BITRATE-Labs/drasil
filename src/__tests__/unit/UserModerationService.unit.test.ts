@@ -303,6 +303,14 @@ describe('UserModerationService (unit)', () => {
           warnings: [],
         }),
         applyResolution: jest.fn().mockImplementation(async () => {
+          expect((await verificationEventRepository.findById(event.id))?.metadata).toMatchObject({
+            trap_release: {
+              case_id: event.id,
+              challenge_id: 'challenge-1',
+              generation: 1,
+              attempt_id: expect.any(String),
+            },
+          });
           if (scenario !== 'gate failed') held.delete(trap.roleId);
           return {
             applied: true,

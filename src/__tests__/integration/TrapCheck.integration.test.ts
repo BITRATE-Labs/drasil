@@ -15,6 +15,7 @@ import { createCaptchaCompletionStore } from '@drasil/application/postgres';
 import { createBotDelegationDatabase } from '../../application/adapters/delegationDatabase';
 import { createBotCaptchaRuntime } from '../../application/adapters/captcha';
 import { trapFixture, trapMember } from '../fakes/trapMember';
+import { trapReleaseMarker } from '../../repositories/trapCheck';
 import { AdminActionRepository } from '../../repositories/AdminActionRepository';
 import { ServerRepository } from '../../repositories/ServerRepository';
 import { UserRepository } from '../../repositories/UserRepository';
@@ -42,6 +43,7 @@ import {
   type VerificationEvent,
 } from '../../repositories/types';
 import { getCaseReviewReminderSettings } from '../../utils/caseReviewReminderSettings';
+import { caseRoleDescription } from '../../utils/caseReviewPresentation';
 import { pendingCaseReviews } from '../../utils/caseReviewQueue';
 import { getPrismaClient } from '../testDb';
 
@@ -105,6 +107,9 @@ integration('Trap check admission and release', () => {
     'newer restriction',
     'commit race',
     'handoff retry',
+    'interrupted release',
+    'interrupted release then changed rule',
+    'interrupted release then rejoin',
   ] as const)('runs a real trap case through the bound queue with %s', async (scenario) => {
     const binding = trapFixture();
     const { member, held, permission, roles } = trapMember(binding);
@@ -387,6 +392,78 @@ integration('Trap check admission and release', () => {
         },
       });
     };
+    if (scenario.startsWith('interrupted release')) {
+      // The old worker has removed both roles and never reaches the database commit.
+      let removed!: () => void;
+      const interrupted = new Promise<void>((resolve) => {
+        removed = resolve;
+      });
+      roleManager.removeCaseRole.mockImplementationOnce(async () => {
+        held.delete(caseRoleId);
+        removed();
+        return new Promise<boolean>(() => {});
+      });
+      await Promise.race([
+        interrupted,
+        run().then(() => {
+          throw new Error('Did not reach removal');
+        }),
+      ]);
+      const before = await cases.findById(event.id);
+      expect(before?.metadata).toMatchObject({
+        trap_release: {
+          challenge_id: challenge.id,
+          generation: 1,
+          case_revision: event.case_revision,
+          joined_at: joinedAt.toISOString(),
+          case_role_id: caseRoleId,
+          attempt_id: expect.any(String),
+        },
+      });
+      expect(caseRoleDescription(before!)).toMatch(/unconfirmed/i);
+      if (scenario.endsWith('changed rule')) {
+        await prisma.moderation_protocols.update({
+          where: { server_id: serverId },
+          data: { revision: 2, state: publish('manual', publish('restore')) },
+        });
+      }
+      if (scenario.endsWith('rejoin')) Object.assign(member, { joinedAt: new Date() });
+      await cases.patchMetadata(event.id, { separate_evidence: 'untouched' });
+      expect(await run()).toMatchObject({ outcome: { effect: 'held', resolved: false } });
+      const pending = await cases.findById(event.id, { includeReviewCheck: true });
+      expect(pending?.metadata).toMatchObject({
+        separate_evidence: 'untouched',
+        trap_check_hold: {
+          reason: 'trap_compensation_failed',
+          generation: 1,
+          challenge_id: challenge.id,
+        },
+      });
+      expect(notifications.notifyCaptchaAttention).toHaveBeenLastCalledWith(
+        expect.objectContaining({ id: event.id }),
+        'trap_compensation_failed'
+      );
+      expect(
+        pendingCaseReviews(serverId, [pending!], getCaseReviewReminderSettings(), Date.now())
+          .actionable[0].reason
+      ).toBe('restriction_unconfirmed');
+      expect(roleManager.removeCaseRole).toHaveBeenCalledTimes(1);
+      expect(roleManager.assignCaseRole).toHaveBeenCalledTimes(1);
+      expect(member.roles.add).not.toHaveBeenCalled();
+      if (scenario === 'interrupted release') {
+        await moderation.applyCaseRole(member);
+        const repaired = await cases.findById(event.id, { includeReviewCheck: true });
+        expect(caseRoleDescription(repaired!)).toMatch(/applied/);
+        expect(repaired?.metadata).toMatchObject({
+          trap_check_hold: { reason: 'trap_compensation_failed' },
+          separate_evidence: 'untouched',
+        });
+        await run();
+        expect(roleManager.removeCaseRole).toHaveBeenCalledTimes(1);
+        expect(caseRoleDescription((await cases.findById(event.id))!)).toMatch(/applied/);
+      }
+      return;
+    }
     if (scenario === 'permission') permission.mockReturnValue(false);
     if (scenario === 'report') await signal('user_report');
     if (scenario === 'handoff retry') {
@@ -652,7 +729,26 @@ integration('Trap check admission and release', () => {
         provider_success,discord_user_id,validated_at,consumes_submission)
         VALUES(${challenge.id}::uuid,1,1,'first','passed',true,${userId},now(),false)`;
     });
+    const releaseAttemptId = 'bound-attempt';
+    if (mode === 'restore')
+      await cases.patchMetadata(
+        subject.verificationEventId,
+        {
+          trap_release: trapReleaseMarker(
+            trap,
+            challenge.id,
+            challenge.generation,
+            releaseAttemptId
+          ),
+        },
+        {
+          expectedCaseRevision: subject.caseRevision,
+          expectedTrapRelease: null,
+          expectedTrapPass: challenge,
+        }
+      );
     const completion = {
+      releaseAttemptId,
       id: subject.verificationEventId,
       serverId,
       userId,
@@ -663,7 +759,7 @@ integration('Trap check admission and release', () => {
       resolvedBy: 'drasil:captcha',
       trap,
     };
-    return { ...fixture, completion };
+    return { ...fixture, completion, target: { ...target, releaseAttemptId } };
   }
 
   it('shows the current delivery state in both staff reads without erasing a failed generation', async () => {
@@ -699,6 +795,134 @@ integration('Trap check admission and release', () => {
     });
     expect(await challenges.recordDelivery(retry.id, retry.generation)).toBe(true);
     expect((await queue()).waiting).toHaveLength(1);
+  });
+
+  it.each([
+    ['dismissed', { observed_action: 'dismiss' }, 'send_check'],
+    [
+      'resolved',
+      {
+        automatic_moderation_response: {
+          action: 'notify',
+          outcome: 'notified',
+          updatedAt: joinedAt.toISOString(),
+          failures: [],
+          caseId: null,
+          attention: 'resolved',
+        },
+      },
+      'send_check',
+    ],
+    ['malformed', { automatic_moderation_response: { attention: 'resolved' } }, 'staff'],
+    ['unknown', { observed_action: 'untrusted' }, 'staff'],
+    ['open', { observed_action: 'open_case' }, 'staff'],
+  ] as const)(
+    'checks the status of an earlier %s alert before sending',
+    async (_, metadata, outcome) => {
+      const { subject } = await open();
+      await prisma.detection_events.create({
+        data: {
+          server_id: serverId,
+          user_id: userId,
+          detection_type: 'suspicious_content',
+          confidence: 1,
+          reasons: [],
+          metadata,
+        },
+      });
+      expect(await challenges.reviewTrapCheck({ ...subject, phase: 'issue' })).toMatchObject({
+        outcome,
+      });
+    }
+  );
+
+  it('fences another release, a stale generation and a delayed worker holding weaker evidence', async () => {
+    const { subject, challenge, trap, target, completion } = await pass();
+    const id = subject.verificationEventId;
+    const marker = trapReleaseMarker(trap, challenge.id, 1, completion.releaseAttemptId);
+    const guarded = {
+      expectedCaseRevision: subject.caseRevision,
+      expectedTrapPass: challenge,
+      expectedTrapHold: null,
+      expectedTrapRelease: marker,
+    };
+    expect(
+      await cases.patchMetadata(
+        id,
+        { trap_release: marker },
+        { ...guarded, expectedTrapRelease: null }
+      )
+    ).toBeNull();
+    expect(
+      await challenges.reviewTrapCheck({ ...target, phase: 'pass', releaseAttemptId: 'another' })
+    ).toMatchObject({ outcome: 'staff' });
+    const urgent = {
+      challenge_id: challenge.id,
+      generation: 1,
+      effect: 'held',
+      reason: 'trap_compensation_failed',
+    };
+    expect(
+      await cases.patchMetadata(
+        id,
+        { trap_check_hold: urgent },
+        { ...guarded, expectedTrapPass: { id: challenge.id, generation: 2 } }
+      )
+    ).toBeNull();
+    expect(await cases.patchMetadata(id, { trap_check_hold: urgent }, guarded)).not.toBeNull();
+    expect(
+      await cases.patchMetadata(
+        id,
+        { trap_check_hold: { ...urgent, reason: 'trap_check_held' } },
+        guarded
+      )
+    ).toBeNull();
+    expect((await cases.findById(id))?.metadata).toMatchObject({ trap_check_hold: urgent });
+    expect(await cases.completeCaptchaVerification(completion)).toBeNull();
+  });
+
+  it('retires a passed check and its hold on reopen, preserving original evidence', async () => {
+    const { subject, challenge } = await pass();
+    const id = subject.verificationEventId;
+    const hold = {
+      challenge_id: challenge.id,
+      generation: 1,
+      effect: 'held',
+      reason: 'trap_compensation_failed',
+    };
+    await cases.patchMetadata(id, {
+      unrelated: 123,
+      trap_check_hold: hold,
+      trap_check: { challenge_id: challenge.id, generation: 1, effect: 'delivered' },
+    });
+    await prisma.verification_events.update({
+      where: { id },
+      data: { status: 'verified', resolved_at: new Date() },
+    });
+    await cases.reopen(id);
+    const reopened = await cases.findById(id, { includeReviewCheck: true });
+    expect(
+      await cases.patchMetadata(
+        id,
+        { trap_check_hold: hold },
+        {
+          expectedCaseRevision: reopened!.case_revision,
+          expectedTrapPass: challenge,
+          expectedTrapHold: null,
+        }
+      )
+    ).toBeNull();
+    expect(reopened?.metadata).not.toHaveProperty('trap_check_hold');
+    expect(reopened?.metadata).not.toHaveProperty('trap_check');
+    expect(reopened?.metadata).toMatchObject({
+      unrelated: 123,
+      trap_review_history: [{ trap_check_hold: hold }],
+    });
+    expect((await challenges.findById(challenge.id))?.status).toBe('passed');
+    expect(
+      pendingCaseReviews(serverId, [reopened!], getCaseReviewReminderSettings(), Date.now())
+        .actionable
+    ).toEqual([]);
   });
 
   it('merges a staff receipt only into its original pending hold', async () => {
@@ -739,6 +963,12 @@ integration('Trap check admission and release', () => {
     expect(await challenges.reviewTrapCheck({ ...target, phase: 'pass' })).toMatchObject({
       outcome: 'restore',
     });
+    expect(
+      await cases.completeCaptchaVerification({ ...completion, releaseAttemptId: 'later-attempt' })
+    ).toBeNull();
+    expect(
+      await cases.completeCaptchaVerification({ ...completion, releaseAttemptId: undefined })
+    ).toBeNull();
     const { trap, ...withoutBinding } = completion;
     expect(await cases.completeCaptchaVerification(withoutBinding)).toBeNull();
     expect(

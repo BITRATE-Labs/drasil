@@ -7,6 +7,8 @@ export type CaseReviewFailure =
   | 'kick'
   | 'restriction_unconfirmed'
   | 'check_delivery'
+  | 'check_failed'
+  | 'check_expired'
   | 'trap_alert';
 
 /** Times are UTC milliseconds. Callers supply only pending, reviewable cases. */

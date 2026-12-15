@@ -1,11 +1,16 @@
 import { isDeepStrictEqual } from 'node:util';
-import { currentProtocol, evaluateTrapRole, serverSettingsSchema } from '@drasil/application';
+import {
+  currentProtocol,
+  evaluateTrapRole,
+  serverSettingsSchema,
+  readAutomaticModerationResponse,
+} from '@drasil/application';
 import { loadPublishedProtocol } from '@drasil/application/postgres';
 import { createBotQueryClient } from '../application/adapters/delegationDatabase';
 import { Prisma } from '../db/prisma';
 import { getCaptchaSettings } from '../utils/captchaSettings';
 import { getRoleGateSettings } from '../utils/roleGateSettings';
-import { CaptchaChallengePassEffect } from './types';
+import { CaptchaChallengePassEffect, AdminActionType } from './types';
 
 interface TrapCase {
   serverId: string;
@@ -14,8 +19,9 @@ interface TrapCase {
   caseRevision: number;
 }
 
-export type TrapCheckTarget = TrapCase &
-  ({ phase: 'issue' } | { phase: 'delivery' | 'pass'; challengeId: string; generation: number });
+export type TrapCheckTarget = TrapCase & { releaseAttemptId?: string } & (
+    { phase: 'issue' } | { phase: 'delivery' | 'pass'; challengeId: string; generation: number }
+  );
 
 // Stored on the original request generation. A moderator retry starts an independent generation.
 export interface TrapCheckBinding extends TrapCase {
@@ -103,9 +109,29 @@ interface TrapEvidence {
   revision: unknown;
   identity_current: boolean;
   other_case: boolean;
+  release: unknown;
   other_report: boolean;
   other_signal: boolean;
   snapshot_id: string | null;
+}
+
+// Only terminal observed dispositions can retire an unlinked signal. A malformed
+// response or a reference to an open case is not evidence of resolution.
+function resolvedAlert(metadata: Prisma.JsonValue | null): boolean {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return false;
+  if (
+    'automatic_moderation_response' in metadata &&
+    readAutomaticModerationResponse(metadata)?.attention !== 'resolved'
+  )
+    return false;
+  if (!('observed_action' in metadata))
+    return readAutomaticModerationResponse(metadata)?.attention === 'resolved';
+  return [
+    AdminActionType.FALSE_POSITIVE,
+    AdminActionType.DISMISS,
+    AdminActionType.KICK,
+    AdminActionType.BAN,
+  ].some((action) => action === metadata.observed_action);
 }
 
 async function readEvidence(
@@ -113,15 +139,14 @@ async function readEvidence(
   target: TrapCase
 ): Promise<TrapEvidence | undefined> {
   const { serverId, userId, verificationEventId, caseRevision } = target;
-  const [row] = await tx.$queryRaw<TrapEvidence[]>`
+  const rows = await tx.$queryRaw<TrapEvidence[]>`
     WITH competing AS (
       SELECT d.detection_type FROM detection_events d
-      WHERE (d.latest_verification_event_id=${verificationEventId}::uuid OR
-        (d.server_id=${serverId} AND d.user_id=${userId} AND d.latest_verification_event_id IS NULL
-          AND coalesce(d.metadata->>'observed_action','') <> 'false_positive'))
+      WHERE d.latest_verification_event_id=${verificationEventId}::uuid
       AND d.id IS DISTINCT FROM (SELECT detection_event_id FROM verification_events WHERE id=${verificationEventId}::uuid)
     )
     SELECT s.settings,s.case_role_id,s.admin_channel_id,s.verification_channel_id,v.thread_id,
+      v.metadata->'trap_release' AS release,
       d.metadata->>'roleId' AS role_id,d.id::text AS detection_id,m.join_date AS joined_at,
       v.metadata->'trap_protocol_revision' AS revision,q.id::text AS snapshot_id,
       (v.metadata->'user_snapshot'->>'id'=v.user_id AND
@@ -163,6 +188,18 @@ async function readEvidence(
         AND q.planned_role_ids=ARRAY[d.metadata->>'roleId'] AND q.removed_role_ids=q.planned_role_ids
         AND cardinality(q.restored_role_ids)=0 AND q.failed_removals='[]' AND q.failed_restores='[]'))
   `;
+  const row = rows.at(0);
+  if (!row) return;
+  const unlinked = await tx.detection_events.findMany({
+    where: { server_id: serverId, user_id: userId, latest_verification_event_id: null },
+    select: { detection_type: true, metadata: true },
+  });
+  for (const alert of unlinked) {
+    if (resolvedAlert(alert.metadata)) continue;
+    if (alert.detection_type === 'user_report') row.other_report = true;
+    else row.other_signal = true;
+    if (row.other_report && row.other_signal) break;
+  }
   return row;
 }
 
@@ -242,6 +279,37 @@ async function generationMatches(
   return Boolean(found);
 }
 
+interface TrapReleaseMarker extends Record<string, unknown> {
+  attempt_id: string;
+  challenge_id: string;
+  generation: number;
+  case_revision: number;
+  joined_at: string;
+  case_role_id: string;
+  user_id: string;
+  server_id: string;
+  case_id: string;
+}
+
+export function trapReleaseMarker(
+  trap: TrapCheckBinding,
+  challengeId: string,
+  generation: number,
+  attemptId: string
+): TrapReleaseMarker {
+  return {
+    attempt_id: attemptId,
+    challenge_id: challengeId,
+    generation,
+    case_revision: trap.caseRevision,
+    joined_at: trap.joinedAt,
+    case_role_id: trap.caseRoleId,
+    user_id: trap.userId,
+    server_id: trap.serverId,
+    case_id: trap.verificationEventId,
+  };
+}
+
 export async function reviewTrapCheck(
   tx: Prisma.TransactionClient,
   target: TrapCheckTarget,
@@ -292,6 +360,11 @@ export async function reviewTrapCheck(
         : CaptchaChallengePassEffect.EVIDENCE_ONLY,
   };
   if (expected && !isDeepStrictEqual(binding, expected)) return unavailable;
+  const marker =
+    target.phase === 'pass' && target.releaseAttemptId
+      ? trapReleaseMarker(binding, target.challengeId, target.generation, target.releaseAttemptId)
+      : null;
+  if (!isDeepStrictEqual(row.release, marker)) return unavailable;
   const generationCurrent = await generationMatches(tx, target, binding);
   const decision = evaluateTrapRole(state, {
     guildId: target.serverId,
