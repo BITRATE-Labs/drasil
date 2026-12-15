@@ -1,3 +1,4 @@
+import { ServerDirectory, directorySignIn } from '@/app/admin/ServerDirectory';
 import { SetupChecks } from '@/components/setup/SetupChecks';
 import { SettingsSection } from '@/components/setup/SettingsSection';
 import styles from '@/components/setup/Settings.module.css';
@@ -86,8 +87,12 @@ import {
   searchWelcomeBots,
 } from './actions';
 import { InstallInvitePanel } from '@/components/InstallInvitePanel';
-import { getCurrentAdminSession, getCurrentDiscordToken } from '@/lib/session';
-import { createSetupDashboardService, labelCurrentAdmin } from '@/lib/setupDashboardService';
+import { getCurrentAdminSession, getCurrentDiscordToken, type AdminSession } from '@/lib/session';
+import {
+  createSetupDashboardService,
+  labelCurrentAdmin,
+  type SetupDashboardContext,
+} from '@/lib/setupDashboardService';
 import type { DiscordChannel, DiscordRole } from '@/lib/discordApi';
 import { captchaProviderConfigurationIssues } from '@/lib/turnstile';
 
@@ -193,16 +198,32 @@ function roleMultiOptions(
 
 export default async function GuildSetupPage({ params }: PageProps) {
   const { guildId } = await params;
+  const destination = `/admin/guild/${encodeURIComponent(guildId)}/setup`;
   const [session, token] = await Promise.all([getCurrentAdminSession(), getCurrentDiscordToken()]);
   if (!session || !token) {
-    redirect(`/api/auth/discord?returnTo=/admin/guild/${guildId}/setup`);
+    redirect(directorySignIn(destination));
   }
 
   const service = createSetupDashboardService();
-  const { dashboard, channels, roles, adminChannelWarnings } = await service.getDashboard(
-    guildId,
-    token.accessToken
+  return (
+    <ServerDirectory
+      returnTo={destination}
+      load={() => service.getDashboard(guildId, token.accessToken)}
+    >
+      {(data) => <GuildSettings session={session} data={data} />}
+    </ServerDirectory>
   );
+}
+
+async function GuildSettings({
+  session,
+  data,
+}: {
+  readonly session: AdminSession;
+  readonly data: SetupDashboardContext;
+}) {
+  const { dashboard, channels, roles, adminChannelWarnings } = data;
+  const guildId = dashboard.guildId;
   const server = dashboard.server;
   const installed = dashboard.checklist.some(
     (check) => check.key === 'bot-installed' && check.status === 'ok'

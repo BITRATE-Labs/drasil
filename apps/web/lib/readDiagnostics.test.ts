@@ -1,6 +1,23 @@
 import { expect, it } from 'vitest';
-import { recordReadDependency, classifyReadFailure } from './readDiagnostics';
+import {
+  recordDirectoryDenial,
+  recordReadDependency,
+  classifyReadFailure,
+} from './readDiagnostics';
 import { withReadRequestContext } from './readRequestContext';
+
+it('records a denied server selection separately from a successful directory read', () => {
+  const lines: string[] = [];
+  recordDirectoryDenial((line) => lines.push(line));
+  expect(lines.map((line) => JSON.parse(line))).toEqual([
+    { event: 'workspace_access', source: 'directory', outcome: 'access_denied' },
+  ]);
+  expect(() =>
+    recordDirectoryDenial(() => {
+      throw new Error('Unavailable sink');
+    })
+  ).not.toThrow();
+});
 
 it('diagnostics_do_not_serialize_backend_payloads', async () => {
   const lines: string[] = [];

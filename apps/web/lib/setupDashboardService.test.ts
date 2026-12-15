@@ -9,6 +9,7 @@ import {
   filterAssignableCaseRoles,
   labelCurrentAdmin,
   SetupDashboardService,
+  GuildAccessDeniedError,
 } from './setupDashboardService';
 import type { SetupDataAdapter } from './setupDataAdapter';
 
@@ -585,6 +586,20 @@ describe('SetupDashboardService', () => {
     const service = new SetupDashboardService(createAdapter(null));
 
     await expect(service.assertCanManageGuild('guild-1', 'access-token')).resolves.toBe(guild);
+    expect(fetchGuildResources).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { label: 'another server', entry: { ...guild, id: 'guild-2' } },
+    { label: 'membership without management permission', entry: { ...guild, owner: false } },
+  ])('rejects $label before reading server data', async ({ entry }) => {
+    vi.mocked(fetchDiscordGuilds).mockResolvedValue([entry]);
+    const adapter = createAdapter(inactiveServer);
+    const service = new SetupDashboardService(adapter);
+    await expect(service.getDashboard('guild-1', 'access-token')).rejects.toBeInstanceOf(
+      GuildAccessDeniedError
+    );
+    expect(adapter.getServer).not.toHaveBeenCalled();
     expect(fetchGuildResources).not.toHaveBeenCalled();
   });
 

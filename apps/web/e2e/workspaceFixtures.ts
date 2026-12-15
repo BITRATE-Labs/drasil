@@ -71,6 +71,7 @@ export function workspaceFixtures(options: WorkspaceFixtureOptions = {}) {
   let selectedPermissions = '8';
   let selectedRoleIds: string[] = [];
   let identityId: string = id.actor;
+  let directoryReady: Promise<void> | undefined;
   const failures = new Map<string, number>();
   const malformedResponses = new Set<string>();
   const calls: string[] = [];
@@ -216,6 +217,10 @@ export function workspaceFixtures(options: WorkspaceFixtureOptions = {}) {
         response.end('{}');
         return;
       }
+      if (source === 'directory' && directoryReady) {
+        void directoryReady.then(() => response.end(JSON.stringify(body)));
+        return;
+      }
       response.end(JSON.stringify(body));
     });
     await new Promise<void>((resolve, reject) => {
@@ -261,6 +266,7 @@ export function workspaceFixtures(options: WorkspaceFixtureOptions = {}) {
     selectedPermissions = '8';
     selectedRoleIds = [];
     identityId = id.actor;
+    directoryReady = undefined;
     failures.clear();
     malformedResponses.clear();
     if (options.preserveData) {
@@ -399,6 +405,13 @@ export function workspaceFixtures(options: WorkspaceFixtureOptions = {}) {
     pool,
     calls,
     finishCase,
+    pauseDirectory() {
+      let release = (): void => undefined;
+      directoryReady = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return release;
+    },
     async seedRestrictionAudit() {
       const audit = fixtureRestrictionAudit();
       const snapshot = fixtureRestrictionAuditSnapshot(new Date(audit.observedAt));

@@ -1,5 +1,6 @@
 import { ReadDependencyUnavailableError } from '@drasil/application';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fetchDiscordGuilds } from './discordApi';
 import { fetchDiscordRead, type DiscordReadDependencies } from './discordReadRecovery';
 import { withReadRequestContext } from './readRequestContext';
 
@@ -48,6 +49,117 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.useRealTimers();
+});
+
+describe('server list reads', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('finishes a slow directory once and checks membership afresh on the next visit', async () => {
+    const logs = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const guild = {
+      id: 'test-guild',
+      name: 'Private server',
+      permissions: '32',
+      owner: false,
+      icon: null,
+    };
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 4000));
+      return new Response(JSON.stringify([guild]));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(runTimers(fetchDiscordGuilds('test-key'))).resolves.toEqual([guild]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    fetchMock.mockResolvedValueOnce(new Response('[]'));
+    await expect(runTimers(fetchDiscordGuilds('test-key'))).resolves.toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0]?.[1]?.cache).toBe('no-store');
+    const messages = logs.mock.calls.map(([raw]) => JSON.parse(String(raw)));
+    expect(messages).toMatchObject([
+      { operation: 'list_guilds', status: 200, attempt: 1, latencyMs: 4000 },
+      { operation: 'list_guilds', status: 200, attempt: 1 },
+    ]);
+    expect(JSON.stringify(messages)).not.toMatch(/Private server|test-key|test-guild/);
+  });
+
+  it('bounds a stalled directory and keeps recovery within three seconds', async () => {
+    const logs = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(() => new Promise(() => undefined));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(runTimers(fetchDiscordGuilds('test-key'))).rejects.toBeInstanceOf(
+      ReadDependencyUnavailableError
+    );
+    expect(performance.now()).toBe(9000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls.every(([, init]) => init?.signal?.aborted)).toBe(true);
+    const messages = logs.mock.calls.map(([raw]) => JSON.parse(String(raw)));
+    expect(messages).toMatchObject([
+      { operation: 'list_guilds', category: 'network', attempt: 1, latencyMs: 6000 },
+      { operation: 'list_guilds', category: 'network', attempt: 2 },
+    ]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([401, 403])('stops on a %i without retrying the server list', async (status) => {
+    vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const { fetchMock } = setup([async () => new Response('Denied', { status })]);
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(runTimers(fetchDiscordGuilds('test-key'))).rejects.toMatchObject({ status });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(performance.now()).toBe(0);
+  });
+
+  it('ends recovery within three seconds when the rate-limit body stalls', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const { fetchMock } = setup([
+      async () =>
+        new Response(new ReadableStream(), {
+          status: 429,
+          headers: { 'retry-after': '4' },
+        }),
+    ]);
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(runTimers(fetchDiscordGuilds('test-key'))).rejects.toMatchObject({
+      name: 'ReadDependencyUnavailableError',
+      retryAfterSeconds: 4,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(performance.now()).toBeLessThanOrEqual(3000);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('uses the same clock for the directory retry and its deadline', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const { deps, fetchMock } = setup([async () => limited(), async () => ok()]);
+    let now = 0;
+    const result = fetchDiscordRead(url, {}, decode, {
+      ...deps,
+      operation: 'list_guilds',
+      now: () => now,
+      sleep: async () => {
+        now += 3001;
+      },
+    });
+    await expect(runTimers(result)).rejects.toBeInstanceOf(ReadDependencyUnavailableError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not reset an existing recovery deadline for a nested directory request', async () => {
+    const logs = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const { deps } = setup([async () => limited(2), async () => ok()]);
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(() => new Promise(() => undefined));
+    vi.stubGlobal('fetch', fetchMock);
+    const result = withReadRequestContext({ operation: 'get_capabilities' }, async () => {
+      await fetchDiscordRead(url, {}, decode, deps);
+      return fetchDiscordGuilds('test-key');
+    });
+    await expect(runTimers(result)).rejects.toBeInstanceOf(ReadDependencyUnavailableError);
+    expect(performance.now()).toBe(3000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const messages = logs.mock.calls.map(([raw]) => JSON.parse(String(raw)));
+    expect(new Set(messages.map((m) => m.correlationId)).size).toBe(1);
+    expect(messages.every((m) => m.operation === 'get_capabilities')).toBe(true);
+  });
 });
 
 describe('Discord read recovery', () => {
