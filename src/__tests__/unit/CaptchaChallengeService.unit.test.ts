@@ -1,4 +1,9 @@
 import { createHash } from 'node:crypto';
+import { InMemoryVerificationEventRepository } from '../fakes/inMemoryRepositories';
+import { trapFixture, trapMember } from '../fakes/trapMember';
+import { pendingCaseReviews } from '../../utils/caseReviewQueue';
+import { getCaseReviewReminderSettings } from '../../utils/caseReviewReminderSettings';
+import { reviewDescription, reviewInstruction } from '../../utils/caseReviewPresentation';
 import type { IConfigService } from '../../config/ConfigService';
 import type {
   CaptchaChallengeIssueInput,
@@ -187,6 +192,110 @@ describe('CaptchaChallengeService', () => {
     } else {
       process.env.DRASIL_WEB_PUBLIC_URL = originalPublicUrl;
     }
+  });
+
+  describe('pre-issue trap-role handoff', () => {
+    async function handoff() {
+      const deps = createHarness();
+      const cases = new InMemoryVerificationEventRepository();
+      const { member } = trapMember(trapFixture());
+      const event = await cases.createFromDetection(
+        null,
+        member.guild.id,
+        member.id,
+        VerificationStatus.PENDING
+      );
+      const service = new CaptchaChallengeService(
+        deps.challenges,
+        cases,
+        deps.detectionEvents,
+        deps.config,
+        deps.threads,
+        deps.notifications
+      );
+      return {
+        ...deps,
+        cases,
+        event,
+        member,
+        request: () => service.requestTrapCheck(member, event),
+      };
+    }
+
+    it.each(['sent', 'false', 'missing', 'exception'])(
+      'keeps the hold and records the staff alert outcome for %s',
+      async (outcome) => {
+        const { request, notifications, cases, event, member, challenges } = await handoff();
+        const notify = jest.mocked(notifications.notifyCaptchaAttention!);
+        if (outcome === 'missing') delete notifications.notifyCaptchaAttention;
+        else if (outcome === 'exception') notify.mockRejectedValue(new Error('private diagnostic'));
+        else notify.mockResolvedValue(outcome === 'sent');
+
+        await request();
+
+        expect(notify).toHaveBeenCalledTimes(outcome === 'missing' ? 0 : 1);
+        const current = (await cases.findById(event.id))!;
+        expect(current.updated_at).toEqual(event.updated_at);
+        expect(current.metadata).toMatchObject({
+          trap_check_hold: {
+            decision: 'staff',
+            effect: 'held',
+            reason: 'Another report needs review.',
+            staff_notice: outcome === 'sent' ? 'sent' : 'failed',
+          },
+        });
+        const reviews = pendingCaseReviews(
+          event.server_id,
+          [current],
+          getCaseReviewReminderSettings(),
+          Date.now()
+        );
+        expect(reviews.actionable).toHaveLength(1);
+        const [next] = reviews.actionable;
+        expect(reviewDescription(next)).toContain('Trap-role check needs staff');
+        expect(reviewDescription(next).includes('Staff alert failed')).toBe(outcome !== 'sent');
+        expect(reviewInstruction(next)).toMatch(/evidence.*access/i);
+        expect(challenges.create).not.toHaveBeenCalled();
+        expect(member.roles.add).not.toHaveBeenCalled();
+        expect(member.roles.remove).not.toHaveBeenCalled();
+      }
+    );
+
+    it('preserves a later hold during alert delivery and suppresses duplicate handoffs', async () => {
+      const { cases, request, event, notifications } = await handoff();
+      const later = {
+        effect: 'held',
+        reason: 'trap_compensation_failed',
+        challenge_id: 'new',
+        generation: 2,
+      };
+      jest.mocked(notifications.notifyCaptchaAttention!).mockImplementationOnce(async () => {
+        expect((await cases.findById(event.id))?.metadata).toMatchObject({
+          trap_check_hold: { effect: 'held', staff_notice: 'unconfirmed' },
+        });
+        await cases.patchMetadata(event.id, { trap_check_hold: later });
+        return false;
+      });
+
+      await request();
+      await request();
+
+      expect((await cases.findById(event.id))?.metadata).toEqual({ trap_check_hold: later });
+      expect(notifications.notifyCaptchaAttention).toHaveBeenCalledTimes(1);
+    });
+
+    it('skips a case resolved before the handoff even without a case thread', async () => {
+      const { cases, request, event, notifications } = await handoff();
+      await cases.update(event.id, {
+        status: VerificationStatus.VERIFIED,
+        resolved_at: new Date(),
+      });
+
+      await request();
+
+      expect((await cases.findById(event.id))?.metadata).toEqual(event.metadata);
+      expect(notifications.notifyCaptchaAttention).not.toHaveBeenCalled();
+    });
   });
 
   it.each([false, true])(

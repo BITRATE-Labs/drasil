@@ -63,7 +63,7 @@ export function createBotCaseReviews(
       const cases =
         caseId === undefined
           ? await repository.findReviewablePendingByServer(context.guildId)
-          : [await repository.findById(caseId)].filter((event) =>
+          : [await repository.findById(caseId, { includeReviewCheck: true })].filter((event) =>
               isReviewable(event, context.guildId)
             );
       return pendingCaseReviews(context.guildId, cases, settings, Date.now());
@@ -88,7 +88,7 @@ export function createBotCaseReviews(
       )
         return 'changed';
       const settings = await settingsFor(context.guildId);
-      const event = await repository.findById(id);
+      const event = await repository.findById(id, { includeReviewCheck: true });
       if (!isReviewable(event, context.guildId)) return 'changed';
       const { actionable } = pendingCaseReviews(context.guildId, [event], settings, Date.now());
       if (

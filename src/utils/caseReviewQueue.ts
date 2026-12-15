@@ -6,6 +6,9 @@ import {
   type CaseReviewFailure,
 } from '@drasil/application';
 import {
+  CaptchaChallengePassEffect,
+  CaptchaChallengeRequestSource,
+  CaptchaChallengeStatus,
   CaseAttentionState,
   CaseContainmentStatus,
   CaseKind,
@@ -40,7 +43,60 @@ export function isReviewable(
   );
 }
 
-function failureFor(event: VerificationEvent): CaseReviewFailure | undefined {
+function metadataRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function trapReview(
+  event: VerificationEvent,
+  metadata: Record<string, unknown>
+): CaseReviewFailure | 'trap_review' | undefined {
+  const hold = metadataRecord(metadata.trap_check_hold);
+  const receipt = metadataRecord(metadata.trap_check);
+  const current = event.captcha_challenges;
+  const held = hold.effect === 'held';
+  if (
+    !held &&
+    receipt.effect !== 'delivery_failed' &&
+    receipt.effect !== 'delivered' &&
+    current?.request_source !== CaptchaChallengeRequestSource.AUTOMATIC_TRAP_ROLE
+  )
+    return;
+
+  // A retry keeps the challenge ID. Match the generation before using a hold
+  // recorded after a pass. Delivery alone cannot confirm a restriction.
+  const bound = hold.challenge_id !== undefined;
+  const matches = (record: Record<string, unknown>): boolean =>
+    !current || (record.challenge_id === current.id && record.generation === current.generation);
+  if (held && hold.reason === 'trap_compensation_failed' && (!bound || matches(hold)))
+    return 'restriction_unconfirmed';
+
+  const awaitingDelivery =
+    !current || (current.status === CaptchaChallengeStatus.PENDING && !current.delivered_at);
+  if (
+    awaitingDelivery &&
+    (current?.delivery_error_code || (receipt.effect === 'delivery_failed' && matches(receipt)))
+  )
+    return 'check_delivery';
+
+  // Pre-issue holds have no challenge. Suppress them once a replacement reaches the member.
+  if (held && (bound ? matches(hold) : awaitingDelivery))
+    return hold.staff_notice === 'failed' ? 'trap_alert' : 'trap_review';
+  if (
+    current?.status === CaptchaChallengeStatus.PASSED &&
+    current.pass_effect === CaptchaChallengePassEffect.EVIDENCE_ONLY
+  )
+    return 'trap_review';
+  return undefined;
+}
+
+function failureFor(
+  event: VerificationEvent,
+  trap: ReturnType<typeof trapReview>
+): CaseReviewFailure | undefined {
+  if (trap === 'restriction_unconfirmed') return trap;
   const failures = getVerificationActionFailures(event.metadata).map((f) => f.action);
   const response = readAutomaticModerationResponse(event.metadata);
   const steps =
@@ -56,12 +112,7 @@ function failureFor(event: VerificationEvent): CaseReviewFailure | undefined {
   if (failures.includes('private_evidence_thread')) return 'evidence_thread';
   if (failures.includes('persistence') || steps.includes('persistence')) return 'record';
   if (steps.includes('kick')) return 'kick';
-  return undefined;
-}
-
-function caseMetadata(event: VerificationEvent): Record<string, unknown> {
-  const value = event.metadata;
-  return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  return trap === 'trap_review' ? undefined : trap;
 }
 
 function outstandingActivity(
@@ -95,8 +146,9 @@ export function caseReviewFacts(
   settings: CaseReviewReminderSettings,
   now: number
 ): PendingCaseFacts {
-  const metadata = caseMetadata(event);
+  const metadata = metadataRecord(event.metadata);
   const departed = metadata.membership_state === 'left_or_removed';
+  const trap = trapReview(event, metadata);
   const activity = outstandingActivity(metadata);
   const interval = settings.staleHours * HOUR;
   const reviewAfter = event.review_after?.getTime();
@@ -116,7 +168,8 @@ export function caseReviewFacts(
     departed,
     olderRestriction,
     dueAt: olderRestriction ? ageDeadline : ordinaryDue,
-    failure: failureFor(event),
+    failure: failureFor(event, trap),
+    needsTrapReview: trap === 'trap_review',
     activity: fresh ? activity.kind : undefined,
     activityAt: fresh ? activity.at : undefined,
     reviewAfter,
@@ -144,7 +197,7 @@ export function canTakeReview(review: PendingReview): boolean {
     review.reason === 'overdue' &&
     !event.review_after &&
     !event.quarantine_attempt_id &&
-    caseMetadata(event).active_moderation_operation == null &&
+    metadataRecord(event.metadata).active_moderation_operation == null &&
     event.case_kind === CaseKind.STANDARD &&
     event.containment_status === CaseContainmentStatus.NOT_APPLICABLE &&
     event.attention_state === CaseAttentionState.REVIEW_REQUIRED

@@ -1,11 +1,20 @@
 export type CaseReviewFailure =
-  'protection' | 'contact' | 'delivery' | 'record' | 'evidence_thread' | 'kick';
+  | 'protection'
+  | 'contact'
+  | 'delivery'
+  | 'record'
+  | 'evidence_thread'
+  | 'kick'
+  | 'restriction_unconfirmed'
+  | 'check_delivery'
+  | 'trap_alert';
 
 /** Times are UTC milliseconds. Callers supply only pending, reviewable cases. */
 export interface CaseReviewFacts {
   readonly id: string;
   readonly dueAt: number;
   readonly failure?: CaseReviewFailure;
+  readonly needsTrapReview?: boolean;
   readonly activity?: 'reply' | 'evidence';
   readonly activityAt?: number;
   readonly olderRestriction?: boolean;
@@ -14,7 +23,14 @@ export interface CaseReviewFacts {
 }
 
 export type CaseReviewReason =
-  CaseReviewFailure | 'reply' | 'evidence' | 'decision' | 'overdue' | 'scheduled' | 'waiting';
+  | CaseReviewFailure
+  | 'reply'
+  | 'evidence'
+  | 'decision'
+  | 'trap_review'
+  | 'overdue'
+  | 'scheduled'
+  | 'waiting';
 
 export interface CaseReview<T extends CaseReviewFacts = CaseReviewFacts> {
   readonly item: T;
@@ -25,6 +41,7 @@ export interface CaseReview<T extends CaseReviewFacts = CaseReviewFacts> {
 function reviewReason(item: CaseReviewFacts, dueAt: number, now: number): CaseReviewReason {
   if (item.failure) return item.failure;
   if (item.activity) return item.activity;
+  if (item.needsTrapReview) return 'trap_review';
   if (dueAt > now) return item.reviewAfter === undefined ? 'waiting' : 'scheduled';
   return item.olderRestriction ? 'overdue' : 'decision';
 }
@@ -32,7 +49,7 @@ function reviewReason(item: CaseReviewFacts, dueAt: number, now: number): CaseRe
 function priority({ item, reason }: CaseReview): number {
   if (item.failure) return 0;
   if (item.activity) return 1;
-  if (reason === 'decision' || item.reviewAfter !== undefined) return 2;
+  if (reason === 'decision' || reason === 'trap_review' || item.reviewAfter !== undefined) return 2;
   return 3;
 }
 

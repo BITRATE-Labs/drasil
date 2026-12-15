@@ -748,7 +748,11 @@ export class InteractionHandler implements IInteractionHandler {
       parsed.verificationEventId ??
       (await this.resolveCaseControlBinding(interaction, guildId, parsed.userId));
     parsed = { ...parsed, verificationEventId: selectedCaseId };
-    const selectedCase = await this.verificationEventRepository.findById(selectedCaseId);
+    const selectedCase = review
+      ? await this.verificationEventRepository.findById(selectedCaseId, {
+          includeReviewCheck: true,
+        })
+      : await this.verificationEventRepository.findById(selectedCaseId);
     if (
       review &&
       (!isReviewable(selectedCase, guildId) ||

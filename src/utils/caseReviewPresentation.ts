@@ -11,7 +11,18 @@ import { buildAdminCaseDetailUrl, buildAdminModerationInboxUrl } from './publicW
 const MAX_VISIBLE_CASES = 3;
 const MESSAGE_LIMIT = 1900;
 
+const TRAP_REVIEW_INSTRUCTION = 'Review the trap role and linked evidence before deciding access.';
 const reviewCopy: Record<CaseReviewReason, [string, string]> = {
+  restriction_unconfirmed: [
+    'Restriction unconfirmed',
+    'Check current access now and reapply restrictions if needed.',
+  ],
+  check_delivery: [
+    'Security check delivery failed',
+    'Check the case thread and retry the security check when ready.',
+  ],
+  trap_alert: ['Trap-role check needs staff · Staff alert failed', TRAP_REVIEW_INSTRUCTION],
+  trap_review: ['Trap-role check needs staff', TRAP_REVIEW_INSTRUCTION],
   protection: [
     'Restriction incomplete',
     'Check permissions and repair the case to protect the server.',
@@ -41,7 +52,7 @@ export function reviewDescription(review: PendingReview): string {
     return `${label} · ${owner}due ${reviewTime(dueAt)}`;
   }
   // An evidence ID establishes that a message exists, not when it arrived.
-  if (item.failure || reason === 'evidence') return label;
+  if (item.failure || reason === 'evidence' || reason === 'trap_review') return label;
   return `${label} · ${reviewTime(item.activityAt ?? dueAt)}`;
 }
 
@@ -55,7 +66,8 @@ export function reviewOptionDescription(
   const when = new Date(date).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
   return [
     reviewCopy[review.reason][0],
-    (review.item.failure || review.reason === 'evidence') && !review.item.reviewAfter
+    (review.item.failure || review.reason === 'evidence' || review.reason === 'trap_review') &&
+    !review.item.reviewAfter
       ? undefined
       : when,
     owner ? (labels.get(owner) ?? owner) : undefined,
@@ -123,7 +135,7 @@ function digestRow(review: PendingReview, adminChannelId: string): string {
   if (item.reviewAfter !== undefined) parts.push('Due ' + reviewTime(dueAt));
   else if (reason === 'evidence' || reason === 'reply') {
     if (item.activityAt !== undefined) parts.push(reviewTime(item.activityAt));
-  } else if (!item.failure) parts.push(reviewTime(dueAt));
+  } else if (!item.failure && reason !== 'trap_review') parts.push(reviewTime(dueAt));
   return parts.join(' · ');
 }
 

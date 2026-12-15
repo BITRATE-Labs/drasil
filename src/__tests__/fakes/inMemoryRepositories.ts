@@ -46,6 +46,7 @@ import {
   type IVerificationEventRepository,
   type TerminalActionCompletion,
   type VerificationReleaseCompletion,
+  type VerificationMetadataPatchOptions,
 } from '../../repositories/VerificationEventRepository';
 import {
   isCompletedBanPresentationUpdate,
@@ -1595,11 +1596,7 @@ export class InMemoryVerificationEventRepository implements IVerificationEventRe
   async patchMetadata(
     id: string,
     patch: Record<string, unknown>,
-    options: {
-      touchUpdatedAt?: boolean;
-      expectedPendingThreadId?: string;
-      expectedRepairState?: VerificationEvent['metadata'];
-    } = {}
+    options: VerificationMetadataPatchOptions = {}
   ): Promise<VerificationEvent | null> {
     const eventIndex = this.events.findIndex((event) => event.id === id);
     if (eventIndex === -1) return null;
@@ -1614,6 +1611,13 @@ export class InMemoryVerificationEventRepository implements IVerificationEventRe
       event.metadata && typeof event.metadata === 'object' && !Array.isArray(event.metadata)
         ? event.metadata
         : {};
+    if (
+      options.expectedTrapHold !== undefined &&
+      (event.status !== VerificationStatus.PENDING ||
+        event.resolved_at ||
+        !isDeepStrictEqual(metadata.trap_check_hold ?? null, options.expectedTrapHold))
+    )
+      return null;
     if (options.expectedRepairState !== undefined) {
       const expected =
         options.expectedRepairState &&

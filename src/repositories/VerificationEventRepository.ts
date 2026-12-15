@@ -83,6 +83,28 @@ class TerminalActionClaimConflictError extends Error {}
 
 export const SUBJECT_EVIDENCE_MESSAGE_ID_LIMIT = 100;
 
+export interface VerificationMetadataPatchOptions {
+  touchUpdatedAt?: boolean;
+  expectedPendingThreadId?: string;
+  expectedRepairState?: VerificationEvent['metadata'];
+  /** Compare only the hold so a late alert receipt cannot overwrite a newer decision. */
+  expectedTrapHold?: Record<string, unknown> | null;
+}
+
+const reviewCheck = {
+  captcha_challenges: {
+    select: {
+      id: true,
+      generation: true,
+      status: true,
+      request_source: true,
+      pass_effect: true,
+      delivered_at: true,
+      delivery_error_code: true,
+    },
+  },
+} as const;
+
 export interface IVerificationEventRepository {
   findByUserAndServer(
     userId: string,
@@ -117,7 +139,7 @@ export interface IVerificationEventRepository {
     metadata?: VerificationEvent['metadata']
   ): Promise<VerificationEvent>;
   getVerificationHistory(userId: string, serverId: string): Promise<VerificationEvent[]>;
-  findById(id: string): Promise<VerificationEvent | null>;
+  findById(id: string, options?: { includeReviewCheck: true }): Promise<VerificationEvent | null>;
   findByThreadId(threadId: string): Promise<VerificationEvent | null>;
   claimQuarantineAttempt(
     id: string,
@@ -214,11 +236,7 @@ export interface IVerificationEventRepository {
   patchMetadata(
     id: string,
     patch: Record<string, unknown>,
-    options?: {
-      touchUpdatedAt?: boolean;
-      expectedPendingThreadId?: string;
-      expectedRepairState?: VerificationEvent['metadata'];
-    }
+    options?: VerificationMetadataPatchOptions
   ): Promise<VerificationEvent | null>;
   update(
     id: string,
@@ -258,10 +276,14 @@ export class VerificationEventRepository implements IVerificationEventRepository
     }
   }
 
-  async findById(id: string): Promise<VerificationEvent | null> {
+  async findById(
+    id: string,
+    options?: { includeReviewCheck: true }
+  ): Promise<VerificationEvent | null> {
     try {
       const event = await this.prisma.verification_events.findUnique({
         where: { id },
+        ...(options?.includeReviewCheck ? { include: reviewCheck } : {}),
       });
       return event as VerificationEvent | null; // Cast needed if type differs
     } catch (error) {
@@ -1434,6 +1456,7 @@ export class VerificationEventRepository implements IVerificationEventRepository
           status: VerificationStatus.PENDING,
           attention_state: CaseAttentionState.REVIEW_REQUIRED,
         },
+        include: reviewCheck,
         orderBy: { updated_at: 'asc' },
       });
       return events as VerificationEvent[];
@@ -1749,11 +1772,7 @@ export class VerificationEventRepository implements IVerificationEventRepository
   async patchMetadata(
     id: string,
     patch: Record<string, unknown>,
-    options: {
-      touchUpdatedAt?: boolean;
-      expectedPendingThreadId?: string;
-      expectedRepairState?: VerificationEvent['metadata'];
-    } = {}
+    options: VerificationMetadataPatchOptions = {}
   ): Promise<VerificationEvent | null> {
     try {
       const rows = await this.prisma.$queryRaw<VerificationEvent[]>`
@@ -1764,6 +1783,9 @@ export class VerificationEventRepository implements IVerificationEventRepository
         END || ${JSON.stringify(patch)}::jsonb,
         updated_at = CASE WHEN ${options.touchUpdatedAt !== false} THEN now() ELSE updated_at END
         WHERE id = ${id}::uuid AND (${options.expectedPendingThreadId === undefined} OR (status = 'pending' AND thread_id = ${options.expectedPendingThreadId ?? null}))
+          AND (${options.expectedTrapHold === undefined} OR (
+            status = 'pending' AND resolved_at IS NULL
+            AND COALESCE(metadata->'trap_check_hold', 'null'::jsonb) = ${JSON.stringify(options.expectedTrapHold ?? null)}::jsonb))
           AND (${options.expectedRepairState === undefined} OR (
             COALESCE(metadata->'automatic_moderation_response', 'null'::jsonb) = COALESCE(${JSON.stringify(options.expectedRepairState ?? null)}::jsonb->'automatic_moderation_response', 'null'::jsonb)
             AND COALESCE(metadata->'action_failures', 'null'::jsonb) = COALESCE(${JSON.stringify(options.expectedRepairState ?? null)}::jsonb->'action_failures', 'null'::jsonb)))

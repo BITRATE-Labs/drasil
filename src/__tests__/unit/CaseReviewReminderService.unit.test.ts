@@ -4,6 +4,9 @@ import type { IServerRepository } from '../../repositories/ServerRepository';
 import type { IServerMemberRepository } from '../../repositories/ServerMemberRepository';
 import type { IVerificationEventRepository } from '../../repositories/VerificationEventRepository';
 import {
+  CaptchaChallengePassEffect,
+  CaptchaChallengeRequestSource,
+  CaptchaChallengeStatus,
   CaseAttentionState,
   CaseContainmentStatus,
   Server,
@@ -14,9 +17,12 @@ import {
 import { CaseReviewReminderService } from '../../services/CaseReviewReminderService';
 import type { IModerationQueueService } from '../../services/ModerationQueueService';
 import {
+  getCaseReviewReminderSettings,
   ADMIN_REMINDER_DIGEST_LAST_SENT_AT_SETTING_KEY,
   CASE_REVIEW_DIGEST_LAST_SENT_AT_SETTING_KEY,
 } from '../../utils/caseReviewReminderSettings';
+import { pendingCaseReviews } from '../../utils/caseReviewQueue';
+import { reviewInstruction, reviewOptionDescription } from '../../utils/caseReviewPresentation';
 
 const buildServer = (settings: Server['settings']): Server => ({
   guild_id: 'guild-1',
@@ -547,6 +553,160 @@ describe('CaseReviewReminderService (unit)', () => {
       );
     }
   );
+
+  it('surfaces fresh trap restriction, delivery and staff alert failures before replies', async () => {
+    const now = new Date('2026-06-03T12:00:00Z');
+    const recent = new Date(now.getTime() - 60_000);
+    const hold = { effect: 'held', decision: 'staff', reason: 'private diagnostic' };
+    const failed = { effect: 'delivery_failed', challenge_id: 'check', generation: 1 };
+    const pendingCases = [
+      buildPendingCase(
+        recent,
+        { review_activity: { kind: 'reply', at: recent.toISOString() } },
+        { id: 'a', user_id: 'reply' }
+      ),
+      buildPendingCase(
+        recent,
+        { trap_check_hold: { ...hold, reason: 'trap_compensation_failed' } },
+        { id: 'b', user_id: 'restriction' }
+      ),
+      buildPendingCase(recent, { trap_check: failed }, { id: 'c', user_id: 'delivery' }),
+      buildPendingCase(
+        recent,
+        { trap_check_hold: { ...hold, staff_notice: 'failed' } },
+        { id: 'd', user_id: 'alert' }
+      ),
+      buildPendingCase(
+        recent,
+        { trap_check: { effect: 'delivered' } },
+        { id: 'e', user_id: 'waiting' }
+      ),
+      buildPendingCase(recent, { trap_check_hold: hold }, { id: 'f', user_id: 'staff' }),
+      buildPendingCase(
+        recent,
+        { trap_check: failed },
+        { id: 'g', status: VerificationStatus.VERIFIED }
+      ),
+      { ...buildPendingCase(recent, { trap_check_hold: hold }), resolved_at: now },
+    ];
+    const adminSend = jest.fn();
+    const { service, client } = buildService({ server: buildServer({}), pendingCases, adminSend });
+
+    await service.runOnce(now);
+
+    expect(adminSend).toHaveBeenCalledTimes(1);
+    const content = adminSend.mock.calls[0][0].content;
+    expect(content).toContain('5 need review · 1 waiting');
+    expect(content).toContain('<@restriction> · Restriction unconfirmed');
+    expect(content).toContain('<@delivery> · Security check delivery failed');
+    expect(content).toContain('<@alert> · Trap-role check needs staff · Staff alert failed');
+    expect(content).not.toMatch(
+      /private diagnostic|Case thread failed|Notification failed|<@reply>/
+    );
+    expect(content.match(/https:\/\//g)).toHaveLength(3);
+    expect(client.channels.fetch).not.toHaveBeenCalled();
+
+    const queue = pendingCaseReviews(
+      'guild-1',
+      pendingCases,
+      getCaseReviewReminderSettings(),
+      now.getTime()
+    );
+    expect(queue.actionable.map(({ item }) => item.id)).toEqual(['b', 'c', 'd', 'a', 'f']);
+    expect(reviewInstruction(queue.actionable[0])).toMatch(/access now.*restriction/i);
+    expect(reviewInstruction(queue.actionable[1])).toMatch(/retry the security check/i);
+    expect(reviewInstruction(queue.actionable[4])).toMatch(/evidence.*access/i);
+    expect(reviewOptionDescription(queue.actionable[1], new Map())).toBe(
+      'Security check delivery failed'
+    );
+  });
+
+  it('uses the current check after a retry, repair, cancellation or held pass', () => {
+    const now = new Date();
+    const failed = { effect: 'delivery_failed', challenge_id: 'check', generation: 1 };
+    const hold = { effect: 'held', decision: 'staff', staff_notice: 'failed' };
+    const delivered: NonNullable<VerificationEvent['captcha_challenges']> = {
+      id: 'check',
+      generation: 2,
+      status: CaptchaChallengeStatus.PENDING,
+      request_source: CaptchaChallengeRequestSource.MODERATOR,
+      pass_effect: CaptchaChallengePassEffect.EVIDENCE_ONLY,
+      delivered_at: now,
+      delivery_error_code: null,
+    };
+    const automatic = {
+      ...delivered,
+      request_source: CaptchaChallengeRequestSource.AUTOMATIC_TRAP_ROLE,
+      generation: 1,
+    };
+    const check = (
+      id: string,
+      metadata: VerificationEvent['metadata'],
+      current: typeof delivered
+    ) => ({
+      ...buildPendingCase(now, metadata, { id }),
+      captcha_challenges: current,
+    });
+
+    const queue = pendingCaseReviews(
+      'guild-1',
+      [
+        check('replaced', { trap_check: failed }, delivered),
+        check('repaired', { trap_check: failed }, automatic),
+        check('recorded', { trap_check: failed }, { ...automatic, delivered_at: null }),
+        check('retrying', { trap_check: failed }, { ...delivered, delivered_at: null }),
+        check('alert-replaced', { trap_check_hold: hold }, delivered),
+        check(
+          'cancelled',
+          { trap_check: failed },
+          { ...automatic, status: CaptchaChallengeStatus.CANCELLED }
+        ),
+        check('manual', {}, { ...delivered, delivered_at: null, delivery_error_code: 'failed' }),
+        check(
+          'retry-failed',
+          { trap_check: { effect: 'delivered' } },
+          { ...delivered, delivered_at: null, delivery_error_code: 'failed' }
+        ),
+        check('pending', { trap_check: { effect: 'delivered' } }, automatic),
+        check(
+          'stale',
+          { trap_check_hold: { ...hold, challenge_id: 'check', generation: 1 } },
+          delivered
+        ),
+        check(
+          'held',
+          {
+            trap_check_hold: {
+              ...hold,
+              challenge_id: 'check',
+              generation: 1,
+              reason: 'trap_compensation_failed',
+            },
+          },
+          { ...automatic, status: CaptchaChallengeStatus.PASSED }
+        ),
+        check(
+          'staff-pass',
+          { trap_check: { effect: 'delivered' } },
+          { ...automatic, status: CaptchaChallengeStatus.PASSED }
+        ),
+      ],
+      getCaseReviewReminderSettings(),
+      now.getTime()
+    );
+
+    expect(queue.actionable.map(({ item }) => item.id)).toEqual([
+      'held',
+      'recorded',
+      'retry-failed',
+      'staff-pass',
+    ]);
+    expect(reviewInstruction(queue.actionable[0])).toMatch(/access now/);
+    expect(reviewInstruction(queue.actionable[1])).toMatch(/retry the security check/i);
+    expect(reviewInstruction(queue.actionable[2])).toMatch(/retry the security check/i);
+    expect(reviewInstruction(queue.actionable[3])).toMatch(/evidence.*access/i);
+    expect(queue.waiting).toHaveLength(8);
+  });
 
   it('orders protection and contact failures before replies, counts waits and omits handled cases', async () => {
     const now = new Date('2026-06-03T12:00:00Z');

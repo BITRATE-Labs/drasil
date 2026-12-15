@@ -208,15 +208,30 @@ export class CaptchaChallengeService implements ICaptchaChallengeService {
     } catch {
       reason = 'Check the case and delivery status before retrying the trap-role check.';
     }
+    // Save the refusal before contacting staff. A failed or interrupted send must
+    // leave a decision for the next moderator, never trigger a second release.
+    const hold = { decision: 'staff', reason, effect: 'held', staff_notice: 'unconfirmed' };
     const held = await this.verificationEvents.patchMetadata(
       event.id,
+      { trap_check_hold: hold },
       {
-        trap_check_hold: { decision: 'staff', reason, effect: 'held' },
-      },
-      { expectedPendingThreadId: event.thread_id ?? undefined }
+        expectedPendingThreadId: event.thread_id ?? undefined,
+        expectedTrapHold: null,
+        touchUpdatedAt: false,
+      }
     );
-    if (held?.status === VerificationStatus.PENDING)
-      await this.notifications?.notifyCaptchaAttention?.(held, attention);
+    if (held?.status !== VerificationStatus.PENDING) return;
+    let sent = false;
+    try {
+      sent = (await this.notifications?.notifyCaptchaAttention?.(held, attention)) === true;
+    } catch {
+      // The staff digest can still surface this handoff.
+    }
+    await this.verificationEvents.patchMetadata(
+      event.id,
+      { trap_check_hold: { ...hold, staff_notice: sent ? 'sent' : 'failed' } },
+      { expectedTrapHold: hold, touchUpdatedAt: false }
+    );
   }
 
   private async issue(

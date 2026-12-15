@@ -501,6 +501,17 @@ export interface RoleQuarantineSnapshotUpdate {
 }
 
 export interface VerificationEvent {
+  /** The current delivery state is projected only for staff review snapshots. */
+  captcha_challenges?: Pick<
+    CaptchaChallenge,
+    | 'id'
+    | 'generation'
+    | 'status'
+    | 'request_source'
+    | 'pass_effect'
+    | 'delivered_at'
+    | 'delivery_error_code'
+  > | null;
   id: string;
   server_id: string;
   user_id: string;

@@ -41,6 +41,8 @@ import {
   VerificationStatus,
   type VerificationEvent,
 } from '../../repositories/types';
+import { getCaseReviewReminderSettings } from '../../utils/caseReviewReminderSettings';
+import { pendingCaseReviews } from '../../utils/caseReviewQueue';
 import { getPrismaClient } from '../testDb';
 
 const integration = process.env.JEST_INTEGRATION === '1' ? describe : describe.skip;
@@ -663,6 +665,68 @@ integration('Trap check admission and release', () => {
     };
     return { ...fixture, completion };
   }
+
+  it('shows the current delivery state in both staff reads without erasing a failed generation', async () => {
+    const { subject, challenge, trap } = await issue();
+    const id = subject.verificationEventId;
+    const failure = { effect: 'delivery_failed', challenge_id: challenge.id, generation: 1 };
+    expect(await challenges.recordDeliveryFailure(challenge.id, 1, 'discord_delivery_failed')).toBe(
+      true
+    );
+    await cases.patchMetadata(id, { trap_check: failure });
+
+    async function queue() {
+      const events = await cases.findReviewablePendingByServer(serverId);
+      const selected = await cases.findById(id, { includeReviewCheck: true });
+      expect(JSON.stringify(events[0])).toBe(JSON.stringify(selected));
+      expect(selected?.metadata).toMatchObject({ trap_check: failure });
+      expect(selected?.captcha_challenges).not.toHaveProperty('link_token_hash');
+      return pendingCaseReviews(serverId, events, getCaseReviewReminderSettings(), Date.now());
+    }
+    expect((await queue()).actionable[0].reason).toBe('check_delivery');
+
+    const retry = await challenges.retry({
+      ...subject,
+      provider: trap.method,
+      methodRevision: trap.methodRevision,
+      requestSource: CaptchaChallengeRequestSource.MODERATOR,
+      passEffect: CaptchaChallengePassEffect.EVIDENCE_ONLY,
+      requestedBy: '910000000000000008',
+      tokenHash: 'moderator-retry',
+      expiresAt: new Date(Date.now() + 3600000),
+      expectedChallengeId: challenge.id,
+      expectedGeneration: 1,
+    });
+    expect(await challenges.recordDelivery(retry.id, retry.generation)).toBe(true);
+    expect((await queue()).waiting).toHaveLength(1);
+  });
+
+  it('merges a staff receipt only into its original pending hold', async () => {
+    const {
+      subject: { verificationEventId: id },
+    } = await open();
+    const hold = { decision: 'staff', effect: 'held', staff_notice: 'unconfirmed' };
+    const patch = { trap_check_hold: hold };
+    expect(await cases.patchMetadata(id, patch, { expectedTrapHold: null })).not.toBeNull();
+    expect(await cases.patchMetadata(id, patch, { expectedTrapHold: null })).toBeNull();
+    await cases.patchMetadata(id, { review_owner_id: 'owner' });
+    const receipt = { ...hold, staff_notice: 'failed' };
+    const recorded = await cases.patchMetadata(
+      id,
+      { trap_check_hold: receipt },
+      { expectedTrapHold: hold }
+    );
+    expect(recorded?.metadata).toMatchObject({
+      trap_check_hold: receipt,
+      review_owner_id: 'owner',
+    });
+    const later = { effect: 'held', reason: 'trap_compensation_failed' };
+    await cases.patchMetadata(id, { trap_check_hold: later });
+    expect(await cases.patchMetadata(id, patch, { expectedTrapHold: receipt })).toBeNull();
+    await prisma.verification_events.update({ where: { id }, data: { resolved_at: new Date() } });
+    expect(await cases.patchMetadata(id, patch, { expectedTrapHold: later })).toBeNull();
+    expect((await cases.findById(id))?.metadata).toMatchObject({ trap_check_hold: later });
+  });
 
   it('records an unchanged delivered trap-only decision and commits once', async () => {
     const { target, completion, challenge } = await pass();

@@ -31,6 +31,9 @@ import { IThreadManager } from '../../services/ThreadManager';
 import { IAdminActionRepository } from '../../repositories/AdminActionRepository';
 import {
   AdminActionType,
+  CaptchaChallengePassEffect,
+  CaptchaChallengeRequestSource,
+  CaptchaChallengeStatus,
   CaseAttentionState,
   CaseContainmentStatus,
   CaseKind,
@@ -1149,6 +1152,45 @@ describe('InteractionHandler (unit)', () => {
       expect(verificationEventRepository.scheduleCaseReview).not.toHaveBeenCalled();
     });
 
+    it('shows the current failed check and rejects a replacement during selection', async () => {
+      const handler = createHandler();
+      const check = {
+        id: 'check',
+        generation: 1,
+        request_source: CaptchaChallengeRequestSource.AUTOMATIC_TRAP_ROLE,
+        pass_effect: CaptchaChallengePassEffect.EVIDENCE_ONLY,
+        status: CaptchaChallengeStatus.PENDING,
+        delivered_at: null,
+        delivery_error_code: 'discord_delivery_failed',
+      };
+      const event = {
+        ...buildVerificationEvent('ver-trap', 'trap-user', new Date()),
+        metadata: { trap_check: { effect: 'delivery_failed' } },
+        captcha_challenges: check,
+      };
+      verificationEventRepository.findReviewablePendingByServer.mockResolvedValue([event]);
+      verificationEventRepository.findById.mockResolvedValueOnce(event).mockResolvedValueOnce({
+        ...event,
+        captcha_challenges: {
+          ...check,
+          generation: 2,
+          delivered_at: new Date(),
+          delivery_error_code: null,
+        },
+      });
+
+      const current = button(next);
+      await handler.handleButtonInteraction(current);
+      const text = readResponse(current).payload.content;
+      expect(text).toContain('Security check delivery failed.');
+      expect(text).toContain('retry the security check');
+      const replaced = button(next);
+      await handler.handleButtonInteraction(replaced);
+      expect(readResponse(replaced).payload.content).toContain('This case changed.');
+      expect(userModerationService.verifyUser).not.toHaveBeenCalled();
+      expect(userModerationService.banUser).not.toHaveBeenCalled();
+    });
+
     it('does not show a case that another moderator resolved during selection', async () => {
       const handler = createHandler();
       verificationEventRepository.findReviewablePendingByServer
@@ -1415,7 +1457,9 @@ describe('InteractionHandler (unit)', () => {
 
     await handler.handleStringSelectMenuInteraction(interaction);
 
-    expect(verificationEventRepository.findById).toHaveBeenCalledWith('ver-selected');
+    expect(verificationEventRepository.findById).toHaveBeenCalledWith('ver-selected', {
+      includeReviewCheck: true,
+    });
     expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
     const response = (interaction.editReply as jest.Mock).mock.calls[0][0];
     expect(response.content).toContain('Admin actions for test-user (user-selected).');
