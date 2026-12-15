@@ -100,7 +100,14 @@ for (const [label, actionType, reason] of [
     await expect(page.getByRole('status').filter({ hasText: 'Request queued.' })).toBeVisible();
     await expect(trigger).toBeDisabled();
     expect(await requests()).toEqual([
-      { action_type: actionType, target_user_id: id.member, status: 'queued', reason },
+      {
+        action_type: actionType,
+        target_user_id: id.member,
+        status: 'queued',
+        // Native form transport can encode the textarea's single line break as CRLF.
+        reason:
+          reason === null ? null : expect.stringMatching(/^Repeated links\r?\nafter a warning$/),
+      },
     ]);
   });
 
