@@ -9,7 +9,7 @@ import {
 
 const INITIAL_ATTEMPT_TIMEOUT_MS = 2000;
 // One Discord response can contain the full list of 200 servers and permissions.
-const SERVER_LIST_INITIAL_TIMEOUT_MS = 10000;
+const SERVER_LIST_INITIAL_TIMEOUT_MS = 6000;
 const TRANSIENT_HTTP_STATUSES = new Set([502, 503, 504]);
 const TRANSIENT_TRANSPORT_CODES = new Set([
   'ECONNRESET',
@@ -263,7 +263,7 @@ export async function fetchDiscordRead<T>(
     throw new Error('Discord read recovery requires GET.');
   // Nested reads keep the caller's deadline, cancellation and diagnostic context.
   if (deps.operation === 'list_guilds' && !currentReadRequestContext()) {
-    return withReadRequestContext({ operation: deps.operation }, () =>
+    return withReadRequestContext({ operation: deps.operation, now: deps.now }, () =>
       readWithRecovery(input, init, decode, deps, SERVER_LIST_INITIAL_TIMEOUT_MS)
     );
   }

@@ -34,12 +34,12 @@ export function currentReadRequestContext(): ReadRequestContext | undefined {
 }
 
 export function withReadRequestContext<T>(
-  options: { operation: string; signal?: AbortSignal },
+  options: { operation: string; signal?: AbortSignal; now?: () => number },
   work: () => Promise<T>
 ): Promise<T> {
   return contexts.run(
     Object.freeze({
-      ...createReadRecoveryBudget(),
+      ...createReadRecoveryBudget(options.now),
       correlationId: randomUUID(),
       operation: options.operation,
       signal: options.signal ?? currentReadRequestContext()?.signal,

@@ -2,6 +2,7 @@ import { Suspense } from 'react';
 import { ReadDependencyUnavailableError } from '@drasil/application';
 import { WorkspaceIcon } from '@/components/workspace/WorkspaceIcon';
 import styles from '@/components/workspace/ServerList.module.css';
+import { DiscordApiError } from '@/lib/discordApi';
 import { practiceAvailable } from '@/lib/practiceAvailable';
 import { AccountControl } from '@/components/AccountControl';
 import { PublicShell } from '@/components/workspace/PublicShell';
@@ -9,6 +10,8 @@ import { getCurrentAdminSession, getCurrentDiscordToken } from '@/lib/session';
 import { createSetupDashboardService, type ManageableGuild } from '@/lib/setupDashboardService';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
+
+const ADMIN_SIGN_IN = '/api/auth/discord?returnTo=/admin';
 
 const READINESS_LABELS = {
   not_installed: 'Install Drasil',
@@ -20,7 +23,7 @@ const READINESS_LABELS = {
 export default async function AdminPage() {
   const [session, token] = await Promise.all([getCurrentAdminSession(), getCurrentDiscordToken()]);
   if (!session || !token) {
-    redirect('/api/auth/discord?returnTo=/admin');
+    redirect(ADMIN_SIGN_IN);
   }
 
   const service = createSetupDashboardService();
@@ -52,6 +55,17 @@ async function ServerList({ pending }: { readonly pending: Promise<ManageableGui
   try {
     guilds = await pending;
   } catch (error) {
+    if (error instanceof DiscordApiError && (error.status === 401 || error.status === 403)) {
+      // A persistent denial must not send the account through an OAuth redirect loop.
+      return (
+        <div className={styles.empty} role="alert">
+          <h2>Sign in again to see your servers</h2>
+          <a className="button" href={ADMIN_SIGN_IN}>
+            Sign in with Discord
+          </a>
+        </div>
+      );
+    }
     if (!(error instanceof ReadDependencyUnavailableError)) throw error;
     return (
       <div className={styles.empty} role="alert">

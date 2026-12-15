@@ -98,6 +98,26 @@ test('a temporary directory outage offers a fresh lookup instead of an empty ser
   await expect(page.getByRole('article').getByText('Moderation test server')).toBeVisible();
 });
 
+for (const status of [401, 403]) {
+  test(`denied directory access (${status}) offers sign-in without starting it automatically`, async ({
+    page,
+  }) => {
+    const signIns: string[] = [];
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname === '/api/auth/discord') signIns.push(request.url());
+    });
+    fixtures.setProviderFailure('directory', status);
+    await page.goto('/admin');
+    const signIn = page.getByRole('alert').getByRole('link', { name: 'Sign in with Discord' });
+    await expect(signIn).toHaveAttribute('href', '/api/auth/discord?returnTo=/admin');
+    await expect(page.getByRole('article')).toHaveCount(0);
+    await expect(page.getByText('Controlled provider failure')).toHaveCount(0);
+    await signIn.hover();
+    expect(signIns).toEqual([]);
+    expect(fixtures.calls.filter((call) => call.includes('/users/@me/guilds'))).toHaveLength(1);
+  });
+}
+
 test('signed-out visitors return to their original destination after Discord sign-in', async ({
   context,
   page,

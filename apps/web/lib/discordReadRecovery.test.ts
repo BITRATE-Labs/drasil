@@ -89,12 +89,12 @@ describe('server list reads', () => {
     await expect(runTimers(fetchDiscordGuilds('test-key'))).rejects.toBeInstanceOf(
       ReadDependencyUnavailableError
     );
-    expect(performance.now()).toBe(13000);
+    expect(performance.now()).toBe(9000);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock.mock.calls.every(([, init]) => init?.signal?.aborted)).toBe(true);
     const messages = logs.mock.calls.map(([raw]) => JSON.parse(String(raw)));
     expect(messages).toMatchObject([
-      { operation: 'list_guilds', category: 'network', attempt: 1, latencyMs: 10000 },
+      { operation: 'list_guilds', category: 'network', attempt: 1, latencyMs: 6000 },
       { operation: 'list_guilds', category: 'network', attempt: 2 },
     ]);
     expect(vi.getTimerCount()).toBe(0);
@@ -126,6 +126,22 @@ describe('server list reads', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(performance.now()).toBeLessThanOrEqual(3000);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('uses the same clock for the directory retry and its deadline', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const { deps, fetchMock } = setup([async () => limited(), async () => ok()]);
+    let now = 0;
+    const result = fetchDiscordRead(url, {}, decode, {
+      ...deps,
+      operation: 'list_guilds',
+      now: () => now,
+      sleep: async () => {
+        now += 3001;
+      },
+    });
+    await expect(runTimers(result)).rejects.toBeInstanceOf(ReadDependencyUnavailableError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('does not reset an existing recovery deadline for a nested directory request', async () => {
