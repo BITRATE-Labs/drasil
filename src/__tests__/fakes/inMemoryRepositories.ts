@@ -35,6 +35,7 @@ import {
 import type {
   IServerMemberRepository,
   CaseRoleApplicationCompletion,
+  PendingScreeningEpisode,
 } from '../../repositories/ServerMemberRepository';
 import type {
   IServerRepository,
@@ -2683,13 +2684,21 @@ export class InMemoryServerMemberRepository implements IServerMemberRepository {
 
   async markDiscordMemberPendingDigestSent(
     serverId: string,
-    userIds: string[],
+    episodes: PendingScreeningEpisode[],
     sentAt: Date = new Date()
   ): Promise<number> {
-    const userIdSet = new Set(userIds);
+    const since = new Map(
+      episodes.map(({ userId, pendingSince }) => [userId, pendingSince.getTime()])
+    );
     let updatedCount = 0;
     for (const [key, member] of this.members.entries()) {
-      if (member.server_id !== serverId || !userIdSet.has(member.user_id)) {
+      if (
+        member.server_id !== serverId ||
+        !member.discord_member_pending ||
+        member.discord_member_pending_digest_sent_at ||
+        !member.discord_member_pending_since ||
+        since.get(member.user_id) !== member.discord_member_pending_since.getTime()
+      ) {
         continue;
       }
       this.members.set(key, {

@@ -314,7 +314,7 @@ describe('CaseReviewReminderService (unit)', () => {
     expect(content).toContain('screening-user-1');
     expect(serverMemberRepository.markDiscordMemberPendingDigestSent).toHaveBeenCalledWith(
       'guild-1',
-      ['screening-user-1'],
+      [{ userId: member.user_id, pendingSince: member.discord_member_pending_since }],
       now
     );
     expect(configService.updateServerSettings).toHaveBeenCalledWith('guild-1', {
@@ -409,7 +409,7 @@ describe('CaseReviewReminderService (unit)', () => {
     expect(payload.components).toHaveLength(1);
     expect(serverMemberRepository.markDiscordMemberPendingDigestSent).toHaveBeenCalledWith(
       'guild-1',
-      [member.user_id],
+      [{ userId: member.user_id, pendingSince: member.discord_member_pending_since }],
       now
     );
   });
@@ -508,7 +508,10 @@ describe('CaseReviewReminderService (unit)', () => {
     expect(payload.content).toContain('25 members');
     expect(serverMemberRepository.markDiscordMemberPendingDigestSent).toHaveBeenCalledWith(
       'guild-1',
-      members.map((member) => member.user_id),
+      members.map((member) => ({
+        userId: member.user_id,
+        pendingSince: member.discord_member_pending_since,
+      })),
       now
     );
   });
@@ -548,7 +551,7 @@ describe('CaseReviewReminderService (unit)', () => {
       }
       expect(serverMemberRepository.markDiscordMemberPendingDigestSent).toHaveBeenCalledWith(
         'guild-1',
-        members.map((m) => m.user_id),
+        members.map((m) => ({ userId: m.user_id, pendingSince: m.discord_member_pending_since })),
         now
       );
     }

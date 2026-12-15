@@ -5,6 +5,11 @@ import { ServerMember, VerificationStatus } from './types'; // Import Verificati
 import { TYPES } from '../di/symbols';
 import { RepositoryError } from './BaseRepository'; // Keep using RepositoryError
 
+export interface PendingScreeningEpisode {
+  userId: string;
+  pendingSince: Date;
+}
+
 export interface DiscordMemberPendingStateUpdate {
   member: ServerMember;
   wasPending: boolean;
@@ -72,7 +77,7 @@ export interface IServerMemberRepository {
   ): Promise<ServerMember[]>;
   markDiscordMemberPendingDigestSent(
     serverId: string,
-    userIds: string[],
+    episodes: PendingScreeningEpisode[],
     sentAt?: Date
   ): Promise<number>;
   updateReputationScore(
@@ -442,10 +447,10 @@ export class ServerMemberRepository implements IServerMemberRepository {
 
   async markDiscordMemberPendingDigestSent(
     serverId: string,
-    userIds: string[],
+    episodes: PendingScreeningEpisode[],
     sentAt: Date = new Date()
   ): Promise<number> {
-    if (userIds.length === 0) {
+    if (episodes.length === 0) {
       return 0;
     }
 
@@ -453,8 +458,12 @@ export class ServerMemberRepository implements IServerMemberRepository {
       const result = await this.prisma.server_members.updateMany({
         where: {
           server_id: serverId,
-          user_id: { in: userIds },
           discord_member_pending: true,
+          discord_member_pending_digest_sent_at: null,
+          OR: episodes.map(({ userId, pendingSince }) => ({
+            user_id: userId,
+            discord_member_pending_since: pendingSince,
+          })),
         },
         data: {
           discord_member_pending_digest_sent_at: sentAt,

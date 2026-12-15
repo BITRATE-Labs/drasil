@@ -9,6 +9,7 @@ import {
 } from '../../utils/caseReviewQueue';
 import { getCaseReviewReminderSettings } from '../../utils/caseReviewReminderSettings';
 import { InMemoryRoleQuarantineSnapshotRepository } from '../fakes/inMemoryRepositories';
+import { ServerMemberRepository } from '../../repositories/ServerMemberRepository';
 import { ServerRepository } from '../../repositories/ServerRepository';
 import { UserRepository } from '../../repositories/UserRepository';
 import { VerificationEventRepository } from '../../repositories/VerificationEventRepository';
@@ -46,6 +47,29 @@ suite('scheduling the next access review', () => {
     if (!event) throw new Error('Expected pending review');
     return { prisma, repository, event };
   }
+
+  it('does not consume a new screening episode or overwrite an existing delivery', async () => {
+    const { prisma } = await arrange();
+    const members = new ServerMemberRepository(prisma);
+    const older = new Date('2026-12-01T12:00:00Z');
+    const current = new Date('2026-12-02T12:00:00Z');
+    await prisma.server_members.create({
+      data: {
+        server_id: serverId,
+        user_id: userId,
+        discord_member_pending: true,
+        discord_member_pending_since: current,
+      },
+    });
+    const mark = (pendingSince: Date, sentAt = deadline) =>
+      members.markDiscordMemberPendingDigestSent(serverId, [{ userId, pendingSince }], sentAt);
+    expect(await mark(older)).toBe(0);
+    expect(await mark(current)).toBe(1);
+    expect(await mark(current, new Date(deadline.getTime() + 1000))).toBe(0);
+    expect(
+      (await members.findByServerAndUser(serverId, userId))?.discord_member_pending_digest_sent_at
+    ).toEqual(deadline);
+  });
 
   it('accepts only one racing moderator and preserves the user reminder clock and case revision', async () => {
     const { repository, event } = await arrange();

@@ -213,7 +213,11 @@ export class CaseReviewReminderService implements ICaseReviewReminderService {
     await this.serverMemberRepository
       .markDiscordMemberPendingDigestSent(
         server.guild_id,
-        members.map((member) => member.user_id),
+        members.flatMap((member) =>
+          member.discord_member_pending_since
+            ? [{ userId: member.user_id, pendingSince: member.discord_member_pending_since }]
+            : []
+        ),
         now
       )
       .catch((error) => {

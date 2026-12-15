@@ -10,6 +10,8 @@ import { UserRepository } from '../../repositories/UserRepository';
 import { ServerRepository } from '../../repositories/ServerRepository';
 import { DetectionResult } from '../../services/DetectionOrchestrator';
 import { AdminActionType, DetectionType, VerificationStatus } from '../../repositories/types';
+import { pendingCaseReviews } from '../../utils/caseReviewQueue';
+import { getCaseReviewReminderSettings } from '../../utils/caseReviewReminderSettings';
 import { getPrismaClient } from '../testDb';
 import { INotificationManager } from '../../services/NotificationManager';
 import { IThreadManager } from '../../services/ThreadManager';
@@ -268,6 +270,75 @@ describeIntegration('SecurityActionService (integration)', () => {
     expect(detectionEvents[0].metadata).toMatchObject({
       type: 'user_report',
       reporterId,
+    });
+  });
+
+  it('surfaces a new report intake on an assigned case once without moving the assignment', async () => {
+    const guildId = 'assigned-guild';
+    const userId = 'assigned-user';
+    const reporter = { id: 'assigned-reporter' } as User;
+    const member = buildMember(guildId, userId);
+    const service = new SecurityActionService(
+      notificationManager,
+      detectionEventsRepository,
+      serverMemberRepository,
+      verificationEventRepository,
+      userRepository,
+      serverRepository,
+      adminActionService,
+      threadManager,
+      userModerationService,
+      {} as Client
+    );
+    await serverRepository.getOrCreateServer(guildId);
+    await userRepository.getOrCreateUser(userId, member.user.username);
+    const first = await prisma.detection_events.create({
+      data: {
+        server_id: guildId,
+        user_id: userId,
+        detection_type: 'admin_case',
+        confidence: 1,
+        reasons: [],
+      },
+    });
+    const event = await verificationEventRepository.createFromDetection(
+      first.id,
+      guildId,
+      userId,
+      VerificationStatus.PENDING,
+      { retained: true }
+    );
+    await detectionEventsRepository.linkToVerificationEvent(first.id, event.id);
+    const original = await verificationEventRepository.findById(event.id);
+    expect(original?.metadata).not.toHaveProperty('review_activity');
+    const due = new Date(Date.now() + 86400000);
+    const assigned = await verificationEventRepository.scheduleCaseReview(
+      original!,
+      'reviewer',
+      due
+    );
+    expect(assigned).not.toBeNull();
+    const report = { intakeId: 'case-evidence-intake', reason: 'Updated evidence' };
+    await service.handleConfirmedReportIntake(member, reporter, report);
+    const linked = await verificationEventRepository.findById(event.id);
+    expect(linked).toMatchObject({
+      case_revision: assigned!.case_revision + 1,
+      review_after: due,
+      metadata: {
+        retained: true,
+        review_owner_id: 'reviewer',
+        review_activity: { kind: 'evidence', at: expect.any(String) },
+      },
+    });
+    expect(
+      pendingCaseReviews(guildId, [linked!], getCaseReviewReminderSettings(), Date.now())
+        .actionable[0].reason
+    ).toBe('evidence');
+    await service.handleConfirmedReportIntake(member, reporter, report);
+    const repeated = await verificationEventRepository.findById(event.id);
+    expect(repeated?.case_revision).toBe(linked!.case_revision);
+    expect(repeated?.metadata).toMatchObject({
+      review_activity: (linked!.metadata as Record<string, unknown>).review_activity,
     });
   });
 
