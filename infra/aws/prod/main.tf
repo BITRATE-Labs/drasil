@@ -161,50 +161,8 @@ resource "aws_ecr_lifecycle_policy" "app" {
   })
 }
 
-resource "aws_secretsmanager_secret" "discord_token" {
-  name = "${local.secrets_prefix}/DISCORD_TOKEN"
-  #checkov:skip=CKV2_AWS_57:Automatic rotation requires dedicated rotation Lambda + runbook and is deferred intentionally.
-  recovery_window_in_days = 7
-  kms_key_id              = aws_kms_key.prod.arn
-}
-
-resource "aws_secretsmanager_secret" "openai_api_key" {
-  name = "${local.secrets_prefix}/OPENAI_API_KEY"
-  #checkov:skip=CKV2_AWS_57:Automatic rotation requires dedicated rotation Lambda + runbook and is deferred intentionally.
-  recovery_window_in_days = 7
-  kms_key_id              = aws_kms_key.prod.arn
-}
-
-resource "aws_secretsmanager_secret" "typesafe_api_key" {
-  name = "${local.secrets_prefix}/TYPESAFE_API_KEY"
-  #checkov:skip=CKV2_AWS_57:Automatic rotation requires dedicated rotation Lambda + runbook and is deferred intentionally.
-  recovery_window_in_days = 7
-  kms_key_id              = aws_kms_key.prod.arn
-}
-
-resource "aws_secretsmanager_secret" "langfuse_public_key" {
-  name = "${local.secrets_prefix}/LANGFUSE_PUBLIC_KEY"
-  #checkov:skip=CKV2_AWS_57:Automatic rotation requires dedicated rotation Lambda + runbook and is deferred intentionally.
-  recovery_window_in_days = 7
-  kms_key_id              = aws_kms_key.prod.arn
-}
-
-resource "aws_secretsmanager_secret" "langfuse_secret_key" {
-  name = "${local.secrets_prefix}/LANGFUSE_SECRET_KEY"
-  #checkov:skip=CKV2_AWS_57:Automatic rotation requires dedicated rotation Lambda + runbook and is deferred intentionally.
-  recovery_window_in_days = 7
-  kms_key_id              = aws_kms_key.prod.arn
-}
-
 resource "aws_secretsmanager_secret" "database_url" {
   name = "${local.secrets_prefix}/DATABASE_URL"
-  #checkov:skip=CKV2_AWS_57:Automatic rotation requires dedicated rotation Lambda + runbook and is deferred intentionally.
-  recovery_window_in_days = 7
-  kms_key_id              = aws_kms_key.prod.arn
-}
-
-resource "aws_secretsmanager_secret" "observability_hash_key" {
-  name = "${local.secrets_prefix}/OBSERVABILITY_HASH_KEY"
   #checkov:skip=CKV2_AWS_57:Automatic rotation requires dedicated rotation Lambda + runbook and is deferred intentionally.
   recovery_window_in_days = 7
   kms_key_id              = aws_kms_key.prod.arn
@@ -213,13 +171,6 @@ resource "aws_secretsmanager_secret" "observability_hash_key" {
 resource "aws_secretsmanager_secret" "captcha_image_answer" {
   name = "${local.secrets_prefix}/DRASIL_CAPTCHA_IMAGE_ANSWER_SECRET"
   #checkov:skip=CKV2_AWS_57:Rotation invalidates pending image challenges and requires coordinated bot/web rollout; see docs/captcha-methods-rollout.md.
-  recovery_window_in_days = 7
-  kms_key_id              = aws_kms_key.prod.arn
-}
-
-resource "aws_secretsmanager_secret" "posthog_project_api_key" {
-  name = "${local.secrets_prefix}/POSTHOG_PROJECT_API_KEY"
-  #checkov:skip=CKV2_AWS_57:Automatic rotation requires dedicated rotation Lambda + runbook and is deferred intentionally.
   recovery_window_in_days = 7
   kms_key_id              = aws_kms_key.prod.arn
 }
@@ -256,28 +207,65 @@ resource "aws_iam_role_policy_attachment" "ecs_task_execution" {
 }
 
 data "aws_iam_policy_document" "ecs_task_execution_secrets" {
-  statement {
-    actions = [
-      "secretsmanager:GetSecretValue"
-    ]
-    resources = [
-      aws_secretsmanager_secret.discord_token.arn,
-      aws_secretsmanager_secret.openai_api_key.arn,
-      aws_secretsmanager_secret.typesafe_api_key.arn,
-      aws_secretsmanager_secret.langfuse_public_key.arn,
-      aws_secretsmanager_secret.langfuse_secret_key.arn,
-      aws_secretsmanager_secret.database_url.arn,
-      aws_secretsmanager_secret.observability_hash_key.arn,
-      aws_secretsmanager_secret.captcha_image_answer.arn,
-      aws_secretsmanager_secret.posthog_project_api_key.arn
-    ]
+  lifecycle {
+    precondition {
+      condition = (
+        length(setsubtract(keys(var.bot_parameter_store), local.static_bot_keys)) == 0 &&
+        (length(var.bot_parameter_store) == 0 || alltrue([
+          for segment in [var.aws_region, var.project_name, var.environment] : can(regex("^[a-zA-Z0-9_.-]+$", segment))
+        ]))
+      )
+      error_message = "Parameter Store requires eligible static bot keys and literal path segments."
+    }
   }
 
   statement {
-    actions = [
-      "kms:Decrypt"
-    ]
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = values(local.bot_secret_arns)
+  }
+
+  statement {
+    actions   = ["kms:Decrypt"]
     resources = [aws_kms_key.prod.arn]
+
+    # The original CMK allow must not bypass the parameter encryption context below.
+    dynamic "condition" {
+      for_each = length(local.bot_parameter_arns) == 0 ? [] : [1]
+      content {
+        test     = "StringEquals"
+        variable = "kms:ViaService"
+        values = [
+          "secretsmanager.${var.aws_region}.amazonaws.com",
+          "logs.${var.aws_region}.amazonaws.com",
+        ]
+      }
+    }
+  }
+
+  dynamic "statement" {
+    for_each = length(local.bot_parameter_arns) == 0 ? [] : [1]
+    content {
+      actions   = ["ssm:GetParameters"]
+      resources = values(local.bot_parameter_arns)
+    }
+  }
+
+  dynamic "statement" {
+    for_each = length(local.bot_parameter_arns) == 0 ? [] : [1]
+    content {
+      actions   = ["kms:Decrypt"]
+      resources = [aws_kms_key.prod.arn]
+      condition {
+        test     = "StringEquals"
+        variable = "kms:ViaService"
+        values   = ["ssm.${var.aws_region}.amazonaws.com"]
+      }
+      condition {
+        test     = "StringEquals"
+        variable = "kms:EncryptionContext:PARAMETER_ARN"
+        values   = values(local.bot_parameter_arns)
+      }
+    }
   }
 }
 
@@ -315,6 +303,9 @@ resource "aws_flow_log" "main" {
 }
 
 resource "aws_ecs_task_definition" "bot" {
+  # Validate eligibility and finish attaching the read policy before registration.
+  depends_on = [aws_iam_role_policy_attachment.ecs_task_execution_secrets]
+
   #checkov:skip=CKV_AWS_336:Read-only root filesystem needs runtime validation for dependencies writing temp files.
   family                   = local.name_prefix
   requires_compatibilities = ["FARGATE"]
@@ -376,45 +367,12 @@ resource "aws_ecs_task_definition" "bot" {
           value = tostring(var.posthog_debug)
         }
       ]
-      secrets = concat([
-        {
-          name      = "DISCORD_TOKEN"
-          valueFrom = aws_secretsmanager_secret.discord_token.arn
-        },
-        {
-          name      = "OPENAI_API_KEY"
-          valueFrom = aws_secretsmanager_secret.openai_api_key.arn
-        },
-        {
-          name      = "TYPESAFE_API_KEY"
-          valueFrom = aws_secretsmanager_secret.typesafe_api_key.arn
-        },
-        {
-          name      = "DATABASE_URL"
-          valueFrom = aws_secretsmanager_secret.database_url.arn
-        },
-        {
-          name      = "OBSERVABILITY_HASH_KEY"
-          valueFrom = aws_secretsmanager_secret.observability_hash_key.arn
-        },
-        {
-          name      = "DRASIL_CAPTCHA_IMAGE_ANSWER_SECRET"
-          valueFrom = aws_secretsmanager_secret.captcha_image_answer.arn
-        },
-        {
-          name      = "POSTHOG_PROJECT_API_KEY"
-          valueFrom = aws_secretsmanager_secret.posthog_project_api_key.arn
+      secrets = [
+        for name in local.bot_secret_names : {
+          name      = name
+          valueFrom = local.bot_secret_references[name]
         }
-        ], var.langfuse_tracing_enabled ? [
-        {
-          name      = "LANGFUSE_PUBLIC_KEY"
-          valueFrom = aws_secretsmanager_secret.langfuse_public_key.arn
-        },
-        {
-          name      = "LANGFUSE_SECRET_KEY"
-          valueFrom = aws_secretsmanager_secret.langfuse_secret_key.arn
-        }
-      ] : [])
+      ]
       logConfiguration = {
         logDriver = "awslogs"
         options = {

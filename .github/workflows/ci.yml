@@ -278,7 +278,14 @@ jobs:
             apps/web/storybook-playwright-report
 
   package-smoke:
-    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
       - uses: docker/setup-buildx-action@v4
@@ -287,11 +294,15 @@ jobs:
         with:
           context: .
           load: true
+          platforms: linux/${{ matrix.arch }}
           tags: drasil-action-boundary:ci
-          cache-from: type=gha,scope=package-smoke
-          cache-to: ${{ github.event_name == 'push' && 'type=gha,scope=package-smoke,mode=max,ignore-error=true,timeout=2m' || '' }}
+          cache-from: type=gha,scope=package-smoke-${{ matrix.arch }}
+          cache-to: ${{ github.event_name == 'push' && format('type=gha,scope=package-smoke-{0},mode=max,ignore-error=true,timeout=2m', matrix.arch) || '' }}
       - name: Production application package smoke
-        run: docker run --rm --network none --entrypoint node drasil-action-boundary:ci scripts/check-application-imports.mjs
+        run: |
+          docker run --rm --network none --entrypoint node drasil-action-boundary:ci scripts/check-application-imports.mjs --render-captcha
+          docker run --rm --network none -e DATABASE_URL=postgresql://localhost/smoke \
+            --entrypoint node drasil-action-boundary:ci node_modules/prisma/build/index.js validate
 
   build-test:
     if: always()
