@@ -40,8 +40,13 @@ const trapLabels: Record<ProtocolRule['trap'], string> = {
 function channelName(id: string, channels: readonly ProtocolChannel[]): string {
   const channel = channels.find((entry) => entry.id === id);
   if (!channel) return 'Channel ' + id;
-  const duplicate = channels.some((other) => other.id !== id && other.name === channel.name);
-  return '#' + channel.name + (duplicate ? ' (' + id + ')' : '');
+  const others = channels.filter((other) => other.id !== id && other.name === channel.name);
+  if (!others.length) return '#' + channel.name;
+  const context =
+    channel.category && others.every((other) => other.category !== channel.category)
+      ? channel.category
+      : id;
+  return '#' + channel.name + ' (' + context + ')';
 }
 
 function valueLabel(

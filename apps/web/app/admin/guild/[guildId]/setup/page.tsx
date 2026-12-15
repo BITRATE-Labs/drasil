@@ -339,7 +339,7 @@ export default async function GuildSetupPage({ params }: PageProps) {
             >
               Rules for future cases
             </a>
-            {practiceAvailable() && <a href="/practice">Practice with fictional cases</a>}
+            {practiceAvailable() && <a href="/practice">Try the moderation demo</a>}
           </div>
           <p className="lede">
             Live setup diagnostics from Discord and the {dashboard.dataProvider} configuration. Last

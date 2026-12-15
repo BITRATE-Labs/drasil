@@ -10,25 +10,25 @@ export interface ModerationReasonFormInput {
 export interface ModerationReasonFormCopy {
   readonly title: string;
   readonly label: string;
-  readonly prompt: string;
   readonly effect: string;
   readonly maxLength: number;
 }
 
 function describeEffect({ action, source, departed }: ModerationReasonFormInput): string {
-  const resolvesCases = source === 'case' || source === 'native';
+  const cases = ' Drasil will close all their open cases on this server.';
   if (action === 'kick') {
-    if (departed) return 'This account has left the server. Only current members can be kicked.';
-    const resolution =
-      resolvesCases || source === 'observed' ? ' and resolves pending cases as kicked' : '';
-    return `Submit kicks this member${resolution}. They can rejoin.`;
+    if (departed) return 'They’ve already left. Only current members can be kicked.';
+    const effect = 'They’ll be removed from the server but can rejoin with an invite.';
+    return source === 'report' ? effect : effect + cases;
   }
-  const submit =
-    source === 'report' || source === 'observed' ? 'Submit queues a ban for' : 'Submit bans';
-  const resolution = resolvesCases ? ' and resolves pending cases as banned' : '';
-  const target = departed ? 'this account by ID' : 'this account';
-  const departure = departed ? 'This account is no longer a member. ' : '';
-  return `${departure}${submit} ${target}${resolution}. A ban prevents rejoining.`;
+  const queued = source === 'report' || source === 'observed';
+  if (departed) {
+    const action = queued ? 'queue a ban' : 'ban this account';
+    return `They’ve already left. Drasil will ${action} by ID to prevent them from rejoining.${queued ? '' : cases}`;
+  }
+  if (queued)
+    return 'Drasil will queue the ban. Once it takes effect, they can’t rejoin until the ban is lifted.';
+  return 'They can’t rejoin until the ban is lifted.' + cases;
 }
 
 export function moderationReasonFormCopy(
@@ -36,9 +36,8 @@ export function moderationReasonFormCopy(
 ): ModerationReasonFormCopy {
   const action = input.action === 'ban' ? 'Ban' : 'Kick';
   return {
-    title: `${action} user`,
-    label: `${action} reason${input.reasonRequired ? '' : ' (optional)'}`,
-    prompt: input.reasonRequired ? 'A reason is required.' : 'Add a reason or leave it blank.',
+    title: input.departed && input.action === 'ban' ? 'Ban by ID' : `${action} member`,
+    label: input.reasonRequired ? 'Reason (required)' : 'Reason (optional)',
     effect: describeEffect(input),
     maxLength: MODERATION_REASON_MAX_LENGTH,
   };

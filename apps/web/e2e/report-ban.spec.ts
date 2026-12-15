@@ -8,7 +8,8 @@ test('direct report ban confirms the server-side target and persists a receipt w
   await page.getByRole('button', { name: 'Ban member', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText(id.member);
-  await expect(dialog).toContainText('No message deletion requested.');
+  await expect(dialog).toContainText('queue the ban without requesting message deletion');
+  await expect(dialog).toContainText('their open cases here will close');
   await dialog.getByLabel('Reason', { exact: true }).fill('Reviewed the complete report.');
   await expect(dialog.getByRole('checkbox')).toHaveCount(0);
   await expect(dialog).toContainText(`Report ID ${id.report}`);

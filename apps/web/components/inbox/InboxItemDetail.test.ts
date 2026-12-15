@@ -101,12 +101,18 @@ it('uses a matching queue name for observed decisions when the detail contains o
     );
   }
   const html = render(queueItem);
-  expect(html.match(/Observed User/g)).toHaveLength(2);
-  expect(html).toContain('Member ID user-500');
-  expect(html).toContain('Alert ID det-observed-1');
+  expect(html).toContain('<h1><bdi>Observed User</bdi></h1>');
+  expect(html.match(/<strong><bdi>Observed User<\/bdi><\/strong>/g)).toHaveLength(2);
+  expect(html).toMatch(
+    /<details[^>]*><summary>Account details<\/summary><p>Member ID <code>user-500<\/code><\/p><\/details>/
+  );
+  expect(html).toContain('Alert ID <code>det-observed-1</code>');
   expect(html).toMatch(/Kick member<\/h2>[^]*?Reason \(required\)/);
   expect(html).toMatch(/Ban member<\/h2>[^]*?Reason \(optional\)/);
-  expect(render({ ...queueItem, guildId: 'another-server' })).not.toContain('Observed User');
+  const unconfirmed = render({ ...queueItem, guildId: 'another-server' });
+  expect(unconfirmed).not.toContain('Observed User');
+  expect(unconfirmed).toContain('<h1><bdi>user-500</bdi></h1>');
+  expect(unconfirmed.split('</header>')[0]).not.toContain('Member ID');
   expect(render({ ...queueItem, sourceId: 'another-record' })).not.toContain('Observed User');
   expect(
     render({ ...queueItem, subject: { ...queueItem.subject, userId: 'another-member' } })

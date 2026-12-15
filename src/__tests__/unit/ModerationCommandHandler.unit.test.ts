@@ -75,7 +75,7 @@ test('a picked account opens a private final form with an editable slash reason'
   expect(form.components[1].component.value).toBe('Initial notes');
   expect(form.components[0].content).toContain('target#0001');
   expect(form.components[0].content).toContain('Fictional Server');
-  expect(form.components[0].content).toMatch(/submit bans/i);
+  expect(form.components[0].content).toMatch(/already left.*ban this account by ID.*rejoining/i);
   expect(f.userModerationService.banUserById).not.toHaveBeenCalled();
   await f.confirm(' Edited audit notes ');
   expect(f.userModerationService.banUserById).toHaveBeenCalledWith(
@@ -94,7 +94,7 @@ test('a required reason can be entered on the final form without a slash argumen
   expect(f.interaction.showModal).toHaveBeenCalledTimes(1);
   const form = f.interaction.showModal.mock.calls[0][0].toJSON();
   expect(form.components[1].component.required).toBe(true);
-  expect(form.components[0].content).not.toMatch(/leave it blank/i);
+  expect(form.components[1].label).toBe('Reason (required)');
   await f.confirm('Required notes');
   expect(f.userModerationService.banUserById).toHaveBeenCalledWith(
     f.guild,
@@ -163,7 +163,7 @@ test('accepts an exact raw Discord ID for a never-member', async () => {
   expect(f.interaction.editReply.mock.calls[0][0].content).toContain(id);
   expect(f.interaction.editReply.mock.calls[0][0].content).toContain('Fictional Server');
   expect(f.interaction.editReply.mock.calls[0][0].content).toMatch(
-    /resolves pending cases as banned/i
+    /close all their open cases on this server/i
   );
   expect(f.interaction.showModal).not.toHaveBeenCalled();
   await f.confirm();

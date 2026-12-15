@@ -31,9 +31,16 @@ requests can remain queued: no live Discord worker consumes this web database.
 
 ## Try a moderation rule
 
-From `npm run sandbox -- web`, choose **Practice with fictional cases** on the server picker or
-in Settings. Practice uses fixed examples in memory. Refreshing resets it. With the local sandbox
-already running, run the optional practice checks from the repository root.
+With `npm run sandbox -- web` running, choose **Try the moderation demo** on the server picker
+or in Settings. You can also open [the demo](http://localhost:3000/practice) without signing in.
+The cases are fictional. Refresh or choose **Start over** to reset your decisions.
+
+Restore River Fern’s access. The comparison shows what Drasil would do if a successful check
+could restore access automatically. Choose **Try this rule**. Juniper gets access back, while
+Ash’s open report keeps the restriction in place. Choose **Review Ash Reed** to see why.
+Only the demo queue changes. **Edit rule** opens the full editor for a different approach.
+
+From the repository root, run the optional browser checks against the local sandbox.
 
 ```sh
 npx playwright test -c apps/web/components/protocols ProtocolEditor.practice.spec.ts --workers=1

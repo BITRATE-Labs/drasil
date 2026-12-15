@@ -57,10 +57,14 @@ it.each([
     )
   );
   expect(html).toContain('Member one');
-  expect(html).toContain('Member ID member-1');
   expect(html).toContain('Example server');
-  expect(html).toContain('Server ID guild-1');
-  expect(html).toContain(`${source} ID record-1`);
+  expect(html).toMatch(/<details(?![^>]* open)[^>]*><summary>Account details<\/summary>/);
+  const [visible, details] = html.split('<details');
+  expect(visible).not.toContain('member-1');
+  expect(visible).not.toContain('guild-1');
+  expect(details).toContain('Member ID <code>member-1</code>');
+  expect(details).toContain('Server ID <code>guild-1</code>');
+  expect(details).toContain(`${source} ID <code>record-1</code>`);
   expect(html).toContain(required ? 'Reason (required)' : 'Reason (optional)');
   expect(/<textarea[^>]* required/.test(html)).toBe(required);
 });

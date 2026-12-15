@@ -45,6 +45,14 @@ export function ActionConfirmation({
   const dialog = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const id = useId();
+  const namedMember =
+    singleMember &&
+    targetLabel.trim().length > 0 &&
+    targetLabel !== singleMember.userId &&
+    targetLabel !== `Target ${singleMember.userId}`;
+  const namedServer = Boolean(
+    singleMember?.guildName?.trim() && singleMember.guildName !== guildId
+  );
   const confirmation = useRef<HTMLInputElement>(null);
   const submitButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -91,21 +99,11 @@ export function ActionConfirmation({
         <h2 id={`${id}-title`}>{actionLabel}</h2>
         {singleMember ? (
           <p id={`${id}-context`} className={styles.memberContext}>
-            {targetLabel !== singleMember.userId &&
-            targetLabel !== `Target ${singleMember.userId}` ? (
-              <strong>
-                <bdi>{targetLabel}</bdi>
-              </strong>
-            ) : null}
-            <span>Member ID {singleMember.userId}</span>
-            {singleMember.guildName ? (
-              <strong>
-                <bdi>{singleMember.guildName}</bdi>
-              </strong>
-            ) : null}
-            <span>Server ID {guildId}</span>
+            <strong>
+              {namedMember ? <bdi>{targetLabel}</bdi> : <>Member ID {singleMember.userId}</>}
+            </strong>
             <span>
-              {singleMember.recordLabel} ID {singleMember.recordId}
+              {namedServer ? <bdi>{singleMember.guildName}</bdi> : <>Server ID {guildId}</>}
             </span>
           </p>
         ) : (
@@ -129,6 +127,24 @@ export function ActionConfirmation({
             onChange={(event) => onReasonChange(event.target.value)}
           />
         </label>
+        {singleMember && (
+          <details className={styles.identifiers} key={open ? 'open' : 'closed'}>
+            <summary>Account details</summary>
+            {namedMember && (
+              <span>
+                Member ID <code>{singleMember.userId}</code>
+              </span>
+            )}
+            {namedServer && (
+              <span>
+                Server ID <code>{guildId}</code>
+              </span>
+            )}
+            <span>
+              {singleMember.recordLabel} ID <code>{singleMember.recordId}</code>
+            </span>
+          </details>
+        )}
         {!singleMember ? (
           <label className={styles.confirm}>
             <input ref={confirmation} type="checkbox" name="confirmAction" required />

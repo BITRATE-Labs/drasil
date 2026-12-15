@@ -72,12 +72,18 @@ for (const [label, actionType, reason] of [
     await expect(dialog.getByRole('checkbox')).toHaveCount(0);
     await expect(dialog).toContainText('Case member');
     await expect(dialog).toContainText('Moderation test server');
+    const details = dialog.getByText('Account details', { exact: true });
+    const memberId = dialog.getByText(id.member, { exact: true });
+    await expect(memberId).toBeHidden();
+    await details.press('Enter');
+    await expect(memberId).toBeVisible();
     await expect(dialog).toContainText(`Member ID ${id.member}`);
     await expect(dialog).toContainText(`Server ID ${id.guild}`);
     await expect(dialog).toContainText(`Case ID ${id.case}`);
     await page.keyboard.press('Escape');
     await expect(trigger).toBeFocused();
     await trigger.click();
+    await expect(memberId).toBeHidden();
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(trigger).toBeFocused();
     expect(await requests()).toEqual([]);
@@ -122,6 +128,12 @@ test('observed alert actions identify the queued member and use the current reas
     [id.guild]
   );
   await page.goto(`/admin/guild/${id.guild}/inbox?selected=detection:${id.observed}`);
+  const selected = page.getByRole('region', { name: 'Selected inbox item' });
+  await expect(selected.getByRole('heading', { name: 'Case member', exact: true })).toBeVisible();
+  const header = selected.locator('article > header').first();
+  await expect(header.getByText(id.member, { exact: true })).toBeHidden();
+  await header.getByText('Account details').click();
+  await expect(header.getByText(id.member, { exact: true })).toBeVisible();
   for (const [label, reason] of [
     ['Ban member', 'required'],
     ['Kick member', 'optional'],

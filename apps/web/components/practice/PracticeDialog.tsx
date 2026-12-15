@@ -2,17 +2,16 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { moderationReasonFormCopy } from '@drasil/application/protocols';
 import { ActionButton } from '../workspace/Foundation';
 import styles from '../workspace/actions/Actions.module.css';
-import ui from './PracticeQueue.module.css';
 import type { PracticeAction, PracticeCase } from './practice';
 
 const alternatives = {
   restore: {
     title: 'Restore access',
-    effect: 'Remove the restriction and close this practice case.',
+    effect: 'They’ll have access to the server again. Drasil will close this case.',
   },
   followUp: {
-    title: 'Follow up in 30 minutes',
-    effect: 'Keep access restricted. Review this case again in 30 minutes.',
+    title: 'Schedule follow-up',
+    effect: 'They’ll stay restricted. Drasil will bring this case back in 30 minutes.',
   },
 };
 
@@ -34,6 +33,12 @@ export function PracticeDialog({ item, action, onCancel, onSubmit }: PracticeDia
       ? moderationReasonFormCopy({ action, source: 'case', reasonRequired: item.reasonRequired })
       : alternatives[action];
   const needsReason = 'label' in copy && item.reasonRequired;
+  const title = {
+    restore: 'Restore access for ' + item.name + '?',
+    followUp: 'Review ' + item.name + ' again in 30 minutes?',
+    kick: 'Kick ' + item.name + '?',
+    ban: 'Ban ' + item.name + '?',
+  }[action];
   useEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
@@ -45,7 +50,7 @@ export function PracticeDialog({ item, action, onCancel, onSubmit }: PracticeDia
       ref={ref}
       className={styles.confirmation}
       aria-labelledby={id}
-      aria-describedby={id + '-target ' + id + '-effect'}
+      aria-describedby={id + '-effect'}
       onCancel={(event) => {
         event.preventDefault();
         onCancel();
@@ -57,12 +62,7 @@ export function PracticeDialog({ item, action, onCancel, onSubmit }: PracticeDia
           if (!needsReason || reason.trim()) onSubmit(reason);
         }}
       >
-        <h2 id={id}>{copy.title}</h2>
-        <p id={id + '-target'}>
-          <strong>{item.name}</strong> · Practice server
-          <br />
-          <span className={ui.muted}>Account ID {item.id}</span>
-        </p>
+        <h2 id={id}>{title}</h2>
         <p id={id + '-effect'}>{copy.effect}</p>
         {'label' in copy && (
           <div className={styles.field}>
@@ -70,18 +70,20 @@ export function PracticeDialog({ item, action, onCancel, onSubmit }: PracticeDia
             <textarea
               ref={input}
               id={id + '-reason'}
-              aria-describedby={id + '-prompt'}
               rows={3}
               required={needsReason}
               maxLength={copy.maxLength}
               value={reason}
               onChange={(event) => setReason(event.currentTarget.value)}
             />
-            <span id={id + '-prompt'} className={needsReason ? ui.warn : ui.muted}>
-              {copy.prompt}
-            </span>
           </div>
         )}
+        <details className={styles.identifiers}>
+          <summary>Account details</summary>
+          <span>
+            Discord ID <code>{item.id}</code>
+          </span>
+        </details>
         <div className={styles.buttons}>
           <ActionButton ref={cancel} onClick={onCancel}>
             Cancel
@@ -89,9 +91,9 @@ export function PracticeDialog({ item, action, onCancel, onSubmit }: PracticeDia
           <ActionButton
             type="submit"
             disabled={needsReason && !reason.trim()}
-            tone={'label' in copy ? 'danger' : 'positive'}
+            tone={action === 'ban' ? 'danger' : action === 'kick' ? 'warning' : 'positive'}
           >
-            {'label' in copy ? 'Submit' : copy.title}
+            {copy.title}
           </ActionButton>
         </div>
       </form>

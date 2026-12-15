@@ -75,10 +75,16 @@ export function isModerationReasonForm(customId: string): boolean {
   ].some((prefix) => customId.startsWith(prefix));
 }
 
-export function moderationIdentity(id: string, name?: string): string {
-  // Keep untrusted names on one line, inside inline code, beside the immutable ID.
+// Keep Discord names on one line and prevent them from ending the inline code span.
+function displayName(id: string, name?: string): string | null {
   const label = name?.replace(/[`\p{C}\p{Zl}\p{Zp}]/gu, ' ').trim();
-  return label && label !== id ? `\`${label}\` (${id})` : id;
+  return label && label !== id ? `\`${label}\`` : null;
+}
+
+// ID-based commands need to show the exact account the moderator entered.
+export function moderationIdentity(id: string, name?: string): string {
+  const label = displayName(id, name);
+  return label ? `${label} (${id})` : id;
 }
 
 function buildReasonForm(
@@ -92,11 +98,18 @@ function buildReasonForm(
     reasonRequired: details.reasonRequired,
     departed: details.departed,
   });
+  const account = displayName(binding.targetUserId, details.targetName);
+  const server = displayName(binding.guildId, details.guildName);
+  const ids = [
+    account && `Account ID ${binding.targetUserId}`,
+    server && `Server ID ${binding.guildId}`,
+  ].filter(Boolean);
   const summary = [
-    `**Account** ${moderationIdentity(binding.targetUserId, details.targetName)}`,
-    `**Server** ${moderationIdentity(binding.guildId, details.guildName)}`,
-    `${copy.prompt} ${copy.effect}`,
+    `**Account** ${account ?? binding.targetUserId} · **Server** ${server ?? binding.guildId}`,
+    copy.effect,
   ];
+  // A Discord modal has no disclosure control. Keep the IDs available as secondary text.
+  if (ids.length) summary.push('-# ' + ids.join(' · '));
   return new ModalBuilder()
     .setCustomId(customId)
     .setTitle(copy.title)

@@ -2008,10 +2008,10 @@ describe('InteractionHandler (unit)', () => {
     expect(interaction.deferUpdate).not.toHaveBeenCalled();
     expect(interaction.showModal).toHaveBeenCalledTimes(1);
     const modal = (interaction.showModal as jest.Mock).mock.calls[0][0] as any;
-    expect(modal.toJSON().components[0].content).toMatch(/submit bans/i);
+    expect(modal.toJSON().components[0].content).toMatch(/can’t rejoin until the ban is lifted/i);
     expect(modal.toJSON().components[0].content).toContain('user-1');
     expect(modal.toJSON().components[0].content).toContain('guild-1');
-    expect(JSON.stringify(modal.toJSON())).toContain('Ban reason (optional)');
+    expect(JSON.stringify(modal.toJSON())).toContain('Reason (optional)');
   });
 
   it('shows sync existing ban to a Ban Members moderator when a pending case user is already banned', async () => {
@@ -2848,7 +2848,9 @@ describe('InteractionHandler (unit)', () => {
       expect(securityActionService.kickObservedDetection).not.toHaveBeenCalled();
       expect(interaction.showModal).toHaveBeenCalledTimes(1);
       const modal = (interaction.showModal as jest.Mock).mock.calls[0][0] as any;
-      expect(modal.toJSON().components[0].content).toMatch(/submit kicks/i);
+      expect(modal.toJSON().components[0].content).toMatch(
+        /removed from the server but can rejoin/i
+      );
       expect(modal.toJSON().components[0].content).toContain('user-1');
       expect(modal.toJSON().components[0].content).toContain('guild-1');
       expect(interaction.update).not.toHaveBeenCalled();
@@ -2902,7 +2904,7 @@ describe('InteractionHandler (unit)', () => {
     expect(userModerationService.kickUser).not.toHaveBeenCalled();
     expect(interaction.showModal).toHaveBeenCalledTimes(1);
     const modal = (interaction.showModal as jest.Mock).mock.calls[0][0] as any;
-    expect(modal.toJSON().components[0].content).toMatch(/submit kicks/i);
+    expect(modal.toJSON().components[0].content).toMatch(/removed from the server but can rejoin/i);
     expect(modal.toJSON().components[0].content).toMatch(/(resolve|close)/i);
     expect(interaction.update).not.toHaveBeenCalled();
   });
@@ -3422,7 +3424,7 @@ describe('InteractionHandler (unit)', () => {
       } as unknown as ModalSubmitInteraction;
       grantOnlyBanMembersPermission(interaction);
       const effect = await issueModerationModal(handler, interaction, 'observed_ban');
-      expect(effect).toMatch(/submit queues a ban/i);
+      expect(effect).toMatch(/will queue the ban/i);
       const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
       try {
         await handler.handleModalSubmit(interaction);
@@ -3609,7 +3611,7 @@ describe('InteractionHandler (unit)', () => {
       expect(modal.components[0].content).toContain('Reported member');
       expect(modal.components[0].content).toContain('user-1');
       expect(modal.components[0].content).toContain('guild-1');
-      expect(modal.components[0].content).toMatch(/submit queues a ban/i);
+      expect(modal.components[0].content).toMatch(/will queue the ban/i);
     } else expect(interaction.showModal).not.toHaveBeenCalled();
     expect(securityActionService.banObservedDetection).not.toHaveBeenCalled();
   });
@@ -3772,7 +3774,7 @@ describe('InteractionHandler (unit)', () => {
 
     expect(interaction.showModal).toHaveBeenCalledTimes(1);
     const modal = (interaction.showModal as jest.Mock).mock.calls[0][0] as any;
-    expect(modal.toJSON().components[0].content).toMatch(/submit queues a ban/i);
+    expect(modal.toJSON().components[0].content).toMatch(/will queue the ban/i);
     expect(modal.toJSON().components[1].component.required).toBe(true);
   });
 

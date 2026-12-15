@@ -178,11 +178,11 @@ function actionLabel(action: ModerationInboxAction, detail: WorkspaceItemDetail)
 function actionEffect(action: ModerationInboxAction, detail: WorkspaceItemDetail): string {
   switch (action) {
     case 'ban_user':
-      return 'Ban this member from the server and resolve their pending cases here. No message deletion requested.';
+      return 'Drasil will queue the ban without requesting message deletion. Once it takes effect, they can’t rejoin and their open cases here will close.';
     case 'ban_by_id':
-      return 'Ban this account by its Discord ID even if it has left the server. Resolve its pending cases here. No message deletion requested.';
+      return 'Drasil will queue a ban by ID, even if they’ve left. The ban blocks them from rejoining and closes their open cases here. This request excludes message cleanup.';
     case 'kick_user':
-      return 'Remove this member from the server and resolve their pending cases here. They can rejoin with a valid invite.';
+      return 'Drasil will queue the kick. It removes them from this server and closes their open cases here. They can rejoin with an invite.';
     case 'verify_user':
       return verificationEffect(
         detail.kind === 'case' && detail.data.detail.caseKind === 'compromised_account'
@@ -642,9 +642,11 @@ function SelectedDetail({
           {inboxKindLabels[detail.kind]} · {recordLabel(item.statusLabel)}
         </p>
         <h1>
-          {detail.kind === 'report_attention' && !detail.intake.targetUserId
-            ? 'Report review'
-            : item.subject.displayLabel}
+          {detail.kind === 'report_attention' && !detail.intake.targetUserId ? (
+            'Report review'
+          ) : (
+            <bdi>{memberLabel}</bdi>
+          )}
         </h1>
         <p>{item.title}</p>
         {detail.kind === 'report_attention' ? (
@@ -656,6 +658,15 @@ function SelectedDetail({
               <p>Target not confirmed</p>
             )}
           </>
+        ) : detail.kind === 'observed_alert' && item.subject.userId ? (
+          memberLabel !== item.subject.userId && (
+            <details className={styles.muted} key={item.subject.userId}>
+              <summary>Account details</summary>
+              <p>
+                Member ID <code>{item.subject.userId}</code>
+              </p>
+            </details>
+          )
         ) : item.subject.userId ? (
           <p>Member ID {item.subject.userId}</p>
         ) : (

@@ -38,7 +38,7 @@
 .row:not(:disabled):hover {
   background: var(--dr-raised);
 }
-.practice {
+.demo {
   color: var(--dr-positive);
   font-weight: 600;
   font-size: 13px;
@@ -48,13 +48,12 @@
 }
 .notice,
 .muted,
-.stats,
+.intro,
 .case footer,
 .history p span {
   color: var(--dr-muted);
 }
-.notice,
-.stats {
+.notice {
   font-size: 13px;
 }
 .link {
@@ -91,8 +90,13 @@
 .title {
   margin-bottom: 24px;
 }
-.stats strong {
-  color: var(--dr-text);
+.intro {
+  margin-top: 7px;
+  font-size: 15px;
+  text-wrap: pretty;
+}
+.title > div {
+  flex: 1 1 450px;
 }
 .receipt:not(:empty) {
   margin-bottom: 16px;
@@ -118,7 +122,7 @@
   font-size: 16px;
   color: var(--dr-positive);
 }
-.case h2 {
+.case > h2 {
   font-size: clamp(21px, 2.7vw, 27px);
   letter-spacing: -0.03em;
   line-height: 1.3;
@@ -142,6 +146,9 @@
 .actions {
   flex-wrap: wrap;
   gap: 10px;
+}
+.case > h2:first-child {
+  margin-top: 0;
 }
 .actions .primary {
   background: var(--dr-positive);
@@ -210,6 +217,57 @@
 }
 .rules p {
   margin-top: 3px;
+  max-width: 54ch;
+}
+.rules > div {
+  flex: 1 1 22rem;
+}
+.waiting {
+  border-top: 1px solid var(--dr-line);
+  color: var(--dr-muted);
+  font-size: 13px;
+}
+.waiting summary {
+  cursor: pointer;
+  padding-block: 12px;
+}
+.waiting p {
+  padding-bottom: 6px;
+}
+.outcomes {
+  margin: 14px 0 22px;
+}
+.outcomes > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  border-bottom: 1px solid var(--dr-line);
+  padding-block: 14px;
+}
+.outcomes dt span {
+  display: block;
+  font-size: 13px;
+}
+.changed {
+  color: var(--dr-positive);
+  font-weight: 600;
+}
+.more {
+  margin: -16px 0 14px;
+  color: var(--dr-muted);
+}
+.more summary {
+  padding-block: 8px;
+  width: fit-content;
+  cursor: pointer;
+}
+.more .outcomes {
+  margin-block: 0 20px;
+}
+.more dd {
+  color: var(--dr-text);
 }
 .history {
   margin-top: 14px;
@@ -243,7 +301,7 @@
     width: 100%;
     margin-top: 4px;
   }
-  .practice {
+  .demo {
     padding-left: 10px;
   }
   .link {
@@ -262,7 +320,7 @@
   .queue {
     padding: 20px 16px;
   }
-  .case h2 {
+  .case > h2 {
     margin-top: 10px;
   }
   .case blockquote {
@@ -276,6 +334,12 @@
     order: 2;
     border-left: 0;
     border-top: 1px solid var(--dr-line);
+  }
+  .outcomes > div {
+    padding-block: 10px;
+  }
+  .outcomes dd {
+    width: 100%;
   }
   .actions {
     gap: 8px;

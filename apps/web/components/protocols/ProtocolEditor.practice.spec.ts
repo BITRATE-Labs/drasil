@@ -14,7 +14,7 @@ async function replaceAndUndo(page: Page) {
     .selectOption({ label: 'Stop sending checks for trap role cases.' });
   await page.getByRole('button', { name: 'Undo choice' }).click();
   await expect(page.getByRole('textbox')).toHaveValue(sentence);
-  await expect(page.getByRole('button', { name: 'Rehearse rule' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Test rule' })).toHaveCount(0);
 }
 
 test.beforeEach(async ({ page }) => {
@@ -24,19 +24,24 @@ test.beforeEach(async ({ page }) => {
       : route.abort()
   );
   await page.goto('http://localhost:3000/practice');
-  await page.getByRole('button', { name: 'Change this rule' }).click();
+  await expect(page.getByRole('button', { name: 'Restore access' })).toBeEnabled();
+});
+
+async function beginAdvertisingRule(page: Page) {
+  await page.getByRole('button', { name: 'Edit rule' }).click();
   await page
     .getByLabel('Choose a change')
     .selectOption({ label: 'Allow advertising in #self-promo.' });
   await page.getByRole('textbox').fill(sentence);
   await page.getByRole('button', { name: 'Compare outcomes' }).click();
-  await page.getByRole('button', { name: '#gallery (' + second + ')' }).click();
+  await page.getByRole('button', { name: '#gallery (Photography)' }).click();
   await page.getByRole('button', { name: 'Allow invited replies' }).click();
-});
+}
 
 test('Undo restores the latest sentence, clarified answers and unsubmitted limit', async ({
   page,
 }) => {
+  await beginAdvertisingRule(page);
   const count = page.getByLabel('Distinct pitches');
   const minutes = page.getByLabel('Time window (minutes)');
   await count.fill('7');
@@ -48,16 +53,17 @@ test('Undo restores the latest sentence, clarified answers and unsubmitted limit
   await expect(minutes).toHaveValue('82');
   await page.getByRole('button', { name: 'Compare outcomes' }).click();
   const comparison = page.getByRole('region', { name: 'Proposed rule' });
-  await expect(comparison).toContainText('#gallery (' + second + ')');
+  await expect(comparison).toContainText('#gallery (Photography)');
   await expect(comparison).toContainText('7 pitches in 82 minutes');
 });
 
 test('Undo restores unsubmitted revisions, leaving invalid fields editable until corrected', async ({
   page,
 }) => {
+  await beginAdvertisingRule(page);
   const compare = page.getByRole('button', { name: 'Compare outcomes' });
   await compare.click();
-  await page.getByRole('button', { name: 'Rehearse rule' }).click();
+  await page.getByRole('button', { name: 'Test rule' }).click();
   await page.getByRole('button', { name: 'Revise draft' }).click();
   const channel = page.getByLabel('Permitted channel');
   const invited = page.getByLabel('Invited replies in any channel');
@@ -79,9 +85,71 @@ test('Undo restores unsubmitted revisions, leaving invalid fields editable until
   await minutes.fill('93');
   await compare.click();
   const comparison = page.getByRole('region', { name: 'Proposed rule' });
-  await expect(comparison).toContainText('#gallery (' + first + ')');
+  await expect(comparison).toContainText('#gallery (Artwork)');
   await expect(comparison).toContainText('Send invited replies to staff');
   await expect(comparison).toContainText('5 pitches in 93 minutes');
-  await expect(page.getByRole('button', { name: 'Rehearse rule' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Accept in practice' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Test rule' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Use in demo' })).toHaveCount(0);
+});
+
+test('the decision leads to a rule and only the exception returns to a moderator', async ({
+  page,
+}) => {
+  await expect(page.getByRole('heading', { level: 1 })).toContainText(
+    'Let Drasil handle routine checks'
+  );
+  await page.getByRole('button', { name: 'Restore access' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Restore access for River Fern?' });
+  await expect(dialog.getByText('920000000000000011')).toBeHidden();
+  await dialog.getByRole('button', { name: 'Restore access' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+    'You restored River Fern’s access'
+  );
+  const preview = page.getByRole('region', { name: 'Automatic access' });
+  await expect(preview).toContainText('Check passed, another report open');
+  await expect(preview.getByText('Check could not be delivered')).toBeHidden();
+  await preview.getByText('3 more examples').click();
+  await expect(preview.getByText('Check could not be delivered')).toBeVisible();
+  await page.getByRole('button', { name: 'Try this rule' }).click();
+  await expect(preview).toContainText('Access restored automatically');
+  const queue = page.getByRole('complementary');
+  await expect(queue).not.toContainText('Juniper Cove');
+  await expect(queue.getByRole('button', { name: /Ash Reed/ })).toHaveCount(1);
+  await page.getByRole('button', { name: 'Review Ash Reed' }).click();
+  const current = page.getByRole('region', { name: 'Current case' });
+  await expect(current).toContainText('Ash sent me an invite');
+  await page.getByRole('button', { name: 'Start over' }).click();
+  await expect(current).toContainText('River Fern');
+  await expect(queue).not.toContainText('Ash Reed');
+});
+
+test('the name and action are visible, IDs are optional and only a named confirmation commits', async ({
+  page,
+}) => {
+  const trigger = page.getByRole('button', { name: 'Ban', exact: true });
+  await trigger.click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toHaveAccessibleName('Ban River Fern?');
+  await expect(dialog).not.toContainText('Submit');
+  const id = dialog.getByText('920000000000000011');
+  await expect(id).toBeHidden();
+  await dialog.getByText('Account details').press('Enter');
+  await expect(id).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await expect(id).toBeHidden();
+  await dialog.getByRole('button', { name: 'Ban member' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('complementary')).toContainText('River Fern · banned');
+  await expect(page.getByRole('button', { name: 'Try this rule' })).toHaveCount(0);
+  await page.getByRole('button', { name: /Orbit Finch/ }).click();
+  await page.getByRole('button', { name: 'Kick', exact: true }).click();
+  const kick = dialog.getByRole('button', { name: 'Kick member' });
+  await expect(kick).toBeDisabled();
+  await dialog.getByRole('textbox').fill('  ');
+  await expect(kick).toBeDisabled();
+  await dialog.getByRole('textbox').fill('Repeated pitches after a warning');
+  await kick.click();
+  await expect(page.getByRole('complementary')).toContainText('Orbit Finch · kicked');
 });

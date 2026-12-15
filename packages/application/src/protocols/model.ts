@@ -158,6 +158,7 @@ export type ProtocolRehearsal = z.infer<typeof protocolRehearsalSchema>;
 export interface ProtocolChannel {
   readonly id: string;
   readonly name: string;
+  readonly category?: string;
 }
 export interface ProtocolActor {
   readonly guildId: string;

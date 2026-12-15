@@ -41,8 +41,8 @@ function ScopedRules({ scope, initial, practice, backHref }: RulesProps) {
         {scope.caseId && <p>Case {scope.caseId} · This member’s access and case stay unchanged.</p>}
         {practice && (
           <p>
-            Rules save to this local sandbox. <a href="/practice">Practice with fictional cases</a>{' '}
-            resets on refresh.
+            Rules save to this local sandbox. <a href="/practice">Try the moderation demo</a>{' '}
+            without saving changes.
           </p>
         )}
       </header>

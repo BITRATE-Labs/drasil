@@ -187,7 +187,7 @@ export function ProtocolEditor<Draft, Rehearsal>({
       );
       setMessage(
         practice
-          ? 'Rule accepted for future practice cases. Existing cases and decisions are unchanged.'
+          ? 'New examples now use this rule. Earlier decisions haven’t changed.'
           : 'Rule activated for future cases. Existing cases and decisions are unchanged.'
       );
     });
@@ -209,7 +209,7 @@ export function ProtocolEditor<Draft, Rehearsal>({
     >
       <div className={styles.current}>
         <h2>
-          {practice ? 'Practice rule' : 'Server rule'} · Version {revision}
+          {practice ? 'Current rule' : 'Server rule'} · Version {revision}
         </h2>
         <p>{ruleSummary(rule, channels)}</p>
         {!available ? (
@@ -426,26 +426,35 @@ export function ProtocolEditor<Draft, Rehearsal>({
                   <>
                     <p>
                       {canActivate
-                        ? 'Rehearse on fixed examples. No member access changes.'
+                        ? practice
+                          ? 'Test the rule against these examples before using it.'
+                          : 'Rehearse on fixed examples. No member access changes.'
                         : 'Rehearsing sends this suggestion to an administrator. Server rules stay unchanged.'}
                     </p>
                     <ActionButton className={styles.primary} onClick={runExamples}>
-                      {canActivate ? 'Rehearse rule' : 'Rehearse and send suggestion'}
+                      {canActivate
+                        ? practice
+                          ? 'Test rule'
+                          : 'Rehearse rule'
+                        : 'Rehearse and send suggestion'}
                     </ActionButton>
                   </>
                 ) : (
                   <>
                     <p role="status" tabIndex={-1} ref={confirmation}>
-                      Rehearsed on {result.comparison.examples.length} examples.{' '}
+                      {practice ? 'Tested' : 'Rehearsed'} on {result.comparison.examples.length}{' '}
+                      examples.{' '}
                       {canActivate
                         ? needsSetup
                           ? 'Finish trap check setup and compare again before activation.'
-                          : 'Only future cases will use this rule.'
+                          : practice
+                            ? 'Only new examples will use this rule.'
+                            : 'Only future cases will use this rule.'
                         : 'Suggestion sent for administrator review. Server rules are unchanged.'}
                     </p>
                     {canActivate && !needsSetup && (
                       <ActionButton className={styles.primary} onClick={accept}>
-                        {practice ? 'Accept in practice' : 'Activate for this server'}
+                        {practice ? 'Use in demo' : 'Activate for this server'}
                       </ActionButton>
                     )}
                   </>

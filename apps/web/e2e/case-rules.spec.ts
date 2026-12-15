@@ -61,7 +61,7 @@ test('a moderator suggests from a case and an administrator reviews from setting
     /inbox\?.*selected=case%3A/
   );
   await expect(page.getByRole('textbox')).toHaveValue('');
-  await expect(page.getByRole('link', { name: /Practice/ })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Try the moderation demo' })).toHaveCount(0);
   await sendSuggestion(page);
   fixtures.setSelectedAuthority(true, '8');
   await page.goto(guild + '/setup');

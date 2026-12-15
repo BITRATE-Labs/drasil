@@ -25,12 +25,27 @@
 .memberContext strong {
   font-size: 16px;
 }
-.memberContext span {
+.memberContext span,
+.identifiers {
   font-size: 13px;
   color: var(--dr-muted);
 }
-.memberContext span + strong {
-  margin-top: 6px;
+.identifiers {
+  overflow-wrap: anywhere;
+}
+.identifiers summary {
+  cursor: pointer;
+  width: fit-content;
+  padding-block: 6px;
+}
+.identifiers summary:hover {
+  color: var(--dr-text);
+}
+.identifiers span {
+  display: block;
+}
+.identifiers code {
+  user-select: all;
 }
 .field {
   display: grid;

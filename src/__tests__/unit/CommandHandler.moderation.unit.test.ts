@@ -377,8 +377,12 @@ describe('CommandHandler moderation commands (unit)', () => {
     expect(modalJson.components[0].content).toContain('98765432109876543210');
     expect(modalJson.components[0].content).toContain('Fictional Guild');
     expect(modalJson.components[0].content).toMatch(
-      /add a reason or leave it blank\. submit bans/i
+      /can’t rejoin until the ban is lifted.*close all their open cases/i
     );
+    expect(modalJson.components[0].content.split('\n').at(-1)).toBe(
+      '-# Account ID user-2 · Server ID 98765432109876543210'
+    );
+    expect(modalJson.components[1].label).toBe('Reason (optional)');
     expect(modalJson.components[1].label.length).toBeLessThanOrEqual(45);
     expect(modalJson.components[1].component).toMatchObject({
       max_length: 500,
@@ -425,8 +429,8 @@ describe('CommandHandler moderation commands (unit)', () => {
         expect(summary).toContain(author.id);
         expect(summary).toContain('guild-1');
         if (membership === 'departed')
-          expect(summary).toMatch(/no longer a member.*submit bans this account by ID/i);
-        else expect(summary).not.toMatch(/by ID|no longer a member/i);
+          expect(summary).toMatch(/already left.*ban this account by ID/i);
+        else expect(summary).not.toMatch(/by ID|already left/i);
       }
       expect(fetch).toHaveBeenCalledWith({ user: author.id, force: true });
     }
@@ -467,7 +471,7 @@ describe('CommandHandler moderation commands (unit)', () => {
     expect(interaction.reply).not.toHaveBeenCalled();
     expect(modalJson.custom_id.length).toBeLessThanOrEqual(100);
     expect(modalJson.components[0].content).toContain('12345678901234567890');
-    expect(modalJson.components[0].content).toMatch(/submit kicks/i);
+    expect(modalJson.components[0].content).toMatch(/removed from the server but can rejoin/i);
     expect(modalJson.components[1].component).toMatchObject({
       custom_id: MODERATION_ACTION_REASON_FIELD_ID,
       required: false,

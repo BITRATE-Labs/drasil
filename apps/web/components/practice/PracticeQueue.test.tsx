@@ -10,6 +10,9 @@ import {
   practiceEditor,
   ruleEntry,
   futureCase,
+  nextAccessChecks,
+  previewAutomaticAccess,
+  tryAutomaticAccess,
 } from './practice';
 import { ProtocolEditor, type EditorRequest } from '../protocols/ProtocolEditor';
 
@@ -31,21 +34,22 @@ it.each([
   expect(PracticePage).toThrow('404');
 });
 
-it('offers one next case, the alternate server policy and a rule correction without login', () => {
+it('introduces the access decision, an exception and the next rule without login', () => {
   vi.stubEnv('NODE_ENV', 'development');
   vi.stubEnv('DRASIL_SANDBOX', 'true');
   const html = renderToStaticMarkup(PracticePage());
   for (const part of [
     '/brand/drasil-tree.png',
-    'Practice',
-    '3 need review',
-    '1 waiting',
-    'Check passed',
+    'Demo',
+    'Let Drasil handle routine checks',
+    'Decide whether to restore River’s access',
+    'Waiting (1)',
+    'Passed verification, still restricted',
     'Restore access',
     'Ban',
     'Kick',
     'Reason required',
-    'Change this rule',
+    'Edit rule',
     'Start over',
   ]) {
     expect(html).toContain(part);
@@ -59,9 +63,9 @@ it('keeps evidence visible while the practice controls wait for hydration', () =
   const html = renderToStaticMarkup(PracticePage());
   expect(html).toContain('River Fern');
   expect(html).toContain('I picked the wrong role');
-  expect(html).toContain('Preparing practice controls');
+  expect(html).toContain('Loading demo');
   expect(html).toMatch(/<main [^>]*aria-busy="true"/);
-  for (const label of ['Ban', 'Kick', 'Restore access', 'Start over', 'Change this rule']) {
+  for (const label of ['Ban', 'Kick', 'Restore access', 'Start over', 'Edit rule']) {
     expect(html).toMatch(new RegExp('<button [^>]*disabled=""[^>]*>' + label + '</button>'));
   }
 });
@@ -79,20 +83,16 @@ it.each(['ban', 'kick'] as const)(
       const html = renderToStaticMarkup(
         <PracticeDialog item={item} action={action} onCancel={vi.fn()} onSubmit={vi.fn()} />
       );
-      for (const text of [
-        item.name,
-        item.id,
-        copy.title,
-        copy.label,
-        copy.prompt,
-        copy.effect,
-        'Cancel',
-        'Submit',
-      ])
+      for (const text of [item.name, item.id, copy.title, copy.label, copy.effect, 'Cancel'])
         expect(html).toContain(text);
       expect(html).toContain('maxLength="' + copy.maxLength + '"');
       expect(html.includes('required=""')).toBe(item.reasonRequired);
       expect(html).not.toContain('checkbox');
+      expect(html).not.toContain('Submit');
+      expect(html).toContain(`>${action === 'ban' ? 'Ban' : 'Kick'} ${item.name}?</h2>`);
+      expect(html.split('<details')[0]).not.toContain(item.id);
+      expect(html).toContain('<summary>Account details</summary>');
+      expect(html).toContain('Discord ID <code>' + item.id + '</code>');
     }
   }
 );
@@ -129,7 +129,7 @@ it('starts from the applicable exercise without treating a payment report as a c
   const start = createPractice();
   const editor = practiceEditor(start.state, () => {});
   const [pass, report, pitches] = practiceReviews(start).actionable.map(({ item }) => item);
-  expect(ruleEntry(pass, editor.current.rule).prompt).toContain('clean check');
+  expect(ruleEntry(pass, editor.current.rule).prompt).toContain('wait for a moderator');
   const payment = ruleEntry(report, editor.current.rule);
   expect(payment.action).toBe('Review rules');
   expect(payment.prompt).toContain('report');
@@ -176,5 +176,34 @@ it('evaluates a fresh case after activation and rollback without changing the or
   expect(futureCase(practice.state)?.decision.reason).toContain('2 distinct pitches');
   expect(practice.decisions).toEqual(history);
   expect(practice.cases).toEqual(original);
-  expect(pass.context).toContain('Staff decide');
+  expect(pass.context).toContain('restricted River for picking a role');
+});
+
+it('shows a preview, then changes only the next passing member with no report', () => {
+  const start = createPractice();
+  const member = practiceReviews(start).actionable[0].item;
+  const reviewed = decideCase(start, member.id, 'restore');
+  const { comparison, rehearsal } = previewAutomaticAccess(reviewed.state);
+  const outcomes = (practice: typeof start) =>
+    nextAccessChecks(practice.state).map(({ decision }) => decision.outcome);
+  expect(outcomes(reviewed)).toEqual(['staff', 'staff']);
+  expect(
+    comparison.examples.map(({ id, before, after }) => [id, before.outcome, after.outcome])
+  ).toEqual([
+    ['clean-pass', 'staff', 'restore'],
+    ['concurrent-report', 'staff', 'staff'],
+    ['no-reply', 'wait', 'wait'],
+    ['failed-delivery', 'staff', 'staff'],
+    ['changed-case', 'staff', 'staff'],
+  ]);
+  const updated = tryAutomaticAccess(reviewed, rehearsal);
+  expect(outcomes(updated)).toEqual(['restore', 'staff']);
+  expect(updated.cases.slice(0, reviewed.cases.length)).toEqual(reviewed.cases);
+  const [automatic, reported] = nextAccessChecks(updated.state);
+  const { actionable } = practiceReviews(updated);
+  expect(actionable.map(({ item }) => item.name)).not.toContain(automatic.name);
+  expect(actionable.filter(({ item }) => item.id === reported.id)).toHaveLength(1);
+  expect(actionable.find(({ item }) => item.id === reported.id)?.item.kind).toBe('reportedPass');
+  expect(updated.decisions).toEqual(reviewed.decisions);
+  expect(() => tryAutomaticAccess(updated, rehearsal)).toThrow();
 });

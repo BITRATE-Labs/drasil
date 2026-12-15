@@ -242,7 +242,10 @@ it('only offers matching duplicate channels, retains the selection across the in
     />
   );
   const gallery = channels.filter((channel) => channel.name === 'gallery');
-  for (const entry of gallery) expect(html).toContain(entry.id);
+  for (const entry of gallery) {
+    expect(html).toContain('#gallery (' + entry.category + ')');
+    expect(html).not.toContain(entry.id);
+  }
   expect(html).not.toContain('general');
   expect(html).not.toContain('#advertising');
   const selected = { ...request, channelId: gallery[1].id };
@@ -262,7 +265,8 @@ it('only offers matching duplicate channels, retains the selection across the in
       onAnswer={() => {}}
     />
   );
-  expect(form).toContain(gallery[1].id);
+  expect(form).toContain('#gallery (Photography)');
+  expect(form).not.toContain(gallery[1].id);
   expect(form).toContain('Send invited replies to staff');
   expect(form).toContain('Time window (minutes)');
   const result = await compare(

@@ -28,7 +28,7 @@ export default async function AdminPage() {
         <section className="panel stack">
           <div className="section-heading server-list-heading">
             <h1 className="page-title">Choose a Server</h1>
-            {practiceAvailable() && <a href="/practice">Practice with fictional cases</a>}
+            {practiceAvailable() && <a href="/practice">Try the moderation demo</a>}
             <p className="lede">Select a server to review moderation, history and settings.</p>
           </div>
           {guilds.length === 0 ? (

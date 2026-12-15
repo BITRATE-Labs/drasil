@@ -28,8 +28,8 @@ const actor: ProtocolActor = {
   channels: [
     { id: '920000000000000003', name: 'self-promo' },
     { id: '920000000000000004', name: 'general' },
-    { id: '920000000000000005', name: 'gallery' },
-    { id: '920000000000000006', name: 'gallery' },
+    { id: '920000000000000005', name: 'gallery', category: 'Artwork' },
+    { id: '920000000000000006', name: 'gallery', category: 'Photography' },
   ],
 };
 
@@ -65,7 +65,7 @@ export function practiceEditor(
 }
 
 export interface PracticeCase extends CaseReviewFacts {
-  readonly kind: 'trap' | 'report' | 'pitch';
+  readonly kind: 'trap' | 'report' | 'pitch' | 'reportedPass';
   readonly name: string;
   readonly summary: string;
   readonly evidence: string;
@@ -88,7 +88,7 @@ export interface Practice {
 
 const minute = 60_000;
 const now = Date.UTC(2026, 0, 12, 16);
-function cleanPass(state: ProtocolState) {
+function passedCheck(state: ProtocolState, otherReport = false) {
   return evaluateTrapRole(state, {
     guildId: actor.guildId,
     revision: currentProtocol(state).revision,
@@ -96,7 +96,7 @@ function cleanPass(state: ProtocolState) {
     evidenceCurrent: true,
     trapRoleCase: true,
     checkReady: true,
-    otherReport: false,
+    otherReport,
     otherCase: false,
     otherSignal: false,
     delivery: 'delivered',
@@ -108,8 +108,6 @@ export function createPractice(): Practice {
   const base = emptyProtocolState(actor.guildId);
   const draft = draftProtocol(base, { kind: 'trap', mode: 'staff' }, actor);
   const state = activateProtocol(base, rehearseProtocol(base, draft, actor), actor, 0);
-  // Existing cases keep the original decision even if staff change the rule later.
-  const pass = cleanPass(state);
   const cases: PracticeCase[] = [
     {
       id: '920000000000000013',
@@ -142,11 +140,12 @@ export function createPractice(): Practice {
       id: '920000000000000011',
       kind: 'trap',
       name: 'River Fern',
-      summary: 'Check passed after a trap role',
-      source: 'Member reply · 2 minutes ago',
+      summary: 'Passed verification, still restricted',
+      source: 'River’s reply · 2 minutes ago',
       evidence:
         'I picked the wrong role while setting up my profile. I finished the check. Can I get back in?',
-      context: pass.reason + ' No other open cases, reports or warnings.',
+      context:
+        'Drasil restricted River for picking a role meant to catch bots. There are no other reports, warnings or open cases.',
       reasonRequired: false,
       alternative: 'restore',
       dueAt: now,
@@ -157,7 +156,7 @@ export function createPractice(): Practice {
       id: '920000000000000014',
       kind: 'trap',
       name: 'Ember Vale',
-      summary: 'Waiting for a check',
+      summary: 'Waiting for a reply',
       source: 'Access check',
       evidence: 'Delivered 4 minutes ago.',
       context: 'No reply yet.',
@@ -205,20 +204,25 @@ interface RuleEntry {
 export function ruleEntry(item: PracticeCase | undefined, rule: ProtocolRule): RuleEntry {
   if (item?.kind === 'trap')
     return {
-      action: 'Change this rule',
+      action: 'Edit rule',
       prompt:
         rule.trap === 'staff'
-          ? 'Should a clean check restore access automatically?'
+          ? 'Even after passing, members wait for a moderator to let them back in.'
           : rule.trap === 'restore'
-            ? 'Clean passes now restore access in practice.'
-            : 'Staff handle trap roles manually.',
+            ? 'Drasil restores access after a successful check unless something else needs review.'
+            : 'Moderators handle new cases without an automatic check.',
+    };
+  if (item?.kind === 'reportedPass')
+    return {
+      action: 'Edit rule',
+      prompt: 'A report always goes to a moderator, even when the member passes verification.',
     };
   if (item?.kind === 'pitch')
     return {
-      action: 'Change this rule',
+      action: 'Edit rule',
       prompt: rule.advertising
         ? 'When should repeated pitches go to staff?'
-        : 'Should staff allow portfolios but still review repeat pitches?',
+        : 'Allow portfolios in one channel and send repeated pitches to staff for review.',
       initialText: rule.advertising
         ? 'Be stricter about repeat pitches.'
         : 'Allow advertising in #self-promo.',
@@ -227,9 +231,59 @@ export function ruleEntry(item: PracticeCase | undefined, rule: ProtocolRule): R
     action: 'Review rules',
     initialText: '',
     prompt: item
-      ? 'An advertising exception can’t dismiss a payment report.'
-      : 'Test a rule on new practice cases.',
+      ? 'Drasil leaves payment reports for moderators, even when advertising is allowed.'
+      : 'See how a rule changes the next case.',
   };
+}
+
+// Show the consequences of the exact change before it can affect a new example.
+export function previewAutomaticAccess(state: ProtocolState) {
+  const draft = draftProtocol(state, { kind: 'trap', mode: 'restore' }, actor);
+  return {
+    comparison: compareProtocol(state, draft),
+    rehearsal: rehearseProtocol(state, draft, actor),
+  };
+}
+
+export function nextAccessChecks(state: ProtocolState) {
+  return [
+    {
+      id: '920000000000000015',
+      name: 'Juniper Cove',
+      summary: 'No other concerns',
+      decision: passedCheck(state),
+    },
+    {
+      id: '920000000000000016',
+      name: 'Ash Reed',
+      summary: 'Open report',
+      decision: passedCheck(state, true),
+    },
+  ] as const;
+}
+
+export function tryAutomaticAccess(practice: Practice, rehearsal: ProtocolRehearsal): Practice {
+  const state = activateProtocol(practice.state, rehearsal, actor, rehearsal.expectedRevision);
+  const [, reported] = nextAccessChecks(state);
+  // Only the member who still needs a decision enters the queue. Earlier cases stay intact.
+  if (reported.decision.outcome !== 'staff') return { ...practice, state };
+  const review: PracticeCase = {
+    id: reported.id,
+    name: reported.name,
+    kind: 'reportedPass',
+    summary: 'Passed verification with an open report',
+    context:
+      'Ash passed the same check as Juniper. Drasil kept the restriction because another member reported an unsolicited invite.',
+    source: 'Member report · Direct message',
+    evidence:
+      'Ash sent me an invite to another server right after I joined. I’ve never spoken to them.',
+    reasonRequired: false,
+    alternative: 'followUp',
+    dueAt: now,
+    activity: 'evidence',
+    activityAt: now,
+  };
+  return { ...practice, state, cases: [...practice.cases, review] };
 }
 
 interface FreshCase {
@@ -243,13 +297,14 @@ export function futureCase(state: ProtocolState): FreshCase | null {
   const prior = state.history.at(-2);
   if (!prior) return null;
   const { rule, revision, guildId } = currentProtocol(state);
-  if (rule.trap !== prior.rule.trap)
+  if (rule.trap !== prior.rule.trap) {
+    const [member] = nextAccessChecks(state);
     return {
-      name: 'Juniper Cove',
+      ...member,
       summary:
         rule.trap === 'manual' ? 'Trap role selected' : 'Check passed with no other concerns',
-      decision: cleanPass(state),
     };
+  }
   const ad = rule.advertising;
   const channel = actor.channels.find((entry) => entry.id === ad?.channelId) ?? actor.channels[0];
   const message = {

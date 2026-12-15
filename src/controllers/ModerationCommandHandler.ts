@@ -236,7 +236,7 @@ export class ModerationCommandHandler {
 
     await requestSlashCommandConfirmation(interaction, {
       confirmation: { action: 'ban_user', targetId: target.id },
-      message: `Ban ${moderationIdentity(target.id, target.tag)} by ID from ${moderationIdentity(guild.id, guild.name)}? This blocks the account from joining, even if it has never been a member. It also resolves pending cases as banned.`,
+      message: `Ban ${moderationIdentity(target.id, target.tag)} by ID from ${moderationIdentity(guild.id, guild.name)}? They won’t be able to join, even if they’ve never been a member. Drasil will close all their open cases on this server.`,
       confirmLabel: 'Ban by ID',
       confirmStyle: ButtonStyle.Danger,
       execute: async (buttonInteraction, evidence) => {
