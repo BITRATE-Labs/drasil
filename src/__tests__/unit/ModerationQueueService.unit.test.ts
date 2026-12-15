@@ -1273,6 +1273,26 @@ describe('ModerationQueueService', () => {
     }
   });
 
+  it('shows the advertising review reason without a suspicious content score', async () => {
+    const { channel, service } = buildService();
+    const event = buildDetectionEvent();
+    const reason = 'Two unsolicited pitches within the review window.';
+    await service.upsertObservedAlertMirror({
+      ...event,
+      confidence: 0,
+      reasons: [reason],
+      metadata: {
+        ...(event.metadata as Record<string, string>),
+        advertising_review_only: true,
+        advertising: { reason },
+      },
+    });
+    const embed = channel.sentMessages[0].embeds[0];
+    expect(embed.title).toBe('Review advertising');
+    expect(JSON.stringify(embed)).toContain(reason);
+    expect(JSON.stringify(embed)).not.toMatch(/suspicious|confidence|0%/i);
+  });
+
   it('does not create observed mirrors for detections without observed notifications', async () => {
     const { channel, queueRepository, service } = buildService();
     const detectionEvent = { ...buildDetectionEvent(), metadata: {} };
@@ -1307,6 +1327,78 @@ describe('ModerationQueueService', () => {
       item_type: ModerationQueueItemType.CASE_MIRROR,
       verification_event_id: 'case-1',
     });
+  });
+
+  it.each(['denied', 'missing', 'unavailable'])(
+    'retains screening names when one responder cannot be confirmed to read the queue (%s)',
+    async (state) => {
+      const server = buildServer();
+      const ids = ['11111111111111111', '22222222222222222'];
+      server.settings = {
+        ...server.settings,
+        case_responder_role_ids: ids,
+        case_responder_routing_mode: 'ping_only',
+      };
+      const { channel, service } = buildService({ server });
+      const roles = ['admin-role', ...ids].map((id) => ({ id, permissions: { has: () => false } }));
+      if (state === 'missing') roles.pop();
+      channel.guild.roles.fetch.mockResolvedValue(
+        new Collection(roles.map((role) => [role.id, role]))
+      );
+      if (state === 'unavailable')
+        channel.guild.roles.fetch.mockRejectedValue(new Error('offline'));
+      channel.permissionsFor.mockImplementation((subject) => ({
+        has: () => subject?.id !== ids[1],
+      }));
+      const members = Array.from({ length: 4 }, (_, i) => ({
+        ...buildPendingScreeningMember(),
+        user_id: 'member-' + i,
+      }));
+      const mirror = await service.upsertPendingScreeningMembers(
+        server.guild_id,
+        members,
+        7,
+        new Date('2026-06-09T10:00:00Z')
+      );
+      expect(channel.send).toHaveBeenCalledTimes(4);
+      expect(mirror).toBeNull();
+    }
+  );
+
+  it('keeps names in the digest when there is no configured responder audience', async () => {
+    const server = buildServer();
+    server.admin_notification_role_id = null;
+    const { channel, service } = buildService({ server });
+    const mirror = await service.upsertPendingScreeningMembers(
+      server.guild_id,
+      [buildPendingScreeningMember()],
+      7
+    );
+    expect(channel.send).toHaveBeenCalledTimes(1);
+    expect(mirror).toBeNull();
+  });
+
+  it('returns evidence only for screening episodes with a persisted Discord queue message', async () => {
+    const { channel, queueRepository, service } = buildService();
+    const member = buildPendingScreeningMember();
+    const now = new Date('2026-06-09T10:00:00Z');
+    const mirror = await service.upsertPendingScreeningMembers(member.server_id, [member], 7, now);
+    expect(mirror?.channelId).toBe(channel.id);
+    expect(mirror?.episodes.get(member.user_id)).toBe(
+      member.discord_member_pending_since?.getTime()
+    );
+    jest.spyOn(queueRepository, 'updateDiscordMessage').mockResolvedValueOnce(null);
+    const incomplete = await service.upsertPendingScreeningMembers(
+      member.server_id,
+      [member],
+      7,
+      now
+    );
+    expect(incomplete?.episodes.size).toBe(0);
+    channel.guildId = 'other-guild';
+    expect(
+      await service.upsertPendingScreeningMembers(member.server_id, [member], 7, now)
+    ).toBeNull();
   });
 
   it('keeps long-pending screening members queued until screening clears', async () => {

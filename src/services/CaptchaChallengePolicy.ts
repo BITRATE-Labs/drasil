@@ -1,3 +1,4 @@
+import type { TrapCheckBinding } from '../repositories/trapCheck';
 import type { CaptchaMethod } from '@drasil/application';
 import {
   CaptchaChallengePassEffect,
@@ -39,12 +40,13 @@ export type CaptchaAutoResolutionHoldReason =
   | 'policy_changed'
   | 'non_join_evidence'
   | 'no_join_evidence'
-  | 'other_pending_case';
+  | 'other_pending_case'
+  | 'trap_check_held';
 
 export type CaptchaAutoResolutionDecision =
   | { status: 'evidence_only' }
-  | { status: 'eligible' }
-  | { status: 'held'; reason: CaptchaAutoResolutionHoldReason };
+  | { status: 'eligible'; trap?: TrapCheckBinding }
+  | { status: 'held'; reason: CaptchaAutoResolutionHoldReason; detail?: string };
 
 const SUSPICIOUS_JOIN_DETECTION_TYPES = new Set<DetectionType>([
   DetectionType.NEW_ACCOUNT,
@@ -65,7 +67,11 @@ export function canRequestCaptcha(input: CaptchaRequestPolicyInput): boolean {
     return true;
   }
 
-  return input.mode === 'suspicious_join' && input.caseWasCreatedBySuspiciousJoin;
+  return (
+    input.requestSource === CaptchaChallengeRequestSource.AUTOMATIC_SUSPICIOUS_JOIN &&
+    input.mode === 'suspicious_join' &&
+    input.caseWasCreatedBySuspiciousJoin
+  );
 }
 
 export function selectCaptchaPassEffect(

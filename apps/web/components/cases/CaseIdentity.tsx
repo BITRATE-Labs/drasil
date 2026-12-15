@@ -1,3 +1,4 @@
+import { memberHeading } from '@/lib/casePresentation';
 import type { CaseUserIdentity } from '@drasil/contracts';
 
 interface CaseIdentityProps {
@@ -15,9 +16,8 @@ function uniqueIdentityFacts(identity: CaseUserIdentity): Array<[string, string]
     ['Nickname', identity.nickname],
     ['Username', identity.username ? `@${identity.username}` : null],
     ['Global name', identity.globalName],
-    ['Discord ID', identity.id],
   ];
-  const seen = new Set<string>();
+  const seen = new Set([identity.displayLabel.trim().toLowerCase()]);
 
   return facts.flatMap(([label, value]) => {
     const normalized = value?.trim();
@@ -38,6 +38,7 @@ function uniqueIdentityFacts(identity: CaseUserIdentity): Array<[string, string]
 export function CaseIdentity({ identity, href, headingLevel }: CaseIdentityProps) {
   const Heading = headingLevel === 1 ? 'h1' : 'h2';
   const facts = uniqueIdentityFacts(identity);
+  const label = memberHeading(identity.displayLabel, identity.id);
 
   return (
     <div className="case-identity">
@@ -51,20 +52,34 @@ export function CaseIdentity({ identity, href, headingLevel }: CaseIdentityProps
         />
       ) : (
         <span className="case-avatar case-avatar-placeholder" aria-hidden="true">
-          {identityInitial(identity)}
+          {label === identity.displayLabel ? identityInitial(identity) : '?'}
         </span>
       )}
       <div className="case-identity-copy">
         <Heading className={headingLevel === 1 ? 'page-title' : undefined}>
-          {href ? <a href={href}>{identity.displayLabel}</a> : identity.displayLabel}
+          {href ? (
+            <a href={href}>
+              <bdi>{label}</bdi>
+            </a>
+          ) : (
+            <bdi>{label}</bdi>
+          )}
         </Heading>
         <div className="identity-facts" aria-label="Discord identity">
           {facts.map(([label, value]) => (
             <span className="identity-fact" key={`${label}-${value}`}>
               <span className="muted">{label}</span>
-              <strong>{value}</strong>
+              <strong>
+                <bdi>{value}</bdi>
+              </strong>
             </span>
           ))}
+          {label !== identity.id && (
+            <details className="identity-fact">
+              <summary className="muted">Discord ID</summary>
+              <code>{identity.id}</code>
+            </details>
+          )}
         </div>
       </div>
     </div>

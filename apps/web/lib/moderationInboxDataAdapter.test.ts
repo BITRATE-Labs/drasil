@@ -100,6 +100,21 @@ const baseQueueRow: ModerationQueueRow = {
 };
 
 describe('moderationInboxDataAdapter', () => {
+  it.each(['user_report', 'honeypot_role'])(
+    'does not present a %s event as certainty of misconduct',
+    (latestDetectionType) => {
+      const item = caseSummaryToInboxItem({ ...baseCase, latestDetectionType, confidence: 1 });
+      expect(item.signalLabel).toBeNull();
+      expect(item.summary).toBeTruthy();
+      const mirror = parseModerationQueueRow({
+        ...baseQueueRow,
+        detection_type: latestDetectionType,
+        detection_confidence: 1,
+      });
+      expect(mirror).toBeTruthy();
+      expect(mirror?.signalLabel).toBeNull();
+    }
+  );
   it('converts active case summaries into inbox case items', () => {
     const item = caseSummaryToInboxItem({
       ...baseCase,
@@ -136,6 +151,28 @@ describe('moderationInboxDataAdapter', () => {
         captchaChallenge: expect.objectContaining({ status: 'pending' }),
         allowedActions: ['view_case', 'view_history', 'verify_user', 'refresh_notification'],
       })
+    );
+  });
+
+  it('matches report subjects to an active case only for the same server and confirmed member', () => {
+    const report = { ...baseReport, targetUserId: baseCase.userId };
+    expect(reportQueueItemToInboxItem(report, baseCase).subject).toMatchObject({
+      userId: baseCase.userId,
+      displayLabel: 'Stored User',
+      secondaryLabel: 'Reporter reporter-1',
+    });
+    for (const other of [
+      { ...baseCase, guildId: 'another-guild' },
+      { ...baseCase, userId: 'another-user' },
+      { ...baseCase, userIdentity: { ...baseCase.userIdentity, id: 'another-user' } },
+    ]) {
+      expect(reportQueueItemToInboxItem(report, other).subject).toEqual(
+        reportQueueItemToInboxItem(report).subject
+      );
+    }
+    const unconfirmed = { ...report, targetUserId: null, reporterId: baseCase.userId };
+    expect(reportQueueItemToInboxItem(unconfirmed, baseCase).subject.displayLabel).toBe(
+      'Unknown report target'
     );
   });
 

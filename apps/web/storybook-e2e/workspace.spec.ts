@@ -40,6 +40,7 @@ test('filter changes retain target, reason draft and confirmation, browser Back 
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
   await page.goBack();
   await expect(page.getByLabel('Search inbox')).toHaveValue('');
+  await page.getByRole('button', { name: /^Filters/ }).click();
   await page.getByLabel('Inbox freshness').selectOption('stale');
   await expect(page.getByRole('region', { name: 'Selected inbox item' })).toContainText(
     'Complete detection source text'
@@ -176,7 +177,7 @@ test('eligibility loss closes confirmation and explains the change without submi
   await page.getByRole('button', { name: 'Ban member', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Reason', { exact: true }).fill('Preserve this draft');
-  await dialog.getByLabel('Confirm Ban member').check();
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0);
   // A live update may arrive while the modal owns focus.
   await page.getByRole('button', { name: 'Revoke selected eligibility' }).evaluate((button) => {
     if (button instanceof HTMLButtonElement) button.click();

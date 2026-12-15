@@ -1,3 +1,4 @@
+import { isAdvertisingReview } from '../utils/detectionEventAccounting';
 import { formatReportIdentity } from '../utils/reportIdentityPresentation';
 import { buildReportIntakeAdminActionsCustomId } from '../utils/reportIntakeAdminActions';
 import { getCaseResponderSettings } from '../utils/caseResponderSettings';
@@ -55,6 +56,7 @@ const QUEUE_PREVIEW_MAX_LENGTH = 700;
 const MODERATION_QUEUE_RECONCILIATION_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 interface QueueTextChannel {
+  readonly guildId?: string;
   readonly id: string;
   send(options: MessageCreateOptions): Promise<Message>;
   messages: {
@@ -68,6 +70,11 @@ interface QueueMessagePayload {
   readonly allowedMentions: MessageCreateOptions['allowedMentions'];
   readonly embeds: NonNullable<MessageCreateOptions['embeds']>;
   readonly components: NonNullable<MessageCreateOptions['components']>;
+}
+
+export interface ScreeningMirror {
+  readonly channelId: string;
+  readonly episodes: ReadonlyMap<string, number>;
 }
 
 export interface IModerationQueueService {
@@ -92,7 +99,7 @@ export interface IModerationQueueService {
     members: ServerMember[],
     thresholdDays: number,
     now?: Date
-  ): Promise<void>;
+  ): Promise<ScreeningMirror | null>;
   deletePendingScreeningMember(serverId: string, userId: string): Promise<void>;
   recordSupportThreadAttention(
     verificationEvent: VerificationEvent,
@@ -361,17 +368,16 @@ export class ModerationQueueService implements IModerationQueueService {
     members: ServerMember[],
     thresholdDays: number,
     now: Date = new Date()
-  ): Promise<void> {
-    if (members.length === 0) {
-      return;
-    }
-
-    const serverConfig = await this.configService.getServerConfig(serverId);
+  ): Promise<ScreeningMirror | null> {
+    if (!members.length) return null;
+    const serverConfig = await this.configService.getServerConfig(serverId, {
+      forceRefresh: true,
+      failOnReadError: true,
+    });
     const queueChannel = await this.getQueueChannel(serverConfig.settings);
-    if (!queueChannel) {
-      return;
-    }
+    if (!queueChannel || queueChannel.guildId !== serverId) return null;
 
+    const episodes = new Map<string, number>();
     for (const member of members) {
       if (member.server_id !== serverId) {
         continue;
@@ -382,8 +388,17 @@ export class ModerationQueueService implements IModerationQueueService {
         continue;
       }
 
-      await this.upsertPendingScreeningMemberInQueue(member, thresholdDays, now, queueChannel);
+      const delivered = await this.upsertPendingScreeningMemberInQueue(
+        member,
+        thresholdDays,
+        now,
+        queueChannel
+      );
+      if (delivered) episodes.set(member.user_id, member.discord_member_pending_since.getTime());
     }
+    // Mirror delivery can succeed even when a responder cannot follow a channel link.
+    const readable = await this.staffChannel(queueChannel.id, serverConfig, 'screening');
+    return readable ? { channelId: queueChannel.id, episodes } : null;
   }
 
   private async upsertPendingScreeningMemberInQueue(
@@ -391,11 +406,11 @@ export class ModerationQueueService implements IModerationQueueService {
     thresholdDays: number,
     now: Date,
     queueChannel: QueueTextChannel
-  ): Promise<void> {
+  ): Promise<boolean> {
     const pendingSince = member.discord_member_pending_since;
     if (!pendingSince) {
       await this.deletePendingScreeningMember(member.server_id, member.user_id);
-      return;
+      return false;
     }
 
     const item = await this.moderationQueueRepository.upsert({
@@ -414,13 +429,13 @@ export class ModerationQueueService implements IModerationQueueService {
       queueChannel,
       this.buildPendingScreeningPayload(member, thresholdDays, now)
     );
-    if (message) {
-      await this.moderationQueueRepository.updateDiscordMessage(
-        item.id,
-        message.channelId,
-        message.id
-      );
-    }
+    if (!message) return false;
+    const saved = await this.moderationQueueRepository.updateDiscordMessage(
+      item.id,
+      message.channelId,
+      message.id
+    );
+    return saved?.queue_channel_id === queueChannel.id && saved.queue_message_id === message.id;
   }
 
   public async deletePendingScreeningMember(serverId: string, userId: string): Promise<void> {
@@ -547,12 +562,12 @@ export class ModerationQueueService implements IModerationQueueService {
       typeof identity.delivery_channel_id === 'string'
         ? identity.delivery_channel_id
         : (existing?.queue_channel_id ?? getModerationQueueSettings(config.settings).channelId);
-    let channel = preferred ? await this.reportReviewChannel(preferred, config) : null;
+    let channel = preferred ? await this.staffChannel(preferred, config, 'report') : null;
     // An uncertain send must be reconciled in its original destination before falling back.
     if (!channel && identity.send_reserved === true && !existing?.queue_message_id)
       return unavailable;
     if (!channel && config.admin_channel_id)
-      channel = await this.reportReviewChannel(config.admin_channel_id, config);
+      channel = await this.staffChannel(config.admin_channel_id, config, 'report');
     const beforeSave = await this.intakeRepository?.findById(current.id);
     if (
       !beforeSave ||
@@ -740,7 +755,11 @@ export class ModerationQueueService implements IModerationQueueService {
     );
   }
 
-  private async reportReviewChannel(id: string, config: Server): Promise<QueueTextChannel | null> {
+  private async staffChannel(
+    id: string,
+    config: Server,
+    purpose: 'report' | 'screening'
+  ): Promise<QueueTextChannel | null> {
     const channel = await this.client.channels.fetch(id).catch(() => null);
     if (
       !channel ||
@@ -768,6 +787,7 @@ export class ModerationQueueService implements IModerationQueueService {
       ...getCaseResponderSettings(config.settings).roleIds,
       ...(config.admin_notification_role_id ? [config.admin_notification_role_id] : []),
     ]);
+    if (purpose === 'screening' && !explicitIds.size) return null;
     const audience = explicitIds.size
       ? [...explicitIds].map((id) => roles.get(id))
       : [...roles.values()].filter(
@@ -1103,10 +1123,15 @@ export class ModerationQueueService implements IModerationQueueService {
       };
     }
     const detectedAt = new Date(detectionEvent.detected_at);
+    const advertising = isAdvertisingReview(detectionEvent);
     const embed = new EmbedBuilder()
       .setColor(0xffc107)
-      .setTitle('Observed Alert Pending Review')
-      .setDescription(`<@${detectionEvent.user_id}> has an un-actioned observed suspicious alert.`)
+      .setTitle(advertising ? 'Review advertising' : 'Observed Alert Pending Review')
+      .setDescription(
+        advertising
+          ? `Check <@${detectionEvent.user_id}>'s offer against the advertising rule. No case was opened.`
+          : `<@${detectionEvent.user_id}> has an un-actioned observed suspicious alert.`
+      )
       .addFields(
         {
           name: 'User',
@@ -1114,12 +1139,16 @@ export class ModerationQueueService implements IModerationQueueService {
           inline: false,
         },
         { name: 'Detection', value: `\`${detectionEvent.id}\``, inline: false },
-        { name: 'Type', value: `\`${detectionEvent.detection_type}\``, inline: true },
-        {
-          name: 'Confidence',
-          value: `${Math.round(detectionEvent.confidence * 100)}%`,
-          inline: true,
-        },
+        ...(advertising
+          ? []
+          : [
+              { name: 'Type', value: `\`${detectionEvent.detection_type}\``, inline: true },
+              {
+                name: 'Confidence',
+                value: `${Math.round(detectionEvent.confidence * 100)}%`,
+                inline: true,
+              },
+            ]),
         { name: 'Detected', value: this.formatTimestamp(detectedAt), inline: true },
         {
           name: 'Reasons',

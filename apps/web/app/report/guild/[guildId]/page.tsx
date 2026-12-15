@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import styles from './ReportForm.module.css';
 import { redirect } from 'next/navigation';
 import {
   closeOpenReportIntakeFromWeb,
@@ -62,63 +63,48 @@ export default async function GuildReportPage({ params, searchParams }: PageProp
       actions={
         <>
           <Link className="button secondary" href="/report">
-            Report Servers
+            Change server
           </Link>
           <AccountControl username={session.username} />
         </>
       }
     >
-      <main className="shell stack">
-        <section className="panel stack">
-          <div className="section-heading">
-            <span className={reportDestinationAvailable ? 'status ok' : 'status warning'}>
-              {reportDestinationAvailable ? 'Report enabled' : 'Unavailable'}
-            </span>
-            <h1 className="page-title">{guild?.name ?? 'Server Report'}</h1>
-            <p className="lede">
-              Submit a Discord user ID for moderator review in this server. Drasil will verify the
-              target is still a member before creating the report.
+      <main className={`shell ${styles.report}`}>
+        <header>
+          <h1>{guild?.name ?? 'Server report'}</h1>
+          {reportDestinationAvailable && <p>Report a member to this server’s moderators.</p>}
+        </header>
+        {queuedTarget && (
+          <section className={styles.receipt} role="status">
+            <h2>Report queued</h2>
+            <p>
+              Drasil will check that the account still belongs to this server before sending the
+              report to moderators.
             </p>
-          </div>
-          {queuedTarget ? (
-            <div className="card">
-              <span className="status ok">Report queued</span>
-              <h2>Report queued for {queuedTarget}</h2>
-              <p className="muted">
-                Moderators will review the report through the same queue used by Discord reports.
-              </p>
-            </div>
-          ) : null}
-          {guidedQueued ? (
-            <div className="card">
-              <span className="status ok">Guided report queued</span>
-              <h2>Private report thread requested</h2>
-              <p className="muted">
-                Drasil will open or reuse a private report intake thread in Discord.
-              </p>
-            </div>
-          ) : null}
-          {closeQueued ? (
-            <div className="card">
-              <span className="status ok">Report intake close queued</span>
-              <h2>Close request queued</h2>
-              <p className="muted">
-                Drasil will close the intake through the same Discord thread workflow.
-              </p>
-            </div>
-          ) : null}
-        </section>
-
+            <details>
+              <summary>Reported account</summary>Discord user ID <code>{queuedTarget}</code>
+            </details>
+          </section>
+        )}
+        {guidedQueued && (
+          <section className={styles.receipt} role="status">
+            <h2>Private report thread requested</h2>
+            <p>Drasil will open a private thread in Discord or use your existing one.</p>
+          </section>
+        )}
+        {closeQueued && (
+          <section className={styles.receipt} role="status">
+            <h2>Close request queued</h2>
+            <p>Drasil will process your request in Discord.</p>
+          </section>
+        )}
         {reportDestinationAvailable ? (
           <>
             {openIntake ? (
               <form action={closeIntakeAction} className="panel stack">
                 <div className="section-heading compact-heading">
-                  <span className="status warning">Open report thread</span>
-                  <h2>Open Report Thread</h2>
-                  <p className="muted">
-                    Continue in Discord or close the open intake before starting over.
-                  </p>
+                  <h2>Your open report</h2>
+                  <p className="muted">Continue in Discord or close this report to start over.</p>
                 </div>
                 <input name="reportIntakeId" type="hidden" value={openIntake.id} />
                 <div className="actions">
@@ -128,7 +114,7 @@ export default async function GuildReportPage({ params, searchParams }: PageProp
                     </Link>
                   ) : null}
                   <span className="muted">
-                    Status: {openIntake.statusLabel ?? openIntake.status.split('_').join(' ')}
+                    {openIntake.statusLabel ?? openIntake.status.split('_').join(' ')}
                   </span>
                   {openIntake.identityReview ? (
                     <>
@@ -148,13 +134,13 @@ export default async function GuildReportPage({ params, searchParams }: PageProp
                 </div>
                 <div className="actions">
                   <label>
-                    <input name="confirmCloseIntake" required type="checkbox" /> Close this report
-                    intake
+                    <input name="confirmCloseIntake" required type="checkbox" /> Close my current
+                    report
                   </label>
                 </div>
                 <div className="actions">
                   <button className="button secondary" type="submit">
-                    Queue close report
+                    Request closure
                   </button>
                 </div>
               </form>
@@ -162,10 +148,11 @@ export default async function GuildReportPage({ params, searchParams }: PageProp
 
             <form action={guidedIntakeAction} className="panel stack">
               <div className="section-heading compact-heading">
-                <h2>Guided Report Thread</h2>
+                <h2>Share evidence in Discord</h2>
                 <p className="muted">
-                  Open a private Discord thread to collect message links, screenshots, and target
-                  confirmation before anything is submitted.
+                  {guidedIntakeChannelId
+                    ? 'Add message links or screenshots in a private thread. Drasil will help identify the member before you submit.'
+                    : 'This server hasn’t set up private report threads. You can still report a member by ID below.'}
                 </p>
               </div>
               <div className="actions">
@@ -176,19 +163,15 @@ export default async function GuildReportPage({ params, searchParams }: PageProp
                 >
                   Start guided report
                 </button>
-                <p className="muted">
-                  {guidedIntakeChannelId
-                    ? 'Thread parent: configured report instructions channel.'
-                    : 'A report instructions channel must be configured first.'}
-                </p>
               </div>
             </form>
 
             <form action={submitAction} className="panel stack">
               <div className="section-heading compact-heading">
-                <h2>Direct User Report</h2>
+                <h2>Report by Discord ID</h2>
                 <p className="muted">
-                  Use the numeric Discord user ID for the account you want moderators to review.
+                  If you know the member’s ID, send a report here. Drasil checks that the account is
+                  still in the server.
                 </p>
               </div>
               <div className="form-grid">
@@ -200,7 +183,7 @@ export default async function GuildReportPage({ params, searchParams }: PageProp
                     inputMode="numeric"
                     name="targetUserId"
                     pattern="[0-9]{15,22}"
-                    placeholder="123456789012345678"
+                    placeholder="Paste the member’s ID"
                     required
                   />
                 </div>
@@ -226,16 +209,14 @@ export default async function GuildReportPage({ params, searchParams }: PageProp
                 <button className="button" type="submit">
                   Submit report
                 </button>
-                <p className="muted">Signed in as {session.username}.</p>
               </div>
             </form>
           </>
         ) : (
           <section className="panel stack">
-            <h2>Report destination unavailable</h2>
+            <h2>Reports unavailable</h2>
             <p className="muted">
-              This server is not shared with the signed-in Discord account, or Drasil is not active
-              there.
+              Your Discord account must belong to a server with Drasil enabled.
             </p>
             <div className="actions">
               <Link className="button secondary" href="/report">

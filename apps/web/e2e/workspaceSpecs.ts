@@ -1,0 +1,11 @@
+// Keep database-backed suites out of fixture discovery, even when filtering by tag.
+export const workspaceSpecs = [
+  'moderation-workspace.spec.ts',
+  'workspace-access.spec.ts',
+  'workspace-entrypoints.spec.ts',
+  'case-flow.spec.ts',
+  'case-rules.spec.ts',
+  'report-ban.spec.ts',
+  'message-cleanup.spec.ts',
+  'restriction-audit.spec.ts',
+];

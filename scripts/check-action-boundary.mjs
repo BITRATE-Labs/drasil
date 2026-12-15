@@ -17,6 +17,7 @@ export const mutationMethods = {
   'apps/web/lib/mcp/endpoint.ts': ['handleMcpRequest'],
   'src/controllers/InteractionHandler.ts': [
     'handleQueueAcknowledgeButtonInteraction',
+    'handleCurrentCaseReview',
     'executeCaptchaAction',
     'executeConfirmedAdminAction',
     'executeDetectionAction',

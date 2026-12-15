@@ -16,15 +16,22 @@ for (const surface of ['inbox', 'canonical'] as const)
     for (const label of ['Verify member', 'Close case']) {
       await page.getByRole('button', { name: label, exact: true }).click();
       const dialog = page.getByRole('dialog');
-      await expect(dialog).toContainText(`Server ID ${id.guild}`);
-      await expect(dialog).toContainText('all pending cases for this member in this server');
-      await expect(dialog).toContainText(
-        'restore eligible snapshotted roles under current role policy'
+      await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+      await expect(dialog.getByRole('button', { name: label, exact: true })).toHaveAttribute(
+        'name',
+        'confirmAction'
       );
+      await expect(dialog).toContainText('Case member');
+      await expect(dialog).toContainText('Moderation test server');
+      for (const value of [id.guild, id.member, id.case]) {
+        await expect(dialog.getByText(value, { exact: true })).toBeHidden();
+      }
+      await dialog.getByText('Account details', { exact: true }).click();
+      await expect(dialog).toContainText(`Server ID ${id.guild}`);
+      await expect(dialog).toContainText('all open cases for this member on this server');
+      await expect(dialog).toContainText('try to restore eligible roles');
       if (label === 'Close case')
-        await expect(dialog).toContainText(
-          'Close cannot release active compromised-account quarantine'
-        );
+        await expect(dialog).toContainText('Account recovery restrictions stay in place');
       await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
     }
     await fixtures.pool.query(
@@ -33,13 +40,121 @@ for (const surface of ['inbox', 'canonical'] as const)
     );
     await page.reload();
     await page.getByRole('button', { name: 'Verify and release', exact: true }).first().click();
+    await expect(page.getByRole('dialog').getByRole('checkbox')).not.toBeChecked();
     await expect(page.getByRole('dialog')).toContainText('Confirm account recovery');
     await expect(page.getByRole('dialog')).toContainText(
-      'all pending cases for this member in this server'
+      'all open cases for this member on this server'
     );
     await expect(page.getByRole('dialog')).toContainText(`Server ID ${id.guild}`);
     await page.screenshot({ path: testInfo.outputPath('confirmation.png'), fullPage: true });
   });
+
+for (const [label, actionType, reason] of [
+  ['Ban member', 'ban_case_user', 'Repeated links\nafter a warning'],
+  ['Kick member', 'kick_case_user', null],
+] as const)
+  test(`the final ${label} press queues one case request with the server's reason policy`, async ({
+    page,
+  }) => {
+    const path = reason ? `inbox?selected=case:${id.case}` : `cases/${id.case}`;
+    await page.goto(`/admin/guild/${id.guild}/${path}`);
+    const trigger = page
+      .getByRole('region', { name: 'Case decisions' })
+      .getByRole('button', { name: label, exact: true });
+    const dialog = page.getByRole('dialog', { name: label, exact: true });
+    const submit = dialog.getByRole('button', { name: label, exact: true });
+    const editor = dialog.getByLabel('Reason', { exact: true });
+    const requests = async () =>
+      (
+        await fixtures.pool.query(
+          `select action_type, target_user_id, status, metadata->>'reason' as reason,
+                metadata->'expected_case_revision' as revision, actor_id
+         from moderation_action_requests where server_id=$1 and verification_event_id=$2`,
+          [id.guild, id.case]
+        )
+      ).rows;
+
+    await trigger.press('Enter');
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+    await expect(dialog).toContainText('Case member');
+    await expect(dialog).toContainText('Moderation test server');
+    const details = dialog.getByText('Account details', { exact: true });
+    const memberId = dialog.getByText(id.member, { exact: true });
+    await expect(memberId).toBeHidden();
+    await details.press('Enter');
+    await expect(memberId).toBeVisible();
+    await expect(dialog).toContainText(`Member ID ${id.member}`);
+    await expect(dialog).toContainText(`Server ID ${id.guild}`);
+    await expect(dialog).toContainText(`Case ID ${id.case}`);
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+    await trigger.click();
+    await expect(memberId).toBeHidden();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(trigger).toBeFocused();
+    expect(await requests()).toEqual([]);
+
+    await trigger.click();
+    if (reason) {
+      await submit.click();
+      await expect(editor).toBeFocused();
+      await editor.fill('Repeated links');
+      await editor.press('End');
+      await editor.press('Enter');
+      await editor.pressSequentially('after a warning');
+      await expect(editor).toHaveValue(reason);
+      expect(await requests()).toEqual([]);
+      await submit.press('Enter');
+    } else {
+      await expect(editor).toHaveValue('');
+      await submit.click();
+    }
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole('status').filter({ hasText: 'Request queued.' })).toBeVisible();
+    await expect(trigger).toBeDisabled();
+    expect(await requests()).toEqual([
+      {
+        action_type: actionType,
+        target_user_id: id.member,
+        actor_id: id.actor,
+        revision: 0,
+        status: 'queued',
+        // Native form transport can encode the textarea's single line break as CRLF.
+        reason:
+          reason === null ? null : expect.stringMatching(/^Repeated links\r?\nafter a warning$/),
+      },
+    ]);
+  });
+
+test('observed alert actions identify the queued member and use the current reason policy', async ({
+  page,
+}) => {
+  await fixtures.pool.query(
+    `update servers set settings=settings || '{"observed_action_kick_enabled":true}'::jsonb where guild_id=$1`,
+    [id.guild]
+  );
+  await page.goto(`/admin/guild/${id.guild}/inbox?selected=detection:${id.observed}`);
+  const selected = page.getByRole('region', { name: 'Selected inbox item' });
+  await expect(selected.getByRole('heading', { name: 'Case member', exact: true })).toBeVisible();
+  const header = selected.locator('article > header').first();
+  await expect(header.getByText(id.member, { exact: true })).toBeHidden();
+  await header.getByText('Account details').click();
+  await expect(header.getByText(id.member, { exact: true })).toBeVisible();
+  for (const [label, reason] of [
+    ['Ban member', 'required'],
+    ['Kick member', 'optional'],
+  ]) {
+    await page.getByRole('button', { name: label, exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: label, exact: true });
+    await expect(dialog).toContainText('Case member');
+    await expect(dialog).toContainText(`Member ID ${id.member}`);
+    await expect(dialog).toContainText(`Alert ID ${id.observed}`);
+    await expect(dialog).toContainText(`Reason (${reason})`);
+    await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+  }
+});
 
 test('recovery and breach links select actual attention records with labelled source dates', async ({
   page,
@@ -245,7 +360,9 @@ test('review report, cancel then confirm dismissal, explicitly continue to a cas
     if (message.type() === 'error') errors.push(message.text());
   });
   await page.goto(`/admin/guild/${id.guild}/inbox?kind=all&freshness=all&sort=oldest`);
-  await expect(page.getByRole('combobox', { name: 'Inbox kind' })).toHaveValue('all');
+  await expect(page.getByRole('combobox', { name: 'Inbox kind', includeHidden: true })).toHaveValue(
+    'all'
+  );
   await page.locator(`[data-inbox-item="report:${id.report}"]`).click();
   const selected = page.getByRole('region', { name: 'Selected inbox item' });
   await expect(selected.getByText(fullStatement, { exact: true })).toBeVisible();
@@ -264,6 +381,7 @@ test('review report, cancel then confirm dismissal, explicitly continue to a cas
   ).toBeVisible();
   await expect(page).toHaveURL(/selected=/);
   await page.getByRole('button', { name: 'Next item', exact: true }).click();
+  await page.getByRole('button', { name: /^Filters/ }).click();
   await page.getByRole('combobox', { name: 'Inbox kind' }).selectOption('case');
   await page.getByRole('region', { name: 'Inbox queue' }).getByRole('link').first().click();
   await page.getByRole('link', { name: 'Open case', exact: true }).click();
@@ -276,8 +394,10 @@ test('review report, cancel then confirm dismissal, explicitly continue to a cas
   ).toBeVisible();
   await page.getByRole('button', { name: 'Back to source', exact: true }).click();
   await page.getByRole('button', { name: 'Verify member', exact: true }).click();
-  await page.getByRole('checkbox').check();
-  await page.getByRole('button', { name: 'Confirm Verify member' }).click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Verify member', exact: true })
+    .click();
   await expect
     .poll(async () =>
       Number(
@@ -296,8 +416,12 @@ test('review report, cancel then confirm dismissal, explicitly continue to a cas
     .getByRole('link', { name: /Back to inbox/ })
     .first()
     .click();
-  await expect(page.getByRole('combobox', { name: 'Inbox kind' })).toHaveValue('case');
-  await expect(page.getByRole('combobox', { name: 'Inbox sort' })).toHaveValue('oldest');
+  await expect(page.getByRole('combobox', { name: 'Inbox kind', includeHidden: true })).toHaveValue(
+    'case'
+  );
+  await expect(page.getByRole('combobox', { name: 'Inbox sort', includeHidden: true })).toHaveValue(
+    'oldest'
+  );
   await expect(page).not.toHaveURL(/selected=/);
   await expect(page.getByText('No inbox items match these filters.', { exact: true })).toHaveCount(
     1
@@ -316,7 +440,9 @@ for (const kind of [
 ]) {
   test(`release matrix: ${kind} is readable through the selected HTTP route`, async ({ page }) => {
     await page.goto(`/admin/guild/${id.guild}/inbox?kind=${kind}&freshness=all`);
-    await expect(page.getByRole('combobox', { name: 'Inbox kind' })).toHaveValue(kind);
+    await expect(
+      page.getByRole('combobox', { name: 'Inbox kind', includeHidden: true })
+    ).toHaveValue(kind);
     await page.getByRole('region', { name: 'Inbox queue' }).getByRole('link').first().click();
     await expect(
       page.getByRole('region', { name: 'Selected inbox item' }).getByRole('heading', { level: 1 })
@@ -375,7 +501,11 @@ test('early reporter reply and breach preserve distinct identities; screening ha
   await expect(page.getByText('Target not confirmed', { exact: true })).toBeVisible();
   await page.goto(`/admin/guild/${id.guild}/inbox?selected=queue:${id.breach}`);
   await expect(selected.getByText('Containment breach', { exact: true })).toBeVisible();
-  await expect(selected.getByText(`Member ID ${id.member}`, { exact: true })).toBeVisible();
+  await expect(selected.getByText(id.member, { exact: true }).first()).not.toBeVisible();
+  await selected.getByText('Account details', { exact: true }).first().click();
+  await expect(
+    selected.locator('header code').filter({ hasText: id.member }).first()
+  ).toBeVisible();
   await page.goto(`/admin/guild/${id.guild}/inbox?selected=queue:${id.screening}`);
   await expect(
     selected.getByRole('heading', { name: 'Discord membership screening' })
@@ -459,8 +589,10 @@ test('concurrent resolution rejects the captured decision and keeps selected evi
     "update verification_events set status='verified',resolved_at=now() where id=$1",
     [id.case]
   );
-  await page.getByRole('dialog').getByRole('checkbox').check();
-  await page.getByRole('button', { name: 'Confirm Verify member', exact: true }).click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Verify member', exact: true })
+    .click();
   await expect(page.getByText(/Case action is no longer available/)).toBeVisible();
   await expect(page.getByText(fullSource, { exact: true }).first()).toBeVisible();
   expect(
@@ -502,8 +634,9 @@ for (const outcome of ['failed', 'unknown'] as const)
       .getByRole('dialog')
       .getByLabel('Reason', { exact: true })
       .fill('Reviewed the complete source.');
-    await page.getByRole('dialog').getByRole('checkbox').check();
-    await page.getByRole('button', { name: 'Confirm Ban member', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Ban member', exact: true }).click();
     await expect
       .poll(async () =>
         Number(
@@ -843,8 +976,10 @@ test('selected reads and confirmed mutations reauthorize after initial page acce
   expect(response.status()).toBe(403);
   fixtures.setSelectedAuthority(true, '8');
   fixtures.setUnauthorized(true);
-  await page.getByRole('dialog').getByRole('checkbox').check();
-  await page.getByRole('button', { name: 'Confirm Verify member', exact: true }).click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Verify member', exact: true })
+    .click();
   await expect(page.getByRole('alert')).toBeVisible();
   expect(
     Number(
@@ -865,8 +1000,12 @@ test('native Back restores the filtered selection after canonical record navigat
   await page.getByRole('link', { name: 'Open case', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Case member', exact: true })).toBeVisible();
   await page.goBack();
-  await expect(page.getByRole('combobox', { name: 'Inbox kind' })).toHaveValue('case');
-  await expect(page.getByRole('combobox', { name: 'Inbox sort' })).toHaveValue('oldest');
+  await expect(page.getByRole('combobox', { name: 'Inbox kind', includeHidden: true })).toHaveValue(
+    'case'
+  );
+  await expect(page.getByRole('combobox', { name: 'Inbox sort', includeHidden: true })).toHaveValue(
+    'oldest'
+  );
   await expect(page).toHaveURL(new RegExp(`selected=case(?:%3A|:)${id.case}`));
   await expect(
     page

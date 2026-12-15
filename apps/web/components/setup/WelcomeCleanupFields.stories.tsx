@@ -68,3 +68,15 @@ export const BotSearch: Story = {
           : [],
   },
 };
+export const DelayedSearch: Story = {
+  args: {
+    botId: '123456789012345678',
+    bots: [{ id: '123456789012345678', name: 'Saved Bot' }],
+    searchBots: async (query) => {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      if (query === 'failure') throw new Error('Lookup unavailable');
+      if (query === 'none') return [];
+      return [{ id: '123456789012345679', name: query ? 'Helper Bot' : 'Known Bot' }];
+    },
+  },
+};

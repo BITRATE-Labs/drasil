@@ -67,6 +67,12 @@ export function buildAdminCaseDetailUrl(guildId: string, caseId: string): string
   );
 }
 
+export function buildCaseRulesUrl(guildId: string, caseId: string): string | null {
+  return buildPublicWebUrl(
+    `/admin/guild/${encodeURIComponent(guildId)}/rules?${new URLSearchParams({ caseId })}`
+  );
+}
+
 export function buildCaptchaChallengeUrl(token: string): string | null {
   const baseUrl = getConfiguredPublicWebBaseUrl(CAPTCHA_PUBLIC_WEB_URL_ENV_NAMES);
   if (!baseUrl) {

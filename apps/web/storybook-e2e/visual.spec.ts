@@ -69,6 +69,7 @@ test('Turnstile script failure offers retry and moderator assistance @storybook-
     return route.abort();
   });
   await gotoStory(page, 'security-checks-turnstile--script-failure');
+  await expect(page.getByRole('link', { name: 'Drasil', exact: true })).toBeVisible();
   await expect(page.getByText(/ask a moderator/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Submit', exact: true })).toBeDisabled();

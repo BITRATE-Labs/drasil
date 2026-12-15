@@ -16,18 +16,27 @@ async function chrome(page: Page) {
 }
 
 test('entrypoints retain brand, account and active workspace destinations', async ({ page }) => {
+  const signIns: string[] = [];
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/auth/discord') signIns.push(request.url());
+  });
   await page.goto('/');
+  const openWorkspace = page.getByRole('link', { name: 'Open moderation workspace', exact: true });
+  await openWorkspace.hover();
+  await page.waitForLoadState('networkidle');
+  expect(signIns).toEqual([]);
   await chrome(page);
-  await expect(
-    page.getByRole('link', { name: 'Open moderation workspace', exact: true })
-  ).toHaveAttribute('href', '/api/auth/discord?returnTo=/admin');
-  await page.goto('/admin');
+  await expect(openWorkspace).toHaveAttribute('href', '/admin');
+  await openWorkspace.click();
+  await expect(page).toHaveURL('/admin');
+  expect(signIns).toEqual([]);
   await chrome(page);
   await expect(page.getByText('Test moderator', { exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Inbox', exact: true }).click();
   for (const [label, path] of [
     ['Inbox', 'inbox'],
     ['History', 'history'],
+    ['Rules', 'rules'],
     ['Settings', 'setup'],
     ['Operations', 'operations'],
   ]) {
@@ -52,8 +61,24 @@ test('entrypoints retain brand, account and active workspace destinations', asyn
       .getByRole('navigation', { name: 'Workspace', exact: true })
       .locator('[aria-current="page"]')
   ).toHaveText('History');
-  await page.getByRole('link', { name: 'Switch server', exact: true }).click();
+  await page
+    .getByRole('link', { name: 'Moderation test server, switch server', exact: true })
+    .click();
   await expect(page.getByRole('heading', { name: 'Choose a Server' })).toBeVisible();
+});
+
+test('signed-out visitors return to their original destination after Discord sign-in', async ({
+  context,
+  page,
+}) => {
+  await context.clearCookies();
+  for (const destination of ['/admin', '/report']) {
+    const response = await page.request.get(destination, { maxRedirects: 0 });
+    expect(response.status()).toBe(307);
+    const signIn = new URL(response.headers().location, response.url());
+    expect(signIn.pathname).toBe('/api/auth/discord');
+    expect(signIn.searchParams.get('returnTo')).toBe(destination);
+  }
 });
 
 test('mobile menu restores keyboard focus and theme persists through public reporting', async ({
@@ -73,13 +98,15 @@ test('mobile menu restores keyboard focus and theme persists through public repo
   await expect(menu).toBeFocused();
   await page.getByRole('button', { name: 'Toggle light and dark mode' }).click();
   const theme = await page.locator('html').getAttribute('data-theme');
-  await page.goto('/report');
+  await page.goto('/');
+  await page.getByRole('link', { name: 'Report a user', exact: true }).click();
+  await expect(page).toHaveURL('/report');
   await chrome(page);
   await expect(page.locator('html')).toHaveAttribute('data-theme', theme!);
-  await page.getByRole('link', { name: 'Report User', exact: true }).click();
+  await page.getByRole('link', { name: 'Start report', exact: true }).click();
   await chrome(page);
   await expect(page.getByRole('button', { name: 'Submit report', exact: true })).toBeVisible();
-  await page.getByRole('link', { name: 'Report Servers', exact: true }).click();
+  await page.getByRole('link', { name: 'Change server', exact: true }).click();
   await expect(page).toHaveURL('/report');
 });
 
@@ -102,6 +129,28 @@ test('missing pages remain 404 and unexpected reads recover with a fresh GET', a
   await page.getByRole('button', { name: 'Try again' }).click();
   expect((await navigation).method()).toBe('GET');
   await expect(page.getByRole('heading', { name: 'Choose a Server' })).toBeVisible();
+});
+
+test('server settings retain folded fields and reveal a validation error before submission', async ({
+  page,
+}) => {
+  await page.goto(`/admin/guild/${id.guild}/setup`);
+  const group = page.locator('summary').filter({ hasText: 'Detection and response' });
+  const threshold = page.getByLabel('Message burst threshold');
+  await expect(threshold).not.toBeVisible();
+  await group.press('Enter');
+  await threshold.fill('7');
+  await group.click();
+  await expect(threshold).not.toBeVisible();
+  await group.click();
+  await expect(threshold).toHaveValue('7');
+  await threshold.fill('-1');
+  await group.click();
+  await expect(threshold).not.toBeVisible();
+  await page.getByRole('button', { name: 'Save setup', exact: true }).click();
+  await expect(threshold).toBeVisible();
+  await expect(threshold).toBeFocused();
+  await expect(threshold).toHaveValue('-1');
 });
 
 test('entry presentation stays flat and readable in desktop/mobile light/dark', async ({

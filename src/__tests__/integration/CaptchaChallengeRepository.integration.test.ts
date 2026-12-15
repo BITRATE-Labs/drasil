@@ -681,6 +681,15 @@ describeIntegration('CaptchaChallengeRepository (integration)', () => {
   });
 
   it('rediscovers a failed CAPTCHA pass application until it completes', async () => {
+    // Production completion and failure ordering both use the database clock.
+    async function recordPass(id: string, secondsAgo: number): Promise<void> {
+      await prisma.$executeRaw`
+        UPDATE captcha_challenges
+        SET status='passed', passed_at=now() - ${secondsAgo} * interval '1 second',
+          updated_at=now() - ${secondsAgo} * interval '1 second'
+        WHERE id=${id}::uuid
+      `;
+    }
     const { verification } = await createCase(
       'guild-captcha-pass-recovery',
       'user-captcha-pass-recovery'
@@ -694,10 +703,7 @@ describeIntegration('CaptchaChallengeRepository (integration)', () => {
         requestedBy: 'moderator-1',
       })
     );
-    await prisma.captcha_challenges.update({
-      where: { id: challenge.id },
-      data: { status: CaptchaChallengeStatus.PASSED, passed_at: new Date() },
-    });
+    await recordPass(challenge.id, 2);
     const requestInput = {
       serverId: verification.server_id,
       actionType: ModerationActionRequestType.APPLY_CAPTCHA_PASS,
@@ -729,10 +735,7 @@ describeIntegration('CaptchaChallengeRepository (integration)', () => {
         requestedBy: 'moderator-1',
       })
     );
-    await prisma.captcha_challenges.update({
-      where: { id: newerChallenge.id },
-      data: { status: CaptchaChallengeStatus.PASSED, passed_at: new Date() },
-    });
+    await recordPass(newerChallenge.id, 1);
     await requests.fail(queued.id, 'Worker interrupted');
     await expect(challenges.findPassedNeedingApplication(1)).resolves.toEqual([
       expect.objectContaining({ id: newerChallenge.id }),

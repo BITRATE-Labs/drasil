@@ -17,6 +17,7 @@ import {
 } from '../../repositories/reportIntakeProcessing';
 import {
   hasAutomaticResponseAttention,
+  type ExpectedCaseRevision,
   readAutomaticModerationResponse,
   type ReportAnalysisOutcome,
   materializeSetupStoredChange,
@@ -34,6 +35,7 @@ import {
 import type {
   IServerMemberRepository,
   CaseRoleApplicationCompletion,
+  PendingScreeningEpisode,
 } from '../../repositories/ServerMemberRepository';
 import type {
   IServerRepository,
@@ -45,6 +47,7 @@ import {
   type IVerificationEventRepository,
   type TerminalActionCompletion,
   type VerificationReleaseCompletion,
+  type VerificationMetadataPatchOptions,
 } from '../../repositories/VerificationEventRepository';
 import {
   isCompletedBanPresentationUpdate,
@@ -652,6 +655,44 @@ export class InMemoryVerificationEventRepository implements IVerificationEventRe
       .map((event) => ({ ...event }));
   }
 
+  async scheduleCaseReview(
+    expected: VerificationEvent,
+    ownerId: string,
+    reviewAfter: Date
+  ): Promise<VerificationEvent | null> {
+    const event = this.events.find((row) => row.id === expected.id);
+    if (
+      !event ||
+      event.server_id !== expected.server_id ||
+      event.user_id !== expected.user_id ||
+      event.status !== VerificationStatus.PENDING ||
+      event.resolved_at ||
+      event.attention_state !== CaseAttentionState.REVIEW_REQUIRED ||
+      event.case_kind !== CaseKind.STANDARD ||
+      event.containment_status !== CaseContainmentStatus.NOT_APPLICABLE ||
+      event.quarantine_attempt_id ||
+      event.review_after ||
+      event.case_revision !== expected.case_revision ||
+      event.updated_at.getTime() !== expected.updated_at.getTime() ||
+      event.thread_id !== expected.thread_id ||
+      JSON.stringify(event.metadata) !== JSON.stringify(expected.metadata)
+    )
+      return null;
+    const metadata =
+      event.metadata && typeof event.metadata === 'object' && !Array.isArray(event.metadata)
+        ? event.metadata
+        : {};
+    if (
+      metadata.review_owner_id ||
+      metadata.active_moderation_operation != null ||
+      metadata.membership_state === 'left_or_removed'
+    )
+      return null;
+    event.metadata = { ...metadata, review_owner_id: ownerId, review_activity: null };
+    event.review_after = reviewAfter;
+    return { ...event };
+  }
+
   async findReviewablePendingByServer(serverId: string): Promise<VerificationEvent[]> {
     return this.events
       .filter(
@@ -969,7 +1010,8 @@ export class InMemoryVerificationEventRepository implements IVerificationEventRe
 
   public async recordSubjectCaseEvidence(
     id: string,
-    messageId: string
+    messageId: string,
+    replyAt?: Date
   ): Promise<VerificationEvent | null> {
     const eventIndex = this.events.findIndex(
       (event) => event.id === id && event.status === VerificationStatus.PENDING
@@ -997,6 +1039,10 @@ export class InMemoryVerificationEventRepository implements IVerificationEventRe
       case_revision: existing.case_revision + 1,
       metadata: {
         ...metadata,
+        review_activity: {
+          kind: replyAt ? 'reply' : 'evidence',
+          at: (replyAt ?? new Date()).toISOString(),
+        },
         subject_evidence_message_ids: [...subjectEvidenceMessageIds, messageId].slice(
           -SUBJECT_EVIDENCE_MESSAGE_ID_LIMIT
         ),
@@ -1018,8 +1064,25 @@ export class InMemoryVerificationEventRepository implements IVerificationEventRe
       return null;
     }
     const existing = this.events[eventIndex];
+    const metadata =
+      existing.metadata &&
+      typeof existing.metadata === 'object' &&
+      !Array.isArray(existing.metadata)
+        ? { ...existing.metadata }
+        : null;
+    if (
+      metadata &&
+      (existing.review_after ||
+        'review_activity' in metadata ||
+        'support_thread_reminder' in metadata)
+    ) {
+      delete metadata.review_owner_id;
+      metadata.review_activity = null;
+    }
     const reopened: VerificationEvent = {
       ...existing,
+      review_after: null,
+      metadata: metadata ?? existing.metadata,
       status: VerificationStatus.PENDING,
       case_revision: existing.case_revision + 1,
       case_kind: CaseKind.STANDARD,
@@ -1152,12 +1215,16 @@ export class InMemoryVerificationEventRepository implements IVerificationEventRe
     ids: readonly string[],
     serverId: string,
     userId: string,
-    attemptId: string
+    attemptId: string,
+    _reportBanAttempt?: { operationId: string; attemptToken: string },
+    expectedCase?: ExpectedCaseRevision
   ): Promise<VerificationEvent[] | null> {
+    if (expectedCase && !ids.includes(expectedCase.caseId)) return null;
     const eventIndexes = ids.map((id) =>
       this.events.findIndex(
         (event) =>
           event.id === id &&
+          (expectedCase?.caseId !== id || event.case_revision === expectedCase.revision) &&
           event.server_id === serverId &&
           event.user_id === userId &&
           event.status === VerificationStatus.PENDING &&
@@ -1530,11 +1597,7 @@ export class InMemoryVerificationEventRepository implements IVerificationEventRe
   async patchMetadata(
     id: string,
     patch: Record<string, unknown>,
-    options: {
-      touchUpdatedAt?: boolean;
-      expectedPendingThreadId?: string;
-      expectedRepairState?: VerificationEvent['metadata'];
-    } = {}
+    options: VerificationMetadataPatchOptions = {}
   ): Promise<VerificationEvent | null> {
     const eventIndex = this.events.findIndex((event) => event.id === id);
     if (eventIndex === -1) return null;
@@ -1549,6 +1612,41 @@ export class InMemoryVerificationEventRepository implements IVerificationEventRe
       event.metadata && typeof event.metadata === 'object' && !Array.isArray(event.metadata)
         ? event.metadata
         : {};
+    if (
+      options.expectedCaseRevision !== undefined &&
+      (event.status !== VerificationStatus.PENDING ||
+        event.resolved_at ||
+        event.case_revision !== options.expectedCaseRevision)
+    )
+      return null;
+    if (
+      options.expectedTrapConfirmation !== undefined &&
+      !isDeepStrictEqual(
+        metadata.trap_restriction_confirmed ?? null,
+        options.expectedTrapConfirmation
+      )
+    )
+      return null;
+    if (
+      options.expectedTrapRelease !== undefined &&
+      !isDeepStrictEqual(metadata.trap_release ?? null, options.expectedTrapRelease)
+    )
+      return null;
+    if (
+      options.expectedTrapPass &&
+      event.captcha_challenges &&
+      (event.captcha_challenges.id !== options.expectedTrapPass.id ||
+        event.captcha_challenges.generation !== options.expectedTrapPass.generation ||
+        event.captcha_challenges.status !== 'passed')
+    )
+      return null;
+    if (
+      options.expectedTrapHold !== undefined &&
+      (event.status !== VerificationStatus.PENDING ||
+        event.resolved_at ||
+        !isDeepStrictEqual(metadata.trap_check_hold ?? null, options.expectedTrapHold))
+    )
+      return null;
     if (options.expectedRepairState !== undefined) {
       const expected =
         options.expectedRepairState &&
@@ -2586,13 +2684,21 @@ export class InMemoryServerMemberRepository implements IServerMemberRepository {
 
   async markDiscordMemberPendingDigestSent(
     serverId: string,
-    userIds: string[],
+    episodes: PendingScreeningEpisode[],
     sentAt: Date = new Date()
   ): Promise<number> {
-    const userIdSet = new Set(userIds);
+    const since = new Map(
+      episodes.map(({ userId, pendingSince }) => [userId, pendingSince.getTime()])
+    );
     let updatedCount = 0;
     for (const [key, member] of this.members.entries()) {
-      if (member.server_id !== serverId || !userIdSet.has(member.user_id)) {
+      if (
+        member.server_id !== serverId ||
+        !member.discord_member_pending ||
+        member.discord_member_pending_digest_sent_at ||
+        !member.discord_member_pending_since ||
+        since.get(member.user_id) !== member.discord_member_pending_since.getTime()
+      ) {
         continue;
       }
       this.members.set(key, {

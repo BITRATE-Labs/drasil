@@ -20,15 +20,16 @@ export function ActionReceipt(input: ActionReceiptProps) {
   const actor =
     request?.actorUserId ??
     (input.localResult?.kind === 'report_closure' ? input.localResult.result.actor.id : null);
-  return (
-    <div role="status" aria-live="polite" className={styles.receipt} data-kind={presentation.kind}>
-      <p>{presentation.message}</p>
-      {input.historicalCompletion ? (
-        <p>
-          This request already completed for this case. This historical receipt does not start
-          another operation.
-        </p>
-      ) : null}
+  const caseDecision =
+    request?.actionType === 'verify_case_user' || request?.actionType === 'close_case_no_action';
+  const completedCase =
+    caseDecision &&
+    presentation.kind === 'completed' &&
+    input.record &&
+    request.verificationEventId === input.record.id &&
+    request.status === 'completed';
+  const details = (
+    <>
       {requestId ? (
         <p>
           <a
@@ -50,6 +51,35 @@ export function ActionReceipt(input: ActionReceiptProps) {
           />
         </p>
       ) : null}
+    </>
+  );
+  return (
+    <div role="status" aria-live="polite" className={styles.receipt} data-kind={presentation.kind}>
+      <p>
+        {completedCase &&
+        input.record?.status === 'verified' &&
+        request?.actionType === 'verify_case_user'
+          ? 'Member verified. This case is closed.'
+          : completedCase &&
+              input.record?.status === 'closed_no_action' &&
+              request?.actionType === 'close_case_no_action'
+            ? 'Case closed without verification.'
+            : presentation.message}
+      </p>
+      {input.historicalCompletion ? (
+        <p>
+          This request already completed for this case. This historical receipt does not start
+          another operation.
+        </p>
+      ) : null}
+      {caseDecision && (presentation.kind === 'completed' || presentation.kind === 'pending') ? (
+        <details className={styles.audit}>
+          <summary>Request details</summary>
+          {details}
+        </details>
+      ) : (
+        details
+      )}
       {request?.resultSummary ? (
         <p>{request.resultSummary}</p>
       ) : ban?.status === 'ban_outcome_unknown' ? (

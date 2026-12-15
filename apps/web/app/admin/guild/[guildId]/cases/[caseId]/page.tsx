@@ -25,6 +25,7 @@ export default async function RecordPage({
       currentPage="inbox"
     >
       <ModerationRecordRoute
+        guildName={guild.name}
         detail={detail}
         loadedAt={new Date().toISOString()}
         returnHref={workspaceReturnHref(guildId, (await searchParams).returnTo)}

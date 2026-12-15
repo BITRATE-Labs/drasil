@@ -25,6 +25,99 @@ it('includes the actual server ID in shared modal context and accessible descrip
   expect(html).toMatch(/aria-describedby="[^"]*-context [^"]*-description"/);
 });
 
+it.each([
+  ['case', 'ban_user', 'Ban member', 'Case', true],
+  ['case', 'kick_user', 'Kick member', 'Case', false],
+  ['case', 'ban_by_id', 'Ban by ID', 'Case', true],
+  ['observed_alert', 'ban_user', 'Ban member', 'Alert', false],
+  ['observed_alert', 'kick_user', 'Kick member', 'Alert', true],
+  ['submitted_report', 'ban_user', 'Ban member', 'Report', true],
+] as const)('only the final %s %s button supplies consent', (kind, id, label, source, required) => {
+  const html = renderToStaticMarkup(
+    createElement(ConfirmedAction, {
+      target: {
+        guildId: 'guild-1',
+        guildName: 'Example server',
+        kind,
+        recordId: 'record-1',
+        targetUserId: 'member-1',
+        label: 'Member one',
+        loadedAt: '2026-10-25T12:00:00Z',
+      },
+      action: { id, label, description: 'Queue this action.', reasonRequired: required },
+      durableRequest: null,
+      submit: vi.fn(),
+    })
+  );
+  expect(html).not.toContain('type="checkbox"');
+  expect(html.match(/name="confirmAction"/g)).toHaveLength(1);
+  expect(html).toMatch(
+    new RegExp(
+      `<button(?=[^>]*name="confirmAction")(?=[^>]*value="on")(?=[^>]*type="submit")[^>]*>${label}</button>`
+    )
+  );
+  expect(html).toContain('Member one');
+  expect(html).toContain('Example server');
+  expect(html).toMatch(/<details(?![^>]* open)[^>]*><summary>Account details<\/summary>/);
+  const [visible, details] = html.split('<details');
+  expect(visible).not.toContain('member-1');
+  expect(visible).not.toContain('guild-1');
+  expect(details).toContain('Member ID <code>member-1</code>');
+  expect(details).toContain('Server ID <code>guild-1</code>');
+  expect(details).toContain(`${source} ID <code>record-1</code>`);
+  expect(html).toContain(required ? 'Reason (required)' : 'Reason (optional)');
+  expect(/<textarea[^>]* required/.test(html)).toBe(required);
+});
+
+it.each(['member-1', 'Target member-1'])(
+  'shows the member ID once for generated label %s',
+  (label) => {
+    const html = renderToStaticMarkup(
+      createElement(ConfirmedAction, {
+        target: {
+          guildId: 'guild-1',
+          kind: 'observed_alert',
+          recordId: 'record-1',
+          targetUserId: 'member-1',
+          label,
+          loadedAt: '2026-10-25T12:00:00Z',
+        },
+        action: { id: 'ban_user', label: 'Ban member', description: 'Review.' },
+        durableRequest: null,
+        submit: vi.fn(),
+      })
+    );
+    expect(html).toContain('Member ID member-1');
+    expect(html.match(/member-1/g)).toHaveLength(1);
+  }
+);
+
+it.each([
+  'verify_user',
+  'quarantine_compromised_account',
+  'bypass_captcha',
+  'execute_case_message_deletion',
+  'ban_case_user_with_message_cleanup',
+] as const)('%s still requires a separate checkbox', (id) => {
+  const html = renderToStaticMarkup(
+    createElement(ConfirmedAction, {
+      target: {
+        guildId: 'guild-1',
+        kind: 'case',
+        recordId: 'record-1',
+        targetUserId: 'member-1',
+        label: 'Member one',
+        loadedAt: '2026-10-25T12:00:00Z',
+      },
+      action: { id, label: 'Review action', description: 'Review the scope.' },
+      durableRequest: null,
+      submit: vi.fn(),
+    })
+  );
+  expect(html).toMatch(/<input(?=[^>]*type="checkbox")(?=[^>]*name="confirmAction")[^>]*required/);
+  expect(html).not.toMatch(/<button[^>]*name="confirmAction"/);
+});
+
 const request: ModerationActionRequestSummary = {
   id: 'request-1',
   actionType: 'ban_observed_detection',

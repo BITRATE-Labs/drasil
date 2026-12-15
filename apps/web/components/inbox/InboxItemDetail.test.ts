@@ -2,6 +2,7 @@ import { fixtureReportDetails, fixtureReportQueueItems } from '@/lib/reportFixtu
 import { reportQueueItemToInboxItem } from '@/lib/moderationInboxDataAdapter';
 import { fixtureCaseDetails } from '@/lib/caseFixtures';
 import { fixtureModerationInboxItems } from '@/lib/inboxFixtures';
+import { fixtureMemberProfile } from '@/lib/memberProfileFixtures';
 import { workspaceItemDetailSchema } from '@/lib/moderationWorkspaceTypes';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -9,6 +10,118 @@ import { expect, it, vi } from 'vitest';
 import { InboxItemDetail, matchingInboxRequests } from './InboxItemDetail';
 import type { WorkspaceActions } from '@/lib/workspaceActionTypes';
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh() {} }) }));
+
+it('distinguishes embedded and standalone case navigation and links to future rules for that case', () => {
+  const item = fixtureModerationInboxItems().find((item) => item.kind === 'case')!;
+  const detail = fixtureCaseDetails.find((detail) => detail.id === item.sourceId)!;
+  const policy = {
+    allowedActions: [],
+    canQueueCaseActions: false,
+    canOpenReportCases: false,
+    canManageCleanup: false,
+    kickReasonRequired: false,
+    banReasonRequired: false,
+  };
+  const model = workspaceItemDetailSchema.parse({
+    kind: 'case',
+    item,
+    policy,
+    data: {
+      detail: { ...detail, allowedActions: [] },
+      policy,
+      report: null,
+      membership: null,
+      cleanup: null,
+      loadedAt: '2026-10-25T12:00:00Z',
+      requests: [],
+    },
+  });
+  const submit = vi.fn();
+  function render(embedded: boolean) {
+    return renderToStaticMarkup(
+      createElement(InboxItemDetail, {
+        detail: model,
+        embedded,
+        loadedAt: '2026-10-25T12:00:00Z',
+        returnHref: '/inbox',
+        trackedRequestId: null,
+        onTrackedRequest() {},
+        actions: {
+          caseAction: submit,
+          observedAction: submit,
+          reportAction: submit,
+          attentionAction: submit,
+        },
+      })
+    );
+  }
+  const embedded = render(true);
+  expect(embedded).not.toContain('Back to inbox');
+  expect(render(false)).toContain('Back to inbox');
+  expect(embedded).toContain('/admin/guild/' + detail.guildId + '/rules?caseId=' + detail.id);
+  expect(embedded).toContain('Rules for future cases');
+  const header = embedded.split('</header>')[0];
+  expect(header).not.toContain('Member ID');
+  expect(embedded).toContain('<summary>Record details</summary>');
+  expect(embedded).toContain('<dt>Member ID</dt><dd>' + detail.userId + '</dd>');
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it('uses a matching queue name for observed decisions when the detail contains only a user ID', () => {
+  const queueItem = fixtureModerationInboxItems().find((item) => item.kind === 'observed_alert')!;
+  const { userId } = queueItem.subject;
+  const detail = workspaceItemDetailSchema.parse({
+    kind: 'observed_alert',
+    item: { ...queueItem, subject: { ...queueItem.subject, displayLabel: userId } },
+    policy: {
+      allowedActions: ['kick_user', 'ban_user'],
+      canQueueCaseActions: true,
+      canOpenReportCases: false,
+      canManageCleanup: false,
+      kickReasonRequired: true,
+      banReasonRequired: false,
+    },
+    detection: fixtureMemberProfile('guild-1', 'user-500')!.detections[0],
+    requests: [],
+  });
+  const submit = vi.fn();
+  function render(item: typeof queueItem) {
+    return renderToStaticMarkup(
+      createElement(InboxItemDetail, {
+        detail,
+        queueItem: item,
+        guildName: 'Example server',
+        loadedAt: '2026-10-25T12:00:00Z',
+        returnHref: '/inbox',
+        trackedRequestId: null,
+        onTrackedRequest() {},
+        actions: {
+          caseAction: submit,
+          observedAction: submit,
+          reportAction: submit,
+          attentionAction: submit,
+        },
+      })
+    );
+  }
+  const html = render(queueItem);
+  expect(html).toContain('<h1><bdi>Observed User</bdi></h1>');
+  expect(html.match(/<strong><bdi>Observed User<\/bdi><\/strong>/g)).toHaveLength(2);
+  expect(html).toMatch(
+    /<details[^>]*><summary>Account details<\/summary><p>Member ID <code>user-500<\/code><\/p><\/details>/
+  );
+  expect(html).toContain('Alert ID <code>det-observed-1</code>');
+  expect(html).toMatch(/Kick member<\/h2>[^]*?Reason \(required\)/);
+  expect(html).toMatch(/Ban member<\/h2>[^]*?Reason \(optional\)/);
+  const unconfirmed = render({ ...queueItem, guildId: 'another-server' });
+  expect(unconfirmed).not.toContain('Observed User');
+  expect(unconfirmed).toContain('<h1><bdi>user-500</bdi></h1>');
+  expect(unconfirmed.split('</header>')[0]).not.toContain('Member ID');
+  expect(render({ ...queueItem, sourceId: 'another-record' })).not.toContain('Observed User');
+  expect(
+    render({ ...queueItem, subject: { ...queueItem.subject, userId: 'another-member' } })
+  ).not.toContain('Observed User');
+});
 
 it('retains a completed maintenance receipt after reload even when the action is no longer eligible', () => {
   const item = fixtureModerationInboxItems().find((item) => item.kind === 'case')!;
@@ -125,56 +238,124 @@ it('keeps dedicated cleanup requests in the selected case polling scope', () => 
   expect(matchingInboxRequests(model).map((request) => request.id)).toEqual(['cleanup-request']);
 });
 
+function renderReviewCase(
+  kind: 'standard' | 'compromised_account',
+  options?: {
+    readonly protocolSource: 'trap' | 'report';
+    readonly restricted: boolean;
+    readonly status: 'passed' | 'pending';
+    readonly effect: 'evidence_only' | 'verify_trap_only';
+  }
+) {
+  const item = fixtureModerationInboxItems().find((item) => item.kind === 'case')!;
+  const source = fixtureCaseDetails.find((detail) => detail.id === item.sourceId)!;
+  const allowedActions = ['verify_user', 'close_no_action'];
+  const policy = {
+    allowedActions,
+    canQueueCaseActions: true,
+    canOpenReportCases: true,
+    canManageCleanup: false,
+    kickReasonRequired: false,
+    banReasonRequired: false,
+  };
+  const model = workspaceItemDetailSchema.parse({
+    kind: 'case',
+    item: { ...item, allowedActions },
+    policy,
+    data: {
+      protocolSource: options?.protocolSource,
+      detail: {
+        ...source,
+        caseKind: kind,
+        allowedActions,
+        ...(options
+          ? {
+              presenceState: 'in_server',
+              status: 'pending',
+              captchaChallenge: {
+                id: '91000000-0000-4000-8000-000000000007',
+                status: options.status,
+                requestSource: 'automatic_trap_role',
+                passEffect: options.effect,
+                generation: 1,
+                submissionCount: 1,
+                expiresAt: source.updatedAt,
+                requestedAt: source.createdAt,
+                deliveredAt: source.createdAt,
+                deliveryErrorCode: null,
+                passedAt: options.status === 'passed' ? source.updatedAt : null,
+                bypassedAt: null,
+                bypassedBy: null,
+                bypassReason: null,
+              },
+            }
+          : {}),
+      },
+      policy,
+      requests: [],
+      report: null,
+      membership: options
+        ? {
+            joinDate: source.createdAt,
+            lastMessageAt: null,
+            messageCount: 0,
+            verificationStatus: null,
+            caseRoleActive: options.restricted,
+            screeningPending: false,
+          }
+        : null,
+      cleanup: null,
+      loadedAt: '2026-10-25T12:00:00Z',
+    },
+  });
+  const submit = vi.fn();
+  const actions: WorkspaceActions = {
+    caseAction: submit,
+    reportAction: submit,
+    observedAction: submit,
+    attentionAction: submit,
+  };
+  const html = renderToStaticMarkup(
+    createElement(InboxItemDetail, {
+      detail: model,
+      actions,
+      loadedAt: '2026-10-25T12:00:00Z',
+      returnHref: '/inbox',
+      trackedRequestId: null,
+      onTrackedRequest() {},
+    })
+  );
+  return html;
+}
+
+it.each([
+  ['trap', 'passed', 'evidence_only', true, 'Restore access'],
+  ['trap', 'passed', 'evidence_only', false, 'Verify member'],
+  ['trap', 'pending', 'evidence_only', true, 'Verify member'],
+  ['trap', 'passed', 'verify_trap_only', true, 'Verify member'],
+  ['report', 'passed', 'evidence_only', true, 'Verify member'],
+] as const)(
+  'shows %s %s, %s, restriction %s, before the correct case decision',
+  (protocolSource, status, effect, restricted, label) => {
+    const html = renderReviewCase('standard', { protocolSource, status, effect, restricted });
+    const header = html.split('</header>')[0];
+    expect(header.includes('Security check passed')).toBe(status === 'passed');
+    if (protocolSource === 'report') expect(header).toContain('Review the report');
+    expect(html).toContain('>' + label + '</button>');
+    expect(html).not.toContain('type="checkbox" name="confirmAction"');
+    if (label === 'Verify member') expect(html).not.toContain('>Restore access</button>');
+  }
+);
+
 it.each(['ordinary', 'compromised_account'] as const)(
   'describes member-wide resolution and applicable role effects for %s cases',
   (kind) => {
-    const item = fixtureModerationInboxItems().find((item) => item.kind === 'case')!;
-    const source = fixtureCaseDetails.find((detail) => detail.id === item.sourceId)!;
-    const allowedActions = ['verify_user', 'close_no_action'];
-    const policy = {
-      allowedActions,
-      canQueueCaseActions: true,
-      canOpenReportCases: true,
-      canManageCleanup: false,
-      kickReasonRequired: false,
-      banReasonRequired: false,
-    };
-    const model = workspaceItemDetailSchema.parse({
-      kind: 'case',
-      item: { ...item, allowedActions },
-      policy,
-      data: {
-        detail: { ...source, caseKind: kind === 'ordinary' ? 'standard' : kind, allowedActions },
-        policy,
-        requests: [],
-        report: null,
-        membership: null,
-        cleanup: null,
-        loadedAt: '2026-10-25T12:00:00Z',
-      },
-    });
-    const submit = vi.fn();
-    const actions: WorkspaceActions = {
-      caseAction: submit,
-      reportAction: submit,
-      observedAction: submit,
-      attentionAction: submit,
-    };
-    const html = renderToStaticMarkup(
-      createElement(InboxItemDetail, {
-        detail: model,
-        actions,
-        loadedAt: '2026-10-25T12:00:00Z',
-        returnHref: '/inbox',
-        trackedRequestId: null,
-        onTrackedRequest() {},
-      })
-    );
-    expect(html).toContain('all pending cases for this member in this server');
-    expect(html).toContain('restore eligible snapshotted roles under current role policy');
+    const html = renderReviewCase(kind === 'ordinary' ? 'standard' : kind);
+    expect(html).toContain('all open cases for this member on this server');
+    expect(html).toContain('try to restore eligible roles');
     if (kind === 'ordinary') {
-      expect(html).toContain('remove the active case-role restriction when applicable');
-      expect(html).toContain('Close cannot release active compromised-account quarantine');
+      expect(html).toContain('lift case restrictions');
+      expect(html).toContain('Account recovery restrictions stay in place');
     } else expect(html).toContain('Confirm account recovery');
   }
 );

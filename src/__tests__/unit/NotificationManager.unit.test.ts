@@ -676,6 +676,42 @@ describe('NotificationManager (unit)', () => {
     });
   });
 
+  it.each([true, false])(
+    'keeps advertising-only and independent alerts separate (prior review-only=%s)',
+    async (priorReviewOnly) => {
+      const common = {
+        server_id: 'guild-1',
+        user_id: 'user-1',
+        detection_type: DetectionType.SUSPICIOUS_CONTENT,
+        confidence: 0,
+      };
+      await detectionRepository.create({
+        ...common,
+        metadata: {
+          advertising_review_only: priorReviewOnly,
+          observed_notification_message_id: 'original',
+          observed_notification_last_notified_at: new Date().toISOString(),
+        },
+      });
+      const latest = await detectionRepository.create({
+        ...common,
+        metadata: { advertising_review_only: !priorReviewOnly },
+      });
+      adminChannel.send.mockResolvedValue({ id: 'fresh' });
+      await createManager().upsertObservedDetectionNotification(
+        buildMember('guild-1', 'user-1'),
+        buildSuspiciousDetection({ detectionEventId: latest.id })
+      );
+      expect(adminChannel.messages.fetch).not.toHaveBeenCalled();
+      expect(adminChannel.send).toHaveBeenCalledTimes(1);
+      if (!priorReviewOnly) {
+        const embed = adminChannel.send.mock.calls[0][0].embeds[0] as EmbedBuilder;
+        expect(embed.data.title).toBe('Review advertising');
+        expect(embed.data.description).not.toContain('suspicious');
+      }
+    }
+  );
+
   it('edits a recent observe-only notification instead of sending another ping', async () => {
     const now = new Date();
     (configService.getServerConfig as jest.Mock).mockResolvedValue({
@@ -1111,6 +1147,32 @@ describe('NotificationManager (unit)', () => {
     const editArgs = message.edit.mock.calls[0][0] as { components: unknown[] };
     const labels = extractLabels(editArgs.components);
     expect(labels).toEqual(['Reopen', 'History', 'Other Actions']);
+  });
+
+  it('identifies a committed trap receipt as a past case when logging and refreshing actions', async () => {
+    const message: MockMessage = {
+      embeds: [new EmbedBuilder().setTitle('Open case').setDescription('Awaiting review')],
+      edit: jest.fn().mockResolvedValue(undefined),
+    };
+    adminChannel.messages.fetch.mockResolvedValue(message as unknown as Message<true>);
+    const manager = createManager();
+    const event = buildVerificationEvent({
+      notification_message_id: 'message-verified',
+      status: VerificationStatus.VERIFIED,
+      resolved_by: 'drasil:captcha',
+      resolved_at: new Date('2026-06-12T15:04:12Z'),
+      metadata: { captcha_resolution: { decision: 'restore', protocol_revision: 1 } },
+    });
+    await manager.logActionToMessage(event, AdminActionType.VERIFY, { id: 'drasil:captcha' });
+    await manager.updateNotificationButtons(event, VerificationStatus.VERIFIED);
+    expect(message.edit).toHaveBeenCalledTimes(2);
+    for (const [args] of message.edit.mock.calls) {
+      const embed = (args as { embeds: EmbedBuilder[] }).embeds[0];
+      const resolution = embed.data.fields?.find((field) => field.name === 'Resolution')?.value;
+      expect(resolution).toContain('<t:1781276652:F>');
+      expect(resolution).toContain('Other cases and restrictions are unchanged.');
+      expect(embed.data.description).toContain('this case');
+    }
   });
 
   it('reapplies resolved case presentation while updating buttons', async () => {

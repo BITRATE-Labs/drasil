@@ -28,6 +28,7 @@ export interface CaseCleanupActions {
 }
 
 export function CaseWorkspaceController({
+  embedded,
   data,
   actions,
   cleanupActions,
@@ -35,6 +36,7 @@ export function CaseWorkspaceController({
   maintenance,
   returnHref,
 }: {
+  readonly embedded?: boolean;
   readonly data: CaseWorkspaceData;
   readonly actions: WorkspaceActions;
   readonly cleanupActions?: CaseCleanupActions;
@@ -89,6 +91,7 @@ export function CaseWorkspaceController({
       : undefined;
   return (
     <CaseWorkspaceView
+      embedded={embedded}
       data={data}
       returnHref={returnHref}
       actionArea={actionArea}

@@ -501,6 +501,17 @@ export interface RoleQuarantineSnapshotUpdate {
 }
 
 export interface VerificationEvent {
+  /** The current delivery state is projected only for staff review snapshots. */
+  captcha_challenges?: Pick<
+    CaptchaChallenge,
+    | 'id'
+    | 'generation'
+    | 'status'
+    | 'request_source'
+    | 'pass_effect'
+    | 'delivered_at'
+    | 'delivery_error_code'
+  > | null;
   id: string;
   server_id: string;
   user_id: string;
@@ -553,11 +564,13 @@ export enum CaptchaChallengeRequestOutcome {
 export enum CaptchaChallengeRequestSource {
   MODERATOR = 'moderator',
   AUTOMATIC_SUSPICIOUS_JOIN = 'automatic_suspicious_join',
+  AUTOMATIC_TRAP_ROLE = 'automatic_trap_role',
 }
 
 export enum CaptchaChallengePassEffect {
   EVIDENCE_ONLY = 'evidence_only',
   VERIFY_JOIN_ONLY = 'verify_join_only',
+  VERIFY_TRAP_ONLY = 'verify_trap_only',
 }
 
 export enum CaptchaAttemptValidationState {

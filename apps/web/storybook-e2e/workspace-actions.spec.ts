@@ -14,8 +14,31 @@ test('confirmation focuses cancel, preserves the reason draft, and requires a re
   await page.getByRole('button', { name: 'Ban member', exact: true }).click();
   await expect(dialog.getByLabel('Reason', { exact: true })).toHaveValue('Reviewed links');
   await dialog.getByLabel('Reason', { exact: true }).fill('');
-  await dialog.getByLabel('Confirm Ban member').check();
-  await dialog.getByRole('button', { name: 'Confirm Ban member', exact: true }).click();
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Ban member', exact: true }).click();
+  await expect(dialog).toBeVisible();
+  await expect(page.getByTestId('submission-count')).toHaveText('0');
+});
+
+test('opening the form, bare submission and a different submitter cannot authorize a ban', async ({
+  page,
+}) => {
+  await page.goto(story);
+  await page.getByRole('button', { name: 'Ban member', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Reason', { exact: true }).fill('Reviewed links');
+  const consent = await dialog.locator('form').evaluate((form) => {
+    if (!(form instanceof HTMLFormElement)) throw new Error('Missing confirmation form');
+    const intended = form.querySelector('button[type=submit]')!;
+    const other = intended.cloneNode(true) as HTMLButtonElement;
+    form.append(other);
+    const missing = new FormData(form).get('confirmAction');
+    form.requestSubmit();
+    form.requestSubmit(other);
+    other.remove();
+    return missing;
+  });
+  expect(consent).toBeNull();
   await expect(dialog).toBeVisible();
   await expect(page.getByTestId('submission-count')).toHaveText('0');
 });
@@ -25,10 +48,10 @@ test('double submit queues once and completion does not steal reading focus', as
   await page.getByRole('button', { name: 'Ban member', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Reason', { exact: true }).fill('Reviewed links');
-  await dialog.getByLabel('Confirm Ban member').check();
-  await dialog.locator('form').evaluate((form) => {
-    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  await dialog.getByRole('button', { name: 'Ban member', exact: true }).evaluate((button) => {
+    if (!(button instanceof HTMLButtonElement)) throw new Error('Missing submit button');
+    button.click();
+    button.click();
   });
   await expect(page.getByTestId('submission-count')).toHaveText('1');
   await page.getByLabel('Reading notes').focus();
@@ -45,8 +68,8 @@ test('response loss requires completed durable refresh before another attempt', 
   await page.getByRole('button', { name: 'Ban member', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Reason', { exact: true }).fill('Reviewed links');
-  await dialog.getByLabel('Confirm Ban member').check();
-  await dialog.getByRole('button', { name: 'Confirm Ban member', exact: true }).click();
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Ban member', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('Response unavailable');
   await expect(page.getByRole('button', { name: 'Ban member', exact: true })).toBeDisabled();
   await page.getByRole('button', { name: 'Supply irrelevant request' }).click();
@@ -65,8 +88,8 @@ test('response loss reconciles matching pending request and reload retains it', 
   await page.getByRole('button', { name: 'Ban member', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Reason', { exact: true }).fill('Reviewed links');
-  await dialog.getByLabel('Confirm Ban member').check();
-  await dialog.getByRole('button', { name: 'Confirm Ban member', exact: true }).click();
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Ban member', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('Request processing.');
   await page.reload();
   await expect(page.getByRole('status')).toContainText('Request processing.');
@@ -79,7 +102,6 @@ test('another moderator changing eligibility closes confirmation with explanatio
   await page.goto(story);
   await page.getByRole('button', { name: 'Ban member', exact: true }).click();
   await page.getByRole('dialog').getByLabel('Reason', { exact: true }).fill('Reviewed');
-  await page.getByRole('dialog').getByLabel('Confirm Ban member').check();
   await page.evaluate(() => window.dispatchEvent(new Event('fixture:eligibility-changed')));
   await expect(page.getByRole('dialog')).toHaveCount(0);
   const explanation = page.getByRole('status');
@@ -91,7 +113,7 @@ test('another moderator changing eligibility closes confirmation with explanatio
   await expect(page.getByRole('dialog').getByLabel('Reason', { exact: true })).toHaveValue(
     'Reviewed'
   );
-  await expect(page.getByRole('dialog').getByRole('checkbox')).not.toBeChecked();
+  await expect(page.getByRole('dialog').getByRole('checkbox')).toHaveCount(0);
 });
 
 test('active request polling stops when the consumer unmounts', async ({ page }) => {
@@ -114,10 +136,10 @@ test('case consumer reconciles completion while reading', async ({ page }) => {
   await page.getByRole('button', { name: 'Ban member', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Reason', { exact: true }).fill('Reviewed links');
-  await dialog.getByLabel('Confirm Ban member').check();
-  await dialog.locator('form').evaluate((form) => {
-    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  await dialog.getByRole('button', { name: 'Ban member', exact: true }).evaluate((button) => {
+    if (!(button instanceof HTMLButtonElement)) throw new Error('Missing submit button');
+    button.click();
+    button.click();
   });
   await expect(page.getByTestId('submission-count')).toHaveText('1');
   await page.getByLabel('Reading notes').focus();
@@ -134,8 +156,8 @@ test('explicit refresh after response loss retains its newly found matching requ
   await page.getByRole('button', { name: 'Ban member', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Reason', { exact: true }).fill('Reviewed links');
-  await dialog.getByLabel('Confirm Ban member').check();
-  await dialog.getByRole('button', { name: 'Confirm Ban member', exact: true }).click();
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Ban member', exact: true }).click();
   await page.getByRole('button', { name: 'Refresh durable state', exact: true }).click();
   await expect(page.getByTestId('refresh-count')).toHaveText('1');
   await expect(page.getByRole('status')).toContainText('Request processing.');
@@ -148,8 +170,8 @@ test('known failed receipt stays bound to request B when another matching action
   await page.goto(story.replace('interactive', 'failed-receipt-identity'));
   await page.getByRole('button', { name: 'Ban member', exact: true }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByLabel('Confirm Ban member').check();
-  await dialog.getByRole('button', { name: 'Confirm Ban member', exact: true }).click();
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Ban member', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('Request failed.');
   await page.getByRole('button', { name: 'Update other request' }).click();
   await expect(page.getByRole('status')).toContainText('Request failed.');
@@ -168,8 +190,8 @@ test('local polling survives same-ID rerenders and stops on replacement under a 
   await page.goto(story.replace('interactive', 'persistent-provider'));
   await page.getByRole('button', { name: 'Ban member', exact: true }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByLabel('Confirm Ban member').check();
-  await dialog.getByRole('button', { name: 'Confirm Ban member', exact: true }).click();
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Ban member', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('Request queued.');
   const countBeforeRerender = Number(await page.getByTestId('refresh-count').textContent());
   await page.getByRole('button', { name: 'Rerender same intent' }).click();

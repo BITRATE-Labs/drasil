@@ -5,6 +5,8 @@ import { requireCaptchaOutcome } from '../application/adapters/captcha';
 import { requireQuarantineOutcome } from '../application/adapters/quarantine';
 import { requireDetectionOutcome } from '../application/adapters/detections';
 import {
+  ActionDeniedError,
+  MODERATION_REASON_MAX_LENGTH,
   readAutomaticModerationResponse,
   encodeQueuedAction,
   type CaptchaCommand,
@@ -13,6 +15,7 @@ import {
   type DetectionOutcome,
   type CaseCommand,
   type CaseOutcome,
+  type ExpectedCaseRevision,
 } from '@drasil/application';
 import { CaseActionDeniedError, requireCaseOutcome } from '../application/adapters/cases';
 import type { BotApplication } from '../application/createBotApplication';
@@ -25,6 +28,7 @@ import {
   ButtonInteraction,
   ButtonBuilder,
   MessageFlags,
+  type Guild,
   GuildMember,
   PermissionFlagsBits,
   ModalBuilder,
@@ -52,7 +56,11 @@ import {
 } from '../repositories/types';
 import { VerificationHistoryFormatter } from '../utils/VerificationHistoryFormatter';
 import 'reflect-metadata';
-import { IUserModerationService } from '../services/UserModerationService';
+import {
+  BanTargetError,
+  IUserModerationService,
+  KickExecutionError,
+} from '../services/UserModerationService';
 import { IVerificationEventRepository } from '../repositories/VerificationEventRepository';
 import { IDetectionEventsRepository } from '../repositories/DetectionEventsRepository';
 import { IServerMemberRepository } from '../repositories/ServerMemberRepository';
@@ -65,6 +73,7 @@ import { IReportIntakeService } from '../services/ReportIntakeService';
 import { IProductAnalyticsService } from '../services/ProductAnalyticsService';
 import { ReportSubmissionService } from '../services/ReportSubmissionService';
 import { getDetectionResponseSettings } from '../utils/detectionResponseSettings';
+import { getCaseResponderSettings } from '../utils/caseResponderSettings';
 import { REPORT_MESSAGE_MODAL_PREFIX } from '../utils/userReportSettings';
 import { SETUP_VERIFICATION_MODAL_ID } from '../constants/setupVerificationWizard';
 import {
@@ -77,11 +86,23 @@ import {
   buildCaseReviewDigestPageCustomId,
   buildCaseReviewDigestSelectCustomId,
   CASE_REVIEW_DIGEST_OPEN_CUSTOM_ID,
+  CASE_REVIEW_DIGEST_NEXT_CUSTOM_ID,
+  CASE_REVIEW_DIGEST_TAKE_PREFIX,
   CASE_REVIEW_DIGEST_PAGE_CUSTOM_ID_PREFIX,
   CASE_REVIEW_DIGEST_SELECT_CUSTOM_ID_PREFIX,
   parseCaseReviewDigestPageCustomId,
   parseCaseReviewDigestSelectCustomId,
 } from '../utils/caseReviewDigestCustomIds';
+import { isReviewable, type PendingReview } from '../utils/caseReviewQueue';
+import {
+  caseRoleDescription,
+  reviewDescription,
+  reviewOptionDescription,
+  reviewInstruction,
+  reviewTime,
+  reviewLink,
+  reviewComponents,
+} from '../utils/caseReviewPresentation';
 import {
   REPORT_USER_INITIATE_CUSTOM_ID,
   REPORT_USER_TYPED_MODAL_ID,
@@ -94,7 +115,11 @@ import {
   parseOpenCaseMessageContextModalCustomId,
 } from './CaseCommandHandler';
 import { SetupVerificationModalHandler } from './SetupVerificationModalHandler';
-import { buildAdminCaseDetailUrl, buildAdminModerationInboxUrl } from '../utils/publicWebLinks';
+import {
+  buildAdminCaseDetailUrl,
+  buildAdminModerationInboxUrl,
+  buildCaseRulesUrl,
+} from '../utils/publicWebLinks';
 import {
   handleSlashCommandConfirmationButton,
   isSlashCommandConfirmationCustomId,
@@ -107,41 +132,31 @@ import { getCaptchaSettings } from '../utils/captchaSettings';
 import type { ICaptchaChallengeService } from '../services/CaptchaChallengeService';
 import { truncatePreview } from '../utils/textPreview';
 import {
+  isModerationReasonForm,
   MODERATION_ACTION_REASON_FIELD_ID,
-  ModeratorUserAction,
-  parseModerationActionReasonModalCustomId,
-} from '../utils/moderationActionCustomIds';
+  type ModerationBinding,
+  type ModeratorUserAction,
+  type ObservedModerationSource,
+} from '../utils/moderationReasonForms';
+import { DISCORD_UNKNOWN_MEMBER_ERROR_CODE, getDiscordErrorCode } from '../utils/discordErrors';
 // Load environment variables
 dotenv.config();
 
-const OBSERVED_ACTION_MODAL_REASON_FIELD_ID = 'observed_ban_reason';
-const KICK_ACTION_MODAL_REASON_FIELD_ID = 'kick_action_reason';
-const OBSERVED_BAN_DEFAULT_REASON = 'Banned from observed suspicious notification';
-const OBSERVED_KICK_DEFAULT_REASON = 'Kicked from observed suspicious notification';
-const VERIFICATION_BAN_MODAL_PREFIX = 'verification:ban_modal';
-const VERIFICATION_BAN_NOTES_FIELD_ID = 'verification_ban_notes';
 const ACCOUNT_QUARANTINE_MODAL_PREFIX = 'verification:qa';
 const ACCOUNT_QUARANTINE_REASON_FIELD_ID = 'account_quarantine_reason';
 const ACCOUNT_QUARANTINE_CONFIRMATION_FINGERPRINT_LENGTH = 20;
-const VERIFICATION_KICK_MODAL_PREFIX = 'verification:kick_modal';
-const VERIFICATION_KICK_DEFAULT_REASON = 'Kicked by moderator during verification';
-const OBSERVED_KICK_MODAL_PREFIX = 'observed:kick_modal';
-const MODERATION_ACTION_CONFIRMATION_PREFIX = 'moderation_action_confirm';
-const MODERATION_ACTION_CONFIRMATION_TTL_MS = 10 * 60 * 1000;
+const EXPIRED_MODERATION_FORM =
+  'That confirmation expired. Start the action again if you still want to continue.';
 const CASE_REVIEW_DIGEST_PAGE_SIZE = 25;
 const ACCOUNT_QUARANTINE_CONFIRMATION_MAX_LENGTH = 1900;
 const CAPTCHA_BYPASS_MODAL_PREFIX = 'captcha:bypass';
 const CAPTCHA_BYPASS_REASON_FIELD_ID = 'captcha_bypass_reason';
 
-interface PendingModerationActionConfirmation {
-  readonly action: ModeratorUserAction;
-  readonly targetUserId: string;
-  readonly userId: string;
-  readonly guildId: string;
-  readonly reason: string | null;
-  readonly selectedMessage: { readonly channelId: string; readonly messageId: string } | null;
-  readonly createdAt: number;
-}
+type ModerationOrigin =
+  | { readonly kind: 'case' }
+  | { readonly kind: 'observed'; readonly detectionEventId: string }
+  | { readonly kind: 'report'; readonly detectionEventId: string; readonly reportId: string };
+
 /**
  * Interface for the Bot class
  */
@@ -177,19 +192,6 @@ export class InteractionHandler implements IInteractionHandler {
   private detectionEventsRepository?: IDetectionEventsRepository;
   private accountQuarantineService?: IAccountQuarantineService;
   private captchaChallengeService?: ICaptchaChallengeService;
-  private readonly pendingReportBanModals = new Map<
-    string,
-    { readonly detectionEventId: string; readonly expiresAt: number }
-  >();
-  private readonly pendingCaseModalBindings = new Map<
-    string,
-    { readonly caseId: string; readonly expiresAt: number }
-  >();
-  private moderationActionConfirmationCounter = 0;
-  private readonly pendingModerationActionConfirmations = new Map<
-    string,
-    PendingModerationActionConfirmation
-  >();
 
   constructor(
     @inject(TYPES.DiscordClient) client: Client,
@@ -313,8 +315,12 @@ export class InteractionHandler implements IInteractionHandler {
         return;
       }
 
-      if (this.isModerationActionConfirmationCustomId(customId)) {
-        await this.handleModerationActionConfirmationButton(interaction, guildId);
+      if (customId.startsWith('moderation_action_confirm:')) {
+        // The previous native flow stored its confirmation in the old process.
+        await interaction.reply({
+          content: EXPIRED_MODERATION_FORM,
+          flags: MessageFlags.Ephemeral,
+        });
         return;
       }
 
@@ -330,6 +336,8 @@ export class InteractionHandler implements IInteractionHandler {
 
       if (
         customId === CASE_REVIEW_DIGEST_OPEN_CUSTOM_ID ||
+        customId === CASE_REVIEW_DIGEST_NEXT_CUSTOM_ID ||
+        customId.startsWith(CASE_REVIEW_DIGEST_TAKE_PREFIX) ||
         customId.startsWith(`${CASE_REVIEW_DIGEST_PAGE_CUSTOM_ID_PREFIX}:`)
       ) {
         await this.handleCaseReviewDigestButtonInteraction(interaction, guildId, customId);
@@ -405,24 +413,9 @@ export class InteractionHandler implements IInteractionHandler {
           });
           break;
         case 'ban':
-          if (
-            !(await this.hasAnyPermission(interaction, guildId, [PermissionFlagsBits.BanMembers]))
-          ) {
-            await this.replyPermissionDenied(
-              interaction,
-              'You need Ban Members permission to ban a user.'
-            );
-            return;
-          }
-          if (!(await this.canUseModeratorBanAction(guildId))) {
-            await interaction.reply({
-              content:
-                'Drasil ban actions are disabled for this server or the bot lacks Ban Members permission.',
-              flags: MessageFlags.Ephemeral,
-            });
-            return;
-          }
-          await this.handleBanButton(interaction, guildId, targetUserId);
+          await this.showModerationForm(interaction, guildId, targetUserId, 'ban', {
+            kind: 'case',
+          });
           break;
         case 'thread':
           if (
@@ -591,8 +584,38 @@ export class InteractionHandler implements IInteractionHandler {
       return;
     }
 
-    if (normalizedParsed.action === 'ban' || normalizedParsed.action === 'observed_ban') {
-      await this.handleAdminActionBan(interaction, guildId, normalizedParsed);
+    // Already-shipped kick confirmation buttons still open a form, never enforce on click.
+    if (
+      [
+        'ban',
+        'kick',
+        'confirm_kick',
+        'observed_ban',
+        'observed_kick',
+        'confirm_observed_kick',
+      ].includes(normalizedParsed.action)
+    ) {
+      const { action, surface, userId, detectionEventId } = normalizedParsed;
+      if (
+        action.includes('observed_') !== (surface === 'observed') ||
+        (surface === 'observed' && !detectionEventId)
+      ) {
+        await interaction.reply({
+          content:
+            'This action no longer matches the selected case or alert. Refresh it before acting.',
+          flags: MessageFlags.Ephemeral,
+        });
+        return;
+      }
+      await this.showModerationForm(
+        interaction,
+        guildId,
+        userId,
+        action.endsWith('kick') ? 'kick' : 'ban',
+        surface === 'observed' && detectionEventId
+          ? { kind: 'observed', detectionEventId }
+          : { kind: 'case' }
+      );
       return;
     }
 
@@ -633,10 +656,53 @@ export class InteractionHandler implements IInteractionHandler {
     }
   }
 
+  private async responderRulesLink(
+    interaction: ButtonInteraction | StringSelectMenuInteraction,
+    guildId: string,
+    parsed: ParsedAdminActionCustomId,
+    selectedCase?: VerificationEvent
+  ): Promise<ButtonBuilder | null> {
+    // A responder can suggest from the thread they can see. This grants no menu
+    // privileges, and the web action independently verifies staff and thread access.
+    const config = await this.configService
+      .getServerConfig(guildId, { forceRefresh: true, failOnReadError: true })
+      .catch(() => null);
+    if (!config) return null;
+    const roles = getCaseResponderSettings(config.settings).roleIds.filter((id) => id !== guildId);
+    if (!roles.length) return null;
+    const guild = await this.client.guilds.fetch(guildId).catch(() => null);
+    if (guild?.id !== guildId) return null;
+    const member = await guild.members
+      .fetch({ user: interaction.user.id, force: true })
+      .catch(() => null);
+    if (
+      member?.id !== interaction.user.id ||
+      member.guild.id !== guildId ||
+      !roles.some((id) => member.roles.cache.has(id))
+    )
+      return null;
+    const event =
+      selectedCase ??
+      (parsed.verificationEventId
+        ? await this.verificationEventRepository.findById(parsed.verificationEventId)
+        : await this.verificationEventRepository.findByThreadId(interaction.channelId));
+    if (
+      !event?.thread_id ||
+      event.thread_id !== interaction.channelId ||
+      event.server_id !== guildId ||
+      event.user_id !== parsed.userId ||
+      (parsed.verificationEventId && event.id !== parsed.verificationEventId)
+    )
+      return null;
+    const url = buildCaseRulesUrl(guildId, event.id);
+    return url ? this.webLinkButton('Rules for future cases', url) : null;
+  }
+
   private async showAdminActionsMenu(
     interaction: ButtonInteraction | StringSelectMenuInteraction,
     guildId: string,
-    parsed: ParsedAdminActionCustomId
+    parsed: ParsedAdminActionCustomId,
+    review?: PendingReview
   ): Promise<void> {
     const hasModerationPermission = await this.hasAnyPermission(
       interaction,
@@ -651,6 +717,18 @@ export class InteractionHandler implements IInteractionHandler {
     ]);
 
     if (!hasModerationPermission && !hasBanMembersPermission && !hasKickMembersPermission) {
+      if (parsed.surface === 'case' && !review) {
+        if (!interaction.deferred) await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        const link = await this.responderRulesLink(interaction, guildId, parsed);
+        if (link) {
+          await interaction.editReply({
+            content: 'Suggest a rule for administrator review. This case stays unchanged.',
+            allowedMentions: { parse: [] },
+            components: this.createButtonRows([link]),
+          });
+          return;
+        }
+      }
       await this.replyPermissionDenied(
         interaction,
         'You need moderation permissions to use admin actions.'
@@ -671,7 +749,22 @@ export class InteractionHandler implements IInteractionHandler {
       parsed.verificationEventId ??
       (await this.resolveCaseControlBinding(interaction, guildId, parsed.userId));
     parsed = { ...parsed, verificationEventId: selectedCaseId };
-    const selectedCase = await this.verificationEventRepository.findById(selectedCaseId);
+    // Use a single case and challenge snapshot for the instructions and the control IDs.
+    const selectedCase = await this.verificationEventRepository.findById(selectedCaseId, {
+      includeReviewCheck: true,
+    });
+    if (
+      review &&
+      (!isReviewable(selectedCase, guildId) ||
+        JSON.stringify(selectedCase) !== JSON.stringify(review.item.event))
+    ) {
+      await this.respondToReview(
+        interaction,
+        guildId,
+        'This case changed. Review the current queue.'
+      );
+      return;
+    }
     if (
       !selectedCase ||
       selectedCase.server_id !== guildId ||
@@ -680,7 +773,7 @@ export class InteractionHandler implements IInteractionHandler {
       throw new Error('The case menu is no longer bound to a stored case.');
     }
     const activeCase = selectedCase.status === VerificationStatus.PENDING ? selectedCase : null;
-    const captchaCase = activeCase;
+    let retryOffered = false;
     const serverConfig = await this.configService.getServerConfig(guildId);
     const accountQuarantineEnabled = getAccountQuarantineSettings(serverConfig.settings).enabled;
     const captchaSettings = getCaptchaSettings(serverConfig.settings);
@@ -751,20 +844,16 @@ export class InteractionHandler implements IInteractionHandler {
           );
           if (
             this.captchaChallengeService &&
-            captchaCase?.case_kind !== CaseKind.COMPROMISED_ACCOUNT
+            activeCase.case_kind !== CaseKind.COMPROMISED_ACCOUNT
           ) {
-            const captchaChallenge = captchaCase
-              ? await this.captchaChallengeService.findByCaseId(captchaCase.id)
-              : null;
-            const captchaParsed = captchaCase
-              ? { ...parsed, verificationEventId: captchaCase.id }
-              : parsed;
+            const captchaChallenge = activeCase.captcha_challenges;
+            const captchaParsed = { ...parsed, verificationEventId: activeCase.id };
             if (
               !alreadyBanned &&
               captchaSettings.method !== 'none' &&
               captchaSettings.mode !== 'off'
             ) {
-              if (captchaCase && !captchaChallenge) {
+              if (captchaChallenge === null) {
                 actionButtons.push(
                   this.adminActionButton(
                     captchaParsed,
@@ -782,6 +871,7 @@ export class InteractionHandler implements IInteractionHandler {
                   (captchaChallenge.status === CaptchaChallengeStatus.PENDING &&
                     Boolean(captchaChallenge.delivery_error_code)))
               ) {
+                retryOffered = true;
                 actionButtons.push(
                   this.adminActionButton(
                     {
@@ -797,7 +887,6 @@ export class InteractionHandler implements IInteractionHandler {
               }
             }
             if (
-              captchaCase &&
               captchaChallenge &&
               (captchaChallenge.status === CaptchaChallengeStatus.PENDING ||
                 captchaChallenge.status === CaptchaChallengeStatus.FAILED ||
@@ -858,21 +947,50 @@ export class InteractionHandler implements IInteractionHandler {
     const webCaseUrl = buildAdminCaseDetailUrl(guildId, selectedCase.id);
     if (webCaseUrl) {
       buttons.push(this.webLinkButton('Web Case', webCaseUrl));
+      if (hasModerationPermission && selectedCase.thread_id) {
+        const url = buildCaseRulesUrl(guildId, selectedCase.id);
+        if (url) buttons.push(this.webLinkButton('Rules for future cases', url));
+      } else if (!hasModerationPermission && selectedCase.thread_id === interaction.channelId) {
+        const link = await this.responderRulesLink(interaction, guildId, parsed, selectedCase);
+        if (link) buttons.push(link);
+      }
     }
 
     const adminChannelId = await this.getAdminChannelId(guildId);
     const userLabel = await this.resolveUserDisplayLabel(guildId, parsed.userId);
     const details = [`Admin actions for ${userLabel}.`];
-    if (activeCase?.status === VerificationStatus.PENDING) {
-      details.push(
-        memberLeft
-          ? 'Membership: left or removed. Use Ban by ID if moderation should continue, or Close No Action if no action is needed.'
-          : 'Case role: applied while this case is open.'
+    if (review) {
+      details.push(reviewDescription(review) + '. ' + reviewInstruction(review, retryOffered));
+      const link = reviewLink(review, adminChannelId);
+      if (link) details.push(link);
+      const offer = this.application?.caseReviews.offer(interaction.user.id, review);
+      if (offer) {
+        details.push(
+          `Take this review by ${reviewTime(offer.deadline)}. Access and member reminders stay unchanged.`
+        );
+        buttons.push(
+          new ButtonBuilder()
+            .setCustomId(offer.customId)
+            .setLabel('Review in 24 hours')
+            .setStyle(ButtonStyle.Secondary)
+        );
+      }
+    } else {
+      if (activeCase?.status === VerificationStatus.PENDING) {
+        details.push(
+          memberLeft
+            ? 'Membership: left or removed. Use Ban by ID if moderation should continue, or Close No Action if no action is needed.'
+            : caseRoleDescription(activeCase)
+        );
+      }
+      const latestCaseLinks = this.formatVerificationCaseLinks(
+        guildId,
+        selectedCase,
+        adminChannelId
       );
-    }
-    const latestCaseLinks = this.formatVerificationCaseLinks(guildId, selectedCase, adminChannelId);
-    if (latestCaseLinks.length > 0) {
-      details.push(`Links: ${latestCaseLinks.join(' | ')}`);
+      if (latestCaseLinks.length > 0) {
+        details.push(`Links: ${latestCaseLinks.join(' | ')}`);
+      }
     }
     if (alreadyBanned) {
       details.push(
@@ -883,23 +1001,25 @@ export class InteractionHandler implements IInteractionHandler {
       details.push(
         `Warning: ${pendingCases.length} pending cases exist for this user. Terminal actions will resolve all pending case rows.`
       );
-      details.push(
-        ...pendingCases.slice(0, 5).map((event) => {
-          const links = this.formatVerificationCaseLinks(guildId, event, adminChannelId);
-          return `Pending case ${event.id}${links.length ? ` - ${links.join(' | ')}` : ''}`;
-        })
-      );
+      if (!review)
+        details.push(
+          ...pendingCases.slice(0, 5).map((event) => {
+            const links = this.formatVerificationCaseLinks(guildId, event, adminChannelId);
+            return `Pending case ${event.id}${links.length ? ` - ${links.join(' | ')}` : ''}`;
+          })
+        );
     }
     if (actionButtons.length === 0) {
       details.push('No available actions for your current permissions and this case state.');
     }
 
-    await interaction.reply({
+    const payload = {
       content: details.join('\n'),
       allowedMentions: { parse: [] },
       components: this.createButtonRows(buttons),
-      flags: MessageFlags.Ephemeral,
-    });
+    };
+    if (interaction.deferred) await interaction.editReply(payload);
+    else await interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
   }
 
   private async showObservedAdminActionsMenu(
@@ -1017,6 +1137,65 @@ export class InteractionHandler implements IInteractionHandler {
     return 'report';
   }
 
+  private async respondToReview(
+    interaction: ButtonInteraction | StringSelectMenuInteraction,
+    guildId: string,
+    content: string,
+    withNext = true
+  ): Promise<void> {
+    const payload = {
+      content,
+      allowedMentions: { parse: [] },
+      components: reviewComponents(guildId, withNext),
+    };
+    if (interaction.deferred) await interaction.editReply(payload);
+    else await interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
+  }
+
+  private async handleCurrentCaseReview(
+    interaction: ButtonInteraction,
+    guildId: string,
+    customId: string
+  ): Promise<void> {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const context = createDiscordActionContext({
+      guildId,
+      userId: interaction.user.id,
+      requestId: interaction.id,
+    });
+    const reviews = this.application?.caseReviews;
+    if (!reviews) {
+      await interaction.editReply('Case review is unavailable. Try again shortly.');
+      return;
+    }
+    const denied = 'You need moderation permissions to review open cases.';
+    if (customId.startsWith(CASE_REVIEW_DIGEST_TAKE_PREFIX)) {
+      const result = await reviews.take(context, customId);
+      if (result === 'denied') return this.replyPermissionDenied(interaction, denied);
+      const content =
+        result === 'changed'
+          ? 'The case changed or this control expired. Review the current queue.'
+          : `<@${result.ownerId}> will review <@${result.userId}> by ${reviewTime(result.deadline)}. Access and member reminders stay unchanged.`;
+      return this.respondToReview(interaction, guildId, content);
+    }
+    const queue = await reviews.load(context);
+    if (!queue) return this.replyPermissionDenied(interaction, denied);
+    if (!queue.actionable.length)
+      return this.respondToReview(interaction, guildId, 'No cases need review right now.', false);
+    const [next] = queue.actionable;
+    await this.showAdminActionsMenu(
+      interaction,
+      guildId,
+      {
+        action: 'menu',
+        surface: 'case',
+        userId: next.item.event.user_id,
+        verificationEventId: next.item.id,
+      },
+      next
+    );
+  }
+
   private async handleCaseReviewDigestButtonInteraction(
     interaction: ButtonInteraction,
     guildId: string,
@@ -1030,6 +1209,13 @@ export class InteractionHandler implements IInteractionHandler {
       return;
     }
 
+    if (
+      customId === CASE_REVIEW_DIGEST_NEXT_CUSTOM_ID ||
+      customId.startsWith(CASE_REVIEW_DIGEST_TAKE_PREFIX)
+    ) {
+      await this.handleCurrentCaseReview(interaction, guildId, customId);
+      return;
+    }
     const page =
       customId === CASE_REVIEW_DIGEST_OPEN_CUSTOM_ID
         ? 0
@@ -1076,26 +1262,34 @@ export class InteractionHandler implements IInteractionHandler {
       return;
     }
 
-    const selectedCase = await this.verificationEventRepository.findById(selectedCaseId);
-    if (
-      !selectedCase ||
-      selectedCase.server_id !== guildId ||
-      selectedCase.status !== VerificationStatus.PENDING ||
-      !selectedCase.user_id
-    ) {
-      await interaction.reply({
-        content: 'That case is no longer pending.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
-    await this.showAdminActionsMenu(interaction, guildId, {
-      action: 'menu',
-      surface: 'case',
-      userId: selectedCase.user_id,
-      verificationEventId: selectedCase.id,
-    });
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const current = await this.application?.caseReviews.load(
+      createDiscordActionContext({
+        guildId,
+        userId: interaction.user.id,
+        requestId: interaction.id,
+      }),
+      selectedCaseId
+    );
+    if (!current)
+      return this.replyPermissionDenied(
+        interaction,
+        'You need moderation permissions to review open cases.'
+      );
+    if (!current.actionable.length && !current.waiting.length)
+      return this.respondToReview(interaction, guildId, 'That case is no longer pending.');
+    const [selected] = current.actionable.length ? current.actionable : current.waiting;
+    await this.showAdminActionsMenu(
+      interaction,
+      guildId,
+      {
+        action: 'menu',
+        surface: 'case',
+        userId: selected.item.event.user_id,
+        verificationEventId: selected.item.id,
+      },
+      selected
+    );
   }
 
   private async showCaseReviewDigestSelector(
@@ -1104,24 +1298,29 @@ export class InteractionHandler implements IInteractionHandler {
     page: number,
     options: { update: boolean }
   ): Promise<void> {
-    const pendingCases =
-      await this.verificationEventRepository.findReviewablePendingByServer(guildId);
-    if (pendingCases.length === 0) {
-      const response = {
+    if (options.update) await interaction.deferUpdate();
+    else await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const queue = await this.application?.caseReviews.load(
+      createDiscordActionContext({
+        guildId,
+        userId: interaction.user.id,
+        requestId: interaction.id,
+      })
+    );
+    if (!queue)
+      return this.replyPermissionDenied(
+        interaction,
+        'You need moderation permissions to review open cases.'
+      );
+    const sortedCases = [...queue.actionable, ...queue.waiting];
+    if (sortedCases.length === 0) {
+      await interaction.editReply({
         content: 'There are no pending cases for this server.',
         components: [],
-      };
-      if (options.update) {
-        await interaction.update(response);
-      } else {
-        await interaction.reply({ ...response, flags: MessageFlags.Ephemeral });
-      }
+      });
       return;
     }
 
-    const sortedCases = [...pendingCases].sort(
-      (left, right) => left.updated_at.getTime() - right.updated_at.getTime()
-    );
     const pageCount = Math.ceil(sortedCases.length / CASE_REVIEW_DIGEST_PAGE_SIZE);
     const safePage = Math.min(Math.max(page, 0), pageCount - 1);
     const pageCases = sortedCases.slice(
@@ -1130,22 +1329,21 @@ export class InteractionHandler implements IInteractionHandler {
     );
     const userLabels = await this.resolveUserDisplayLabels(
       guildId,
-      pageCases.map((event) => event.user_id)
+      pageCases.flatMap(({ item }) =>
+        item.ownerId ? [item.event.user_id, item.ownerId] : [item.event.user_id]
+      )
     );
     const selector = new StringSelectMenuBuilder()
       .setCustomId(buildCaseReviewDigestSelectCustomId(safePage))
       .setPlaceholder('Choose a pending case')
       .addOptions(
-        pageCases.map((event) => ({
+        pageCases.map((review) => ({
           label: this.truncateSelectText(
-            `Case for ${userLabels.get(event.user_id) ?? event.user_id}`,
+            `Case for ${userLabels.get(review.item.event.user_id) ?? review.item.event.user_id}`,
             100
           ),
-          description: this.truncateSelectText(
-            `${this.formatHoursSince(event.updated_at)} since update${event.thread_id ? ` | thread ${event.thread_id}` : ''}`,
-            100
-          ),
-          value: event.id,
+          description: this.truncateSelectText(reviewOptionDescription(review, userLabels), 100),
+          value: review.item.id,
         }))
       );
     const components: Array<
@@ -1179,22 +1377,12 @@ export class InteractionHandler implements IInteractionHandler {
     }
 
     const response = {
-      content: `Open cases for this server (${sortedCases.length} total). Page ${safePage + 1}/${pageCount}. Selecting a case opens the existing Admin Actions menu.`,
+      content: `Open cases for this server (${sortedCases.length} total). Page ${safePage + 1}/${pageCount}.`,
       components,
       allowedMentions: { parse: [] },
     };
 
-    if (options.update) {
-      await interaction.update(response);
-      return;
-    }
-
-    await interaction.reply({ ...response, flags: MessageFlags.Ephemeral });
-  }
-
-  private formatHoursSince(value: Date): string {
-    const ageHours = Math.max(1, Math.floor((Date.now() - value.getTime()) / (60 * 60 * 1000)));
-    return `${ageHours}h`;
+    await interaction.editReply(response);
   }
 
   private async resolveUserDisplayLabel(guildId: string, userId: string): Promise<string> {
@@ -1406,12 +1594,6 @@ export class InteractionHandler implements IInteractionHandler {
           message: `Sync pending verification cases for ${target} to banned because Discord already has an existing ban?`,
           style: ButtonStyle.Danger,
         };
-      case 'kick':
-        return {
-          label: 'Confirm Kick',
-          message: `Kick ${target} from this server and resolve pending verification cases as kicked? If they rejoin, Drasil will use the prior kick as review context.`,
-          style: ButtonStyle.Danger,
-        };
       case 'reopen':
         return {
           label: 'Confirm Reopen',
@@ -1435,12 +1617,6 @@ export class InteractionHandler implements IInteractionHandler {
           label: 'Confirm Open Case',
           message: `Open a verification case for observed alert on ${target}?`,
           style: ButtonStyle.Primary,
-        };
-      case 'observed_kick':
-        return {
-          label: 'Confirm Kick',
-          message: `Kick ${target} from this server for this observed alert? If they rejoin, Drasil will use the prior kick as review context.`,
-          style: ButtonStyle.Danger,
         };
       case 'observed_close_report':
         return {
@@ -1694,40 +1870,108 @@ export class InteractionHandler implements IInteractionHandler {
     );
   }
 
-  private async handleAdminActionBan(
+  private async readObservedModerationSource(
+    guildId: string,
+    targetUserId: string,
+    detectionEventId: string
+  ): Promise<ObservedModerationSource | null> {
+    const detection = await this.detectionEventsRepository?.findById(detectionEventId);
+    if (
+      !detection ||
+      detection.id !== detectionEventId ||
+      detection.server_id !== guildId ||
+      detection.user_id !== targetUserId ||
+      detection.metadata?.observed_action
+    )
+      return null;
+    return {
+      kind: 'observed',
+      detectionEventId,
+      reportId: this.readString(detection.metadata?.reportIntakeId),
+    };
+  }
+
+  private async showModerationForm(
     interaction: ButtonInteraction,
     guildId: string,
-    parsed: ParsedAdminActionCustomId
+    targetUserId: string,
+    action: ModeratorUserAction,
+    origin: ModerationOrigin
   ): Promise<void> {
-    if (!(await this.hasAnyPermission(interaction, guildId, [PermissionFlagsBits.BanMembers]))) {
-      await this.replyPermissionDenied(
-        interaction,
-        'You need Ban Members permission to ban a user.'
-      );
+    const requirements = await this.moderationRequirements(
+      interaction,
+      guildId,
+      action,
+      origin.kind,
+      'open'
+    );
+    if (typeof requirements === 'string') {
+      await this.replyPermissionDenied(interaction, requirements);
       return;
     }
-    if (!(await this.canUseModeratorBanAction(guildId))) {
-      await interaction.reply({
-        content:
-          'Drasil ban actions are disabled for this server or the bot lacks Ban Members permission.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
-    if (parsed.surface === 'observed') {
-      if (!parsed.detectionEventId) {
+    const { guild, reasonRequired } = requirements;
+    let source: ModerationBinding['source'];
+    if (origin.kind === 'case') {
+      const caseId = await this.resolveCaseControlBinding(interaction, guildId, targetUserId);
+      const event = await this.verificationEventRepository.findById(caseId);
+      if (
+        !event ||
+        event.server_id !== guildId ||
+        event.user_id !== targetUserId ||
+        event.status !== VerificationStatus.PENDING
+      ) {
         await interaction.reply({
-          content: 'This observed action is missing its detection event.',
+          content: 'This case changed. Refresh it before acting.',
           flags: MessageFlags.Ephemeral,
         });
         return;
       }
-      await this.showObservedBanModal(interaction, guildId, parsed.userId, parsed.detectionEventId);
-      return;
+      source = { kind: 'case', caseId, revision: event.case_revision };
+    } else if (origin.kind === 'report') {
+      source = origin;
+    } else {
+      const observed = await this.readObservedModerationSource(
+        guildId,
+        targetUserId,
+        origin.detectionEventId
+      );
+      if (!observed) {
+        await interaction.reply({
+          content: 'This alert changed. Refresh it before acting.',
+          flags: MessageFlags.Ephemeral,
+        });
+        return;
+      }
+      source = observed;
     }
 
-    await this.handleBanButton(interaction, guildId, parsed.userId);
+    const member = await guild.members
+      .fetch(targetUserId)
+      .catch((error: unknown) =>
+        getDiscordErrorCode(error) === DISCORD_UNKNOWN_MEMBER_ERROR_CODE ? null : undefined
+      );
+    if (action === 'kick' && !member) {
+      await interaction.reply({
+        content: 'Could not find this member in the server. No kick was attempted.',
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+    const account =
+      origin.kind === 'report' || !member?.user
+        ? await this.client.users.fetch(targetUserId).catch(() => null)
+        : member.user;
+    if (!this.application) throw new Error('Case application is unavailable.');
+    await this.application.moderationForms.show(
+      interaction,
+      { guildId, targetUserId, action, source },
+      {
+        guildName: guild.name,
+        targetName: account?.tag ?? account?.username,
+        departed: member === null,
+        reasonRequired,
+      }
+    );
   }
 
   private async showCaptchaBypassModal(
@@ -1937,26 +2181,6 @@ export class InteractionHandler implements IInteractionHandler {
       return;
     }
 
-    if (action === 'kick') {
-      if (!(await this.hasAnyPermission(interaction, guildId, [PermissionFlagsBits.KickMembers]))) {
-        await this.replyPermissionDenied(
-          interaction,
-          'You need Kick Members permission to kick a user.'
-        );
-        return;
-      }
-      if (!(await this.canUseModeratorKickAction(guildId, 'case'))) {
-        await interaction.reply({
-          content:
-            'Drasil case kick actions are disabled for this server or the bot lacks Kick Members permission.',
-          flags: MessageFlags.Ephemeral,
-        });
-        return;
-      }
-      await this.showVerificationKickModal(interaction, guildId, parsed.userId);
-      return;
-    }
-
     if (action === 'reopen') {
       if (!(await this.hasAnyPermission(interaction, guildId, moderationPermissions))) {
         await this.replyPermissionDenied(
@@ -2046,31 +2270,6 @@ export class InteractionHandler implements IInteractionHandler {
       return;
     }
 
-    if (action === 'observed_kick') {
-      if (!(await this.hasAnyPermission(interaction, guildId, [PermissionFlagsBits.KickMembers]))) {
-        await this.replyPermissionDenied(
-          interaction,
-          'You need Kick Members permission to kick a user.'
-        );
-        return;
-      }
-      if (!(await this.canUseModeratorKickAction(guildId, 'observed'))) {
-        await interaction.reply({
-          content:
-            'Drasil observed alert kick actions are disabled for this server or the bot lacks Kick Members permission.',
-          flags: MessageFlags.Ephemeral,
-        });
-        return;
-      }
-      await this.showObservedKickModal(
-        interaction,
-        guildId,
-        parsed.userId,
-        parsed.detectionEventId
-      );
-      return;
-    }
-
     if (
       !(await this.hasAnyPermission(interaction, guildId, this.getObservedModerationPermissions()))
     ) {
@@ -2133,40 +2332,6 @@ export class InteractionHandler implements IInteractionHandler {
     return requireDetectionOutcome(await this.application.detections.execute(context, command));
   }
 
-  private async bindCaseModal(
-    interaction: ButtonInteraction,
-    guildId: string,
-    userId: string,
-    customId: string
-  ): Promise<void> {
-    const now = Date.now();
-    for (const [key, binding] of this.pendingCaseModalBindings) {
-      if (binding.expiresAt <= now) this.pendingCaseModalBindings.delete(key);
-    }
-    const key = `${guildId}:${interaction.user.id}:${customId}`;
-    const caseId = await this.resolveCaseControlBinding(interaction, guildId, userId);
-    const pending = this.pendingCaseModalBindings.get(key);
-    if (pending && pending.caseId !== caseId) {
-      throw new Error(
-        'A confirmation for another case is still pending. Let it expire before retrying.'
-      );
-    }
-    if (!pending)
-      this.pendingCaseModalBindings.set(key, {
-        caseId,
-        expiresAt: now + MODERATION_ACTION_CONFIRMATION_TTL_MS,
-      });
-  }
-
-  private consumeCaseModalBinding(interaction: ModalSubmitInteraction, userId: string): string {
-    const key = `${interaction.guildId}:${interaction.user.id}:${interaction.customId}`;
-    const binding = this.pendingCaseModalBindings.get(key);
-    this.pendingCaseModalBindings.delete(key);
-    if (!binding || binding.expiresAt <= Date.now() || !interaction.customId.endsWith(`:${userId}`))
-      throw new Error('The case confirmation expired. Return to the case and retry.');
-    return binding.caseId;
-  }
-
   private async resolveCaseControlBinding(
     interaction: ButtonInteraction | ModalSubmitInteraction | StringSelectMenuInteraction,
     guildId: string,
@@ -2189,7 +2354,8 @@ export class InteractionHandler implements IInteractionHandler {
 
   private async executeConfirmedCaseAction(
     interaction: ButtonInteraction | ModalSubmitInteraction,
-    command: CaseCommand
+    command: CaseCommand,
+    expectedCase?: ExpectedCaseRevision
   ): Promise<CaseOutcome> {
     if (!this.application || !interaction.guildId)
       throw new Error('Case application is unavailable.');
@@ -2199,7 +2365,7 @@ export class InteractionHandler implements IInteractionHandler {
       requestId: interaction.id,
     });
     this.application.caseConfirmations.recordVerified(context, command);
-    return requireCaseOutcome(await this.application.cases.execute(context, command));
+    return requireCaseOutcome(await this.application.cases.execute(context, command, expectedCase));
   }
 
   private async handleRepairActiveCaseButton(
@@ -2284,6 +2450,16 @@ export class InteractionHandler implements IInteractionHandler {
       });
   }
 
+  private reviewReceipt(
+    interaction: ButtonInteraction | ModalSubmitInteraction,
+    guildId: string
+  ): { components?: ActionRowBuilder<ButtonBuilder>[] } {
+    const permitted = this.getModerationPermissions().some((bit) =>
+      interaction.memberPermissions?.has(bit)
+    );
+    return permitted ? { components: reviewComponents(guildId) } : {};
+  }
+
   private async handleSyncAlreadyBannedButton(
     interaction: ButtonInteraction,
     guildId: string,
@@ -2302,6 +2478,7 @@ export class InteractionHandler implements IInteractionHandler {
 
       const caseWord = syncedCount === 1 ? 'case' : 'cases';
       await interaction.followUp({
+        ...this.reviewReceipt(interaction, guildId),
         content:
           syncedCount === 0
             ? `No pending verification cases remain for <@${userId}>.`
@@ -2317,31 +2494,6 @@ export class InteractionHandler implements IInteractionHandler {
         flags: MessageFlags.Ephemeral,
       });
     }
-  }
-
-  private async showVerificationKickModal(
-    interaction: ButtonInteraction,
-    guildId: string,
-    userId: string
-  ): Promise<void> {
-    const serverConfig = await this.configService.getServerConfig(guildId);
-    const settings = getDetectionResponseSettings(serverConfig.settings);
-    const modal = new ModalBuilder()
-      .setCustomId(`${VERIFICATION_KICK_MODAL_PREFIX}:${userId}`)
-      .setTitle('Confirm User Kick');
-    const reasonInput = new TextInputBuilder()
-      .setCustomId(KICK_ACTION_MODAL_REASON_FIELD_ID)
-      .setLabel(
-        settings.moderatorKickActionRequiresReason ? 'Kick reason' : 'Kick reason (optional)'
-      )
-      .setStyle(TextInputStyle.Paragraph)
-      .setRequired(settings.moderatorKickActionRequiresReason)
-      .setMaxLength(500)
-      .setPlaceholder(VERIFICATION_KICK_DEFAULT_REASON);
-
-    modal.addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(reasonInput));
-    await this.bindCaseModal(interaction, guildId, userId, modal.data.custom_id ?? '');
-    await interaction.showModal(modal);
   }
 
   private async handleCloseNoActionButton(
@@ -2363,6 +2515,7 @@ export class InteractionHandler implements IInteractionHandler {
 
       const caseWord = closedCount === 1 ? 'case' : 'cases';
       await interaction.followUp({
+        ...this.reviewReceipt(interaction, guildId),
         content:
           closedCount === 0
             ? `No pending verification cases remain for <@${userId}>.`
@@ -2412,6 +2565,7 @@ export class InteractionHandler implements IInteractionHandler {
 
       await interaction.followUp({
         content: `User <@${userId}> has been verified and can now access the server.${this.formatRoleGateResolutionResult(roleGateResult)}`,
+        ...this.reviewReceipt(interaction, guildId),
         allowedMentions: { parse: [] },
         flags: MessageFlags.Ephemeral,
       });
@@ -2434,29 +2588,6 @@ export class InteractionHandler implements IInteractionHandler {
       ...result.warnings.map((warning) => `Role gate warning: ${warning}`),
     ];
     return lines.length > 0 ? `\n\n${lines.join('\n')}` : '';
-  }
-
-  private async handleBanButton(
-    interaction: ButtonInteraction,
-    guildId: string,
-    userId: string
-  ): Promise<void> {
-    const serverConfig = await this.configService.getServerConfig(guildId);
-    const settings = getDetectionResponseSettings(serverConfig.settings);
-    const modal = new ModalBuilder()
-      .setCustomId(`${VERIFICATION_BAN_MODAL_PREFIX}:${userId}`)
-      .setTitle('Confirm User Ban');
-    const notesInput = new TextInputBuilder()
-      .setCustomId(VERIFICATION_BAN_NOTES_FIELD_ID)
-      .setLabel(settings.moderatorBanActionRequiresReason ? 'Ban reason' : 'Ban reason (optional)')
-      .setStyle(TextInputStyle.Paragraph)
-      .setRequired(settings.moderatorBanActionRequiresReason)
-      .setMaxLength(500)
-      .setPlaceholder('Submitting this form bans the user. Add notes for the audit log.');
-
-    modal.addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(notesInput));
-    await this.bindCaseModal(interaction, guildId, userId, modal.data.custom_id ?? '');
-    await interaction.showModal(modal);
   }
 
   private async handleThreadButton(
@@ -2587,20 +2718,8 @@ export class InteractionHandler implements IInteractionHandler {
       await this.handleCaptchaBypassModalSubmit(interaction);
       return;
     }
-    const moderationActionReason = parseModerationActionReasonModalCustomId(interaction.customId);
-    if (moderationActionReason) {
-      await this.handleModerationActionReasonModalSubmit(interaction, moderationActionReason);
-      return;
-    }
-
-    const moderationActionConfirmationId = this.parseModerationActionConfirmationModalCustomId(
-      interaction.customId
-    );
-    if (moderationActionConfirmationId) {
-      await this.handleModerationActionConfirmationModalSubmit(
-        interaction,
-        moderationActionConfirmationId
-      );
+    if (isModerationReasonForm(interaction.customId)) {
+      await this.handleModerationActionConfirmationModalSubmit(interaction);
       return;
     }
 
@@ -2634,27 +2753,8 @@ export class InteractionHandler implements IInteractionHandler {
           await this.handleAccountQuarantineModalSubmit(interaction);
           return;
         }
-        if (interaction.customId.startsWith(`${VERIFICATION_BAN_MODAL_PREFIX}:`)) {
-          await this.handleVerificationBanModalSubmit(interaction);
-          return;
-        }
-        if (interaction.customId.startsWith(`${VERIFICATION_KICK_MODAL_PREFIX}:`)) {
-          await this.handleVerificationKickModalSubmit(interaction);
-          return;
-        }
         if (interaction.customId.startsWith(`${REPORT_MESSAGE_MODAL_PREFIX}:`)) {
           await this.reportInteractionHandler.handleReportMessageModalSubmit(interaction);
-          return;
-        }
-        if (
-          interaction.customId.startsWith('observed:ban_modal:') ||
-          interaction.customId.startsWith('report_ban:')
-        ) {
-          await this.handleObservedBanModalSubmit(interaction);
-          return;
-        }
-        if (interaction.customId.startsWith(`${OBSERVED_KICK_MODAL_PREFIX}:`)) {
-          await this.handleObservedKickModalSubmit(interaction);
           return;
         }
         console.log(
@@ -2663,340 +2763,182 @@ export class InteractionHandler implements IInteractionHandler {
     }
   }
 
-  private nextModerationActionConfirmationId(): string {
-    this.moderationActionConfirmationCounter += 1;
-    return `${Date.now().toString(36)}${this.moderationActionConfirmationCounter.toString(36)}`;
-  }
-
-  private buildModerationActionConfirmationCustomId(
-    action: 'confirm' | 'cancel',
-    id: string
-  ): string {
-    return `${MODERATION_ACTION_CONFIRMATION_PREFIX}:${action}:${id}`;
-  }
-
-  private parseModerationActionConfirmationCustomId(
-    customId: string
-  ): { action: 'confirm' | 'cancel'; id: string } | null {
-    const [prefix, action, id] = customId.split(':');
-    if (prefix !== MODERATION_ACTION_CONFIRMATION_PREFIX || !id) {
-      return null;
-    }
-    if (action !== 'confirm' && action !== 'cancel') {
-      return null;
-    }
-
-    return { action, id };
-  }
-
-  private isModerationActionConfirmationCustomId(customId: string): boolean {
-    return this.parseModerationActionConfirmationCustomId(customId) !== null;
-  }
-
-  private buildModerationActionConfirmationModalCustomId(id: string): string {
-    return `${MODERATION_ACTION_CONFIRMATION_PREFIX}:modal:${id}`;
-  }
-
-  private parseModerationActionConfirmationModalCustomId(customId: string): string | null {
-    const [prefix, action, id] = customId.split(':');
-    if (prefix !== MODERATION_ACTION_CONFIRMATION_PREFIX || action !== 'modal' || !id) {
-      return null;
-    }
-
-    return id;
-  }
-
-  private pruneModerationActionConfirmations(now = Date.now()): void {
-    for (const [id, pending] of this.pendingModerationActionConfirmations.entries()) {
-      if (now - pending.createdAt > MODERATION_ACTION_CONFIRMATION_TTL_MS) {
-        this.pendingModerationActionConfirmations.delete(id);
-      }
-    }
-  }
-
-  private getModerationActionLabel(action: ModeratorUserAction): string {
-    return action === 'ban' ? 'Ban User' : 'Kick User';
-  }
-
-  private async getModerationActionReasonRequired(
-    guildId: string,
-    action: ModeratorUserAction
-  ): Promise<boolean> {
-    const serverConfig = await this.configService.getServerConfig(guildId);
-    const settings = getDetectionResponseSettings(serverConfig.settings);
-    return action === 'ban'
-      ? settings.moderatorBanActionRequiresReason
-      : settings.moderatorKickActionRequiresReason;
-  }
-
-  private async ensureModerationActionAllowed(
+  private async moderationRequirements(
     interaction: ButtonInteraction | ModalSubmitInteraction,
     guildId: string,
-    action: ModeratorUserAction
-  ): Promise<boolean> {
-    const permission =
-      action === 'ban' ? PermissionFlagsBits.BanMembers : PermissionFlagsBits.KickMembers;
-    const permissionName = action === 'ban' ? 'Ban Members' : 'Kick Members';
-    if (!(await this.hasAnyPermission(interaction, guildId, [permission]))) {
-      await this.replyPermissionDenied(
-        interaction,
-        `You need ${permissionName} permission to ${action} a user.`
-      );
-      return false;
-    }
+    action: ModeratorUserAction,
+    source: ModerationBinding['source']['kind'],
+    phase: 'open' | 'submit'
+  ): Promise<{ guild: Guild; reasonRequired: boolean } | string> {
+    const isBan = action === 'ban';
+    const permission = isBan ? PermissionFlagsBits.BanMembers : PermissionFlagsBits.KickMembers;
+    const permissionName = isBan ? 'Ban Members' : 'Kick Members';
+    const allowed = interaction.memberPermissions
+      ? interaction.memberPermissions.has(PermissionFlagsBits.Administrator) ||
+        interaction.memberPermissions.has(permission)
+      : await this.hasAnyPermission(interaction, guildId, [permission]);
+    if (!allowed) return `You need ${permissionName} permission to ${action} a user.`;
 
-    const actionEnabled =
-      action === 'ban'
-        ? await this.canUseModeratorBanAction(guildId)
-        : await this.canUseModeratorKickAction(guildId, 'case');
-    if (!actionEnabled) {
-      await interaction.reply({
-        content:
-          action === 'ban'
-            ? 'Drasil ban actions are disabled for this server or the bot lacks Ban Members permission.'
-            : 'Drasil kick actions are disabled for this server or the bot lacks Kick Members permission.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return false;
-    }
-
-    return true;
-  }
-
-  private async handleModerationActionReasonModalSubmit(
-    interaction: ModalSubmitInteraction,
-    input: {
-      action: ModeratorUserAction;
-      targetUserId: string;
-      sourceChannelId?: string;
-      sourceMessageId?: string;
-    }
-  ): Promise<void> {
-    if (!interaction.guildId) {
-      await interaction.reply({
-        content: 'This action can only be performed in a server.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
-    if (input.targetUserId === interaction.user.id) {
-      await interaction.reply({
-        content: input.action === 'ban' ? 'You cannot ban yourself.' : 'You cannot kick yourself.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
-    if (
-      !(await this.ensureModerationActionAllowed(interaction, interaction.guildId, input.action))
-    ) {
-      return;
-    }
-
-    const providedReason = interaction.fields
-      .getTextInputValue(MODERATION_ACTION_REASON_FIELD_ID)
-      .trim();
-    const reasonRequired = await this.getModerationActionReasonRequired(
-      interaction.guildId,
-      input.action
+    const guild = interaction.guild ?? (await this.client.guilds.fetch(guildId));
+    const config = await this.configService.getServerConfig(
+      guildId,
+      phase === 'submit' ? { forceRefresh: true, failOnReadError: true } : undefined
     );
-    if (reasonRequired && !providedReason) {
-      await interaction.reply({
-        content:
-          input.action === 'ban' ? 'A ban reason is required.' : 'A kick reason is required.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
+    const settings = getDetectionResponseSettings(config.settings);
+    const enabled = isBan
+      ? settings.moderatorBanActionEnabled
+      : source === 'observed'
+        ? settings.observedActionKickEnabled
+        : settings.moderatorKickActionEnabled;
+    const bot =
+      phase === 'submit' || !guild.members.me
+        ? await guild.members.fetchMe({ force: true }).catch(() => null)
+        : guild.members.me;
+    if (!enabled || !bot?.permissions.has(permission)) {
+      const label = isBan
+        ? 'ban'
+        : source === 'observed'
+          ? 'observed alert kick'
+          : source === 'case'
+            ? 'case kick'
+            : 'kick';
+      return `Drasil ${label} actions are disabled for this server or the bot lacks ${permissionName} permission.`;
     }
-
-    const reason = providedReason || null;
-    const guild = await this.client.guilds.fetch(interaction.guildId);
-    if (input.action === 'kick') {
-      const member = await guild.members.fetch(input.targetUserId).catch(() => null);
-      if (!member) {
-        await interaction.reply({
-          content: `Could not find user <@${input.targetUserId}> in this server.`,
-          allowedMentions: { parse: [] },
-          flags: MessageFlags.Ephemeral,
-        });
-        return;
-      }
-    }
-
-    this.pruneModerationActionConfirmations();
-    const id = this.nextModerationActionConfirmationId();
-    this.pendingModerationActionConfirmations.set(id, {
-      action: input.action,
-      targetUserId: input.targetUserId,
-      userId: interaction.user.id,
-      guildId: interaction.guildId,
-      reason,
-      selectedMessage:
-        input.sourceChannelId && input.sourceMessageId
-          ? { channelId: input.sourceChannelId, messageId: input.sourceMessageId }
-          : null,
-      createdAt: Date.now(),
-    });
-
-    const label = this.getModerationActionLabel(input.action);
-    await interaction.reply({
-      content: `${label} for <@${input.targetUserId}>? Confirming will apply this action immediately.`,
-      allowedMentions: { parse: [] },
-      components: [
-        new ActionRowBuilder<ButtonBuilder>().addComponents(
-          new ButtonBuilder()
-            .setCustomId(this.buildModerationActionConfirmationCustomId('confirm', id))
-            .setLabel(label)
-            .setStyle(ButtonStyle.Danger),
-          new ButtonBuilder()
-            .setCustomId(this.buildModerationActionConfirmationCustomId('cancel', id))
-            .setLabel('Cancel')
-            .setStyle(ButtonStyle.Secondary)
-        ),
-      ],
-      flags: MessageFlags.Ephemeral,
-    });
-  }
-
-  private async handleModerationActionConfirmationButton(
-    interaction: ButtonInteraction,
-    guildId: string
-  ): Promise<void> {
-    const parsed = this.parseModerationActionConfirmationCustomId(interaction.customId);
-    if (!parsed) {
-      await interaction.reply({
-        content: 'Unknown moderation confirmation.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
-    this.pruneModerationActionConfirmations();
-    const pending = this.pendingModerationActionConfirmations.get(parsed.id);
-    if (!pending) {
-      await interaction.reply({
-        content: 'That confirmation expired. Start the action again if you still want to continue.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
-    if (pending.userId !== interaction.user.id || pending.guildId !== guildId) {
-      await interaction.reply({
-        content: 'Only the moderator who started this action can use this confirmation.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
-    if (parsed.action === 'cancel') {
-      this.pendingModerationActionConfirmations.delete(parsed.id);
-      await interaction.update({ content: 'Cancelled.', components: [] });
-      return;
-    }
-
-    const confirmationText = pending.action.toUpperCase();
-    const modal = new ModalBuilder()
-      .setCustomId(this.buildModerationActionConfirmationModalCustomId(parsed.id))
-      .setTitle(`Confirm ${this.getModerationActionLabel(pending.action)}`);
-    const input = new TextInputBuilder()
-      .setCustomId('moderation_action_confirmation_text')
-      .setLabel(`Type ${confirmationText} to confirm`)
-      .setStyle(TextInputStyle.Short)
-      .setRequired(true)
-      .setMaxLength(8);
-    modal.addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(input));
-    await interaction.showModal(modal);
+    return {
+      guild,
+      reasonRequired: isBan
+        ? settings.moderatorBanActionRequiresReason
+        : settings.moderatorKickActionRequiresReason,
+    };
   }
 
   private async handleModerationActionConfirmationModalSubmit(
-    interaction: ModalSubmitInteraction,
-    id: string
+    interaction: ModalSubmitInteraction
   ): Promise<void> {
-    if (!interaction.guildId) {
-      await interaction.reply({
-        content: 'This action can only be performed in a server.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
-    this.pruneModerationActionConfirmations();
-    const pending = this.pendingModerationActionConfirmations.get(id);
-    if (!pending) {
-      await interaction.reply({
-        content: 'That confirmation expired. Start the action again if you still want to continue.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
-    if (pending.userId !== interaction.user.id || pending.guildId !== interaction.guildId) {
-      await interaction.reply({
-        content: 'Only the moderator who started this action can use this confirmation.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
-    const confirmationText = interaction.fields
-      .getTextInputValue('moderation_action_confirmation_text')
-      .trim()
-      .toUpperCase();
-    if (confirmationText !== pending.action.toUpperCase()) {
-      await interaction.reply({
-        content: `Confirmation text did not match. Type ${pending.action.toUpperCase()} to continue.`,
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
-    // Claim the original confirmation before permission/policy reads can yield to another submit.
-    this.pendingModerationActionConfirmations.delete(id);
-    if (
-      !(await this.ensureModerationActionAllowed(interaction, interaction.guildId, pending.action))
-    ) {
+    const binding = this.application?.moderationForms.claim(interaction);
+    if (!binding) {
+      await interaction.reply({ content: EXPIRED_MODERATION_FORM, flags: MessageFlags.Ephemeral });
       return;
     }
 
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const content = await this.executeModerationForm(interaction, binding).catch((error: unknown) =>
+      this.moderationFailureMessage(error, binding.action, binding.targetUserId)
+    );
+    await interaction.editReply({
+      content,
+      allowedMentions: { parse: [] },
+      ...(binding.source.kind === 'case' ? this.reviewReceipt(interaction, binding.guildId) : {}),
+    });
+  }
 
-    try {
-      const command =
-        pending.action === 'ban'
-          ? ({
-              kind: 'ban_user',
-              intent: 'native_action',
-              targetUserId: pending.targetUserId,
-              reason: pending.reason,
-              selectedMessage: pending.selectedMessage,
-            } as const)
-          : ({
-              kind: 'kick_user',
-              targetUserId: pending.targetUserId,
-              reason: pending.reason,
-              selectedMessage: pending.selectedMessage,
-            } as const);
-      const outcome = await this.executeConfirmedCaseAction(interaction, command);
-      if (outcome.kind === 'kick_user' && !outcome.succeeded) {
-        await interaction.editReply({
-          content: `Could not find user <@${pending.targetUserId}> in this server.`,
-          allowedMentions: { parse: [] },
-        });
-        return;
+  private async executeModerationForm(
+    interaction: ModalSubmitInteraction,
+    binding: ModerationBinding
+  ): Promise<string> {
+    const { action, guildId, source, targetUserId } = binding;
+    const requirements = await this.moderationRequirements(
+      interaction,
+      guildId,
+      action,
+      source.kind,
+      'submit'
+    ).catch(() => 'Could not verify permissions and server settings. No action was taken.');
+    if (typeof requirements === 'string') return requirements;
+    const { guild, reasonRequired } = requirements;
+    if (
+      targetUserId === interaction.user.id ||
+      targetUserId === guild.ownerId ||
+      targetUserId === this.client.user?.id
+    )
+      return `You cannot ${action} yourself, the server owner or Drasil.`;
+    const reason = interaction.fields.getTextInputValue(MODERATION_ACTION_REASON_FIELD_ID).trim();
+    if (reasonRequired && !reason) return `A ${action} reason is required.`;
+    if (reason.length > MODERATION_REASON_MAX_LENGTH)
+      return `Use a reason of ${MODERATION_REASON_MAX_LENGTH} characters or fewer.`;
+
+    switch (source.kind) {
+      case 'report':
+      case 'observed': {
+        const observed = await this.readObservedModerationSource(
+          guildId,
+          targetUserId,
+          source.detectionEventId
+        );
+        if (!observed || observed.reportId !== source.reportId)
+          return 'This alert changed. Refresh it before acting.';
+        return action === 'ban'
+          ? this.handleObservedBanModalSubmit(interaction, binding, source, reason)
+          : this.handleObservedKickModalSubmit(
+              interaction,
+              targetUserId,
+              source.detectionEventId,
+              reason
+            );
       }
-      await interaction.editReply({
-        content: `${pending.action === 'ban' ? 'Banned' : 'Kicked'} <@${pending.targetUserId}> from this server.`,
-        allowedMentions: { parse: [] },
-      });
-    } catch (error) {
-      console.error(`Failed to ${pending.action} user from native action:`, error);
-      await interaction.editReply({
-        content: `Failed to ${pending.action} <@${pending.targetUserId}>. Please try again later.`,
-        allowedMentions: { parse: [] },
-      });
+      case 'case': {
+        const current = await this.verificationEventRepository.findById(source.caseId);
+        if (!current || current.case_revision !== source.revision)
+          return 'This case changed. Refresh it before acting.';
+        const expectedCase = { caseId: source.caseId, revision: source.revision };
+        return action === 'ban'
+          ? this.handleVerificationBanModalSubmit(
+              interaction,
+              guild,
+              expectedCase,
+              targetUserId,
+              reason
+            )
+          : this.handleVerificationKickModalSubmit(interaction, expectedCase, targetUserId, reason);
+      }
+      case 'native': {
+        const subject = {
+          targetUserId,
+          selectedMessage: source.selectedMessage,
+          reason: reason || null,
+        };
+        const command: CaseCommand =
+          action === 'ban'
+            ? { kind: 'ban_user', intent: source.intent, ...subject }
+            : { kind: 'kick_user', ...subject };
+        const outcome = await this.executeConfirmedCaseAction(interaction, command);
+        if (outcome.kind !== command.kind || !outcome.succeeded)
+          throw new Error('Action did not complete.');
+        return `${action === 'ban' ? 'Banned' : 'Kicked'} <@${targetUserId}> from this server.`;
+      }
     }
+  }
+
+  private moderationFailureMessage(
+    error: unknown,
+    action: ModeratorUserAction,
+    targetUserId: string
+  ): string {
+    if (error instanceof ActionDeniedError) {
+      if (error.code === 'stale_state') return 'This case changed. Refresh it before acting.';
+      if (error.code === 'binding_mismatch')
+        return 'The selected account, case or message changed. No action was taken.';
+      if (error.code === 'reason_required') return `A ${action} reason is required.`;
+      return `Permission or server settings no longer allow this ${action}. No action was taken.`;
+    }
+    if (error instanceof BanTargetError) return error.message;
+    if (error instanceof KickExecutionError) {
+      if (error.outcome === 'kicked') {
+        const followUp =
+          error.step === 'notification'
+            ? 'deliver all notifications'
+            : 'save all moderation updates';
+        return `Kicked <@${targetUserId}>. Drasil could not ${followUp}.`;
+      }
+      if (error.outcome === 'failed')
+        return error.step === 'kick'
+          ? `Discord rejected the kick for <@${targetUserId}>. Check permissions and role hierarchy.`
+          : `Drasil could not prepare the kick for <@${targetUserId}>. No kick was sent.`;
+    }
+    if (getDiscordErrorCode(error) === 50013)
+      return `Discord denied the ${action}. Check Drasil permissions and role hierarchy.`;
+    if (getDiscordErrorCode(error) === 10013) return 'No Discord user exists with that ID.';
+    return `The ${action} outcome for <@${targetUserId}> could not be confirmed. Check the member and audit log before trying again.`;
   }
 
   private async handleOpenCaseContextModalSubmit(
@@ -3091,80 +3033,33 @@ export class InteractionHandler implements IInteractionHandler {
   }
 
   private async handleVerificationBanModalSubmit(
-    interaction: ModalSubmitInteraction
-  ): Promise<void> {
-    if (!interaction.guildId) {
-      await interaction.reply({
-        content: 'This action can only be performed in a server.',
-        flags: MessageFlags.Ephemeral,
+    interaction: ModalSubmitInteraction,
+    guild: Guild,
+    expectedCase: ExpectedCaseRevision,
+    targetUserId: string,
+    reason: string
+  ): Promise<string> {
+    // Only a known departure allows the by-ID route. A transient lookup failure cannot authorize it.
+    const member = await guild.members
+      .fetch({ user: targetUserId, force: true })
+      .catch((error: unknown) => {
+        if (getDiscordErrorCode(error) === DISCORD_UNKNOWN_MEMBER_ERROR_CODE) return null;
+        throw error;
       });
-      return;
-    }
-
-    const userId = interaction.customId.slice(`${VERIFICATION_BAN_MODAL_PREFIX}:`.length);
-    if (!userId) {
-      await interaction.reply({
-        content: 'Unknown ban action.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
-    if (
-      !(await this.hasAnyPermission(interaction, interaction.guildId, [
-        PermissionFlagsBits.BanMembers,
-      ]))
-    ) {
-      await this.replyPermissionDenied(
-        interaction,
-        'You need Ban Members permission to ban a user.'
-      );
-      return;
-    }
-    if (!(await this.canUseModeratorBanAction(interaction.guildId))) {
-      await interaction.reply({
-        content:
-          'Drasil ban actions are disabled for this server or the bot lacks Ban Members permission.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
-    const finalNotes = interaction.fields.getTextInputValue(VERIFICATION_BAN_NOTES_FIELD_ID).trim();
-    const serverConfig = await this.configService.getServerConfig(interaction.guildId);
-    const settings = getDetectionResponseSettings(serverConfig.settings);
-    if (settings.moderatorBanActionRequiresReason && !finalNotes) {
-      await interaction.reply({
-        content: 'A ban reason is required.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-
-    try {
-      const guild = await this.client.guilds.fetch(interaction.guildId);
-      const member = await guild.members.fetch(userId).catch(() => null);
-
-      const caseId = this.consumeCaseModalBinding(interaction, userId);
-      await this.executeConfirmedCaseAction(interaction, {
-        kind: member ? 'ban_case_user' : 'ban_case_user_by_id',
-        caseId,
-        targetUserId: userId,
-        reason: finalNotes || null,
+    const kind = member ? 'ban_case_user' : 'ban_case_user_by_id';
+    const outcome = await this.executeConfirmedCaseAction(
+      interaction,
+      {
+        kind,
+        caseId: expectedCase.caseId,
+        targetUserId,
+        reason: reason || null,
         detectionEventId: null,
-      });
-
-      await interaction.editReply({
-        content: `User <@${userId}> has been banned from the server.`,
-      });
-    } catch (error) {
-      console.error('Error banning user:', error);
-      await interaction.editReply({
-        content: 'An error occurred while banning the user.',
-      });
-    }
+      },
+      expectedCase
+    );
+    if (outcome.kind !== kind || !outcome.succeeded) throw new Error('Case ban did not complete.');
+    return `Banned <@${targetUserId}> from this server.`;
   }
 
   private async handleAccountQuarantineModalSubmit(
@@ -3249,85 +3144,25 @@ export class InteractionHandler implements IInteractionHandler {
   }
 
   private async handleVerificationKickModalSubmit(
-    interaction: ModalSubmitInteraction
-  ): Promise<void> {
-    if (!interaction.guildId) {
-      await interaction.reply({
-        content: 'This action can only be performed in a server.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
-    const userId = interaction.customId.slice(`${VERIFICATION_KICK_MODAL_PREFIX}:`.length);
-    if (!userId) {
-      await interaction.reply({
-        content: 'Unknown kick action.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
-    if (
-      !(await this.hasAnyPermission(interaction, interaction.guildId, [
-        PermissionFlagsBits.KickMembers,
-      ]))
-    ) {
-      await this.replyPermissionDenied(
-        interaction,
-        'You need Kick Members permission to kick a user.'
-      );
-      return;
-    }
-    if (!(await this.canUseModeratorKickAction(interaction.guildId, 'case'))) {
-      await interaction.reply({
-        content:
-          'Drasil case kick actions are disabled for this server or the bot lacks Kick Members permission.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
-    const providedReason = interaction.fields
-      .getTextInputValue(KICK_ACTION_MODAL_REASON_FIELD_ID)
-      .trim();
-    const serverConfig = await this.configService.getServerConfig(interaction.guildId);
-    const settings = getDetectionResponseSettings(serverConfig.settings);
-    if (settings.moderatorKickActionRequiresReason && !providedReason) {
-      await interaction.reply({
-        content: 'A kick reason is required.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-
-    try {
-      const guild = await this.client.guilds.fetch(interaction.guildId);
-      const member = await guild.members.fetch(userId).catch(() => null);
-      if (!member) {
-        throw new Error('Could not find member in guild');
-      }
-
-      await this.executeConfirmedCaseAction(interaction, {
+    interaction: ModalSubmitInteraction,
+    expectedCase: ExpectedCaseRevision,
+    targetUserId: string,
+    reason: string
+  ): Promise<string> {
+    const outcome = await this.executeConfirmedCaseAction(
+      interaction,
+      {
         kind: 'kick_case_user',
-        caseId: this.consumeCaseModalBinding(interaction, userId),
-        targetUserId: userId,
-        reason: providedReason || null,
+        caseId: expectedCase.caseId,
+        targetUserId,
+        reason: reason || null,
         detectionEventId: null,
-      });
-
-      await interaction.editReply({
-        content: `Kicked <@${userId}> and resolved pending verification cases as kicked.`,
-        allowedMentions: { parse: [] },
-      });
-    } catch (error) {
-      console.error('Error kicking user from case action:', error);
-      await interaction.editReply({
-        content: 'An error occurred while kicking the user.',
-      });
-    }
+      },
+      expectedCase
+    );
+    if (outcome.kind !== 'kick_case_user' || !outcome.succeeded)
+      throw new Error('Case kick did not complete.');
+    return `Kicked <@${targetUserId}> and resolved pending verification cases as kicked.`;
   }
 
   private parseObservedActionCustomId(customId: string): {
@@ -3493,29 +3328,10 @@ export class InteractionHandler implements IInteractionHandler {
         return;
 
       case 'ban':
-        if (
-          !(await this.hasAnyPermission(interaction, guildId, [PermissionFlagsBits.BanMembers]))
-        ) {
-          await this.replyPermissionDenied(
-            interaction,
-            'You need Ban Members permission to ban a user.'
-          );
-          return;
-        }
-        if (!(await this.canUseModeratorBanAction(guildId))) {
-          await interaction.reply({
-            content:
-              'Drasil ban actions are disabled for this server or the bot lacks Ban Members permission.',
-            flags: MessageFlags.Ephemeral,
-          });
-          return;
-        }
-        await this.showObservedBanModal(
-          interaction,
-          guildId,
-          parsed.userId,
-          parsed.detectionEventId
-        );
+        await this.showModerationForm(interaction, guildId, parsed.userId, 'ban', {
+          kind: 'observed',
+          detectionEventId: parsed.detectionEventId,
+        });
         return;
 
       case 'dismiss_menu':
@@ -3631,106 +3447,22 @@ export class InteractionHandler implements IInteractionHandler {
     });
   }
 
-  private async showObservedKickModal(
-    interaction: ButtonInteraction,
-    guildId: string,
-    userId: string,
-    detectionEventId: string
-  ): Promise<void> {
-    const serverConfig = await this.configService.getServerConfig(guildId);
-    const settings = getDetectionResponseSettings(serverConfig.settings);
-    const modal = new ModalBuilder()
-      .setCustomId(`${OBSERVED_KICK_MODAL_PREFIX}:${userId}:${detectionEventId}`)
-      .setTitle('Confirm Observed Kick');
-    const reasonInput = new TextInputBuilder()
-      .setCustomId(KICK_ACTION_MODAL_REASON_FIELD_ID)
-      .setLabel(
-        settings.moderatorKickActionRequiresReason ? 'Kick reason' : 'Kick reason (optional)'
-      )
-      .setStyle(TextInputStyle.Paragraph)
-      .setRequired(settings.moderatorKickActionRequiresReason)
-      .setMaxLength(500)
-      .setPlaceholder(OBSERVED_KICK_DEFAULT_REASON);
-
-    modal.addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(reasonInput));
-    await interaction.showModal(modal);
-  }
-
-  private async handleObservedKickModalSubmit(interaction: ModalSubmitInteraction): Promise<void> {
-    if (!interaction.guildId) {
-      await interaction.reply({
-        content: 'This action can only be performed in a server.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
-    const parsed = this.parseObservedActionCustomId(interaction.customId);
-    if (!parsed || parsed.action !== 'kick_modal') {
-      await interaction.reply({
-        content: 'Unknown observed kick action.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-    if (
-      !(await this.hasAnyPermission(interaction, interaction.guildId, [
-        PermissionFlagsBits.KickMembers,
-      ]))
-    ) {
-      await this.replyPermissionDenied(
-        interaction,
-        'You need Kick Members permission to kick a user.'
-      );
-      return;
-    }
-    if (!(await this.canUseModeratorKickAction(interaction.guildId, 'observed'))) {
-      await interaction.reply({
-        content:
-          'Drasil observed alert kick actions are disabled for this server or the bot lacks Kick Members permission.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
-    const providedReason = interaction.fields
-      .getTextInputValue(KICK_ACTION_MODAL_REASON_FIELD_ID)
-      .trim();
-    const serverConfig = await this.configService.getServerConfig(interaction.guildId);
-    const settings = getDetectionResponseSettings(serverConfig.settings);
-    if (settings.moderatorKickActionRequiresReason && !providedReason) {
-      await interaction.reply({
-        content: 'A kick reason is required.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
-    const reason = providedReason || null;
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-
-    try {
-      const outcome = await this.executeDetectionAction(interaction, {
-        kind: 'kick_observed_detection',
-        targetUserId: parsed.userId,
-        detectionEventId: parsed.detectionEventId,
-        reason,
-      });
-      if (outcome.kind !== 'kick_observed_detection')
-        throw new Error('Detection outcome mismatch.');
-      const kicked = outcome.succeeded;
-      await interaction.editReply({
-        content: kicked
-          ? `Kicked <@${parsed.userId}> from the observed alert.`
-          : `This observed alert for <@${parsed.userId}> was already actioned.`,
-        allowedMentions: { parse: [] },
-      });
-    } catch (error) {
-      console.error('Error kicking user from observed alert:', error);
-      await interaction.editReply({
-        content: 'An error occurred while kicking the user.',
-      });
-    }
+  private async handleObservedKickModalSubmit(
+    interaction: ModalSubmitInteraction,
+    targetUserId: string,
+    detectionEventId: string,
+    reason: string
+  ): Promise<string> {
+    const outcome = await this.executeDetectionAction(interaction, {
+      kind: 'kick_observed_detection',
+      targetUserId,
+      detectionEventId,
+      reason: reason || null,
+    });
+    if (outcome.kind !== 'kick_observed_detection') throw new Error('Detection outcome mismatch.');
+    return outcome.succeeded
+      ? `Kicked <@${targetUserId}> from the observed alert.`
+      : `This observed alert for <@${targetUserId}> was already actioned.`;
   }
 
   private async showReportBanModal(
@@ -3764,184 +3496,48 @@ export class InteractionHandler implements IInteractionHandler {
       });
       return;
     }
-    if (
-      !(await this.hasAnyPermission(interaction, interaction.guildId, [
-        PermissionFlagsBits.BanMembers,
-      ])) ||
-      !(await this.canUseModeratorBanAction(interaction.guildId))
-    ) {
-      await interaction.reply({
-        content: 'You need Ban Members permission and enabled Drasil ban actions.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-    await this.showObservedBanModal(
+    await this.showModerationForm(
       interaction,
       interaction.guildId,
       report.confirmed_target_user_id,
-      detection.id,
-      report.id
+      'ban',
+      {
+        kind: 'report',
+        detectionEventId: detection.id,
+        reportId: report.id,
+      }
     );
   }
 
-  private async showObservedBanModal(
-    interaction: ButtonInteraction,
-    guildId: string,
-    userId: string,
-    detectionEventId: string,
-    reportId?: string
-  ): Promise<void> {
-    const serverConfig = await this.configService.getServerConfig(guildId);
-    const settings = getDetectionResponseSettings(serverConfig.settings);
-    const identity = reportId ? await this.client.users.fetch(userId).catch(() => null) : null;
-    const modal = new ModalBuilder()
-      .setCustomId(
-        reportId
-          ? `report_ban:${reportId}:${userId}`
-          : `observed:ban_modal:${userId}:${detectionEventId}`
-      )
-      .setTitle(
-        reportId ? `Ban ${identity?.username ?? userId}`.slice(0, 45) : 'Confirm Observed Ban'
-      );
-    const reasonInput = new TextInputBuilder()
-      .setCustomId(OBSERVED_ACTION_MODAL_REASON_FIELD_ID)
-      .setLabel(
-        reportId
-          ? `Reason for ${userId}${settings.moderatorBanActionRequiresReason ? '' : ' (optional)'}`
-          : settings.moderatorBanActionRequiresReason
-            ? 'Ban reason'
-            : 'Ban reason (optional)'
-      )
-      .setStyle(TextInputStyle.Paragraph)
-      .setRequired(settings.moderatorBanActionRequiresReason)
-      .setMaxLength(500)
-      .setPlaceholder(
-        reportId
-          ? `Target: ${identity?.username ?? userId} (${userId})`.slice(0, 100)
-          : OBSERVED_BAN_DEFAULT_REASON
-      );
-    modal.addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(reasonInput));
-    if (reportId) {
-      for (const [key, value] of this.pendingReportBanModals)
-        if (value.expiresAt <= Date.now()) this.pendingReportBanModals.delete(key);
-      const key = `${guildId}:${interaction.user.id}:report_ban:${reportId}:${userId}`;
-      const pending = this.pendingReportBanModals.get(key);
-      if (pending && pending.detectionEventId !== detectionEventId)
-        throw new Error(
-          'A confirmation for another detection is still pending. Let it expire before retrying.'
-        );
-      this.pendingReportBanModals.set(key, {
-        detectionEventId,
-        expiresAt: Date.now() + MODERATION_ACTION_CONFIRMATION_TTL_MS,
-      });
-    }
-    await interaction.showModal(modal);
-  }
-
-  private async handleObservedBanModalSubmit(interaction: ModalSubmitInteraction): Promise<void> {
-    if (!interaction.guildId) {
-      await interaction.reply({
-        content: 'This action can only be performed in a server.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
-    const reportParts = interaction.customId.startsWith('report_ban:')
-      ? interaction.customId.split(':')
-      : null;
-    const pendingKey = `${interaction.guildId}:${interaction.user.id}:${interaction.customId}`;
-    const pending = this.pendingReportBanModals.get(pendingKey);
-    this.pendingReportBanModals.delete(pendingKey);
-    if (reportParts && (!pending || pending.expiresAt <= Date.now())) {
-      await interaction.reply({
-        content: 'The report ban confirmation expired. Refresh the report and retry.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-    const reportDetection = reportParts
-      ? await this.detectionEventsRepository?.findByReportIntakeId(reportParts[1])
-      : null;
-    if (reportParts && reportDetection?.id !== pending?.detectionEventId) {
-      await interaction.reply({
-        content: 'The report detection changed. Refresh the report and retry.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-    const parsed =
-      reportParts && reportDetection
-        ? { action: 'ban_modal', userId: reportParts[2], detectionEventId: reportDetection.id }
-        : this.parseObservedActionCustomId(interaction.customId);
-    if (!parsed || parsed.action !== 'ban_modal') {
-      await interaction.reply({
-        content: 'Unknown observed ban action.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-    if (
-      !(await this.hasAnyPermission(interaction, interaction.guildId, [
-        PermissionFlagsBits.BanMembers,
-      ]))
-    ) {
-      await this.replyPermissionDenied(
-        interaction,
-        'You need Ban Members permission to ban a user.'
-      );
-      return;
-    }
-    if (!(await this.canUseModeratorBanAction(interaction.guildId))) {
-      await interaction.reply({
-        content:
-          'Drasil ban actions are disabled for this server or the bot lacks Ban Members permission.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
-    const serverConfig = await this.configService.getServerConfig(interaction.guildId);
-    const settings = getDetectionResponseSettings(serverConfig.settings);
-    const providedReason = interaction.fields
-      .getTextInputValue(OBSERVED_ACTION_MODAL_REASON_FIELD_ID)
-      .trim();
-    if (settings.moderatorBanActionRequiresReason && !providedReason) {
-      await interaction.reply({
-        content: 'A ban reason is required.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
+  private async handleObservedBanModalSubmit(
+    interaction: ModalSubmitInteraction,
+    { guildId, targetUserId }: ModerationBinding,
+    source: ObservedModerationSource,
+    reason: string
+  ): Promise<string> {
+    const { reportId, detectionEventId } = source;
     try {
       if (!this.actionRequests || !this.detectionEventsRepository)
         throw new Error('Moderation request queue is unavailable.');
-      const detection = await this.detectionEventsRepository.findById(parsed.detectionEventId);
-      if (
-        !detection ||
-        detection.server_id !== interaction.guildId ||
-        detection.user_id !== parsed.userId
-      )
-        throw new Error('Observed target changed.');
-      const reportId =
-        typeof detection.metadata?.reportIntakeId === 'string'
-          ? detection.metadata.reportIntakeId
-          : undefined;
-      if (reportParts && reportId !== reportParts[1]) throw new Error('Report detection changed.');
+      if (source.kind === 'report') {
+        const currentDetection = await this.detectionEventsRepository.findByReportIntakeId(
+          source.reportId
+        );
+        if (!currentDetection || currentDetection.id !== detectionEventId)
+          throw new Error('Report detection changed.');
+      }
       if (reportId) {
         const report = await this.reportIntakes?.findById(reportId);
         if (
           !report ||
-          report.server_id !== interaction.guildId ||
+          report.server_id !== guildId ||
           report.status !== 'submitted' ||
-          report.confirmed_target_user_id !== parsed.userId ||
-          (report.metadata as Record<string, unknown> | null)?.report_ban_operation_id ||
-          (reportParts &&
+          report.confirmed_target_user_id !== targetUserId ||
+          this.metadataToRecord(report.metadata).report_ban_operation_id ||
+          (source.kind === 'report' &&
             !(await isReportIntakeActionChannel(
               this.configService,
-              interaction.guildId,
+              guildId,
               interaction.channelId,
               report.thread_id
             )))
@@ -3950,14 +3546,14 @@ export class InteractionHandler implements IInteractionHandler {
       }
       const command = {
         kind: 'ban_observed_detection' as const,
-        targetUserId: parsed.userId,
-        detectionEventId: parsed.detectionEventId,
-        reason: providedReason,
+        targetUserId,
+        detectionEventId,
+        reason,
         subject: reportId ? { kind: 'report' as const, reportId } : { kind: 'observed' as const },
       };
       const encoded = encodeQueuedAction(
         createDiscordActionContext({
-          guildId: interaction.guildId,
+          guildId,
           userId: interaction.user.id,
           requestId: interaction.id,
         }),
@@ -3967,21 +3563,13 @@ export class InteractionHandler implements IInteractionHandler {
         ...encoded,
         actionType: ModerationActionRequestType.BAN_OBSERVED_DETECTION,
       });
-      await interaction.reply({
-        content: `Ban queued for <@${parsed.userId}>. Operation: ${request.id}. If the outcome remains uncertain, use /review-report-ban with this operation ID.`,
-        flags: MessageFlags.Ephemeral,
-      });
+      return `Ban queued for <@${targetUserId}>. Operation: ${request.id}. If the outcome remains uncertain, use /review-report-ban with this operation ID.`;
     } catch (error) {
-      console.error('Error handling observed ban modal submission:', error);
-      const response = {
-        content: 'Could not queue this ban. Refresh the report before trying again.',
-        flags: MessageFlags.Ephemeral,
-      } as const;
-      if (interaction.replied || interaction.deferred) {
-        await interaction.followUp(response);
-      } else {
-        await interaction.reply(response);
-      }
+      console.error('Could not queue an observed ban.', {
+        requestId: interaction.id,
+        code: getDiscordErrorCode(error),
+      });
+      return 'Could not queue this ban. Refresh the report or alert before trying again.';
     }
   }
 

@@ -1,5 +1,7 @@
 import type { BotApplication } from '../../application/createBotApplication';
 import { buildCaseApplication } from './caseApplicationTestHarness';
+import { createBotCaseReviews } from '../../application/adapters/caseReviews';
+import { createDiscordActionContext } from '../../application/context';
 import { createBotReportActions } from '../../application/adapters/reports';
 import {
   ActionRowBuilder,
@@ -17,9 +19,11 @@ import {
   StringSelectMenuInteraction,
   User,
 } from 'discord.js';
+import { ModerationCommandHandler } from '../../controllers/ModerationCommandHandler';
 import { InteractionHandler } from '../../controllers/InteractionHandler';
 import { INotificationManager } from '../../services/NotificationManager';
-import { IUserModerationService } from '../../services/UserModerationService';
+import { NotificationPresentationBuilder } from '../../services/NotificationPresentationBuilder';
+import { IUserModerationService, KickExecutionError } from '../../services/UserModerationService';
 import { ISecurityActionService } from '../../services/SecurityActionService';
 import { IRoleGateService } from '../../services/RoleGateService';
 import { IVerificationEventRepository } from '../../repositories/VerificationEventRepository';
@@ -27,6 +31,9 @@ import { IThreadManager } from '../../services/ThreadManager';
 import { IAdminActionRepository } from '../../repositories/AdminActionRepository';
 import {
   AdminActionType,
+  CaptchaChallengePassEffect,
+  CaptchaChallengeRequestSource,
+  CaptchaChallengeStatus,
   CaseAttentionState,
   CaseContainmentStatus,
   CaseKind,
@@ -79,6 +86,9 @@ const handlerApplications = new WeakMap<InteractionHandler, BotApplication>();
 function buildHandler(
   ...args: ConstructorParameters<typeof InteractionHandler>
 ): InteractionHandler {
+  args[14] ??= {
+    findById: jest.fn(async (id: string) => ({ id, server_id: 'guild-1', user_id: 'user-1' })),
+  } as unknown as IDetectionEventsRepository;
   if (!args[12])
     args[12] = buildCaseApplication({
       client: args[0],
@@ -92,9 +102,7 @@ function buildHandler(
       securityActionService: args[3],
       userModerationService: args[2],
       roleGateService: args[13] ?? null,
-      detectionEventsRepository:
-        args[14] ??
-        ({ findById: jest.fn(async () => ({ server_id: 'guild-1', user_id: 'user-1' })) } as any),
+      detectionEventsRepository: args[14],
     });
   const handler = new InteractionHandler(...args);
   handlerApplications.set(handler, args[12]);
@@ -169,25 +177,23 @@ const buildSetupInteraction = (getTextInputValue: jest.Mock): ModalSubmitInterac
     editReply: jest.fn().mockResolvedValue(undefined),
   }) as unknown as ModalSubmitInteraction;
 
-const issueCaseModal = async (
+const issueModerationModal = async (
   handler: InteractionHandler,
-  interaction: ModalSubmitInteraction
-): Promise<void> => {
-  const userId = interaction.customId.split(':').at(-1)!;
-  const button = buildInteraction(
-    buildAdminActionCustomId(
-      interaction.customId.includes('kick_modal') ? 'confirm_kick' : 'ban',
-      'case',
-      userId,
-      undefined,
-      'ver-1'
-    ),
-    interaction.guildId!,
-    interaction.user
-  );
+  interaction: ModalSubmitInteraction,
+  action: 'ban' | 'kick' | 'observed_ban' | 'observed_kick' = 'ban',
+  userId = 'user-1'
+): Promise<string> => {
+  const source = action.startsWith('observed_')
+    ? buildAdminActionCustomId(action, 'observed', userId, 'det-1')
+    : buildAdminActionCustomId(action, 'case', userId, undefined, 'ver-1');
+  const button = buildInteraction(source, interaction.guildId!, interaction.user);
   Object.assign(button, { memberPermissions: interaction.memberPermissions });
   await handler.handleButtonInteraction(button);
   expect(button.showModal).toHaveBeenCalledTimes(1);
+  expect(button.update).not.toHaveBeenCalled();
+  const modal = (button.showModal as jest.Mock).mock.calls[0][0].toJSON();
+  Object.assign(interaction, { customId: modal.custom_id });
+  return modal.components[0].content;
 };
 
 const buildSelectInteraction = (
@@ -201,6 +207,9 @@ const buildSelectInteraction = (
     values,
     guildId,
     user,
+    deferReply: jest.fn().mockImplementation(async () => {
+      interaction.deferred = true;
+    }),
     deferred: false,
     replied: false,
     editReply: jest.fn().mockImplementation(async () => {
@@ -486,6 +495,7 @@ describe('InteractionHandler (unit)', () => {
       findByDetectionEvent: jest.fn(),
       findPendingByServer: jest.fn(),
       findReviewablePendingByServer: jest.fn(),
+      scheduleCaseReview: jest.fn(),
       findParkedByServer: jest.fn(),
       findExpiredCaseRoleReleases: jest.fn(),
       findExpiredQuarantineAttempts: jest.fn(),
@@ -829,6 +839,7 @@ describe('InteractionHandler (unit)', () => {
     expect(userModerationService.verifyUser).toHaveBeenCalledTimes(1);
     expect(interaction.followUp).toHaveBeenCalledWith({
       content: 'User <@user-1> has been verified and can now access the server.',
+      components: [expect.any(ActionRowBuilder)],
       allowedMentions: { parse: [] },
       flags: MessageFlags.Ephemeral,
     });
@@ -855,6 +866,7 @@ describe('InteractionHandler (unit)', () => {
     expect(roleGateService.applyResolution).not.toHaveBeenCalled();
     expect(interaction.followUp).toHaveBeenCalledWith({
       content: 'User <@user-1> has been verified and can now access the server.',
+      components: [expect.any(ActionRowBuilder)],
       allowedMentions: { parse: [] },
       flags: MessageFlags.Ephemeral,
     });
@@ -931,6 +943,7 @@ describe('InteractionHandler (unit)', () => {
     expect(notificationManager.updateNotificationButtons).not.toHaveBeenCalled();
     expect(interaction.followUp).toHaveBeenCalledWith({
       content: 'Closed 1 pending verification case for <@user-1> with no action.',
+      components: [expect.any(ActionRowBuilder)],
       allowedMentions: { parse: [] },
       flags: MessageFlags.Ephemeral,
     });
@@ -955,6 +968,7 @@ describe('InteractionHandler (unit)', () => {
     );
     expect(interaction.followUp).toHaveBeenCalledWith({
       content: 'Closed 1 pending verification case for <@user-1> with no action.',
+      components: [expect.any(ActionRowBuilder)],
       allowedMentions: { parse: [] },
       flags: MessageFlags.Ephemeral,
     });
@@ -1013,6 +1027,7 @@ describe('InteractionHandler (unit)', () => {
     expect(roleGateService.applyResolution).not.toHaveBeenCalled();
     expect(interaction.followUp).toHaveBeenCalledWith({
       content: 'Closed 1 pending verification case for <@user-1> with no action.',
+      components: [expect.any(ActionRowBuilder)],
       allowedMentions: { parse: [] },
       flags: MessageFlags.Ephemeral,
     });
@@ -1041,6 +1056,7 @@ describe('InteractionHandler (unit)', () => {
     expect(roleGateService.applyResolution).not.toHaveBeenCalled();
     expect(interaction.followUp).toHaveBeenCalledWith({
       content: 'No pending verification cases remain for <@user-1>.',
+      components: [expect.any(ActionRowBuilder)],
       allowedMentions: { parse: [] },
       flags: MessageFlags.Ephemeral,
     });
@@ -1078,6 +1094,367 @@ describe('InteractionHandler (unit)', () => {
     );
   });
 
+  describe('review next', () => {
+    const next = 'case_digest:next';
+    const actor = { id: 'admin-1' } as User;
+    const old = {
+      ...buildVerificationEvent('ver-old', 'old-user', new Date('2026-01-01T00:00:00Z')),
+      attention_state: CaseAttentionState.REVIEW_REQUIRED,
+      containment_status: CaseContainmentStatus.NOT_APPLICABLE,
+      case_kind: CaseKind.STANDARD,
+    };
+    const button = (customId: string, user = actor) => {
+      const interaction = buildInteraction(customId, 'guild-1', user);
+      grantOnlyModerationPermission(interaction);
+      return interaction;
+    };
+    const readResponse = (interaction: ButtonInteraction) => {
+      const payload = (interaction.editReply as jest.Mock).mock.calls[0][0];
+      const buttons = payload.components.flatMap(
+        (row: ActionRowBuilder<ButtonBuilder>) => row.toJSON().components
+      );
+      return { payload, buttons };
+    };
+
+    it('loads the live highest priority without acting or offering to reopen resolved cases', async () => {
+      const handler = createHandler();
+      const reply = {
+        ...buildVerificationEvent('ver-reply', 'responder', new Date()),
+        metadata: { support_thread_reminder: { userRespondedAt: new Date().toISOString() } },
+      };
+      verificationEventRepository.findReviewablePendingByServer
+        .mockResolvedValueOnce([old, reply])
+        .mockResolvedValueOnce([old])
+        .mockResolvedValueOnce([]);
+      verificationEventRepository.findById.mockImplementation(async (id) =>
+        id === reply.id ? reply : old
+      );
+      const current = button(next);
+      await handler.handleButtonInteraction(current);
+      expect(current.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+      const { payload, buttons } = readResponse(current);
+      expect(payload.content).toContain('Member replied');
+      expect(payload.content).toContain(
+        'Read the reply before deciding whether to restore access.'
+      );
+      expect(payload.content).toContain('responder');
+      expect(payload.allowedMentions.parse).toEqual([]);
+      expect(buttons).toContainEqual(expect.objectContaining({ label: 'Verify User' }));
+      expect(buttons).not.toContainEqual(expect.objectContaining({ label: 'Review in 24 hours' }));
+      const following = button(next);
+      await handler.handleButtonInteraction(following);
+      expect(readResponse(following).payload.content).toContain('old-user');
+      const empty = button(next);
+      await handler.handleButtonInteraction(empty);
+      expect(readResponse(empty).payload.content).toContain('No cases need review');
+      expect(userModerationService.verifyUser).not.toHaveBeenCalled();
+      expect(userModerationService.banUser).not.toHaveBeenCalled();
+      expect(verificationEventRepository.scheduleCaseReview).not.toHaveBeenCalled();
+    });
+
+    const failedCheck = {
+      id: 'check',
+      generation: 1,
+      request_source: CaptchaChallengeRequestSource.AUTOMATIC_TRAP_ROLE,
+      pass_effect: CaptchaChallengePassEffect.EVIDENCE_ONLY,
+      status: CaptchaChallengeStatus.PENDING,
+      delivered_at: null,
+      delivery_error_code: 'discord_delivery_failed',
+    };
+    const failedCase = {
+      ...buildVerificationEvent('ver-trap', 'trap-user', new Date()),
+      metadata: { trap_check: { effect: 'delivery_failed', challenge_id: 'check', generation: 1 } },
+      captcha_challenges: failedCheck,
+    };
+
+    it.each([
+      { mode: 'manual', error: null },
+      { mode: 'off', error: 'discord_delivery_failed' },
+    ])(
+      'reviews delivery without offering a retry for $mode and $error',
+      async ({ mode, error }) => {
+        const check = { ...failedCheck, delivery_error_code: error };
+        const event = { ...failedCase, captcha_challenges: check };
+        verificationEventRepository.findReviewablePendingByServer.mockResolvedValue([event]);
+        verificationEventRepository.findById.mockResolvedValue(event);
+        (configService.getServerConfig as jest.Mock).mockResolvedValue({
+          settings: { captcha_mode: mode },
+        });
+        const handler = createHandler({
+          captchaChallengeService: {
+            findByCaseId: jest.fn().mockResolvedValue(check),
+          } as unknown as ICaptchaChallengeService,
+        });
+        const interaction = button(next);
+
+        await handler.handleButtonInteraction(interaction);
+
+        const { payload, buttons } = readResponse(interaction);
+        expect(payload.content).toContain('Security check delivery failed.');
+        expect(payload.content).toMatch(/delivery status.*review the case/i);
+        expect(payload.content).not.toMatch(/retry/i);
+        expect(buttons).not.toContainEqual(
+          expect.objectContaining({ label: 'Retry Security Check' })
+        );
+      }
+    );
+
+    it('builds the retry and its instruction from one validated challenge generation', async () => {
+      verificationEventRepository.findReviewablePendingByServer.mockResolvedValue([failedCase]);
+      verificationEventRepository.findById.mockResolvedValue(failedCase);
+      (configService.getServerConfig as jest.Mock).mockResolvedValue({
+        settings: { captcha_mode: 'manual' },
+      });
+      const findByCaseId = jest.fn().mockResolvedValue({ ...failedCheck, generation: 2 });
+      const handler = createHandler({
+        captchaChallengeService: { findByCaseId } as unknown as ICaptchaChallengeService,
+      });
+      const current = button(next);
+
+      await handler.handleButtonInteraction(current);
+
+      const { payload, buttons } = readResponse(current);
+      expect(payload.content).toContain('retry the security check');
+      expect(buttons).toContainEqual(
+        expect.objectContaining({
+          label: 'Retry Security Check',
+          custom_id: 'admin_actions:cpr:c:trap-user:check:1',
+        })
+      );
+      expect(findByCaseId).not.toHaveBeenCalled();
+    });
+
+    it('shows the current failed check and rejects a replacement during selection', async () => {
+      const handler = createHandler();
+      const event = failedCase;
+      const check = failedCheck;
+      verificationEventRepository.findReviewablePendingByServer.mockResolvedValue([event]);
+      verificationEventRepository.findById.mockResolvedValueOnce(event).mockResolvedValueOnce({
+        ...event,
+        captcha_challenges: {
+          ...check,
+          generation: 2,
+          delivered_at: new Date(),
+          delivery_error_code: null,
+        },
+      });
+
+      const current = button(next);
+      await handler.handleButtonInteraction(current);
+      const text = readResponse(current).payload.content;
+      expect(text).toContain('Security check delivery failed.');
+      expect(text).toMatch(/delivery status.*review the case/i);
+      const replaced = button(next);
+      await handler.handleButtonInteraction(replaced);
+      expect(readResponse(replaced).payload.content).toContain('This case changed.');
+      expect(userModerationService.verifyUser).not.toHaveBeenCalled();
+      expect(userModerationService.banUser).not.toHaveBeenCalled();
+    });
+
+    it('does not show a case that another moderator resolved during selection', async () => {
+      const handler = createHandler();
+      verificationEventRepository.findReviewablePendingByServer
+        .mockResolvedValueOnce([old])
+        .mockResolvedValue([]);
+      verificationEventRepository.findById.mockResolvedValue({
+        ...old,
+        status: VerificationStatus.VERIFIED,
+      });
+      const current = button(next);
+      await handler.handleButtonInteraction(current);
+      const { payload, buttons } = readResponse(current);
+      expect(payload.content).not.toContain('old-user');
+      expect(buttons).not.toContainEqual(expect.objectContaining({ label: 'Reopen Verification' }));
+    });
+
+    it('does not offer a scheduled review during a combined moderation operation', async () => {
+      const handler = createHandler();
+      const busy = { ...old, metadata: { active_moderation_operation: { id: 'busy' } } };
+      verificationEventRepository.findReviewablePendingByServer.mockResolvedValue([busy]);
+      verificationEventRepository.findById.mockResolvedValue(busy);
+      const current = button(next);
+      await handler.handleButtonInteraction(current);
+      const { payload, buttons } = readResponse(current);
+      expect(payload.content).toContain('old-user');
+      expect(buttons).not.toContainEqual(expect.objectContaining({ label: 'Review in 24 hours' }));
+      expect(verificationEventRepository.scheduleCaseReview).not.toHaveBeenCalled();
+    });
+
+    it('shows a concrete deadline and saves only the current moderator with no access or communication change', async () => {
+      const handler = createHandler();
+      verificationEventRepository.findReviewablePendingByServer.mockResolvedValue([old]);
+      verificationEventRepository.findById.mockResolvedValue(old);
+      verificationEventRepository.scheduleCaseReview.mockImplementation(
+        async (event, owner, reviewAfter) => ({
+          ...event,
+          review_after: reviewAfter,
+          metadata: { review_owner_id: owner },
+        })
+      );
+      const current = button(next);
+      const start = Date.now();
+      await handler.handleButtonInteraction(current);
+      const { payload, buttons } = readResponse(current);
+      expect(payload.content).toContain('Access review due');
+      expect(payload.content).toMatch(/<t:\d+:f>/);
+      expect(payload.content).toMatch(/access and member reminders stay unchanged/i);
+      const take = buttons.find((b: { label: string }) => b.label === 'Review in 24 hours');
+      expect(take.custom_id.length).toBeLessThanOrEqual(100);
+      const confirmation = button(take.custom_id);
+      await handler.handleButtonInteraction(confirmation);
+      expect(verificationEventRepository.scheduleCaseReview).toHaveBeenCalledWith(
+        old,
+        'admin-1',
+        expect.any(Date)
+      );
+      const deadline = verificationEventRepository.scheduleCaseReview.mock.calls[0][2];
+      expect(Math.abs(deadline.getTime() - start - 86400000)).toBeLessThan(60000);
+      expect(payload.content).toContain('<t:' + Math.floor(deadline.getTime() / 1000) + ':f>');
+      const result = readResponse(confirmation);
+      expect(result.payload.content).toContain('<@admin-1>');
+      expect(result.payload.allowedMentions.parse).toEqual([]);
+      expect(result.buttons).toContainEqual(expect.objectContaining({ custom_id: next }));
+      expect(userModerationService.applyCaseRole).not.toHaveBeenCalled();
+      expect(verificationEventRepository.update).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { label: 'another moderator', change: {}, actorId: 'different' },
+      { label: 'assignment', change: { review_after: new Date(Date.now() + 86400000) } },
+      { label: 'different revision', change: { case_revision: 4 } },
+      { label: 'closed', change: { status: VerificationStatus.VERIFIED } },
+      { label: 'parked', change: { attention_state: CaseAttentionState.PARKED } },
+      { label: 'activity', change: { updated_at: new Date() } },
+      {
+        label: 'failure',
+        change: {
+          metadata: {
+            action_failures: [
+              { action: 'thread', message: 'failed', at: new Date().toISOString() },
+            ],
+          },
+        },
+      },
+    ])('refuses an old control after $label', async ({ change, actorId }) => {
+      const handler = createHandler();
+      verificationEventRepository.findReviewablePendingByServer.mockResolvedValue([old]);
+      verificationEventRepository.findById.mockResolvedValue(old);
+      const current = button(next);
+      await handler.handleButtonInteraction(current);
+      const take = readResponse(current).buttons.find(
+        (b: { label: string }) => b.label === 'Review in 24 hours'
+      );
+      verificationEventRepository.findById.mockResolvedValue({ ...old, ...change });
+      verificationEventRepository.findReviewablePendingByServer.mockResolvedValue([
+        { ...old, ...change },
+      ]);
+      const attempt = button(take.custom_id, actorId ? ({ id: actorId } as User) : actor);
+      await handler.handleButtonInteraction(attempt);
+      expect(verificationEventRepository.scheduleCaseReview).not.toHaveBeenCalled();
+      expect(readResponse(attempt).payload.content).toMatch(/changed|expired/);
+    });
+
+    it('revalidates permission on assignment even when the prior offer was valid', async () => {
+      const authority = {
+        loadFresh: jest
+          .fn()
+          .mockResolvedValueOnce({
+            present: true,
+            owner: false,
+            userId: actor.id,
+            guildId: 'guild-1',
+            permissions: '8',
+            roleIds: [],
+          })
+          .mockResolvedValue(null),
+      };
+      verificationEventRepository.findReviewablePendingByServer.mockResolvedValue([old]);
+      const reviews = createBotCaseReviews(
+        { verificationEventRepository, configService },
+        authority
+      );
+      const context = createDiscordActionContext({
+        guildId: 'guild-1',
+        userId: actor.id,
+        requestId: 'request',
+      });
+      const queue = await reviews.load(context);
+      const offer = reviews.offer(actor.id, queue!.actionable[0]);
+      expect(await reviews.take(context, offer!.customId)).toBe('denied');
+      expect(await reviews.load(context)).toBeNull();
+      expect(verificationEventRepository.findReviewablePendingByServer).toHaveBeenCalledTimes(1);
+      expect(verificationEventRepository.scheduleCaseReview).not.toHaveBeenCalled();
+    });
+
+    it('shows an assigned case and deadline in the full queue without another assignment button', async () => {
+      const handler = createHandler();
+      const deadline = new Date(Date.now() + 3600000);
+      const assigned = { ...old, review_after: deadline, metadata: { review_owner_id: 'owner-1' } };
+      verificationEventRepository.findReviewablePendingByServer.mockResolvedValue([assigned]);
+      verificationEventRepository.findById.mockResolvedValue(assigned);
+      const queue = button(CASE_REVIEW_DIGEST_OPEN_CUSTOM_ID);
+      await handler.handleButtonInteraction(queue);
+      const option = (queue.editReply as jest.Mock).mock.calls[0][0].components[0].toJSON()
+        .components[0].options[0];
+      expect(option.description).toContain('Review scheduled');
+      expect(option.description).toContain('owner-1');
+      expect(option.description).toContain('UTC');
+      const select = buildSelectInteraction(
+        buildCaseReviewDigestSelectCustomId(0),
+        [old.id],
+        'guild-1',
+        actor
+      );
+      grantOnlyModerationPermission(select);
+      await handler.handleStringSelectMenuInteraction(select);
+      const response = (select.editReply as jest.Mock).mock.calls[0][0];
+      expect(response.content).toContain('<@owner-1>');
+      expect(response.content).toContain('<t:' + Math.floor(deadline.getTime() / 1000) + ':f>');
+      expect(JSON.stringify(response.components)).not.toContain('Review in 24 hours');
+    });
+
+    it('rejects assignment after expiry or a concurrent database claim', async () => {
+      const handler = createHandler();
+      verificationEventRepository.findReviewablePendingByServer.mockResolvedValue([old]);
+      verificationEventRepository.findById.mockResolvedValue(old);
+      const current = button(next);
+      await handler.handleButtonInteraction(current);
+      const take = readResponse(current).buttons.find(
+        (b: { label: string }) => b.label === 'Review in 24 hours'
+      );
+      verificationEventRepository.scheduleCaseReview.mockResolvedValue(null);
+      const stale = button(take.custom_id);
+      await handler.handleButtonInteraction(stale);
+      expect(readResponse(stale).payload.content).toContain('changed');
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 11 * 60 * 1000);
+      try {
+        const expired = button(take.custom_id);
+        await handler.handleButtonInteraction(expired);
+        expect(readResponse(expired).payload.content).toContain('expired');
+        expect(verificationEventRepository.scheduleCaseReview).toHaveBeenCalledTimes(1);
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
+    it.each([next, 'case_digest:take:invalid'])(
+      'checks moderation permission before opening %s',
+      async (customId) => {
+        const handler = createHandler();
+        const denied = buildInteraction(customId, 'guild-1', actor);
+        await handler.handleButtonInteraction(denied);
+        expect(denied.reply).toHaveBeenCalledWith(
+          expect.objectContaining({
+            content: expect.stringMatching(/permissions/i),
+            flags: MessageFlags.Ephemeral,
+          })
+        );
+        expect(verificationEventRepository.findReviewablePendingByServer).not.toHaveBeenCalled();
+        expect(verificationEventRepository.scheduleCaseReview).not.toHaveBeenCalled();
+      }
+    );
+  });
+
   it('opens a paginated pending-case selector from the digest button', async () => {
     const pendingCases = Array.from({ length: 26 }, (_, index) =>
       buildVerificationEvent(`ver-${index + 1}`, `user-${index + 1}`)
@@ -1091,13 +1468,13 @@ describe('InteractionHandler (unit)', () => {
 
     await handler.handleButtonInteraction(interaction);
 
-    expect(interaction.reply).toHaveBeenCalledWith(
+    expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+    expect(interaction.editReply).toHaveBeenCalledWith(
       expect.objectContaining({
         content: expect.stringContaining('Open cases for this server (26 total). Page 1/2.'),
-        flags: MessageFlags.Ephemeral,
       })
     );
-    const response = (interaction.reply as jest.Mock).mock.calls[0][0] as any;
+    const response = (interaction.editReply as jest.Mock).mock.calls[0][0];
     const selectMenu = response.components[0].toJSON().components[0];
     expect(selectMenu.options).toHaveLength(25);
     expect(selectMenu.options[0].label).toBe('Case for test-user (user-1)');
@@ -1140,20 +1517,25 @@ describe('InteractionHandler (unit)', () => {
 
     await handler.handleStringSelectMenuInteraction(interaction);
 
-    expect(verificationEventRepository.findById).toHaveBeenCalledWith('ver-selected');
-    expect(interaction.reply).toHaveBeenCalledWith(
-      expect.objectContaining({
-        content: expect.stringContaining('Admin actions for test-user (user-selected).'),
-        flags: MessageFlags.Ephemeral,
-      })
-    );
-    const response = (interaction.reply as jest.Mock).mock.calls[0][0] as any;
+    expect(verificationEventRepository.findById).toHaveBeenCalledWith('ver-selected', {
+      includeReviewCheck: true,
+    });
+    expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+    const response = (interaction.editReply as jest.Mock).mock.calls[0][0];
+    expect(response.content).toContain('Admin actions for test-user (user-selected).');
     expect(response.content).toContain(
-      'Links: admin: https://discord.com/channels/guild-1/admin-channel-1/message-ver-selected | evidence: https://discord.com/channels/guild-1/evidence-thread-1 | case: https://discord.com/channels/guild-1/thread-ver-selected | source: https://discord.com/channels/guild-1/source-channel-1/source-message-1'
+      'https://discord.com/channels/guild-1/admin-channel-1/message-ver-selected'
     );
+    expect(response.content.match(/https:\/\//g)).toHaveLength(1);
     expect(response.content).not.toContain('Mutating actions require a confirmation step');
     const buttons = response.components.flatMap(
       (row: { toJSON(): { components: any[] } }) => row.toJSON().components
+    );
+    expect(buttons).toContainEqual(
+      expect.objectContaining({
+        label: 'Rules for future cases',
+        url: 'https://drasilbot.com/admin/guild/guild-1/rules?caseId=ver-selected',
+      })
     );
     expect(buttons.map((button: { label?: string }) => button.label)).toContain('Web Case');
     expect(buttons.find((button: { label?: string }) => button.label === 'Web Case')).toMatchObject(
@@ -1161,6 +1543,140 @@ describe('InteractionHandler (unit)', () => {
         url: 'https://drasilbot.com/admin/guild/guild-1/cases/ver-selected',
       }
     );
+  });
+
+  describe('case rules entry', () => {
+    // Match the signed-in browser fixture so it exercises this same private Discord link.
+    const guildId = '910000000000000001';
+    const caseId = '91000000-0000-4000-8000-000000000001';
+    const userId = '910000000000000004';
+    const actorId = '910000000000000003';
+    const roleId = '910000000000000020';
+    const threadId = '910000000000000009';
+
+    function threadMenu(roleIds = [roleId]) {
+      process.env.DRASIL_WEB_PUBLIC_URL = 'https://drasilbot.com';
+      const event = {
+        ...buildVerificationEvent(caseId, userId),
+        server_id: guildId,
+        thread_id: threadId,
+        notes: 'Private case notes',
+        private_evidence_thread_id: 'private-evidence',
+      };
+      verificationEventRepository.findById.mockResolvedValue(event);
+      verificationEventRepository.findByUserAndServer.mockResolvedValue([event]);
+      (configService.getServerConfig as jest.Mock).mockResolvedValue({
+        settings: { case_responder_role_ids: [roleId, guildId] },
+      });
+      const member = Object.assign(buildMember(guildId, actorId), {
+        roles: { cache: new Map([...roleIds, guildId].map((id) => [id, { id }])) },
+      });
+      const fetch = jest.fn().mockResolvedValue(member);
+      (client.guilds.fetch as jest.Mock).mockResolvedValue({
+        id: guildId,
+        members: { fetch, me: { permissions: { has: () => true } } },
+        bans: { fetch: jest.fn().mockResolvedValue(null) },
+      });
+      const button = new NotificationPresentationBuilder()
+        .createActionRow(userId, {
+          verificationEventId: caseId,
+        })
+        .toJSON().components[0];
+      if (!('custom_id' in button)) throw new Error('Missing case menu');
+      expect(button.label).toBe('Admin Actions');
+      const interaction = buildInteraction(button.custom_id, guildId, { id: actorId } as User);
+      Object.assign(interaction, { channelId: threadId });
+      return { interaction, fetch };
+    }
+
+    it('offers a private rules link only from a bound thread for a verified responder', async () => {
+      const { interaction, fetch } = threadMenu();
+      await createHandler().handleButtonInteraction(interaction);
+
+      expect(configService.getServerConfig).toHaveBeenCalledWith(guildId, {
+        forceRefresh: true,
+        failOnReadError: true,
+      });
+      expect(fetch).toHaveBeenCalledWith({ user: actorId, force: true });
+      expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+      const response = (interaction.editReply as jest.Mock).mock.calls[0][0];
+      expect(response.content).toBe(
+        'Suggest a rule for administrator review. This case stays unchanged.'
+      );
+      expect(response.allowedMentions).toEqual({ parse: [] });
+      expect(response.components).toHaveLength(1);
+      expect(response.components[0].toJSON().components).toEqual([
+        expect.objectContaining({
+          label: 'Rules for future cases',
+          style: ButtonStyle.Link,
+          url: 'https://drasilbot.com/admin/guild/' + guildId + '/rules?caseId=' + caseId,
+        }),
+      ]);
+      expect(verificationEventRepository.findByUserAndServer).not.toHaveBeenCalled();
+      expect(verificationEventRepository.findActiveByUserAndServer).not.toHaveBeenCalled();
+      expect(notificationManager.handleHistoryButtonClick).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      'role removed',
+      'different thread',
+      'unavailable settings',
+      'membership missing',
+      'missing web URL',
+    ])('denies the rules-only entry on %s', async (reason) => {
+      const { interaction, fetch } = threadMenu(reason === 'role removed' ? [] : [roleId]);
+      if (reason === 'different thread')
+        Object.assign(interaction, { channelId: 'another-thread' });
+      if (reason === 'unavailable settings')
+        configService.getServerConfig.mockRejectedValue(new Error('unavailable'));
+      if (reason === 'membership missing') fetch.mockResolvedValue(null);
+      if (reason === 'missing web URL') delete process.env.DRASIL_WEB_PUBLIC_URL;
+      await createHandler().handleButtonInteraction(interaction);
+      const reply =
+        (interaction.editReply as jest.Mock).mock.calls[0]?.[0] ??
+        (interaction.reply as jest.Mock).mock.calls[0]?.[0];
+      expect(reply.content).toContain('You need moderation permissions');
+      expect(reply.components).toBeUndefined();
+      expect(verificationEventRepository.findByUserAndServer).not.toHaveBeenCalled();
+    });
+
+    it.each([grantOnlyKickMembersPermission, grantOnlyBanMembersPermission])(
+      'keeps the rules link out of a menu with only %p',
+      async (grant) => {
+        const { interaction } = threadMenu([]);
+        grant(interaction);
+        await createHandler().handleButtonInteraction(interaction);
+        const reply = (interaction.reply as jest.Mock).mock.calls[0][0];
+        expect(reply.components).toBeDefined();
+        const labels = reply.components.flatMap((row: ActionRowBuilder<ButtonBuilder>) =>
+          row.toJSON().components.map((button) => ('label' in button ? button.label : undefined))
+        );
+        expect(labels).not.toContain('Rules for future cases');
+      }
+    );
+  });
+
+  it('warns about an unconfirmed restriction from the linked case menu', async () => {
+    const event = {
+      ...buildVerificationEvent('ver-1', 'user-1'),
+      metadata: { trap_check_hold: { effect: 'held', reason: 'trap_compensation_failed' } },
+    };
+    verificationEventRepository.findById.mockResolvedValue(event);
+    const interaction = buildInteraction(
+      buildAdminActionCustomId('menu', 'case', 'user-1', undefined, 'ver-1'),
+      'guild-1',
+      { id: 'admin-2' } as User
+    );
+    grantOnlyModerationPermission(interaction);
+
+    await createHandler().handleButtonInteraction(interaction);
+
+    const response = (interaction.reply as jest.Mock).mock.calls[0][0];
+    expect(response.content).toContain('Restriction unconfirmed.');
+    expect(response.content).toMatch(/access now.*restrictions/i);
+    expect(response.content).not.toContain('Case role: applied');
+    expect(userModerationService.applyCaseRole).not.toHaveBeenCalled();
+    expect(userModerationService.verifyUser).not.toHaveBeenCalled();
   });
 
   it('shows case kick action to kick-only moderators by default', async () => {
@@ -1186,7 +1702,21 @@ describe('InteractionHandler (unit)', () => {
     { captcha_mode: 'manual' as const },
     { captcha_method: 'none' as const, captcha_mode: 'suspicious_join' as const },
   ])('binds CAPTCHA controls to the selected case while disabled=%j', async (settings) => {
-    const selectedCase = buildVerificationEvent('ver-selected', 'user-1');
+    const selectedCase = {
+      ...buildVerificationEvent('ver-selected', 'user-1'),
+      captcha_challenges:
+        settings.captcha_method === 'none'
+          ? {
+              id: 'challenge-1',
+              generation: 1,
+              status: CaptchaChallengeStatus.PENDING,
+              request_source: CaptchaChallengeRequestSource.MODERATOR,
+              pass_effect: CaptchaChallengePassEffect.EVIDENCE_ONLY,
+              delivered_at: null,
+              delivery_error_code: null,
+            }
+          : null,
+    };
     const newestCase = buildVerificationEvent('ver-newest', 'user-1');
     verificationEventRepository.findActiveByUserAndServer.mockResolvedValue(newestCase);
     verificationEventRepository.findById.mockResolvedValue(selectedCase);
@@ -1195,14 +1725,8 @@ describe('InteractionHandler (unit)', () => {
       settings,
     });
     const captchaChallengeService = {
-      findByCaseId: jest
-        .fn()
-        .mockResolvedValue(
-          settings.captcha_method === 'none'
-            ? { id: 'challenge-1', generation: 1, status: 'pending' }
-            : null
-        ),
-    } as any;
+      findByCaseId: jest.fn(),
+    } as unknown as ICaptchaChallengeService;
     const handler = createHandler({ captchaChallengeService });
     const interaction = buildInteraction(
       buildAdminActionCustomId('menu', 'case', 'user-1', undefined, 'ver-selected'),
@@ -1213,9 +1737,12 @@ describe('InteractionHandler (unit)', () => {
 
     await handler.handleButtonInteraction(interaction);
 
-    expect(verificationEventRepository.findById).toHaveBeenCalledWith('ver-selected');
-    expect(captchaChallengeService.findByCaseId).toHaveBeenCalledWith('ver-selected');
-    const response = (interaction.reply as jest.Mock).mock.calls[0][0] as any;
+    expect(verificationEventRepository.findById).toHaveBeenCalledWith('ver-selected', {
+      includeReviewCheck: true,
+    });
+    expect(captchaChallengeService.findByCaseId).not.toHaveBeenCalled();
+    const response = (interaction.reply as jest.Mock).mock.calls[0][0];
+    expect(response.content).toContain('Case role: applied while this case is open.');
     const buttons = response.components.flatMap(
       (row: { toJSON(): { components: any[] } }) => row.toJSON().components
     );
@@ -1461,10 +1988,9 @@ describe('InteractionHandler (unit)', () => {
 
     await handler.handleStringSelectMenuInteraction(interaction);
 
-    expect(interaction.reply).toHaveBeenCalledWith({
-      content: 'That case is no longer pending.',
-      flags: MessageFlags.Ephemeral,
-    });
+    expect(interaction.editReply).toHaveBeenCalledWith(
+      expect.objectContaining({ content: 'That case is no longer pending.' })
+    );
     expect(verificationEventRepository.findActiveByUserAndServer).not.toHaveBeenCalled();
   });
 
@@ -1482,8 +2008,10 @@ describe('InteractionHandler (unit)', () => {
     expect(interaction.deferUpdate).not.toHaveBeenCalled();
     expect(interaction.showModal).toHaveBeenCalledTimes(1);
     const modal = (interaction.showModal as jest.Mock).mock.calls[0][0] as any;
-    expect(modal.toJSON().custom_id).toBe('verification:ban_modal:user-1');
-    expect(JSON.stringify(modal.toJSON())).toContain('Ban reason (optional)');
+    expect(modal.toJSON().components[0].content).toMatch(/can’t rejoin until the ban is lifted/i);
+    expect(modal.toJSON().components[0].content).toContain('user-1');
+    expect(modal.toJSON().components[0].content).toContain('guild-1');
+    expect(JSON.stringify(modal.toJSON())).toContain('Reason (optional)');
   });
 
   it('shows sync existing ban to a Ban Members moderator when a pending case user is already banned', async () => {
@@ -1949,7 +2477,7 @@ describe('InteractionHandler (unit)', () => {
         expect(ephemeral.showModal).toHaveBeenCalledTimes(1);
         const submission = {
           id: 'modal-submit',
-          customId: 'verification:ban_modal:user-1',
+          customId: (ephemeral.showModal as jest.Mock).mock.calls[0][0].toJSON().custom_id,
           guildId: 'guild-1',
           user: notification.user,
           fields: { getTextInputValue: jest.fn(() => 'review') },
@@ -1989,7 +2517,6 @@ describe('InteractionHandler (unit)', () => {
       const handler = createHandler();
       const submission = {
         id: 'modal-submit',
-        customId: `verification:${action}_modal:user-1`,
         guildId: 'guild-1',
         user: { id: 'admin-1' },
         fields: { getTextInputValue: jest.fn(() => '  ') },
@@ -1998,7 +2525,7 @@ describe('InteractionHandler (unit)', () => {
         reply: jest.fn(),
       } as unknown as ModalSubmitInteraction;
       grantInteractionPermissions(submission);
-      await issueCaseModal(handler, submission);
+      await issueModerationModal(handler, submission, action);
       await handler.handleModalSubmit(submission);
       const effect =
         action === 'ban' ? userModerationService.banUser : userModerationService.kickUser;
@@ -2009,7 +2536,10 @@ describe('InteractionHandler (unit)', () => {
           action === 'ban'
             ? 'Banned by moderator during verification'
             : 'Kicked by moderator during verification',
-          submission.user
+          submission.user,
+          undefined,
+          undefined,
+          { caseId: 'ver-1', revision: 0 }
         );
       expect(configService.getServerConfig).toHaveBeenCalledWith('guild-1', {
         forceRefresh: true,
@@ -2034,11 +2564,75 @@ describe('InteractionHandler (unit)', () => {
     grantInteractionPermissions(first);
     grantInteractionPermissions(second);
     await handler.handleButtonInteraction(first);
+    verificationEventRepository.findActiveByUserAndServer.mockResolvedValue(
+      buildVerificationEvent('ver-new', 'user-1')
+    );
     await handler.handleButtonInteraction(second);
     expect(first.showModal).toHaveBeenCalledTimes(1);
-    expect(second.showModal).not.toHaveBeenCalled();
+    expect(second.showModal).toHaveBeenCalledTimes(1);
+    const firstId = (first.showModal as jest.Mock).mock.calls[0][0].toJSON().custom_id;
+    const secondId = (second.showModal as jest.Mock).mock.calls[0][0].toJSON().custom_id;
+    expect(secondId).not.toBe(firstId);
+    const stale = moderationSubmission(firstId, 'stale-attempt');
+    Object.assign(stale, { user: first.user });
+    await handler.handleModalSubmit(stale);
     expect(userModerationService.banUser).not.toHaveBeenCalled();
+    expect(userModerationService.banUserById).not.toHaveBeenCalled();
+    expect(stale.editReply).toHaveBeenCalledWith(
+      expect.objectContaining({ content: expect.stringMatching(/case.*(changed|active|stale)/i) })
+    );
   });
+
+  it.each(['ban', 'kick'] as const)(
+    'rejects a %s form when the same case reopens at a new revision',
+    async (action) => {
+      const handler = createHandler();
+      const submission = moderationSubmission('', 'stale-revision');
+      grantInteractionPermissions(submission);
+      await issueModerationModal(handler, submission, action);
+      const reopened = { ...buildVerificationEvent('ver-1', 'user-1'), case_revision: 1 };
+      verificationEventRepository.findById.mockResolvedValue(reopened);
+      verificationEventRepository.findActiveByUserAndServer.mockResolvedValue(reopened);
+
+      await handler.handleModalSubmit(submission);
+
+      expect(userModerationService.banUser).not.toHaveBeenCalled();
+      expect(userModerationService.banUserById).not.toHaveBeenCalled();
+      expect(userModerationService.kickUser).not.toHaveBeenCalled();
+      expect(submission.editReply).toHaveBeenCalledWith(
+        expect.objectContaining({
+          content: expect.stringMatching(/case changed/i),
+        })
+      );
+    }
+  );
+
+  it.each(['member', 'departed'] as const)(
+    'rejects a %s ban if the case reopens while the Discord lookup is pending',
+    async (membership) => {
+      const handler = createHandler();
+      const submission = moderationSubmission('', 'reopened-during-lookup');
+      await issueModerationModal(handler, submission);
+      const guild = await client.guilds.fetch('guild-1');
+      (guild.members.fetch as jest.Mock).mockImplementationOnce(async () => {
+        const reopened = { ...buildVerificationEvent('ver-1', 'user-1'), case_revision: 1 };
+        verificationEventRepository.findById.mockResolvedValue(reopened);
+        verificationEventRepository.findActiveByUserAndServer.mockResolvedValue(reopened);
+        if (membership === 'departed')
+          throw Object.assign(new Error('Unknown member'), { code: 10007 });
+        return buildMember('guild-1', 'user-1');
+      });
+
+      await handler.handleModalSubmit(submission);
+
+      expect(guild.members.fetch).toHaveBeenCalledWith({ user: 'user-1', force: true });
+      expect(userModerationService.banUser).not.toHaveBeenCalled();
+      expect(userModerationService.banUserById).not.toHaveBeenCalled();
+      expect(submission.editReply).toHaveBeenCalledWith(
+        expect.objectContaining({ content: expect.stringMatching(/case changed/i) })
+      );
+    }
+  );
 
   it.each(['expired', 'wrong_actor', 'wrong_action'] as const)(
     'rejects %s case modal evidence before moderation effects',
@@ -2046,7 +2640,6 @@ describe('InteractionHandler (unit)', () => {
       enableModeratorBanActions();
       const handler = createHandler();
       const interaction = {
-        customId: 'verification:ban_modal:user-1',
         guildId: 'guild-1',
         user: { id: 'admin-1' },
         fields: { getTextInputValue: jest.fn(() => 'reason') },
@@ -2055,14 +2648,14 @@ describe('InteractionHandler (unit)', () => {
         reply: jest.fn(),
       } as unknown as ModalSubmitInteraction;
       grantInteractionPermissions(interaction);
-      await issueCaseModal(handler, interaction);
+      await issueModerationModal(handler, interaction);
       const clock =
         failure === 'expired'
           ? jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 10 * 60 * 1000 + 1)
           : null;
       if (failure === 'wrong_actor') Object.assign(interaction, { user: { id: 'another-admin' } });
       if (failure === 'wrong_action')
-        Object.assign(interaction, { customId: 'verification:kick_modal:user-1' });
+        Object.assign(interaction, { customId: interaction.customId + ':kick' });
       try {
         await handler.handleModalSubmit(interaction);
       } finally {
@@ -2085,7 +2678,6 @@ describe('InteractionHandler (unit)', () => {
     enableModeratorBanActions();
     const handler = createHandler();
     const interaction = {
-      customId: 'verification:ban_modal:user-1',
       guildId: 'guild-1',
       user: { id: 'admin-1' } as User,
       fields: {
@@ -2100,18 +2692,23 @@ describe('InteractionHandler (unit)', () => {
     } as unknown as ModalSubmitInteraction;
     grantOnlyBanMembersPermission(interaction);
 
-    await issueCaseModal(handler, interaction);
+    await issueModerationModal(handler, interaction);
     await handler.handleModalSubmit(interaction);
 
     expect(userModerationService.banUser).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'user-1' }),
       reason,
-      interaction.user
+      interaction.user,
+      undefined,
+      undefined,
+      { caseId: 'ver-1', revision: 0 }
     );
     expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
-    expect(interaction.editReply).toHaveBeenCalledWith({
-      content: 'User <@user-1> has been banned from the server.',
-    });
+    expect(interaction.editReply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: expect.stringMatching(/banned.*user-1/i),
+      })
+    );
   });
 
   it('submits verifier ban modal by ID when the member left', async () => {
@@ -2121,12 +2718,11 @@ describe('InteractionHandler (unit)', () => {
       members: {
         me: { permissions: { has: jest.fn().mockReturnValue(true) } },
         fetchMe: jest.fn().mockResolvedValue({ permissions: { has: () => true } }),
-        fetch: jest.fn().mockRejectedValue(new Error('Unknown Member')),
+        fetch: jest.fn().mockRejectedValue({ code: 10007 }),
       },
     });
     const handler = createHandler();
     const interaction = {
-      customId: 'verification:ban_modal:user-left',
       guildId: 'guild-1',
       user: { id: 'admin-1' } as User,
       fields: {
@@ -2144,7 +2740,9 @@ describe('InteractionHandler (unit)', () => {
     verificationEventRepository.findById.mockResolvedValue(
       buildVerificationEvent('ver-1', 'user-left')
     );
-    await issueCaseModal(handler, interaction);
+    const effect = await issueModerationModal(handler, interaction, 'ban', 'user-left');
+    expect(effect).toMatch(/by ID/i);
+    expect(effect).toMatch(/(left|no longer|not a member|outside)/i);
     await handler.handleModalSubmit(interaction);
 
     expect(userModerationService.banUser).not.toHaveBeenCalled();
@@ -2152,21 +2750,16 @@ describe('InteractionHandler (unit)', () => {
       expect.objectContaining({ id: 'guild-1' }),
       'user-left',
       'ban after leave',
-      interaction.user
+      interaction.user,
+      undefined,
+      undefined,
+      { caseId: 'ver-1', revision: 0 }
     );
   });
 
   it('rejects verifier ban modal submission without BanMembers permission', async () => {
-    (client.guilds.fetch as jest.Mock).mockResolvedValue({
-      members: {
-        fetch: jest.fn().mockResolvedValue({
-          permissions: { has: jest.fn().mockReturnValue(false) },
-        }),
-      },
-    });
     const handler = createHandler();
     const interaction = {
-      customId: 'verification:ban_modal:user-1',
       guildId: 'guild-1',
       user: { id: 'viewer-1' } as User,
       memberPermissions: { has: jest.fn().mockReturnValue(false) },
@@ -2181,15 +2774,19 @@ describe('InteractionHandler (unit)', () => {
       deferred: false,
     } as unknown as ModalSubmitInteraction;
 
+    grantOnlyBanMembersPermission(interaction);
+    await issueModerationModal(handler, interaction);
+    grantOnlyModerationPermission(interaction);
     await handler.handleModalSubmit(interaction);
 
     expect(userModerationService.banUser).not.toHaveBeenCalled();
     expect(interaction.fields.getTextInputValue).not.toHaveBeenCalled();
-    expect(interaction.deferReply).not.toHaveBeenCalled();
-    expect(interaction.reply).toHaveBeenCalledWith({
-      content: 'You need Ban Members permission to ban a user.',
-      flags: MessageFlags.Ephemeral,
-    });
+    expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+    expect(interaction.editReply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: 'You need Ban Members permission to ban a user.',
+      })
+    );
   });
 
   it('handles observed open case button', async () => {
@@ -2232,25 +2829,33 @@ describe('InteractionHandler (unit)', () => {
     });
   });
 
-  it('shows an observed kick reason modal for present members', async () => {
-    enableObservedKickActions();
-    const handler = createHandler();
-    const interaction = buildInteraction(
-      'admin_actions:confirm_observed_kick:observed:user-1:det-1',
-      'guild-1',
-      {
-        id: 'admin-1',
-      } as User
-    );
-    grantInteractionPermissions(interaction);
+  it.each(['observed_kick', 'confirm_observed_kick'])(
+    'shows an observed kick reason modal from %s without another button',
+    async (action) => {
+      enableObservedKickActions();
+      const handler = createHandler();
+      const interaction = buildInteraction(
+        buildAdminActionCustomId(action, 'observed', 'user-1', 'det-1'),
+        'guild-1',
+        {
+          id: 'admin-1',
+        } as User
+      );
+      grantInteractionPermissions(interaction);
 
-    await handler.handleButtonInteraction(interaction);
+      await handler.handleButtonInteraction(interaction);
 
-    expect(securityActionService.kickObservedDetection).not.toHaveBeenCalled();
-    expect(interaction.showModal).toHaveBeenCalledTimes(1);
-    const modal = (interaction.showModal as jest.Mock).mock.calls[0][0] as any;
-    expect(modal.toJSON().custom_id).toBe('observed:kick_modal:user-1:det-1');
-  });
+      expect(securityActionService.kickObservedDetection).not.toHaveBeenCalled();
+      expect(interaction.showModal).toHaveBeenCalledTimes(1);
+      const modal = (interaction.showModal as jest.Mock).mock.calls[0][0] as any;
+      expect(modal.toJSON().components[0].content).toMatch(
+        /removed from the server but can rejoin/i
+      );
+      expect(modal.toJSON().components[0].content).toContain('user-1');
+      expect(modal.toJSON().components[0].content).toContain('guild-1');
+      expect(interaction.update).not.toHaveBeenCalled();
+    }
+  );
 
   it('reports observed kick failures after modal submission', async () => {
     enableObservedKickActions();
@@ -2259,7 +2864,6 @@ describe('InteractionHandler (unit)', () => {
     );
     const handler = createHandler();
     const interaction = {
-      customId: 'observed:kick_modal:user-1:det-1',
       guildId: 'guild-1',
       user: { id: 'admin-1' } as User,
       fields: {
@@ -2273,19 +2877,26 @@ describe('InteractionHandler (unit)', () => {
     } as unknown as ModalSubmitInteraction;
     grantInteractionPermissions(interaction);
 
+    await issueModerationModal(handler, interaction, 'observed_kick');
     await handler.handleModalSubmit(interaction);
 
     expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
-    expect(interaction.editReply).toHaveBeenCalledWith({
-      content: 'An error occurred while kicking the user.',
-    });
+    expect(interaction.editReply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: expect.stringContaining('could not be confirmed'),
+      })
+    );
   });
 
-  it('shows a case kick reason modal by default', async () => {
+  it.each(['kick', 'confirm_kick'])('opens one case kick form from %s', async (action) => {
     const handler = createHandler();
-    const interaction = buildInteraction('admin_actions:confirm_kick:case:user-1', 'guild-1', {
-      id: 'admin-1',
-    } as User);
+    const interaction = buildInteraction(
+      buildAdminActionCustomId(action, 'case', 'user-1'),
+      'guild-1',
+      {
+        id: 'admin-1',
+      } as User
+    );
     grantInteractionPermissions(interaction);
 
     await handler.handleButtonInteraction(interaction);
@@ -2293,13 +2904,14 @@ describe('InteractionHandler (unit)', () => {
     expect(userModerationService.kickUser).not.toHaveBeenCalled();
     expect(interaction.showModal).toHaveBeenCalledTimes(1);
     const modal = (interaction.showModal as jest.Mock).mock.calls[0][0] as any;
-    expect(modal.toJSON().custom_id).toBe('verification:kick_modal:user-1');
+    expect(modal.toJSON().components[0].content).toMatch(/removed from the server but can rejoin/i);
+    expect(modal.toJSON().components[0].content).toMatch(/(resolve|close)/i);
+    expect(interaction.update).not.toHaveBeenCalled();
   });
 
   it('submits case kick modal with the default reason when blank', async () => {
     const handler = createHandler();
     const interaction = {
-      customId: 'verification:kick_modal:user-1',
       guildId: 'guild-1',
       user: { id: 'admin-1' } as User,
       fields: {
@@ -2313,16 +2925,20 @@ describe('InteractionHandler (unit)', () => {
     } as unknown as ModalSubmitInteraction;
     grantInteractionPermissions(interaction);
 
-    await issueCaseModal(handler, interaction);
+    await issueModerationModal(handler, interaction, 'kick');
     await handler.handleModalSubmit(interaction);
 
     expect(userModerationService.kickUser).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'user-1' }),
       'Kicked by moderator during verification',
-      interaction.user
+      interaction.user,
+      undefined,
+      undefined,
+      { caseId: 'ver-1', revision: 0 }
     );
     expect(interaction.editReply).toHaveBeenCalledWith({
       content: 'Kicked <@user-1> and resolved pending verification cases as kicked.',
+      components: [expect.any(ActionRowBuilder)],
       allowedMentions: { parse: [] },
     });
   });
@@ -2331,7 +2947,6 @@ describe('InteractionHandler (unit)', () => {
     enableObservedKickActions();
     const handler = createHandler();
     const interaction = {
-      customId: 'observed:kick_modal:user-1:det-1',
       guildId: 'guild-1',
       user: { id: 'admin-1' } as User,
       fields: {
@@ -2345,6 +2960,7 @@ describe('InteractionHandler (unit)', () => {
     } as unknown as ModalSubmitInteraction;
     grantInteractionPermissions(interaction);
 
+    await issueModerationModal(handler, interaction, 'observed_kick');
     await handler.handleModalSubmit(interaction);
 
     expect(securityActionService.kickObservedDetection).toHaveBeenCalledWith(
@@ -2359,42 +2975,53 @@ describe('InteractionHandler (unit)', () => {
     });
   });
 
-  async function prepareNativeBanConfirmation(): Promise<{
-    handler: InteractionHandler;
-    modalId: string;
-  }> {
-    const handler = createHandler();
-    const reason = {
-      id: 'reason-1',
-      customId: 'moderation_action_reason:ban:user-1',
-      guildId: 'guild-1',
-      user: { id: 'moderator-1' },
-      fields: { getTextInputValue: () => 'native ban reason' },
-      reply: jest.fn(),
-      replied: false,
-      deferred: false,
-    } as unknown as ModalSubmitInteraction;
-    grantOnlyBanMembersPermission(reason);
-    await handler.handleModalSubmit(reason);
-    const reply = (reason.reply as jest.Mock).mock.calls[0][0];
-    const button = buildInteraction(
-      reply.components[0].components[0].toJSON().custom_id,
-      'guild-1',
-      { id: 'moderator-1' } as User
+  async function openNativeForm(
+    action: 'ban' | 'kick' = 'ban',
+    fromMessage = false,
+    handler = createHandler()
+  ) {
+    const commands = new ModerationCommandHandler(
+      configService,
+      securityActionService,
+      jest.fn(),
+      undefined,
+      undefined,
+      handlerApplications.get(handler)
     );
-    grantOnlyBanMembersPermission(button);
-    await handler.handleButtonInteraction(button);
-    const modalId = (button.showModal as jest.Mock).mock.calls[0][0].toJSON().custom_id;
-    return { handler, modalId };
+    const guild = await client.guilds.fetch('guild-1');
+    const targetUser = { id: 'user-1', tag: 'fictional-user' };
+    const invocation = {
+      guild: {
+        ...guild,
+        id: 'guild-1',
+        name: 'Fictional Guild',
+        client: { user: { id: 'bot-1' } },
+      },
+      user: { id: 'moderator-1' },
+      targetUser,
+      targetMessage: { id: 'message-1', channelId: 'channel-1', author: targetUser },
+      memberPermissions: { has: () => true },
+      reply: jest.fn(),
+      showModal: jest.fn(),
+    };
+    if (fromMessage) {
+      if (action === 'ban') await commands.handleBanMessageContextCommand(invocation as never);
+      else await commands.handleKickMessageContextCommand(invocation as never);
+    } else if (action === 'ban') await commands.handleBanUserContextCommand(invocation as never);
+    else await commands.handleKickUserContextCommand(invocation as never);
+    expect(invocation.reply).not.toHaveBeenCalled();
+    expect(invocation.showModal).toHaveBeenCalledTimes(1);
+    const modal = invocation.showModal.mock.calls[0][0].toJSON();
+    return { handler, modalId: modal.custom_id, modal };
   }
 
-  function nativeBanSubmission(modalId: string, requestId: string): ModalSubmitInteraction {
+  function moderationSubmission(modalId: string, requestId: string): ModalSubmitInteraction {
     const interaction = {
       id: requestId,
       customId: modalId,
       guildId: 'guild-1',
       user: { id: 'moderator-1' },
-      fields: { getTextInputValue: () => 'BAN' },
+      fields: { getTextInputValue: () => 'Reviewed evidence' },
       reply: jest.fn(),
       deferReply: jest.fn(),
       editReply: jest.fn(),
@@ -2406,7 +3033,7 @@ describe('InteractionHandler (unit)', () => {
   }
 
   it('consumes native pending confirmation once across overlapping valid submissions', async () => {
-    const { handler, modalId } = await prepareNativeBanConfirmation();
+    const { handler, modalId } = await openNativeForm();
     let releasePolicyRead = (): void => {
       throw new Error('Policy read not arranged');
     };
@@ -2425,10 +3052,12 @@ describe('InteractionHandler (unit)', () => {
       return { settings: {} };
     });
 
-    const first = handler.handleModalSubmit(nativeBanSubmission(modalId, 'first-confirmation'));
+    const valid = moderationSubmission(modalId, 'first-confirmation');
+    const first = handler.handleModalSubmit(valid);
     await policyReadStarted;
-    const second = nativeBanSubmission(modalId, 'second-confirmation');
+    const second = moderationSubmission(modalId, 'second-confirmation');
     try {
+      expect(valid.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
       await handler.handleModalSubmit(second);
     } finally {
       releasePolicyRead();
@@ -2444,21 +3073,22 @@ describe('InteractionHandler (unit)', () => {
   });
 
   it('consumes valid native confirmation when policy denies it before a later retry', async () => {
-    const { handler, modalId } = await prepareNativeBanConfirmation();
+    const { handler, modalId } = await openNativeForm();
     (configService.getServerConfig as jest.Mock).mockResolvedValue({
       settings: { moderator_ban_action_enabled: false },
     });
-    const denied = nativeBanSubmission(modalId, 'denied-confirmation');
+    const denied = moderationSubmission(modalId, 'denied-confirmation');
     await handler.handleModalSubmit(denied);
     expect(userModerationService.banUser).not.toHaveBeenCalled();
-    expect(denied.reply).toHaveBeenCalledWith({
-      content:
-        'Drasil ban actions are disabled for this server or the bot lacks Ban Members permission.',
-      flags: MessageFlags.Ephemeral,
-    });
+    expect(denied.editReply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content:
+          'Drasil ban actions are disabled for this server or the bot lacks Ban Members permission.',
+      })
+    );
 
     (configService.getServerConfig as jest.Mock).mockResolvedValue({ settings: {} });
-    const retry = nativeBanSubmission(modalId, 'retried-confirmation');
+    const retry = moderationSubmission(modalId, 'retried-confirmation');
     await handler.handleModalSubmit(retry);
     expect(userModerationService.banUser).not.toHaveBeenCalled();
     expect(userModerationService.banUserById).not.toHaveBeenCalled();
@@ -2468,124 +3098,215 @@ describe('InteractionHandler (unit)', () => {
     });
   });
 
-  it.each(['ban_reason', 'kick_reason', 'expired', 'wrong_actor', 'wrong_guild'] as const)(
-    'native confirmation blocks %s before enforcement',
-    async (scenario) => {
-      jest.useFakeTimers();
-      try {
-        const action = scenario === 'kick_reason' ? 'kick' : 'ban';
-        const handler = createHandler();
-        const reasonInteraction = {
-          id: 'reason-1',
-          customId: `moderation_action_reason:${action}:user-1`,
-          guildId: 'guild-1',
-          user: { id: 'moderator-1' },
-          fields: { getTextInputValue: () => '' },
-          reply: jest.fn(),
-          replied: false,
-          deferred: false,
-        } as unknown as ModalSubmitInteraction;
-        grantInteractionPermissions(reasonInteraction);
-        await handler.handleModalSubmit(reasonInteraction);
-        const reply = (reasonInteraction.reply as jest.Mock).mock.calls[0][0];
-        const confirmButton = buildInteraction(
-          reply.components[0].components[0].toJSON().custom_id,
-          'guild-1',
-          { id: 'moderator-1' } as User
-        );
-        grantInteractionPermissions(confirmButton);
-        await handler.handleButtonInteraction(confirmButton);
-        const modalId = (confirmButton.showModal as jest.Mock).mock.calls[0][0].toJSON().custom_id;
-        if (scenario.endsWith('reason')) {
-          (configService.getServerConfig as jest.Mock).mockResolvedValue({
-            settings: {
-              moderator_ban_action_requires_reason: true,
-              moderator_kick_action_requires_reason: true,
-            },
-          });
-        }
-        if (scenario === 'expired') jest.advanceTimersByTime(10 * 60 * 1000 + 1);
-        const confirmation = {
-          id: 'confirm-1',
-          customId: modalId,
-          guildId: scenario === 'wrong_guild' ? 'another-guild' : 'guild-1',
-          user: { id: scenario === 'wrong_actor' ? 'another-actor' : 'moderator-1' },
-          fields: { getTextInputValue: () => action.toUpperCase() },
-          reply: jest.fn(),
-          deferReply: jest.fn(),
-          editReply: jest.fn(),
-          replied: false,
-          deferred: false,
-        } as unknown as ModalSubmitInteraction;
-        grantInteractionPermissions(confirmation);
-        await handler.handleModalSubmit(confirmation);
-        const enforcementCountAfterExpiredConfirmation =
-          userModerationService.banUser.mock.calls.length +
-          userModerationService.banUserById.mock.calls.length +
-          userModerationService.kickUser.mock.calls.length;
-        expect(enforcementCountAfterExpiredConfirmation).toBe(0);
-      } finally {
-        jest.useRealTimers();
+  it.each([
+    'ban_reason',
+    'kick_reason',
+    'expired',
+    'wrong_actor',
+    'wrong_guild',
+    'permission_loss',
+    'malformed',
+  ] as const)('native confirmation blocks %s before enforcement', async (scenario) => {
+    jest.useFakeTimers();
+    try {
+      const action = scenario === 'kick_reason' ? 'kick' : 'ban';
+      const { handler, modalId } = await openNativeForm(action);
+      const submit = moderationSubmission(modalId, 'submit-1');
+      if (action === 'kick') grantOnlyKickMembersPermission(submit);
+      if (scenario.endsWith('reason')) {
+        (configService.getServerConfig as jest.Mock).mockResolvedValue({
+          settings: {
+            moderator_ban_action_requires_reason: true,
+            moderator_kick_action_requires_reason: true,
+          },
+        });
+        Object.assign(submit, { fields: { getTextInputValue: () => '  ' } });
       }
+      if (scenario === 'expired') jest.advanceTimersByTime(10 * 60 * 1000 + 1);
+      if (scenario === 'wrong_actor') Object.assign(submit, { user: { id: 'other' } });
+      if (scenario === 'wrong_guild') Object.assign(submit, { guildId: 'other' });
+      if (scenario === 'permission_loss') grantOnlyModerationPermission(submit);
+      if (scenario === 'malformed') Object.assign(submit, { customId: modalId + ':other' });
+      await handler.handleModalSubmit(submit);
+      expect(userModerationService.banUser).not.toHaveBeenCalled();
+      expect(userModerationService.banUserById).not.toHaveBeenCalled();
+      expect(userModerationService.kickUser).not.toHaveBeenCalled();
+      if (scenario.endsWith('reason') || scenario === 'permission_loss') {
+        expect(submit.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+        expect((submit.editReply as jest.Mock).mock.calls[0][0].content).toMatch(
+          scenario === 'permission_loss' ? /permission/i : /reason is required/i
+        );
+      } else
+        expect(submit.reply).toHaveBeenCalledWith(
+          expect.objectContaining({
+            flags: MessageFlags.Ephemeral,
+            content: expect.stringMatching(/expired/i),
+          })
+        );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('fails closed if fresh settings are unavailable and consumes the submitted form', async () => {
+    const { handler, modalId } = await openNativeForm();
+    configService.getServerConfig.mockRejectedValueOnce(new Error('config read failed'));
+    const submit = moderationSubmission(modalId, 'unavailable');
+    await handler.handleModalSubmit(submit);
+    expect(submit.editReply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: expect.stringMatching(/could not check|could not verify/i),
+      })
+    );
+    await handler.handleModalSubmit(moderationSubmission(modalId, 'retry'));
+    expect(userModerationService.banUser).not.toHaveBeenCalled();
+    expect(userModerationService.banUserById).not.toHaveBeenCalled();
+  });
+
+  it('expires shipped intermediate confirmation buttons without granting an action', async () => {
+    const handler = createHandler();
+    const button = buildInteraction('moderation_action_confirm:confirm:old', 'guild-1', {
+      id: 'moderator-1',
+    } as User);
+    grantInteractionPermissions(button);
+    await handler.handleButtonInteraction(button);
+    expect(button.reply).toHaveBeenCalledWith({
+      content: expect.stringMatching(/expired/i),
+      flags: MessageFlags.Ephemeral,
+    });
+    expect(button.showModal).not.toHaveBeenCalled();
+    expect(userModerationService.banUser).not.toHaveBeenCalled();
+    expect(userModerationService.kickUser).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['ban', false, '   ', 'Banned by moderator action'],
+    ['ban', true, 'Reviewed evidence', 'Reviewed evidence'],
+    ['kick', true, '', 'Kicked by moderator action'],
+    ['kick', false, 'Reviewed evidence', 'Reviewed evidence'],
+  ] as const)(
+    'submits one %s form from a message=%s without a second confirmation',
+    async (action, fromMessage, input, expectedReason) => {
+      const fetchMessage = jest
+        .fn()
+        .mockResolvedValue({ guildId: 'guild-1', author: { id: 'user-1' } });
+      (client.channels.fetch as jest.Mock).mockResolvedValue({ messages: { fetch: fetchMessage } });
+      const { handler, modalId } = await openNativeForm(action, fromMessage);
+      expect(userModerationService.banUser).not.toHaveBeenCalled();
+      expect(userModerationService.kickUser).not.toHaveBeenCalled();
+      const submit = moderationSubmission(modalId, 'submit-1');
+      if (action === 'kick') grantOnlyKickMembersPermission(submit);
+      Object.assign(submit, { fields: { getTextInputValue: () => input } });
+      await handler.handleModalSubmit(submit);
+      expect(submit.reply).not.toHaveBeenCalled();
+      expect(submit.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+      expect(submit.editReply).toHaveBeenCalledWith({
+        content:
+          action === 'ban'
+            ? 'Banned <@user-1> from this server.'
+            : 'Kicked <@user-1> from this server.',
+        allowedMentions: { parse: [] },
+      });
+      if (fromMessage) {
+        expect(client.channels.fetch).toHaveBeenCalledWith('channel-1');
+        expect(fetchMessage).toHaveBeenCalledWith('message-1');
+      }
+      const chosen =
+        action === 'ban' ? userModerationService.banUser : userModerationService.kickUser;
+      const other =
+        action === 'kick' ? userModerationService.banUser : userModerationService.kickUser;
+      expect(chosen).toHaveBeenCalledTimes(1);
+      expect(chosen).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'user-1' }),
+        expectedReason,
+        submit.user
+      );
+      expect(other).not.toHaveBeenCalled();
+      expect(userModerationService.banUserById).not.toHaveBeenCalled();
     }
   );
 
-  it('executes native ban action only after the second confirmation modal', async () => {
-    const handler = createHandler();
-    const reasonInteraction = {
-      customId: 'moderation_action_reason:ban:user-1',
-      guildId: 'guild-1',
-      user: { id: 'ban-mod-1' } as User,
-      fields: {
-        getTextInputValue: jest.fn(() => 'native ban reason'),
-      },
-      reply: jest.fn().mockResolvedValue(undefined),
-      replied: false,
-      deferred: false,
-    } as unknown as ModalSubmitInteraction;
-    grantOnlyBanMembersPermission(reasonInteraction);
+  it.each([
+    ['kicked', 'persistence', 'Kicked <@user-1>. Drasil could not save all moderation updates.'],
+    ['kicked', 'notification', 'Kicked <@user-1>. Drasil could not deliver all notifications.'],
+    [
+      'failed',
+      'kick',
+      'Discord rejected the kick for <@user-1>. Check permissions and role hierarchy.',
+    ],
+    ['failed', 'persistence', 'Drasil could not prepare the kick for <@user-1>. No kick was sent.'],
+    [
+      'unknown',
+      'kick',
+      'The kick outcome for <@user-1> could not be confirmed. Check the member and audit log before trying again.',
+    ],
+  ] as const)(
+    'reports a %s kick at %s without leaking private details',
+    async (outcome, step, expected) => {
+      const { handler, modalId } = await openNativeForm('kick');
+      const submit = moderationSubmission(modalId, 'kick-outcome');
+      grantOnlyKickMembersPermission(submit);
+      userModerationService.kickUser.mockRejectedValueOnce(
+        new KickExecutionError(outcome, step, new Error('Internal details and Reviewed evidence'))
+      );
 
-    await handler.handleModalSubmit(reasonInteraction);
+      await handler.handleModalSubmit(submit);
 
+      expect(userModerationService.kickUser).toHaveBeenCalledTimes(1);
+      expect(submit.editReply).toHaveBeenCalledWith({
+        content: expected,
+        allowedMentions: { parse: [] },
+      });
+    }
+  );
+
+  it('cancelling a reason form has no effect and reopening gets a distinct nonce', async () => {
+    const first = await openNativeForm();
+    const second = await openNativeForm('ban', false, first.handler);
+    expect(second.modalId).not.toBe(first.modalId);
     expect(userModerationService.banUser).not.toHaveBeenCalled();
-    const reply = (reasonInteraction.reply as jest.Mock).mock.calls[0][0];
-    const confirmButton = reply.components[0].components[0];
-    const confirmButtonInteraction = buildInteraction(confirmButton.toJSON().custom_id, 'guild-1', {
-      id: 'ban-mod-1',
-    } as User);
-    grantOnlyBanMembersPermission(confirmButtonInteraction);
+    expect(userModerationService.banUserById).not.toHaveBeenCalled();
+    expect(userModerationService.kickUser).not.toHaveBeenCalled();
+  });
 
-    await handler.handleButtonInteraction(confirmButtonInteraction);
-
-    expect(confirmButtonInteraction.showModal).toHaveBeenCalledTimes(1);
-    const confirmationModal = (confirmButtonInteraction.showModal as jest.Mock).mock.calls[0][0];
-    const confirmationModalId = confirmationModal.toJSON().custom_id;
-    const confirmationInteraction = {
-      customId: confirmationModalId,
-      guildId: 'guild-1',
-      user: { id: 'ban-mod-1' } as User,
-      fields: {
-        getTextInputValue: jest.fn(() => 'BAN'),
-      },
-      deferReply: jest.fn().mockResolvedValue(undefined),
-      editReply: jest.fn().mockResolvedValue(undefined),
-      reply: jest.fn().mockResolvedValue(undefined),
-      replied: false,
-      deferred: false,
-    } as unknown as ModalSubmitInteraction;
-    grantOnlyBanMembersPermission(confirmationInteraction);
-
-    await handler.handleModalSubmit(confirmationInteraction);
-
-    expect(userModerationService.banUser).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'user-1' }),
-      'native ban reason',
-      confirmationInteraction.user
-    );
-    expect(confirmationInteraction.editReply).toHaveBeenCalledWith({
-      content: 'Banned <@user-1> from this server.',
-      allowedMentions: { parse: [] },
+  it('rejects a mismatched selected message before acting', async () => {
+    const { handler, modalId } = await openNativeForm('ban', true);
+    (client.channels.fetch as jest.Mock).mockResolvedValue({
+      messages: { fetch: async () => ({ guildId: 'guild-1', author: { id: 'other' } }) },
     });
+    const submit = moderationSubmission(modalId, 'changed-message');
+    await handler.handleModalSubmit(submit);
+    expect(submit.editReply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: expect.stringMatching(/changed|no longer/i),
+      })
+    );
+    expect(userModerationService.banUser).not.toHaveBeenCalled();
+    expect(userModerationService.banUserById).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'moderation_action_reason:ban:user-1',
+    'moderation_action_reason:kick:user-1:channel-1:message-1',
+    'moderation_action_confirm:modal:old',
+    'observed:ban_modal:user-1:det-1',
+    'observed:kick_modal:user-1:det-1',
+    'verification:ban_modal:user-1',
+    'verification:kick_modal:user-1',
+    'report_ban:report-1:user-1',
+  ])('expires previously issued modal %s without granting a new confirmation', async (oldId) => {
+    const handler = createHandler();
+    const submit = moderationSubmission(oldId, 'submit-1');
+    grantInteractionPermissions(submit);
+    await handler.handleModalSubmit(submit);
+    expect(submit.reply).toHaveBeenCalledWith({
+      content: expect.stringMatching(/expired/i),
+      flags: MessageFlags.Ephemeral,
+    });
+    expect(userModerationService.banUser).not.toHaveBeenCalled();
+    expect(userModerationService.banUserById).not.toHaveBeenCalled();
+    expect(userModerationService.kickUser).not.toHaveBeenCalled();
+    expect(securityActionService.kickObservedDetection).not.toHaveBeenCalled();
   });
 
   it('blocks confirmed case kick when the case kick policy is disabled', async () => {
@@ -2629,6 +3350,40 @@ describe('InteractionHandler (unit)', () => {
     });
   });
 
+  it('refuses an observed kick control bound to a case surface', async () => {
+    const handler = createHandler();
+    const click = buildInteraction(
+      buildAdminActionCustomId('observed_kick', 'case', 'user-1', 'det-1', 'ver-1'),
+      'guild-1',
+      { id: 'moderator-1' } as User
+    );
+    grantOnlyKickMembersPermission(click);
+    await handler.handleButtonInteraction(click);
+    expect(click.showModal).not.toHaveBeenCalled();
+    expect(click.reply).toHaveBeenCalledWith(
+      expect.objectContaining({ flags: MessageFlags.Ephemeral })
+    );
+  });
+
+  it('rejects an observed kick if its linked report changes while the form is open', async () => {
+    enableObservedKickActions();
+    const detection = { id: 'det-1', server_id: 'guild-1', user_id: 'user-1' };
+    const findById = jest.fn().mockResolvedValue(detection);
+    const handler = createHandler({ detectionEventsRepository: { findById } as never });
+    const submit = moderationSubmission('', 'changed-link');
+    grantOnlyKickMembersPermission(submit);
+    await issueModerationModal(handler, submit, 'observed_kick');
+    findById.mockResolvedValue({ ...detection, metadata: { reportIntakeId: 'other-report' } });
+
+    await handler.handleModalSubmit(submit);
+    expect(securityActionService.kickObservedDetection).not.toHaveBeenCalled();
+    expect(submit.editReply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: expect.stringMatching(/alert changed/i),
+      })
+    );
+  });
+
   it.each(['submitted', 'dismissed', 'foreign', 'changed', 'busy'])(
     'binds queued report bans to the accepted target and rejects %s stale state',
     async (state) => {
@@ -2657,16 +3412,19 @@ describe('InteractionHandler (unit)', () => {
         reportIntakes: reports as never,
       });
       const interaction = {
-        customId: 'observed:ban_modal:user-1:det-1',
         guildId: 'guild-1',
         user: { id: 'admin-1' },
         fields: { getTextInputValue: () => 'Confirmed spam' },
+        deferReply: jest.fn(),
+        editReply: jest.fn(),
         reply: jest.fn().mockResolvedValue(undefined),
         followUp: jest.fn(),
         replied: false,
         deferred: false,
       } as unknown as ModalSubmitInteraction;
       grantOnlyBanMembersPermission(interaction);
+      const effect = await issueModerationModal(handler, interaction, 'observed_ban');
+      expect(effect).toMatch(/will queue the ban/i);
       const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
       try {
         await handler.handleModalSubmit(interaction);
@@ -2680,7 +3438,8 @@ describe('InteractionHandler (unit)', () => {
               metadata: { reason: 'Confirmed spam', requested_action: 'ban_user' },
             })
           );
-          expect(interaction.reply).toHaveBeenCalledWith(
+          expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+          expect(interaction.editReply).toHaveBeenCalledWith(
             expect.objectContaining({
               content: expect.stringContaining('Ban queued for <@user-1>. Operation:'),
             })
@@ -2746,7 +3505,7 @@ describe('InteractionHandler (unit)', () => {
     grantOnlyBanMembersPermission(open);
     await handler.handleButtonInteraction(open);
     const interaction = {
-      customId: 'report_ban:report-1:user-1',
+      customId: (open.showModal as jest.Mock).mock.calls[0][0].toJSON().custom_id,
       channelId:
         state === 'channel-changed'
           ? 'old-admin-channel'
@@ -2759,6 +3518,8 @@ describe('InteractionHandler (unit)', () => {
         getTextInputValue: () =>
           state === 'empty-reason' ? '' : state === 'whitespace-reason' ? '   ' : 'Confirmed spam',
       },
+      deferReply: jest.fn(),
+      editReply: jest.fn(),
       reply: jest.fn().mockResolvedValue(undefined),
       followUp: jest.fn(),
       replied: false,
@@ -2782,7 +3543,8 @@ describe('InteractionHandler (unit)', () => {
             },
           })
         );
-        expect(interaction.reply).toHaveBeenCalledWith(
+        expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+        expect(interaction.editReply).toHaveBeenCalledWith(
           expect.objectContaining({
             content: expect.stringContaining('Ban queued for <@user-1>. Operation:'),
           })
@@ -2846,8 +3608,10 @@ describe('InteractionHandler (unit)', () => {
     if (state === 'submitted' || state === 'admin-channel') {
       expect(interaction.showModal).toHaveBeenCalledTimes(1);
       const modal = (interaction.showModal as jest.Mock).mock.calls[0][0].toJSON();
-      expect(modal.custom_id).toBe('report_ban:report-1:user-1');
-      expect(JSON.stringify(modal)).toContain('user-1');
+      expect(modal.components[0].content).toContain('Reported member');
+      expect(modal.components[0].content).toContain('user-1');
+      expect(modal.components[0].content).toContain('guild-1');
+      expect(modal.components[0].content).toMatch(/will queue the ban/i);
     } else expect(interaction.showModal).not.toHaveBeenCalled();
     expect(securityActionService.banObservedDetection).not.toHaveBeenCalled();
   });
@@ -2977,6 +3741,8 @@ describe('InteractionHandler (unit)', () => {
         channelId: adminChannel.id,
         user: menu.user,
         fields: { getTextInputValue: () => 'Reviewed report evidence' },
+        deferReply: jest.fn(),
+        editReply: jest.fn(),
         reply: jest.fn(),
         followUp: jest.fn(),
         replied: false,
@@ -3008,8 +3774,8 @@ describe('InteractionHandler (unit)', () => {
 
     expect(interaction.showModal).toHaveBeenCalledTimes(1);
     const modal = (interaction.showModal as jest.Mock).mock.calls[0][0] as any;
-    expect(modal.toJSON().custom_id).toBe('observed:ban_modal:user-1:det-1');
-    expect(JSON.stringify(modal.toJSON())).toContain('Ban reason');
+    expect(modal.toJSON().components[0].content).toMatch(/will queue the ban/i);
+    expect(modal.toJSON().components[1].component.required).toBe(true);
   });
 
   it('handles observed false positive dismissal', async () => {

@@ -30,6 +30,11 @@
       "types": "./dist/reports/analysis.d.ts",
       "require": "./dist/reports/analysis.js",
       "import": "./dist/browser/reportAnalysis.mjs"
+    },
+    "./protocols": {
+      "types": "./dist/protocols/index.d.ts",
+      "require": "./dist/protocols/index.js",
+      "import": "./dist/browser/protocols/index.mjs"
     }
   },
   "scripts": {
@@ -55,6 +60,9 @@
       ],
       "report-analysis": [
         "dist/reports/analysis.d.ts"
+      ],
+      "protocols": [
+        "dist/protocols/index.d.ts"
       ]
     }
   }

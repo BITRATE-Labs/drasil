@@ -17,6 +17,36 @@
 .confirmation h2 {
   font-size: 18px;
 }
+.memberContext {
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.memberContext strong {
+  font-size: 16px;
+}
+.memberContext span,
+.identifiers {
+  font-size: 13px;
+  color: var(--dr-muted);
+}
+.identifiers {
+  overflow-wrap: anywhere;
+}
+.identifiers summary {
+  cursor: pointer;
+  width: fit-content;
+  padding-block: 6px;
+}
+.identifiers summary:hover {
+  color: var(--dr-text);
+}
+.identifiers span {
+  display: block;
+}
+.identifiers code {
+  user-select: all;
+}
 .field {
   display: grid;
   gap: 6px;
@@ -48,6 +78,14 @@
   margin-block: 12px !important;
   max-width: 42rem;
   overflow-wrap: anywhere;
+}
+.audit {
+  font-size: 13px;
+  color: var(--dr-muted);
+}
+.audit summary {
+  cursor: pointer;
+  padding-block: 6px;
 }
 .receipt p + p {
   margin-top: 6px;

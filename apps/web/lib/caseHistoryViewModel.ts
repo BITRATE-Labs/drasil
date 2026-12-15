@@ -1,5 +1,6 @@
 import type { CaseSummary } from '@drasil/contracts';
 import {
+  caseSignal,
   formatConfidence,
   formatDetectionType,
   formatPresenceState,
@@ -15,11 +16,11 @@ export const caseHistoryPresenceFilterOptions: readonly {
   readonly label: string;
   readonly value: CaseHistoryPresenceFilter;
 }[] = [
-  { value: 'all', label: 'All Outcomes' },
+  { value: 'all', label: 'All outcomes' },
   { value: 'banned', label: 'Banned' },
   { value: 'kicked', label: 'Kicked' },
-  { value: 'in_server', label: 'Still In Server' },
-  { value: 'left_or_removed', label: 'Left Or Removed' },
+  { value: 'in_server', label: 'Still in server' },
+  { value: 'left_or_removed', label: 'Left or removed' },
   { value: 'unknown', label: 'Unknown' },
 ];
 
@@ -27,11 +28,20 @@ export const caseHistorySortOptions: readonly {
   readonly label: string;
   readonly value: CaseHistorySortMode;
 }[] = [
-  { value: 'newest', label: 'Newest Resolution' },
-  { value: 'oldest', label: 'Oldest Resolution' },
-  { value: 'signal', label: 'Highest Signal' },
-  { value: 'last_action', label: 'Last Action' },
+  { value: 'newest', label: 'Newest first' },
+  { value: 'oldest', label: 'Oldest first' },
+  { value: 'signal', label: 'Highest signal' },
+  { value: 'last_action', label: 'Last action' },
 ];
+
+export function historyActionLabel(item: CaseSummary): string {
+  if (item.status === 'verified' && item.lastActionType === 'verify') {
+    if (item.verificationSource === 'security_check') return 'Verified automatically';
+    if (item.verificationSource === 'moderator') return 'Verified by staff';
+    return 'Verified';
+  }
+  return item.lastActionType ? formatDetectionType(item.lastActionType) : 'None recorded';
+}
 
 function caseSearchText(item: CaseSummary): string {
   return [
@@ -42,7 +52,10 @@ function caseSearchText(item: CaseSummary): string {
     item.userIdentity.globalName,
     item.userIdentity.nickname,
     item.latestDetectionType,
+    formatDetectionType(item.latestDetectionType),
+    formatPresenceState(item.presenceState),
     item.lastActionType,
+    historyActionLabel(item),
     item.presenceState,
     ...item.surfaces.map((surface) => `${surface.kind} ${surface.label} ${surface.url}`),
   ]
@@ -57,7 +70,7 @@ function sortCases(cases: readonly CaseSummary[], sortMode: CaseHistorySortMode)
       case 'oldest':
         return Date.parse(left.updatedAt) - Date.parse(right.updatedAt);
       case 'signal':
-        return (right.confidence ?? -1) - (left.confidence ?? -1);
+        return (caseSignal(right) ?? -1) - (caseSignal(left) ?? -1);
       case 'last_action':
         return (left.lastActionType ?? '').localeCompare(right.lastActionType ?? '');
       case 'newest':
@@ -112,8 +125,8 @@ export function buildVisibleHistoryExportText(
         item.userIdentity.displayLabel,
         formatPresenceState(item.presenceState),
         formatDetectionType(item.latestDetectionType),
-        formatConfidence(item.confidence),
-        item.lastActionType ? formatDetectionType(item.lastActionType) : 'None recorded',
+        formatConfidence(caseSignal(item)),
+        historyActionLabel(item),
         formatUtc(item.updatedAt),
         `/admin/guild/${guildId}/cases/${item.id}`,
       ].join('\t')

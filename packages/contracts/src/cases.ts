@@ -30,8 +30,8 @@ export const captchaChallengeGenerationHistorySchema = z.object({
   method: z.enum(['turnstile', 'discord_image']).default('turnstile'),
   methodRevision: z.number().int().min(0).default(0),
   generation: z.number().int().positive(),
-  requestSource: z.enum(['moderator', 'automatic_suspicious_join']),
-  passEffect: z.enum(['evidence_only', 'verify_join_only']),
+  requestSource: z.enum(['moderator', 'automatic_suspicious_join', 'automatic_trap_role']),
+  passEffect: z.enum(['evidence_only', 'verify_join_only', 'verify_trap_only']),
   caseRevisionAtIssue: z.number().int().min(0),
   requestedBy: z.string().nullable(),
   requestedAt: z.string(),
@@ -47,8 +47,8 @@ export const captchaChallengeGenerationHistorySchema = z.object({
 export const captchaChallengeSummarySchema = z.object({
   id: z.string().uuid(),
   status: z.enum(['pending', 'passed', 'failed', 'expired', 'bypassed', 'cancelled']),
-  requestSource: z.enum(['moderator', 'automatic_suspicious_join']),
-  passEffect: z.enum(['evidence_only', 'verify_join_only']),
+  requestSource: z.enum(['moderator', 'automatic_suspicious_join', 'automatic_trap_role']),
+  passEffect: z.enum(['evidence_only', 'verify_join_only', 'verify_trap_only']),
   method: z.enum(['turnstile', 'discord_image']).default('turnstile'),
   methodRevision: z.number().int().min(0).default(0),
   generation: z.number().int().positive(),
@@ -102,6 +102,7 @@ export const caseStatusSchema = z.enum([
 
 export const caseSummarySchema = z.object({
   status: caseStatusSchema,
+  verificationSource: z.enum(['security_check', 'moderator']).optional(),
   id: z.string(),
   guildId: z.string(),
   userId: z.string(),

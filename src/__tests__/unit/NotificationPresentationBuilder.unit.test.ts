@@ -520,6 +520,18 @@ describe('NotificationPresentationBuilder (unit)', () => {
     ).toContain('The member answered the questions directly.');
   });
 
+  it('attributes the check to the trap-role rule separately from join checks', () => {
+    const embed = new EmbedBuilder();
+    builder.upsertCaptchaChallengePresentation(embed, {
+      ...buildCaptchaChallenge(),
+      request_source: CaptchaChallengeRequestSource.AUTOMATIC_TRAP_ROLE,
+      requested_by: null,
+    });
+    expect(getField(embed, NotificationPresentationBuilder.CAPTCHA_FIELD_NAME)).toContain(
+      'Drasil trap-role rule'
+    );
+  });
+
   it('retains the selected native method in case diagnostics without answer material', () => {
     const embed = new EmbedBuilder();
     builder.upsertCaptchaChallengePresentation(

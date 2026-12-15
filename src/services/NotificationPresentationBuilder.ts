@@ -35,10 +35,14 @@ import {
   buildObservedAdminActionsCustomId,
 } from '../utils/adminActionCustomIds';
 import { getCaseResponderSettings } from '../utils/caseResponderSettings';
-import { isDetectionEventExcludedFromAccounting } from '../utils/detectionEventAccounting';
+import {
+  isAdvertisingReview,
+  isDetectionEventExcludedFromAccounting,
+} from '../utils/detectionEventAccounting';
 import { formatDiscordUserIdentity } from '../utils/discordUserIdentity';
 import { buildAdminCaseDetailUrl, buildAdminModerationInboxUrl } from '../utils/publicWebLinks';
 import { getVerificationActionFailures } from '../utils/verificationActionFailures';
+import { isTrapCheckResolution } from '../utils/verificationResolution';
 
 interface AdminActionRowOptions {
   readonly guildId?: string;
@@ -150,7 +154,7 @@ export class NotificationPresentationBuilder {
       )
       .setDescription(
         resolutionPresentation
-          ? `<@${member.id}> has been handled. No further moderator action is pending.`
+          ? this.formatHandledDescription(member.id, verificationEvent)
           : isUserReport
             ? `<@${member.id}> has an open case awaiting moderator review.`
             : countedDetectionEvents.length > 1
@@ -280,7 +284,11 @@ export class NotificationPresentationBuilder {
     const isUserReport = detectionResult.triggerSource === DetectionType.USER_REPORT;
     const signalField = this.formatSignalField(detectionResult);
     const reasonsFormatted = detectionResult.reasons.map((reason) => `• ${reason}`).join('\n');
-    const recentEvents = detectionEvents.slice(0, 5);
+    const currentEvent = detectionEvents.find(
+      (event) => event.id === detectionResult.detectionEventId
+    );
+    const reviewOnly = !!currentEvent && isAdvertisingReview(currentEvent);
+    const recentEvents = detectionEvents.filter((event) => !isAdvertisingReview(event)).slice(0, 5);
     const detectionHistory = recentEvents
       .map((event) => {
         const timestamp = Math.floor(new Date(event.detected_at).getTime() / 1000);
@@ -290,11 +298,13 @@ export class NotificationPresentationBuilder {
 
     const embed = new EmbedBuilder()
       .setColor(0xffc107)
-      .setTitle('Suspicious Activity Observed')
+      .setTitle(reviewOnly ? 'Review advertising' : 'Suspicious Activity Observed')
       .setDescription(
-        isUserReport
-          ? `<@${member.id}> was reported by a user. No case was opened automatically.`
-          : `Drasil observed suspicious activity from <@${member.id}>. No case was opened automatically.`
+        reviewOnly
+          ? `Check <@${member.id}>'s offer against the advertising rule. No case was opened.`
+          : isUserReport
+            ? `<@${member.id}> was reported by a user. No case was opened automatically.`
+            : `Drasil observed suspicious activity from <@${member.id}>. No case was opened automatically.`
       )
       .setThumbnail(member.user.displayAvatarURL())
       .addFields(
@@ -324,7 +334,7 @@ export class NotificationPresentationBuilder {
               },
             ]
           : [
-              signalField,
+              ...(reviewOnly ? [] : [signalField]),
               {
                 name: 'Trigger',
                 value: this.truncateEmbedFieldValue(
@@ -341,14 +351,12 @@ export class NotificationPresentationBuilder {
       )
       .setTimestamp();
 
-    const response = readAutomaticModerationResponse(
-      detectionEvents.find((event) => event.id === detectionResult.detectionEventId)?.metadata
-    );
+    const response = readAutomaticModerationResponse(currentEvent?.metadata);
     if (response) {
       embed.setTitle('Automatic Response Needs Review');
       embed.setDescription(formatAutomaticModerationResponse(response));
     }
-    this.addOptionalAnalysisFields(embed, detectionResult, detectionEvents);
+    if (!reviewOnly) this.addOptionalAnalysisFields(embed, detectionResult, detectionEvents);
 
     if (detectionHistory && (!isUserReport || detectionEvents.length > 1)) {
       embed.addFields({
@@ -746,7 +754,8 @@ export class NotificationPresentationBuilder {
     adminId: string,
     timestamp: number,
     threadUrl?: string,
-    hasGuild?: boolean
+    hasGuild?: boolean,
+    trapReceipt?: VerificationEvent
   ): void {
     const actionLogField = embed.data.fields?.find((field) => field.name === 'Action Log');
     const previousAction = embed.data.fields?.find(
@@ -768,7 +777,7 @@ export class NotificationPresentationBuilder {
     if (hasGuild && actionTaken === AdminActionType.BAN) {
       embed.setColor(0x000000);
     }
-    this.upsertHandledResolutionField(embed, actionTaken, adminId, timestamp);
+    this.upsertHandledResolutionField(embed, actionTaken, adminId, timestamp, trapReceipt);
 
     const currentAction = this.formatAdminActionEvent(actionTaken, adminId, timestamp);
     const history = [
@@ -918,7 +927,9 @@ export class NotificationPresentationBuilder {
         ? `Requested by: ${this.formatActorReference(challenge.requested_by)}`
         : challenge.request_source === CaptchaChallengeRequestSource.AUTOMATIC_SUSPICIOUS_JOIN
           ? 'Requested by: Drasil suspicious-join policy'
-          : null,
+          : challenge.request_source === CaptchaChallengeRequestSource.AUTOMATIC_TRAP_ROLE
+            ? 'Requested by: Drasil trap-role rule'
+            : null,
       challenge.delivered_at
         ? `${deliveryLabel} delivered: <t:${Math.floor(challenge.delivered_at.getTime() / 1000)}:R>`
         : challenge.delivery_error_code
@@ -987,7 +998,8 @@ export class NotificationPresentationBuilder {
       embed,
       actionTaken,
       verificationEvent.resolved_by,
-      resolvedAt
+      resolvedAt,
+      verificationEvent
     );
 
     if (verificationEvent.resolved_by && resolvedAt) {
@@ -1327,16 +1339,24 @@ export class NotificationPresentationBuilder {
       fieldValue: this.formatResolutionFieldValue(
         actionTaken,
         verificationEvent.resolved_by,
-        resolvedAt
+        resolvedAt,
+        isTrapCheckResolution(verificationEvent)
       ),
     };
+  }
+
+  private formatHandledDescription(userId: string, event: VerificationEvent): string {
+    return isTrapCheckResolution(event)
+      ? `<@${userId}> completed the security check for this case.`
+      : `<@${userId}> has been handled. No further moderator action is pending.`;
   }
 
   private upsertHandledResolutionField(
     embed: EmbedBuilder,
     actionTaken: AdminActionType,
     adminId: string | null,
-    timestamp: number | null
+    timestamp: number | null,
+    event?: VerificationEvent
   ): void {
     if (
       actionTaken !== AdminActionType.VERIFY &&
@@ -1348,9 +1368,12 @@ export class NotificationPresentationBuilder {
     }
 
     embed.setTitle(this.formatHandledTitle(actionTaken));
+    const trapReceipt =
+      actionTaken === AdminActionType.VERIFY && event && isTrapCheckResolution(event);
+    if (trapReceipt) embed.setDescription(this.formatHandledDescription(event.user_id, event));
     const field = {
       name: NotificationPresentationBuilder.RESOLUTION_FIELD_NAME,
-      value: this.formatResolutionFieldValue(actionTaken, adminId, timestamp),
+      value: this.formatResolutionFieldValue(actionTaken, adminId, timestamp, trapReceipt),
       inline: false,
     };
     const fields = (embed.data.fields ?? []).filter(
@@ -1382,11 +1405,15 @@ export class NotificationPresentationBuilder {
   private formatResolutionFieldValue(
     actionTaken: AdminActionType,
     adminId: string | null,
-    timestamp: number | null
+    timestamp: number | null,
+    trapReceipt = false
   ): string {
     const actor = adminId ? ` by ${this.formatActorReference(adminId)}` : '';
     const when = timestamp ? ` at <t:${timestamp}:F>` : '';
-    return `${this.formatAdminActionLabel(actionTaken)}${actor}${when}\nNo further moderator action is pending.`;
+    const scope = trapReceipt
+      ? 'Other cases and restrictions are unchanged.'
+      : 'No further moderator action is pending.';
+    return `${this.formatAdminActionLabel(actionTaken)}${actor}${when}\n${scope}`;
   }
 
   private upsertField(

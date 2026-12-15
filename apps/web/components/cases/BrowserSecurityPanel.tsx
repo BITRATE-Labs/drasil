@@ -205,6 +205,121 @@ export function BrowserSecurityPanel({
     retry_captcha: submissions.retry,
     bypass_captcha: submissions.bypass,
   };
+  const compact = challenge?.status === 'passed' && !challenge.deliveryErrorCode;
+  const configurationDetails = (
+    <>
+      {' '}
+      {!configuration ? (
+        <p>Security-check configuration unavailable.</p>
+      ) : configuration.method === 'none' ? (
+        <p>Security-check issuance disabled.</p>
+      ) : (
+        <p>
+          Configured for new checks: {formatCaptchaMethod(configuration.method)} · Method revision{' '}
+          {configuration.methodRevision}
+        </p>
+      )}
+    </>
+  );
+  const checkDetails = challenge ? (
+    <>
+      {' '}
+      <p>
+        {formatCaptchaMethod(challenge.method)} · Method revision {challenge.methodRevision} ·
+        Generation {challenge.generation}
+      </p>
+      <p>
+        {challenge.requestSource === 'automatic_suspicious_join'
+          ? 'Automatic suspicious-join check'
+          : challenge.requestSource === 'automatic_trap_role'
+            ? 'Automatic trap-role check'
+            : 'Moderator-requested check'}{' '}
+        ·{' '}
+        {challenge.passEffect === 'evidence_only'
+          ? 'Evidence only. A pass leaves the case open for moderator review.'
+          : challenge.passEffect === 'verify_trap_only'
+            ? 'A clean pass requests restoration only while the trap role remains the sole concern.'
+            : 'A pass requests automatic verification for the join-only case. Case status above reflects the recorded outcome.'}
+      </p>
+      {challenge.deliveryErrorCode ? (
+        <p className={styles.warning}>Delivery failed · {challenge.deliveryErrorCode}</p>
+      ) : challenge.deliveredAt ? (
+        <p>
+          {challenge.method === 'discord_image'
+            ? 'Image challenge delivered in Discord'
+            : 'Browser-check link delivered in Discord'}
+        </p>
+      ) : (
+        <p>Delivery not recorded</p>
+      )}
+      <dl className={styles.facts}>
+        <dt>Requested</dt>
+        <dd>
+          <Timestamp value={challenge.requestedAt} />
+        </dd>
+        <dt>Delivered</dt>
+        <dd>
+          <Timestamp value={challenge.deliveredAt} />
+        </dd>
+        <dt>{challenge.status === 'expired' ? 'Expired' : 'Expires'}</dt>
+        <dd>
+          <Timestamp value={challenge.expiresAt} />
+        </dd>
+        <dt>Submissions</dt>
+        <dd>{challenge.submissionCount}</dd>
+        {challenge.passedAt ? (
+          <>
+            <dt>Passed</dt>
+            <dd>
+              <Timestamp value={challenge.passedAt} />
+            </dd>
+          </>
+        ) : null}
+        {challenge.bypassedAt ? (
+          <>
+            <dt>Bypassed</dt>
+            <dd>
+              <Timestamp value={challenge.bypassedAt} />
+            </dd>
+          </>
+        ) : null}
+        {challenge.bypassedBy ? (
+          <>
+            <dt>Bypassed by</dt>
+            <dd>{challenge.bypassedBy}</dd>
+          </>
+        ) : null}
+      </dl>
+      {challenge.history?.length ? (
+        <details>
+          <summary>Generation history · {challenge.history.length}</summary>
+          <ol>
+            {challenge.history.map((entry) => (
+              <li key={entry.generation}>
+                {formatCaptchaHistoryEntry(
+                  entry,
+                  entry.generation === challenge.generation ? challenge.status : undefined
+                )}
+                {entry.outcomeAt ? (
+                  <>
+                    {' '}
+                    Outcome recorded <Timestamp value={entry.outcomeAt} />.
+                  </>
+                ) : null}
+                {entry.bypassedBy ? <> Bypassed by {entry.bypassedBy}.</> : null}
+                {entry.bypassedAt ? (
+                  <>
+                    {' '}
+                    Bypassed <Timestamp value={entry.bypassedAt} />.
+                  </>
+                ) : null}
+              </li>
+            ))}
+          </ol>
+        </details>
+      ) : null}
+    </>
+  ) : null;
   return (
     <section className={styles.panel} aria-label="Security check">
       <h2>Security check</h2>
@@ -229,113 +344,23 @@ export function BrowserSecurityPanel({
           >
             {formatCaptchaStatus(challenge.status)}
           </p>
-          <p>
-            {formatCaptchaMethod(challenge.method)} · Method revision {challenge.methodRevision} ·
-            Generation {challenge.generation}
-          </p>
-          <p>
-            {challenge.requestSource === 'automatic_suspicious_join'
-              ? 'Automatic suspicious-join check'
-              : 'Moderator-requested check'}{' '}
-            ·{' '}
-            {challenge.passEffect === 'evidence_only'
-              ? 'Evidence only. A pass leaves the case open for moderator review.'
-              : 'A pass requests automatic verification for the join-only case. Case status above reflects the recorded outcome.'}
-          </p>
-          {challenge.deliveryErrorCode ? (
-            <p className={styles.warning}>Delivery failed · {challenge.deliveryErrorCode}</p>
-          ) : challenge.deliveredAt ? (
-            <p>
-              {challenge.method === 'discord_image'
-                ? 'Image challenge delivered in Discord'
-                : 'Browser-check link delivered in Discord'}
-            </p>
+          {compact ? (
+            <details key={challenge.generation}>
+              <summary>Check details</summary>
+              {checkDetails}
+              {configurationDetails}
+            </details>
           ) : (
-            <p>Delivery not recorded</p>
+            checkDetails
           )}
-          <dl className={styles.facts}>
-            <dt>Requested</dt>
-            <dd>
-              <Timestamp value={challenge.requestedAt} />
-            </dd>
-            <dt>Delivered</dt>
-            <dd>
-              <Timestamp value={challenge.deliveredAt} />
-            </dd>
-            <dt>{challenge.status === 'expired' ? 'Expired' : 'Expires'}</dt>
-            <dd>
-              <Timestamp value={challenge.expiresAt} />
-            </dd>
-            <dt>Submissions</dt>
-            <dd>{challenge.submissionCount}</dd>
-            {challenge.passedAt ? (
-              <>
-                <dt>Passed</dt>
-                <dd>
-                  <Timestamp value={challenge.passedAt} />
-                </dd>
-              </>
-            ) : null}
-            {challenge.bypassedAt ? (
-              <>
-                <dt>Bypassed</dt>
-                <dd>
-                  <Timestamp value={challenge.bypassedAt} />
-                </dd>
-              </>
-            ) : null}
-            {challenge.bypassedBy ? (
-              <>
-                <dt>Bypassed by</dt>
-                <dd>{challenge.bypassedBy}</dd>
-              </>
-            ) : null}
-          </dl>
           {challenge.bypassReason ? (
             <p className={styles.reason}>Bypass reason: {challenge.bypassReason}</p>
-          ) : null}
-          {challenge.history?.length ? (
-            <details>
-              <summary>Generation history · {challenge.history.length}</summary>
-              <ol>
-                {challenge.history.map((entry) => (
-                  <li key={entry.generation}>
-                    {formatCaptchaHistoryEntry(
-                      entry,
-                      entry.generation === challenge.generation ? challenge.status : undefined
-                    )}
-                    {entry.outcomeAt ? (
-                      <>
-                        {' '}
-                        Outcome recorded <Timestamp value={entry.outcomeAt} />.
-                      </>
-                    ) : null}
-                    {entry.bypassedBy ? <> Bypassed by {entry.bypassedBy}.</> : null}
-                    {entry.bypassedAt ? (
-                      <>
-                        {' '}
-                        Bypassed <Timestamp value={entry.bypassedAt} />.
-                      </>
-                    ) : null}
-                  </li>
-                ))}
-              </ol>
-            </details>
           ) : null}
         </>
       ) : (
         <p>Not issued</p>
       )}
-      {!configuration ? (
-        <p>Security-check configuration unavailable.</p>
-      ) : configuration.method === 'none' ? (
-        <p>Security-check issuance disabled.</p>
-      ) : (
-        <p>
-          Configured for new checks: {formatCaptchaMethod(configuration.method)} · Method revision{' '}
-          {configuration.methodRevision}
-        </p>
-      )}
+      {!compact && configurationDetails}
       <div className={styles.actions}>
         {[...new Set([...offered, ...available])].map((id) => {
           const intent = submitted[id] ?? currentIntent;

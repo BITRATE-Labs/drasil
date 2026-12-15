@@ -1,9 +1,11 @@
+import { recordLabel } from './recordLabel';
 import type {
   CaptchaChallengeGenerationHistory,
   CaptchaChallengeSummary,
   CaseAction,
   CasePresenceState,
   CaseSurfaceKind,
+  CaseSummary,
 } from '@drasil/contracts';
 
 const actionLabels: Record<CaseAction, string> = {
@@ -26,10 +28,10 @@ const actionLabels: Record<CaseAction, string> = {
 
 const presenceLabels: Record<CasePresenceState, string> = {
   banned: 'Banned',
-  in_server: 'Member On Server',
+  in_server: 'In server',
   kicked: 'Kicked',
-  left_or_removed: 'Member Left Server',
-  unknown: 'Member State Unknown',
+  left_or_removed: 'Left or removed',
+  unknown: 'Member state unknown',
 };
 
 const presenceStatusClasses: Record<CasePresenceState, string> = {
@@ -90,9 +92,11 @@ export function formatCaptchaHistoryEntry(
   const source =
     entry.requestSource === 'automatic_suspicious_join'
       ? 'Automatic suspicious-join check'
-      : entry.requestedBy
-        ? `Moderator ${entry.requestedBy}`
-        : 'Moderator';
+      : entry.requestSource === 'automatic_trap_role'
+        ? 'Automatic trap-role check'
+        : entry.requestedBy
+          ? `Moderator ${entry.requestedBy}`
+          : 'Moderator';
   const outcome = (entry.outcome ?? currentStatus ?? 'no outcome recorded').replace(/_/g, ' ');
   const delivery = entry.deliveryErrorCode
     ? `delivery failed (${entry.deliveryErrorCode.replace(/_/g, ' ')})`
@@ -162,9 +166,19 @@ export function formatSurfaceKind(kind: CaseSurfaceKind): string {
   return surfaceLabels[kind];
 }
 
+// Compact only a known ID fallback. Keep names and moderation targets intact.
+export function memberHeading(label: string, id: string | null): string {
+  return id && /^\d{15,22}$/.test(id) && (label === id || label === `Target ${id}`)
+    ? `Member ending in ${id.slice(-4)}`
+    : label;
+}
+
 export function formatDetectionType(value: string | null): string {
   if (!value) {
     return 'Unknown detection';
+  }
+  if (['gpt_analysis', 'user_report', 'honeypot_role', 'suspicious_content'].includes(value)) {
+    return recordLabel(value);
   }
   return value
     .split('_')
@@ -186,6 +200,33 @@ export function formatUtc(value: string | null): string {
     return 'Unknown';
   }
   return `${new Date(timestamp).toLocaleString('en-US', { timeZone: 'UTC' })} UTC`;
+}
+
+// A role assignment or a submitted report is an event, not an estimate of misconduct.
+export function detectionSignal(type: string | null, confidence: number | null): number | null {
+  return type === 'user_report' || type === 'honeypot_role' ? null : confidence;
+}
+
+export function caseSignal(item: CaseSummary): number | null {
+  return detectionSignal(item.latestDetectionType, item.confidence);
+}
+
+// Only separate IDs added by ReportDetectionBuilder and SecurityActionService. A member’s
+// own words, including other numbers, must remain available exactly as received.
+export function detectionReasonText(type: string | null, reason: string): string {
+  if (type === 'user_report') {
+    const report =
+      /^(?:Reported|Message reported) by user \d{15,22}\. (?:Reason: ([\s\S]+)|(No reason provided\.))$/.exec(
+        reason
+      );
+    if (report) return report[1] ?? report[2];
+  } else if (type === 'honeypot_role') {
+    const trap = /^Configured honeypot role (?:(.+) \(\d{15,22}\)|\d{15,22}) was assigned\.$/.exec(
+      reason
+    );
+    if (trap) return trap[1] ? `Assigned the trap role “${trap[1]}”.` : 'A trap role was assigned.';
+  }
+  return reason;
 }
 
 export function formatConfidence(value: number | null): string {

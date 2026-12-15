@@ -49,7 +49,9 @@ describe('submitQueuedAction', () => {
         rows: [{ id: 'request', status, message_deletion_job_id: 'job' }],
       });
 
-      await expect(submitQueuedAction({ context, command })).resolves.toEqual({
+      await expect(
+        submitQueuedAction({ context, command, expectedCaseRevision: 3 })
+      ).resolves.toEqual({
         id: 'request',
         status,
         messageDeletionJobId: 'job',
@@ -64,11 +66,12 @@ describe('submitQueuedAction', () => {
           targetUserId: 'target',
           detectionEventId: 'detection',
           verificationEventId: 'case',
-          idempotencyKey: 'web:case-action:ban_user:guild:case',
+          idempotencyKey: 'web:case-action:ban_user:guild:case:revision:3',
           metadata: {
             case_action: 'ban_user',
             reason: 'Reviewed evidence',
             requested_surface: 'web',
+            expected_case_revision: 3,
           },
         }).text,
         [
@@ -81,11 +84,12 @@ describe('submitQueuedAction', () => {
           null,
           'case',
           null,
-          'web:case-action:ban_user:guild:case',
+          'web:case-action:ban_user:guild:case:revision:3',
           JSON.stringify({
             case_action: 'ban_user',
             reason: 'Reviewed evidence',
             requested_surface: 'web',
+            expected_case_revision: 3,
           }),
         ]
       );
@@ -93,9 +97,20 @@ describe('submitQueuedAction', () => {
     }
   );
 
+  it.each([undefined, -1, 1.5])(
+    'requires a confirmed case revision, received %s',
+    async (expectedCaseRevision) => {
+      await expect(submitQueuedAction({ context, command, expectedCaseRevision })).rejects.toThrow(
+        'Review'
+      );
+      expect(mocks.poolQuery).not.toHaveBeenCalled();
+    }
+  );
   it('rejects an injected command actor before querying Postgres', async () => {
     const injected = { ...command, actor: { kind: 'user', userId: 'attacker' } };
-    await expect(submitQueuedAction({ context, command: injected })).rejects.toThrow();
+    await expect(
+      submitQueuedAction({ context, command: injected, expectedCaseRevision: 3 })
+    ).rejects.toThrow();
     expect(mocks.poolQuery).not.toHaveBeenCalled();
     expect(mocks.connect).not.toHaveBeenCalled();
   });

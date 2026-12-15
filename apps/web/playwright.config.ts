@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
+import { workspaceSpecs } from './e2e/workspaceSpecs';
 
 const parsedPort = Number(process.env.PLAYWRIGHT_TEST_PORT);
 const port = Number.isFinite(parsedPort) ? parsedPort : 3001;
@@ -27,15 +28,7 @@ const webServerEnv: Record<string, string> = {
 
 export default defineConfig({
   testDir: './e2e',
-  testIgnore: [
-    'moderation-workspace.spec.ts',
-    'workspace-access.spec.ts',
-    'workspace-entrypoints.spec.ts',
-    'case-flow.spec.ts',
-    'report-ban.spec.ts',
-    'message-cleanup.spec.ts',
-    'restriction-audit.spec.ts',
-  ],
+  testIgnore: workspaceSpecs,
   globalSetup: './e2e/globalSetup.ts',
   fullyParallel: true,
   workers: 1,

@@ -792,6 +792,34 @@ describe('RoleQuarantineService (unit)', () => {
     );
   });
 
+  it('preserves an intervening review assignment when recording a role update', async () => {
+    const repository = new InMemoryVerificationEventRepository();
+    const created = await repository.createFromDetection(
+      null,
+      'guild-1',
+      'user-1',
+      VerificationStatus.PENDING
+    );
+    const snapshot = await repository.findById(created.id);
+    const deadline = new Date(Date.now() + 86400000);
+    expect(await repository.scheduleCaseReview(snapshot!, 'mod', deadline)).not.toBeNull();
+    const service = new RoleQuarantineService(
+      createConfigService({ role_quarantine_mode: 'audit_only' }),
+      new InMemoryRoleQuarantineSnapshotRepository(),
+      repository
+    );
+    await service.enforceActiveCaseRoleUpdate(
+      createMember([]),
+      createMember([createRole({ id: 'gained' })]),
+      snapshot!
+    );
+    expect(await repository.findById(created.id)).toMatchObject({
+      review_after: deadline,
+      updated_at: snapshot!.updated_at,
+      metadata: { review_owner_id: 'mod', active_case_role_updates: expect.any(Array) },
+    });
+  });
+
   it('removes newly gained removable roles while a case is active', async () => {
     const caseRole = createRole({ id: 'case-role' });
     const gainedRole = createRole({ id: 'gained-role', name: 'Apostle' });
@@ -808,7 +836,7 @@ describe('RoleQuarantineService (unit)', () => {
       removedRoleIds: ['original-role'],
     });
     const verificationEventRepository = {
-      update: jest.fn().mockResolvedValue(createVerificationEvent()),
+      patchMetadata: jest.fn().mockResolvedValue(createVerificationEvent()),
     };
     const service = new RoleQuarantineService(
       createConfigService({ role_quarantine_mode: 'on' }),
@@ -844,17 +872,15 @@ describe('RoleQuarantineService (unit)', () => {
         ],
       })
     );
-    expect(verificationEventRepository.update).toHaveBeenCalledWith(
+    expect(verificationEventRepository.patchMetadata).toHaveBeenCalledWith(
       'verification-1',
       {
-        metadata: expect.objectContaining({
-          active_case_role_updates: [
-            expect.objectContaining({
-              added_role_ids: ['gained-role'],
-              removed_role_ids: ['gained-role'],
-            }),
-          ],
-        }),
+        active_case_role_updates: [
+          expect.objectContaining({
+            added_role_ids: ['gained-role'],
+            removed_role_ids: ['gained-role'],
+          }),
+        ],
       },
       { touchUpdatedAt: false }
     );
@@ -942,7 +968,7 @@ describe('RoleQuarantineService (unit)', () => {
     const newMember = createMember([], [caseRole]);
     (newMember.roles.add as jest.Mock).mockRejectedValue(new Error('Missing permissions'));
     const verificationEventRepository = {
-      update: jest.fn().mockResolvedValue(createVerificationEvent()),
+      patchMetadata: jest.fn().mockResolvedValue(createVerificationEvent()),
       markParkedContainmentIncomplete: jest.fn().mockResolvedValue(null),
     };
     const service = new RoleQuarantineService(
@@ -1025,7 +1051,7 @@ describe('RoleQuarantineService (unit)', () => {
     const newMember = createMember([caseRole, managedRole], [caseRole, managedRole]);
     const snapshots = new InMemoryRoleQuarantineSnapshotRepository();
     const verificationEventRepository = {
-      update: jest.fn().mockResolvedValue(createVerificationEvent()),
+      patchMetadata: jest.fn().mockResolvedValue(createVerificationEvent()),
       markParkedContainmentIncomplete: jest.fn().mockResolvedValue({
         ...createVerificationEvent(),
         attention_state: CaseAttentionState.REVIEW_REQUIRED,
@@ -1077,7 +1103,7 @@ describe('RoleQuarantineService (unit)', () => {
     const newMember = createMember([caseRole, managedRole], [caseRole, managedRole]);
     const snapshots = new InMemoryRoleQuarantineSnapshotRepository();
     const verificationEventRepository = {
-      update: jest.fn().mockResolvedValue(createVerificationEvent()),
+      patchMetadata: jest.fn().mockResolvedValue(createVerificationEvent()),
       markParkedContainmentIncomplete: jest.fn().mockImplementation(async (_id, metadata) => ({
         ...createVerificationEvent(),
         attention_state: CaseAttentionState.REVIEW_REQUIRED,

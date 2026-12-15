@@ -1,3 +1,4 @@
+import styles from './OperationsView.module.css';
 import { LegacyWorkspacePage } from '@/components/workspace/LegacyWorkspacePage';
 import { formatUtc } from '@/lib/casePresentation';
 import type { DiscordRole } from '@/lib/discordApi';
@@ -179,197 +180,147 @@ export function OperationsView({
       sessionUsername={sessionUsername}
       currentPage="operations"
     >
-      <section className="panel stack">
-        <div className="section-heading">
-          <h1 className="page-title">Operations</h1>
-          <p className="lede">Queue maintenance jobs for the bot to run.</p>
-        </div>
-        <div className="case-meta compact">
-          <div>
-            <span className="muted">Live queue channel</span>
-            <strong>{queueChannelLabel ?? 'Not configured'}</strong>
-          </div>
-          <div>
-            <span className="muted">Execution</span>
-            <strong>Queued bot handoff</strong>
-          </div>
-        </div>
-      </section>
-
-      <section className="panel stack">
-        <div className="section-heading compact-heading">
-          <h2>Deployment Runtime</h2>
-          <p className="muted">
-            Operator-facing deployment and runtime-health sources kept with this repo.
+      <div className={styles.operations}>
+        <header>
+          <h1>Operations</h1>
+          <p>
+            Live queue channel · <strong>{queueChannelLabel ?? 'Not configured'}</strong>
           </p>
-        </div>
-        <div className="integrity-finding-list" aria-label="Deployment runtime sources">
-          {deploymentRuntimeItems.map((item) => (
-            <article className="integrity-finding-row" key={item.source}>
-              <span className={`status ${item.statusClass}`}>{item.status}</span>
+        </header>
+        <nav aria-label="Operations on this page">
+          <a href="#requests">Recent requests</a>
+          <a href="#queue">Queue</a>
+          <a href="#threads">Threads</a>
+          <a href="#restrictions">Restrictions</a>
+          <a href="#role-intake">Role intake</a>
+        </nav>
+        <section className="panel stack">
+          <div className={styles.summary}>
+            <h2>Integrity Snapshot</h2>
+            <p>Checked {formatUtc(integritySnapshot.checkedAt)}</p>
+          </div>
+          {totalIntegrityFindings === 0 ? (
+            <p>No issues found in Drasil’s records.</p>
+          ) : (
+            <p className={styles.findings} role="status">
+              <strong>
+                {integritySnapshot.findingCounts.error}{' '}
+                {integritySnapshot.findingCounts.error === 1 ? 'error' : 'errors'}
+              </strong>
+              <span>
+                {integritySnapshot.findingCounts.warning}{' '}
+                {integritySnapshot.findingCounts.warning === 1 ? 'warning' : 'warnings'}
+              </span>
+              {integritySnapshot.findingCounts.info > 0 && (
+                <span>{integritySnapshot.findingCounts.info} informational</span>
+              )}
+            </p>
+          )}
+          {integritySnapshot.findings.length > 0 && (
+            <div className="integrity-finding-list" aria-label="Integrity findings">
+              {integritySnapshot.findings.map((finding) => (
+                <article
+                  className="integrity-finding-row"
+                  key={`${finding.code}-${finding.subject}`}
+                >
+                  <span className={`status ${severityClass(finding.severity)}`}>
+                    {finding.severity}
+                  </span>
+                  <div>
+                    <h3>{formatIntegrityFinding(finding.code)}</h3>
+                    <p>{finding.detail}</p>
+                    <details>
+                      <summary>Record details</summary>
+                      {finding.subject}
+                      {finding.userId ? ` for ${finding.userId}` : ''}
+                    </details>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+          <details className={styles.counts}>
+            <summary>Records checked</summary>
+            <div className="integrity-count-grid" aria-label="Integrity counts">
               <div>
-                <h3>{item.label}</h3>
-                <p>{item.detail}</p>
-                <p className="muted">
-                  <code>{item.source}</code>
-                </p>
+                <span className="muted">Pending cases</span>
+                <strong>{integritySnapshot.candidateCounts.pendingCases}</strong>
               </div>
-            </article>
-          ))}
-        </div>
-      </section>
-
-      <section className="panel stack">
-        <div className="section-heading compact-heading">
-          <h2>Integrity Snapshot</h2>
+              <div>
+                <span className="muted">Resolved cases</span>
+                <strong>{integritySnapshot.candidateCounts.recentResolvedCases}</strong>
+              </div>
+              <div>
+                <span className="muted">Case role markers</span>
+                <strong>{integritySnapshot.candidateCounts.caseRoleMembers}</strong>
+              </div>
+              <div>
+                <span className="muted">Role quarantines</span>
+                <strong>{integritySnapshot.candidateCounts.activeRoleQuarantines}</strong>
+              </div>
+              <div>
+                <span className="muted">Queue items</span>
+                <strong>{integritySnapshot.candidateCounts.queueItems}</strong>
+              </div>
+            </div>
+          </details>
           <p className="muted">
-            Database-backed consistency checks from Drasil records. Discord-live member, ban,
-            channel, and message checks remain bot-side.
+            For a live check of Discord roles, bans, channels and messages, run{' '}
+            <code>/audit integrity</code> in Discord.
           </p>
-        </div>
-        <div className="integrity-count-grid" aria-label="Integrity counts">
-          <div>
-            <span className="muted">Pending cases</span>
-            <strong>{integritySnapshot.candidateCounts.pendingCases}</strong>
+        </section>
+        <section className="panel stack">
+          <div className="section-heading compact-heading">
+            <h2 id="queue">Moderation Queue</h2>
+            <p className="muted">
+              Sync cases and alerts to Discord, or clear the queue before switching channels.
+            </p>
           </div>
-          <div>
-            <span className="muted">Resolved cases</span>
-            <strong>{integritySnapshot.candidateCounts.recentResolvedCases}</strong>
-          </div>
-          <div>
-            <span className="muted">Case role markers</span>
-            <strong>{integritySnapshot.candidateCounts.caseRoleMembers}</strong>
-          </div>
-          <div>
-            <span className="muted">Role quarantines</span>
-            <strong>{integritySnapshot.candidateCounts.activeRoleQuarantines}</strong>
-          </div>
-          <div>
-            <span className="muted">Queue items</span>
-            <strong>{integritySnapshot.candidateCounts.queueItems}</strong>
-          </div>
-        </div>
-        <div className="case-meta compact">
-          <div>
-            <span className="muted">Findings</span>
-            <strong>
-              {integritySnapshot.findingCounts.error} errors,{' '}
-              {integritySnapshot.findingCounts.warning} warnings
-            </strong>
-          </div>
-          <div>
-            <span className="muted">Checked</span>
-            <strong>{formatUtc(integritySnapshot.checkedAt)}</strong>
-          </div>
-        </div>
-        {integritySnapshot.findings.length === 0 ? (
-          <p className="muted">No database-side integrity findings in the current snapshot.</p>
-        ) : (
-          <div className="integrity-finding-list" aria-label="Integrity findings">
-            {integritySnapshot.findings.map((finding) => (
-              <article className="integrity-finding-row" key={`${finding.code}-${finding.subject}`}>
-                <span className={`status ${severityClass(finding.severity)}`}>
-                  {finding.severity}
-                </span>
-                <div>
-                  <h3>{formatIntegrityFinding(finding.code)}</h3>
-                  <p>{finding.detail}</p>
-                  <p className="muted">
-                    {finding.subject}
-                    {finding.userId ? ` for ${finding.userId}` : ''}
-                  </p>
-                </div>
-              </article>
-            ))}
-          </div>
-        )}
-        <p className="muted">
-          {totalIntegrityFindings === 0
-            ? 'No stored-record drift surfaced.'
-            : `${totalIntegrityFindings} stored-record finding${
-                totalIntegrityFindings === 1 ? '' : 's'
-              } surfaced.`}{' '}
-          Live Discord fetch audit remains available in /audit integrity.
-        </p>
-      </section>
-
-      <section className="panel stack">
-        <div className="section-heading compact-heading">
-          <h2>Moderation Queue</h2>
-          <p className="muted">
-            Rebuild case and observed-alert mirrors, or clear existing queue mirrors when changing
-            queue channels.
-          </p>
-        </div>
-        <div className="report-action-forms" aria-label="Moderation queue operations">
-          <form action={queueModerationQueueOperation.bind(null, guildId, 'sync_moderation_queue')}>
-            <button className="button secondary compact-button" type="submit">
-              Sync Queue
-            </button>
-          </form>
-          <details className="destructive-action">
-            <summary className="button secondary compact-button destructive-summary">
-              Clear Queue
-            </summary>
+          <div className="report-action-forms" aria-label="Moderation queue operations">
             <form
-              action={queueModerationQueueOperation.bind(null, guildId, 'clear_moderation_queue')}
-              className="destructive-action-panel"
+              action={queueModerationQueueOperation.bind(null, guildId, 'sync_moderation_queue')}
             >
-              <label className="checkbox-field destructive-confirm">
-                <input name="confirmClearQueue" type="checkbox" />
-                <span>Confirm Clear Queue</span>
-              </label>
-              <button className="button compact-button danger-button" type="submit">
-                Queue Clear Queue
+              <button className="button secondary compact-button" type="submit">
+                Sync Queue
               </button>
             </form>
-          </details>
-        </div>
-      </section>
+            <details className="destructive-action">
+              <summary className="button secondary compact-button destructive-summary">
+                Clear Queue
+              </summary>
+              <form
+                action={queueModerationQueueOperation.bind(null, guildId, 'clear_moderation_queue')}
+                className="destructive-action-panel"
+              >
+                <label className="checkbox-field destructive-confirm">
+                  <input name="confirmClearQueue" type="checkbox" />
+                  <span>Confirm Clear Queue</span>
+                </label>
+                <button className="button compact-button danger-button" type="submit">
+                  Queue Clear Queue
+                </button>
+              </form>
+            </details>
+          </div>
+        </section>
 
-      <section className="panel stack">
-        <div className="section-heading compact-heading">
-          <h2>Resolved Threads</h2>
-          <p className="muted">
-            Dry-run or queue bot-side closure for resolved case and evidence threads that stayed
-            open after moderation finished.
-          </p>
-        </div>
-        <div className="report-action-forms" aria-label="Resolved thread operations">
-          <form
-            action={queueModerationQueueOperation.bind(
-              null,
-              guildId,
-              'close_resolved_case_threads'
-            )}
-            className="operation-parameter-form"
-          >
-            <input name="execute" type="hidden" value="false" />
-            <label className="field compact-field">
-              <span>Days</span>
-              <input defaultValue="30" max="365" min="1" name="days" type="number" />
-            </label>
-            <label className="field compact-field">
-              <span>Limit</span>
-              <input defaultValue="100" max="500" min="1" name="limit" type="number" />
-            </label>
-            <button className="button secondary compact-button" type="submit">
-              Dry Run Thread Sweep
-            </button>
-          </form>
-          <details className="destructive-action">
-            <summary className="button secondary compact-button destructive-summary">
-              Close Threads
-            </summary>
+        <section className="panel stack">
+          <div className="section-heading compact-heading">
+            <h2 id="threads">Resolved Threads</h2>
+            <p className="muted">
+              Preview or close case and evidence threads that stayed open after review.
+            </p>
+          </div>
+          <div className="report-action-forms" aria-label="Resolved thread operations">
             <form
               action={queueModerationQueueOperation.bind(
                 null,
                 guildId,
                 'close_resolved_case_threads'
               )}
-              className="destructive-action-panel operation-parameter-form"
+              className="operation-parameter-form"
             >
-              <input name="execute" type="hidden" value="true" />
+              <input name="execute" type="hidden" value="false" />
               <label className="field compact-field">
                 <span>Days</span>
                 <input defaultValue="30" max="365" min="1" name="days" type="number" />
@@ -378,67 +329,64 @@ export function OperationsView({
                 <span>Limit</span>
                 <input defaultValue="100" max="500" min="1" name="limit" type="number" />
               </label>
-              <label className="checkbox-field destructive-confirm">
-                <input name="confirmCloseResolvedThreads" type="checkbox" />
-                <span>Confirm Close Resolved Threads</span>
-              </label>
-              <button className="button compact-button danger-button" type="submit">
-                Queue Close Threads
+              <button className="button secondary compact-button" type="submit">
+                Dry Run Thread Sweep
               </button>
             </form>
-          </details>
-        </div>
-      </section>
+            <details className="destructive-action">
+              <summary className="button secondary compact-button destructive-summary">
+                Close Threads
+              </summary>
+              <form
+                action={queueModerationQueueOperation.bind(
+                  null,
+                  guildId,
+                  'close_resolved_case_threads'
+                )}
+                className="destructive-action-panel operation-parameter-form"
+              >
+                <input name="execute" type="hidden" value="true" />
+                <label className="field compact-field">
+                  <span>Days</span>
+                  <input defaultValue="30" max="365" min="1" name="days" type="number" />
+                </label>
+                <label className="field compact-field">
+                  <span>Limit</span>
+                  <input defaultValue="100" max="500" min="1" name="limit" type="number" />
+                </label>
+                <label className="checkbox-field destructive-confirm">
+                  <input name="confirmCloseResolvedThreads" type="checkbox" />
+                  <span>Confirm Close Resolved Threads</span>
+                </label>
+                <button className="button compact-button danger-button" type="submit">
+                  Queue Close Threads
+                </button>
+              </form>
+            </details>
+          </div>
+        </section>
 
-      <section className="panel stack">
-        <h2>Restriction audit</h2>
-        <p>Check restriction permissions and current cases, then review selected repairs.</p>
-        <a className="button secondary" href={`/admin/guild/${guildId}/operations/restrictions`}>
-          Review restriction setup
-        </a>
-      </section>
+        <section className="panel stack">
+          <h2 id="restrictions">Restriction audit</h2>
+          <p>Check restriction permissions and current cases, then review selected repairs.</p>
+          <a className="button secondary" href={`/admin/guild/${guildId}/operations/restrictions`}>
+            Review restriction setup
+          </a>
+        </section>
 
-      <section className="panel stack">
-        <div className="section-heading compact-heading">
-          <h2>Role Intake</h2>
-          <p className="muted">
-            Preview or execute bulk case opening for non-bot members with a selected role.
-          </p>
-        </div>
-        <div className="report-action-forms" aria-label="Role intake operations">
-          <form
-            action={queueModerationQueueOperation.bind(null, guildId, 'intake_role_members')}
-            className="operation-parameter-form"
-          >
-            <input name="execute" type="hidden" value="false" />
-            <label className="field compact-field wide-field">
-              <span>Role</span>
-              <select defaultValue={roleIntakeDefaultRoleId ?? ''} name="roleId">
-                <option value="">Choose role</option>
-                {roleOptions(guildId, roles, roleIntakeDefaultRoleId)}
-              </select>
-            </label>
-            <label className="field compact-field">
-              <span>Limit</span>
-              <input defaultValue="250" max="250" min="1" name="limit" type="number" />
-            </label>
-            <label className="field compact-field wide-field">
-              <span>Reason</span>
-              <input maxLength={500} name="reason" type="text" />
-            </label>
-            <button className="button secondary compact-button" type="submit">
-              Dry Run Role Intake
-            </button>
-          </form>
-          <details className="destructive-action">
-            <summary className="button secondary compact-button destructive-summary">
-              Execute Role Intake
-            </summary>
+        <section className="panel stack">
+          <div className="section-heading compact-heading">
+            <h2 id="role-intake">Role Intake</h2>
+            <p className="muted">
+              Preview or open cases for everyone with a role. Bots are excluded.
+            </p>
+          </div>
+          <div className="report-action-forms" aria-label="Role intake operations">
             <form
               action={queueModerationQueueOperation.bind(null, guildId, 'intake_role_members')}
-              className="destructive-action-panel operation-parameter-form"
+              className="operation-parameter-form"
             >
-              <input name="execute" type="hidden" value="true" />
+              <input name="execute" type="hidden" value="false" />
               <label className="field compact-field wide-field">
                 <span>Role</span>
                 <select defaultValue={roleIntakeDefaultRoleId ?? ''} name="roleId">
@@ -454,57 +402,114 @@ export function OperationsView({
                 <span>Reason</span>
                 <input maxLength={500} name="reason" type="text" />
               </label>
-              <label className="checkbox-field destructive-confirm">
-                <input name="confirmRoleIntake" type="checkbox" />
-                <span>Confirm Execute Role Intake</span>
-              </label>
-              <button className="button compact-button danger-button" type="submit">
-                Queue Execute Role Intake
+              <button className="button secondary compact-button" type="submit">
+                Dry Run Role Intake
               </button>
             </form>
-          </details>
-        </div>
-      </section>
-
-      <section className="panel stack">
-        <div className="section-heading compact-heading">
-          <h2>Recent Web Requests</h2>
-          <p className="muted">
-            Bot-owned requests from web actions, newest first. Failed rows keep the latest error.
-          </p>
-        </div>
-        {recentRequests.length === 0 ? (
-          <p className="muted">No web-requested bot actions have been recorded for this server.</p>
-        ) : (
-          <div className="request-history" aria-label="Recent web requests">
-            {recentRequests.map((request) => (
-              <article
-                className="request-row"
-                id={`request-${request.id}`}
-                key={request.id}
-                tabIndex={-1}
+            <details className="destructive-action">
+              <summary className="button secondary compact-button destructive-summary">
+                Execute Role Intake
+              </summary>
+              <form
+                action={queueModerationQueueOperation.bind(null, guildId, 'intake_role_members')}
+                className="destructive-action-panel operation-parameter-form"
               >
-                <div>
-                  <span className={`status ${statusClass(request.status)}`}>{request.status}</span>
-                  <h3>{formatRequestAction(request.actionType)}</h3>
-                  <p className="muted">
-                    Requested {formatUtc(request.requestedAt)}
-                    {request.targetUserId ? ` for ${request.targetUserId}` : ''}
-                  </p>
-                  {request.lastError ? <p className="danger-text">{request.lastError}</p> : null}
-                  {request.resultSummary ? (
-                    <p className="muted request-result">{request.resultSummary}</p>
-                  ) : null}
-                </div>
-                <div className="request-meta">
-                  <span className="muted">Updated</span>
-                  <strong>{formatUtc(request.updatedAt)}</strong>
-                </div>
-              </article>
-            ))}
+                <input name="execute" type="hidden" value="true" />
+                <label className="field compact-field wide-field">
+                  <span>Role</span>
+                  <select defaultValue={roleIntakeDefaultRoleId ?? ''} name="roleId">
+                    <option value="">Choose role</option>
+                    {roleOptions(guildId, roles, roleIntakeDefaultRoleId)}
+                  </select>
+                </label>
+                <label className="field compact-field">
+                  <span>Limit</span>
+                  <input defaultValue="250" max="250" min="1" name="limit" type="number" />
+                </label>
+                <label className="field compact-field wide-field">
+                  <span>Reason</span>
+                  <input maxLength={500} name="reason" type="text" />
+                </label>
+                <label className="checkbox-field destructive-confirm">
+                  <input name="confirmRoleIntake" type="checkbox" />
+                  <span>Confirm Execute Role Intake</span>
+                </label>
+                <button className="button compact-button danger-button" type="submit">
+                  Queue Execute Role Intake
+                </button>
+              </form>
+            </details>
           </div>
-        )}
-      </section>
+        </section>
+
+        <section className="panel stack">
+          <div className="section-heading compact-heading">
+            <h2 id="requests">Recent Web Requests</h2>
+            <p className="muted">
+              Requests from the dashboard, newest first. Failures include the last error.
+            </p>
+          </div>
+          {recentRequests.length === 0 ? (
+            <p className="muted">No requests from the dashboard yet.</p>
+          ) : (
+            <div className="request-history" aria-label="Recent web requests">
+              {recentRequests.map((request) => (
+                <article
+                  className="request-row"
+                  id={`request-${request.id}`}
+                  key={request.id}
+                  tabIndex={-1}
+                >
+                  <div>
+                    <span className={`status ${statusClass(request.status)}`}>
+                      {request.status}
+                    </span>
+                    <h3>{formatRequestAction(request.actionType)}</h3>
+                    <p className="muted">Requested {formatUtc(request.requestedAt)}</p>
+                    {request.targetUserId && (
+                      <details>
+                        <summary>Member ID</summary>
+                        <code>{request.targetUserId}</code>
+                      </details>
+                    )}
+                    {request.lastError ? <p className="danger-text">{request.lastError}</p> : null}
+                    {request.resultSummary ? (
+                      <p className="muted request-result">{request.resultSummary}</p>
+                    ) : null}
+                  </div>
+                  <div className="request-meta">
+                    <span className="muted">Updated</span>
+                    <strong>{formatUtc(request.updatedAt)}</strong>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+        <details className={styles.guides}>
+          <summary>Deployment and recovery guides</summary>
+          <section className="panel stack">
+            <div className="section-heading compact-heading">
+              <h2>Deployment Runtime</h2>
+              <p className="muted">Reference files in the Drasil repository.</p>
+            </div>
+            <div className="integrity-finding-list" aria-label="Deployment runtime sources">
+              {deploymentRuntimeItems.map((item) => (
+                <article className="integrity-finding-row" key={item.source}>
+                  <span className={`status ${item.statusClass}`}>{item.status}</span>
+                  <div>
+                    <h3>{item.label}</h3>
+                    <p>{item.detail}</p>
+                    <p className="muted">
+                      <code>{item.source}</code>
+                    </p>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
+        </details>
+      </div>
     </LegacyWorkspacePage>
   );
 }

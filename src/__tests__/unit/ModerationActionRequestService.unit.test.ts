@@ -1,4 +1,5 @@
 import { fixture as restrictionFixture } from '../../../packages/application/src/operations/restrictionExecutionTestData';
+import { trapFixture } from '../fakes/trapMember';
 import type { CaptchaAutoResolutionDecision } from '../../services/CaptchaChallengePolicy';
 import type { ObservedBanResult } from '@drasil/application';
 import { MessageCleanupService } from '../../services/MessageCleanupService';
@@ -440,7 +441,7 @@ const kickRequest: ModerationActionRequest = {
   action_type: ModerationActionRequestType.KICK_CASE_USER,
   id: 'kick-request-1',
   idempotency_key: 'web:case-action:kick_user:guild-1:ver-1',
-  metadata: { reason: 'Kick reason.' },
+  metadata: { reason: 'Kick reason.', expected_case_revision: 2 },
 };
 
 const banRequest: ModerationActionRequest = {
@@ -448,7 +449,7 @@ const banRequest: ModerationActionRequest = {
   action_type: ModerationActionRequestType.BAN_CASE_USER,
   id: 'ban-request-1',
   idempotency_key: 'web:case-action:ban_user:guild-1:ver-1',
-  metadata: { reason: 'Ban reason.' },
+  metadata: { reason: 'Ban reason.', expected_case_revision: 2 },
 };
 
 const banByIdRequest: ModerationActionRequest = {
@@ -456,7 +457,7 @@ const banByIdRequest: ModerationActionRequest = {
   action_type: ModerationActionRequestType.BAN_CASE_USER_BY_ID,
   id: 'ban-id-request-1',
   idempotency_key: 'web:case-action:ban_by_id:guild-1:ver-1',
-  metadata: { reason: 'Ban by ID reason.' },
+  metadata: { reason: 'Ban by ID reason.', expected_case_revision: 2 },
 };
 
 const repairRequest: ModerationActionRequest = {
@@ -1154,6 +1155,7 @@ describe('ModerationActionRequestService', () => {
           : {
               status: 'pending',
               id: 'ver-1',
+              case_revision: 2,
               notification_channel_id: 'admin-channel-1',
               notification_message_id: 'admin-message-1',
               server_id: 'guild-1',
@@ -1347,6 +1349,49 @@ describe('ModerationActionRequestService', () => {
       else process.env.DRASIL_MCP_ENABLED = previous;
     }
   });
+  it.each([kickRequest, banRequest, banByIdRequest])(
+    'rejects a queued web $action_type when the same case reopened before execution',
+    async (request) => {
+      const { service, repository, verificationEventRepository, userModerationService } =
+        buildService([request]);
+      verificationEventRepository.findById.mockResolvedValue({
+        id: 'ver-1',
+        server_id: 'guild-1',
+        user_id: 'user-1',
+        status: 'pending',
+        case_revision: 4,
+      });
+      await service.processPendingRequests();
+      expect(repository.completed).toHaveLength(0);
+      expect(repository.failed).toEqual([
+        { id: request.id, error: 'Case action denied: stale_state' },
+      ]);
+      expect(userModerationService.kickUser).not.toHaveBeenCalled();
+      expect(userModerationService.banUser).not.toHaveBeenCalled();
+      expect(userModerationService.banUserById).not.toHaveBeenCalled();
+    }
+  );
+  it.each([undefined, -1, 2.5, '2'])(
+    'rejects a web case ban missing a valid confirmed revision (%s)',
+    async (revision) => {
+      const { service, repository, userModerationService } = buildService([
+        {
+          ...banRequest,
+          metadata: {
+            reason: 'Reviewed',
+            ...(revision === undefined ? {} : { expected_case_revision: revision }),
+          },
+        },
+      ]);
+      await service.processPendingRequests();
+      expect(repository.completed).toHaveLength(0);
+      expect(repository.failed).toEqual([
+        { id: banRequest.id, error: 'Case action denied: stale_state' },
+      ]);
+      expect(userModerationService.banUser).not.toHaveBeenCalled();
+    }
+  );
+
   it('denies a queued verification after actor permissions are revoked', async () => {
     const { service, reporterMember, repository, userModerationService } = buildService([
       verifyRequest,
@@ -2526,6 +2571,67 @@ describe('ModerationActionRequestService', () => {
     ]);
   });
 
+  it('holds a trap pass when the automatic decision lacks its binding', async () => {
+    const {
+      captchaChallengeService,
+      repository,
+      service,
+      userModerationService,
+      verificationEventRepository,
+    } = buildService([applyCaptchaPassRequest]);
+    const original = await captchaChallengeService.findById();
+    captchaChallengeService.findById.mockResolvedValue({
+      ...original,
+      request_source: 'automatic_trap_role',
+    } as typeof original);
+    Object.assign(verificationEventRepository, {
+      patchMetadata: jest.fn().mockResolvedValue({ id: 'ver-1', status: 'pending' }),
+    });
+    await expect(service.processPendingRequests()).resolves.toBe(1);
+    expect(userModerationService.resolveCaptchaCase).not.toHaveBeenCalled();
+    expect(repository.completed[0].result).toMatchObject({
+      effect: 'held',
+      held_reason: 'trap_check_held',
+      resolved: false,
+    });
+  });
+
+  it('keeps the specific role-review handoff when the trap permission changed at execution', async () => {
+    const {
+      captchaChallengeService,
+      notificationManager,
+      repository,
+      service,
+      userModerationService,
+      verificationEventRepository,
+    } = buildService([applyCaptchaPassRequest]);
+    const original = await captchaChallengeService.findById();
+    captchaChallengeService.findById.mockResolvedValue({
+      ...original,
+      request_source: 'automatic_trap_role',
+    } as typeof original);
+    Object.assign(verificationEventRepository, {
+      patchMetadata: jest.fn().mockResolvedValue({ id: 'ver-1', status: 'pending' }),
+    });
+    captchaChallengeService.evaluatePassedChallenge.mockResolvedValueOnce({
+      status: 'eligible',
+      trap: trapFixture(),
+    });
+    userModerationService.resolveCaptchaCase.mockResolvedValueOnce({
+      status: 'held',
+      reason: 'trap_role_review',
+    } as never);
+    await expect(service.processPendingRequests()).resolves.toBe(1);
+    expect(notificationManager.notifyCaptchaAttention).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'ver-1' }),
+      'trap_role_review'
+    );
+    expect(repository.completed[0].result).toMatchObject({
+      effect: 'held',
+      held_reason: 'trap_role_review',
+      resolved: false,
+    });
+  });
   it('records a policy-held pass without claiming member verification', async () => {
     const {
       captchaChallengeService,
@@ -3338,7 +3444,9 @@ describe('ModerationActionRequestService', () => {
         member,
         reason,
         moderator,
-        undefined
+        undefined,
+        undefined,
+        { caseId: 'ver-1', revision: 2 }
       );
       expect(repository.completed).toEqual([
         {
@@ -3367,7 +3475,9 @@ describe('ModerationActionRequestService', () => {
       'user-1',
       'Ban by ID reason.',
       moderator,
-      undefined
+      undefined,
+      undefined,
+      { caseId: 'ver-1', revision: 2 }
     );
     expect(repository.completed).toEqual([
       {
@@ -3402,7 +3512,7 @@ describe('ModerationActionRequestService', () => {
 
   it('fails destructive case requests when a required reason is missing', async () => {
     const { repository, service, userModerationService } = buildService(
-      [{ ...kickRequest, metadata: {} }],
+      [{ ...kickRequest, metadata: { expected_case_revision: 2 } }],
       {
         moderator_kick_action_requires_reason: true,
       }

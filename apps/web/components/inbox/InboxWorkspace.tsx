@@ -4,7 +4,8 @@ import type { CaseCleanupActions } from '@/components/cases/CaseWorkspaceControl
 import { WorkspaceReadFailure } from '@/components/workspace/WorkspaceReadFailure';
 import { WorkspaceReadError, type WorkspaceReadFailureCode } from '@/lib/workspaceReadFailure';
 import { ParkedRecoveryList } from './ParkedRecoveryList';
-import { ActionButton } from '@/components/workspace/Foundation';
+import { WorkspaceIcon } from '@/components/workspace/WorkspaceIcon';
+import { InboxFilters } from './InboxFilters';
 import { chooseInboxContinuation } from '@/lib/inboxContinuation';
 import {
   parseInboxLocation,
@@ -18,19 +19,16 @@ import {
 } from '@/lib/moderationInboxViewModel';
 import type { WorkspaceItemDetail } from '@/lib/moderationWorkspaceTypes';
 import type { WorkspaceActions } from '@/lib/workspaceActionTypes';
-import {
-  moderationInboxItemKindSchema,
-  type ModerationInboxItem,
-  type CaseSummary,
-} from '@drasil/contracts';
+import { type ModerationInboxItem, type CaseSummary } from '@drasil/contracts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { InboxActionRequestPollingProvider } from './InboxActionRequestPoller';
 import { InboxItemDetail, inboxDetailRequests, matchingInboxRequests } from './InboxItemDetail';
-import { InboxQueue, inboxKindLabels } from './InboxQueue';
+import { InboxQueue } from './InboxQueue';
 import styles from './InboxWorkspace.module.css';
 
 export interface InboxWorkspaceProps {
   readonly guildId: string;
+  readonly guildName?: string;
   readonly items: readonly ModerationInboxItem[];
   readonly parkedCases?: readonly CaseSummary[];
   readonly initialLocation: InboxLocation;
@@ -160,6 +158,7 @@ export function InboxWorkspace(props: InboxWorkspaceProps) {
 }
 function GuildInboxWorkspace({
   guildId,
+  guildName,
   items,
   parkedCases = [],
   initialLocation,
@@ -405,7 +404,11 @@ function GuildInboxWorkspace({
   useEffect(() => {
     if (!selected || focusedDetail.current === selected.itemId) return;
     focusedDetail.current = selected.itemId;
-    detailRegion.current?.focus({ preventScroll: true });
+    const region = detailRegion.current;
+    region?.focus({ preventScroll: true });
+    // A new target should start at its name, even after reading a long thread.
+    if (region && region.getBoundingClientRect().top < 0)
+      region.parentElement?.scrollIntoView({ block: 'start' });
   }, [selected]);
   useEffect(() => {
     if (!selected) return;
@@ -414,6 +417,9 @@ function GuildInboxWorkspace({
     if (tracked && !requests.some((request) => request.id === tracked))
       navigate({ ...location, trackedRequestId: null }, true);
   }, [selected, location, navigate]);
+  const selectedItem = selected
+    ? items.find((item) => item.guildId === guildId && item.id === selected.itemId)
+    : undefined;
   const returnHref = `/admin/guild/${encodeURIComponent(guildId)}/inbox?${serializeInboxLocation(location)}`;
   function select(id: string): void {
     ordering.current = visible.map((item) => item.id);
@@ -445,102 +451,6 @@ function GuildInboxWorkspace({
       data-selected={Boolean(location.selectedItemId)}
       aria-label="Moderation inbox"
     >
-      <div className={styles.controls}>
-        <div className={styles.presets}>
-          {moderationInboxSavedViews.map((view) => (
-            <button
-              key={view.id}
-              aria-pressed={isModerationInboxSavedViewActive(location.controls, view)}
-              onClick={() => navigate({ ...location, controls: view.controls })}
-            >
-              {view.label}
-            </button>
-          ))}
-        </div>
-        <label>
-          Kind
-          <select
-            aria-label="Inbox kind"
-            value={location.controls.kind}
-            onChange={(event) => {
-              const value = event.target.value;
-              const parsed = moderationInboxItemKindSchema.safeParse(value);
-              if (value === 'all' || parsed.success)
-                navigate({
-                  ...location,
-                  controls: { ...location.controls, kind: parsed.success ? parsed.data : 'all' },
-                });
-            }}
-          >
-            <option value="all">All kinds</option>
-            {moderationInboxItemKindSchema.options.map((kind) => (
-              <option key={kind} value={kind}>
-                {inboxKindLabels[kind]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Freshness
-          <select
-            aria-label="Inbox freshness"
-            value={location.controls.freshness}
-            onChange={(event) => {
-              const value = event.target.value;
-              if (
-                value === 'all' ||
-                value === 'fresh' ||
-                value === 'stale' ||
-                value === 'attention'
-              )
-                navigate({ ...location, controls: { ...location.controls, freshness: value } });
-            }}
-          >
-            {['all', 'fresh', 'stale', 'attention'].map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Sort
-          <select
-            aria-label="Inbox sort"
-            value={location.controls.sortMode}
-            onChange={(event) => {
-              const value = event.target.value;
-              if (
-                value === 'priority' ||
-                value === 'newest' ||
-                value === 'oldest' ||
-                value === 'stale'
-              )
-                navigate({ ...location, controls: { ...location.controls, sortMode: value } });
-            }}
-          >
-            {['priority', 'newest', 'oldest', 'stale'].map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className={styles.search}>
-          Search
-          <input
-            aria-label="Search inbox"
-            type="search"
-            value={location.controls.searchQuery}
-            onChange={(event) =>
-              navigate({
-                ...location,
-                controls: { ...location.controls, searchQuery: event.target.value },
-              })
-            }
-          />
-        </label>
-      </div>
       <div className={styles.columns}>
         <div
           className={styles.queue}
@@ -553,24 +463,52 @@ function GuildInboxWorkspace({
               focusId.current = event.target.dataset.inboxItem;
           }}
         >
+          <InboxFilters
+            count={visible.length}
+            controls={location.controls}
+            onChange={(controls) => navigate({ ...location, controls })}
+          />
           <InboxQueue guildId={guildId} items={visible} location={location} onSelect={select} />
+          {!visible.length && items.some((item) => item.guildId === guildId) ? (
+            <button
+              className={styles.reset}
+              type="button"
+              onClick={() =>
+                navigate({ ...location, controls: moderationInboxSavedViews[0].controls })
+              }
+            >
+              Show all items
+            </button>
+          ) : null}
           <ParkedRecoveryList guildId={guildId} cases={parkedCases} returnHref={returnHref} />
         </div>
         {location.selectedItemId ? (
-          <div>
+          <div className={styles.readingPane}>
             <div className={styles.toolbar}>
+              <button type="button" onClick={back} aria-label="Back to inbox">
+                <WorkspaceIcon name="back" size={16} /> Inbox
+              </button>
               {selected?.detail.kind === 'case' ? (
                 <a
                   href={`/admin/guild/${encodeURIComponent(guildId)}/cases/${encodeURIComponent(selected.detail.data.detail.id)}?${new URLSearchParams({ returnTo: returnHref })}`}
                 >
-                  Open case
+                  Open case <WorkspaceIcon name="open" size={14} />
                 </a>
               ) : null}
-              <ActionButton onClick={back}>Back to inbox</ActionButton>
-              <ActionButton onClick={next}>Next item</ActionButton>
-              <ActionButton onClick={() => setRefresh((value) => value + 1)}>
-                Refresh item
-              </ActionButton>
+              <button
+                type="button"
+                aria-label="Refresh item"
+                title="Refresh item"
+                className={styles.refresh}
+                onClick={() => setRefresh((value) => value + 1)}
+              >
+                <WorkspaceIcon name="refresh" size={16} />
+              </button>
+              {visible.some((item) => item.id !== location.selectedItemId) && (
+                <button type="button" onClick={next} className={styles.next}>
+                  Next item <WorkspaceIcon name="forward" size={16} />
+                </button>
+              )}
             </div>
             <div
               ref={detailRegion}
@@ -591,19 +529,24 @@ function GuildInboxWorkspace({
                   enabled
                   serverRequests={matchingInboxRequests(selected.detail)}
                 >
-                  {!visible.some((item) => item.id === selected.itemId) ? (
+                  {!visible.some((item) => item.id === selected.itemId) &&
+                  !(
+                    selected.detail.kind === 'case' &&
+                    selected.detail.data.detail.status !== 'pending'
+                  ) ? (
                     <p className={styles.retained}>This item is outside the current queue.</p>
                   ) : null}
                   <InboxItemDetail
+                    guildName={guildName}
+                    embedded
                     detail={selected.detail}
                     loadedAt={selected.loadedAt}
                     returnHref={returnHref}
                     trackedRequestId={location.trackedRequestId}
                     actions={actions}
                     cleanupActions={cleanupActions}
-                    available={items.some(
-                      (item) => item.guildId === guildId && item.id === selected.itemId
-                    )}
+                    queueItem={selectedItem}
+                    available={Boolean(selectedItem)}
                     onTrackedRequest={(id) => {
                       if (
                         inboxDetailRequests(selected.detail).some((request) => request.id === id) &&
@@ -625,8 +568,6 @@ function GuildInboxWorkspace({
               )}
             </div>
           </div>
-        ) : visible.length ? (
-          <p className={styles.empty}>Select an item to review.</p>
         ) : null}
       </div>
     </section>

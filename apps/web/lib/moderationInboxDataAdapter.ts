@@ -23,6 +23,7 @@ import { createActiveCaseDataAdapter } from './activeCaseDataAdapter';
 import { filterCaseKindActions } from './caseActionEligibility';
 import { discordMessageUrl } from './discordUrls';
 import { recordLabel } from './recordLabel';
+import { caseSignal, detectionSignal, detectionReasonText } from './casePresentation';
 import { createReportQueueDataAdapter } from './reportQueueDataAdapter';
 import { resolveReportSummarySource } from './reportSummaryProvenance';
 import { getPostgresPool } from './setupDataAdapter';
@@ -186,11 +187,14 @@ function confidenceSignal(value: number | null): string | null {
   return value === null ? null : `${Math.round(value * 100)}% confidence`;
 }
 
-function compactReason(reasons: readonly string[] | null): string | null {
+function compactReason(type: string | null, reasons: readonly string[] | null): string | null {
   if (!reasons || reasons.length === 0) {
     return null;
   }
-  return reasons.slice(0, 2).join(' ');
+  return reasons
+    .slice(0, 2)
+    .map((reason) => detectionReasonText(type, reason))
+    .join(' ');
 }
 
 function pushLink(links: ModerationInboxLink[], label: string, url: string | null): void {
@@ -275,7 +279,22 @@ function queueAllowedActions(
   return staticActions ? [...staticActions] : observedAlertActions(row);
 }
 
+function trapPassSummary(item: CaseSummary): string | null {
+  const check = item.captchaChallenge;
+  if (
+    item.status !== 'pending' ||
+    item.caseKind !== 'standard' ||
+    check?.requestSource !== 'automatic_trap_role' ||
+    check.status !== 'passed'
+  )
+    return null;
+  if (item.latestDetectionType === 'user_report') return 'Check passed. Review the member report.';
+  if (item.latestDetectionType === 'honeypot_role') return 'Trap role · Security check passed.';
+  return null;
+}
+
 export function caseSummaryToInboxItem(item: CaseSummary): ModerationInboxItem {
+  const pass = trapPassSummary(item);
   const staleHours = item.staleHours;
   return moderationInboxItemSchema.parse({
     id: `case:${item.id}`,
@@ -290,14 +309,16 @@ export function caseSummaryToInboxItem(item: CaseSummary): ModerationInboxItem {
       avatarUrl: item.userIdentity.avatarUrl,
     },
     title: item.status === 'pending' ? 'Pending moderation case' : 'Moderation case',
-    summary: item.latestDetectionType
-      ? `Latest detection: ${recordLabel(item.latestDetectionType)}.`
-      : item.status === 'pending'
-        ? 'Pending case needs moderator review.'
-        : null,
+    summary:
+      pass ??
+      (item.latestDetectionType
+        ? `Latest detection: ${recordLabel(item.latestDetectionType)}.`
+        : item.status === 'pending'
+          ? 'Pending case needs moderator review.'
+          : null),
     summarySource: 'other',
     statusLabel: item.status,
-    signalLabel: confidenceSignal(item.confidence),
+    signalLabel: confidenceSignal(caseSignal(item)),
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
     stale: item.stale,
@@ -313,7 +334,18 @@ export function caseSummaryToInboxItem(item: CaseSummary): ModerationInboxItem {
   });
 }
 
-export function reportQueueItemToInboxItem(item: ReportQueueItem): ModerationInboxItem {
+export function reportQueueItemToInboxItem(
+  item: ReportQueueItem,
+  memberCase?: CaseSummary
+): ModerationInboxItem {
+  // A reporter and the member they reported are distinct. Only reuse an exact account match.
+  const member =
+    memberCase &&
+    memberCase.guildId === item.guildId &&
+    memberCase.userId === item.targetUserId &&
+    memberCase.userIdentity.id === item.targetUserId
+      ? memberCase.userIdentity
+      : null;
   return moderationInboxItemSchema.parse({
     id: `report:${item.id}`,
     guildId: item.guildId,
@@ -322,7 +354,9 @@ export function reportQueueItemToInboxItem(item: ReportQueueItem): ModerationInb
     queueItemId: null,
     subject: {
       userId: item.targetUserId,
-      displayLabel: item.targetUserId ? `Target ${item.targetUserId}` : 'Unknown report target',
+      displayLabel:
+        member?.displayLabel ??
+        (item.targetUserId ? `Target ${item.targetUserId}` : 'Unknown report target'),
       secondaryLabel: `Reporter ${item.reporterId}`,
       avatarUrl: null,
     },
@@ -437,7 +471,7 @@ export function parseModerationQueueRow(
       : [
           row.report_summary ??
             readString(metadata.latest_message_url) ??
-            compactReason(row.detection_reasons),
+            compactReason(row.detection_type, row.detection_reasons),
           recoverySummary,
         ]
           .filter(Boolean)
@@ -513,7 +547,7 @@ export function parseModerationQueueRow(
         : kind === 'report_attention' && row.report_status === 'needs_admin_confirmation'
           ? reportIntakeStatusLabel(row.report_status, row.report_metadata)
           : queueStatusLabel(kind, row),
-    signalLabel: confidenceSignal(row.detection_confidence),
+    signalLabel: confidenceSignal(detectionSignal(row.detection_type, row.detection_confidence)),
     createdAt: toIsoString(row.created_at),
     updatedAt,
     stale: staleHours >= DEFAULT_STALE_HOURS,
@@ -593,6 +627,7 @@ export class PostgresModerationInboxDataAdapter implements ModerationInboxDataAd
       ),
     ]);
     const activeCaseIds = new Set(cases.map((item) => item.id));
+    const casesByMember = new Map(cases.map((item) => [item.userId, item]));
     const parsedQueueItems = queueResult.rows.flatMap((row) => {
       const item = parseModerationQueueRow(row);
       return item ? [item] : [];
@@ -612,7 +647,12 @@ export class PostgresModerationInboxDataAdapter implements ModerationInboxDataAd
           ? { ...item, summary: mirror.summary }
           : item;
       }),
-      ...reports.map(reportQueueItemToInboxItem),
+      ...reports.map((report) =>
+        reportQueueItemToInboxItem(
+          report,
+          report.targetUserId ? casesByMember.get(report.targetUserId) : undefined
+        )
+      ),
       ...queueItems,
     ]);
   }

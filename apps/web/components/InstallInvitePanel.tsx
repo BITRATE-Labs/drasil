@@ -14,8 +14,8 @@ export function InstallInvitePanel({ guildId }: InstallInvitePanelProps) {
       <div className="section-heading compact-heading">
         <h2>Install Drasil</h2>
         <p className="muted">
-          Invite Drasil with the standard permission set for setup diagnostics, case roles,
-          evidence threads, reports, and moderator ban actions.
+          The standard invite lets Drasil check permissions, manage case roles, collect evidence and
+          carry out moderator decisions.
         </p>
       </div>
       <div className="actions">
@@ -37,13 +37,13 @@ export function InstallInvitePanel({ guildId }: InstallInvitePanelProps) {
           </a>
         ) : null}
       </div>
-      <p className="muted">
-        A hidden Administrator shortcut can be enabled for controlled test servers. Normal installs
-        should use the standard invite above.
-        {administratorEnabled && !administratorInviteUrl
-          ? ' Set DISCORD_CLIENT_ID before using the Administrator shortcut.'
-          : ''}
-      </p>
+      {administratorEnabled && (
+        <p className="muted">
+          {administratorInviteUrl
+            ? 'Use the Administrator invite only in a controlled test server.'
+            : 'Set DISCORD_CLIENT_ID before using the Administrator invite.'}
+        </p>
+      )}
     </section>
   );
 }

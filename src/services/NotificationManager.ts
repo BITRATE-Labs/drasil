@@ -1,4 +1,5 @@
 import { readAutomaticModerationResponse } from '@drasil/application';
+import { isAdvertisingReview } from '../utils/detectionEventAccounting';
 import { injectable, inject, unmanaged } from 'inversify';
 import {
   Client,
@@ -34,6 +35,7 @@ import {
   type VerificationChannelPermissionSyncState,
 } from '../repositories/types';
 import { DetectionHistoryFormatter } from '../utils/DetectionHistoryFormatter';
+import { isTrapCheckResolution } from '../utils/verificationResolution';
 import type { VerificationThreadAnalysisResult } from './GPTService';
 import { getDetectionResponseSettings } from '../utils/detectionResponseSettings';
 import { getReportAiSettings, type ReportAttachmentMetadata } from '../utils/reportAiSettings';
@@ -73,6 +75,10 @@ export type CaptchaAttentionReason =
   | 'expired'
   | 'submission_limit'
   | 'evidence_only_pass'
+  | 'trap_check_held'
+  | 'trap_restriction_review'
+  | 'trap_role_review'
+  | 'trap_compensation_failed'
   | 'automatic_resolution_held';
 
 /** Delegated setup supplies its resolved choice and exact prior provenance; native callers omit it. */
@@ -381,8 +387,12 @@ export class NotificationManager implements INotificationManager {
         member.id
       );
 
+      const currentEvent = detectionEvents.find(
+        (event) => event.id === detectionResult.detectionEventId
+      );
+      const reviewOnly = !!currentEvent && isAdvertisingReview(currentEvent);
       const existingNotification = this.findRecentObservedDetectionNotification(
-        detectionEvents,
+        detectionEvents.filter((event) => isAdvertisingReview(event) === reviewOnly),
         responseSettings.observedNotificationWindowMinutes
       );
       const embed = this.presentationBuilder.createObservedDetectionEmbed(
@@ -760,6 +770,14 @@ export class NotificationManager implements INotificationManager {
         submission_limit:
           'A security check reached its submission limit. The user remains restricted.',
         evidence_only_pass: 'A security check was completed. Review the pending case.',
+        trap_check_held:
+          'Review the trap-role case, linked evidence and check delivery before restoring access.',
+        trap_restriction_review:
+          'This case was verified. Review the member’s current cases and restrictions separately before changing access.',
+        trap_role_review:
+          'Check the member’s current trap, case and access roles and Drasil’s role permissions before restoring access.',
+        trap_compensation_failed:
+          'The case role could not be confirmed after a release attempt. Check the member’s access now and reapply restrictions if needed.',
         automatic_resolution_held:
           'A security check passed, but current case state prevented automatic resolution.',
       };
@@ -814,13 +832,17 @@ export class NotificationManager implements INotificationManager {
       // Create a new embed based on the existing one
       const updatedEmbed = EmbedBuilder.from(existingEmbed);
 
+      const trapReceipt =
+        actionTaken === AdminActionType.VERIFY && isTrapCheckResolution(verificationEvent);
+      const actionTime = trapReceipt ? verificationEvent.resolved_at?.getTime() : undefined;
       this.presentationBuilder.upsertAdminActionLog(
         updatedEmbed,
         actionTaken,
         admin.id,
-        Math.floor(Date.now() / 1000),
+        Math.floor((actionTime ?? Date.now()) / 1000),
         thread?.url,
-        Boolean(message.guildId)
+        Boolean(message.guildId),
+        trapReceipt ? verificationEvent : undefined
       );
 
       // Update the message embed. Let button updates be handled separately.

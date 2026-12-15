@@ -612,6 +612,36 @@ describe('SecurityActionService (unit)', () => {
     expect(notificationManager.upsertSuspiciousUserNotification).toHaveBeenCalledTimes(2);
   });
 
+  it.each([null, 1])(
+    'only offers a new restrictive trap case to rule revision %s',
+    async (revision) => {
+      const member = buildMember('guild-trap', 'user-trap');
+      const service = buildService();
+      const captcha = {
+        findByCaseId: jest.fn().mockResolvedValue(null),
+        trapProtocolRevision: jest.fn().mockResolvedValue(revision),
+        requestTrapCheck: jest.fn().mockResolvedValue(undefined),
+        requestChallenge: jest.fn(),
+      };
+      Object.assign(service, { captchaChallengeService: captcha });
+      const trap = { roleId: 'role-1', roleName: null, responseMode: 'restrict' } as const;
+      await service.handleHoneypotRoleAssignment(member, { ...trap, responseMode: 'record_only' });
+      expect(captcha.requestTrapCheck).not.toHaveBeenCalled();
+      await service.handleHoneypotRoleAssignment(member, trap);
+      captcha.trapProtocolRevision.mockResolvedValue(2);
+      await service.handleHoneypotRoleAssignment(member, trap);
+      expect(captcha.requestTrapCheck).toHaveBeenCalledTimes(revision ? 1 : 0);
+      if (revision)
+        expect(captcha.requestTrapCheck).toHaveBeenCalledWith(
+          member,
+          expect.objectContaining({
+            metadata: expect.objectContaining({ trap_protocol_revision: revision }),
+          })
+        );
+      expect(captcha.requestChallenge).not.toHaveBeenCalled();
+    }
+  );
+
   it.each(['case_mirror', 'observed_cleanup', 'both'] as const)(
     'continues automatic CAPTCHA after saved live-case %s projection fails',
     async (operation) => {

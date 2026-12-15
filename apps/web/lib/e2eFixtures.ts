@@ -114,6 +114,18 @@ export function fixtureGuildResources(): DiscordGuildResources {
         type: 0,
         permission_overwrites: [
           {
+            id: 'manual-intake-role',
+            type: 0,
+            allow: String(DISCORD_PERMISSIONS.ViewChannel),
+            deny: '0',
+          },
+          {
+            id: '920000000000007426',
+            type: 1,
+            allow: String(DISCORD_PERMISSIONS.ViewChannel),
+            deny: '0',
+          },
+          {
             id: 'member-1',
             type: 1,
             allow: String(DISCORD_PERMISSIONS.ViewChannel),

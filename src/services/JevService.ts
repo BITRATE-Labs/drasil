@@ -30,6 +30,7 @@ const primaryReasons = [
   'fraudulent_offer',
   'impersonation',
   'unsolicited_promotion',
+  'current_message_promotion',
   'none',
 ] as const;
 
@@ -60,7 +61,12 @@ export interface JevProfileAnalysis {
 
 @injectable()
 export class JevService {
-  public async analyzeProfile(profile: UserProfileData): Promise<JevProfileAnalysis> {
+  public async analyzeProfile(
+    profile: UserProfileData,
+    options?: { classifyCurrentPromotion: true }
+  ): Promise<JevProfileAnalysis> {
+    const recent = profile.recentMessages.slice(-5).map((message) => message.slice(0, 500));
+    const current = options?.classifyCurrentPromotion ? recent.pop() : undefined;
     return this.analyze(
       {
         username: profile.username,
@@ -71,7 +77,8 @@ export class JevService {
         server_member_days: Math.floor(
           (Date.now() - profile.joinedServerAt.getTime()) / 86_400_000
         ),
-        recent_messages: profile.recentMessages.slice(-5).map((message) => message.slice(0, 500)),
+        recent_messages: recent,
+        ...(current ? { current_message: current } : {}),
         channel_context: profile.channelContext?.slice(-3).map((context) => context.slice(0, 500)),
         has_moderation_permissions: profile.hasModerationPermissions,
         past_detections: profile.pastDetectionCount,
@@ -80,7 +87,15 @@ export class JevService {
       'Does the profile and recent message context show credible spam or scam behavior?',
       'Which single reason best describes the strongest suspicious signal?',
       'Credible unsolicited promotion, fraud, impersonation, or phishing.',
-      spamReasons,
+      current
+        ? {
+            ...spamReasons,
+            unsolicited_promotion:
+              'Promotion in the profile, previous messages or channel context only.',
+            current_message_promotion:
+              'An unsolicited offer in the sender’s current_message itself. Prior messages or channel context alone do not qualify.',
+          }
+        : spamReasons,
       'profile'
     );
   }
@@ -126,7 +141,7 @@ export class JevService {
     operation: 'profile' | 'report-text' | 'verification'
   ): Promise<JevProfileAnalysis> {
     const promptVersion = {
-      profile: 'jev-profile-v1',
+      profile: 'current_message' in state ? 'jev-profile-advertising-v1' : 'jev-profile-v1',
       'report-text': 'jev-report-text-v1',
       verification: 'jev-verification-replies-v1',
     }[operation];
@@ -225,6 +240,8 @@ export class JevService {
           }
           const parsed = responseSchema.parse(raw);
           const { classification, primary_reason: primaryReason } = parsed.answers;
+          if (primaryReason.choice === 'current_message_promotion' && !('current_message' in state))
+            return this.unavailable();
           const result: JevProfileAnalysis = {
             result: classification.choice,
             suspiciousProbability: classification.probabilities.SUSPICIOUS,

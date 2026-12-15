@@ -59,6 +59,7 @@ const actor = {
   roleIds: [],
 };
 beforeEach(() => {
+  vi.stubEnv('DRASIL_SESSION_SECRET', 'test-session-secret');
   vi.resetAllMocks();
   state.query.mockResolvedValue({ rows: [] });
   state.detail.mockResolvedValue(null);
@@ -205,6 +206,30 @@ it('reads tracked requests directly and excludes requests with another target or
   expect(state.request).toHaveBeenCalledWith('guild-1', 'old');
   expect(state.requests).not.toHaveBeenCalled();
 });
+it.each([
+  [{ detection_type: 'honeypot_role' }, 'trap'],
+  [{ detection_type: 'gpt_analysis', advertising_review: true }, 'advertising'],
+  [{ detection_type: 'user_report', report_id: 'report-1' }, 'report'],
+  [{ detection_type: 'gpt_analysis', advertising_review: false }, undefined],
+] as const)(
+  'takes the rule cue from the linked case source %o, never unrelated member checks',
+  async (row, expected) => {
+    state.detail.mockResolvedValue({
+      ...fixtureCaseDetails[0],
+      latestDetectionType: 'honeypot_role',
+    });
+    state.query.mockImplementation(async (sql: string) => ({
+      rows: sql.includes('from verification_events ve') ? [{ ...row, detection_id: 'linked' }] : [],
+    }));
+    const data = await createModerationWorkspaceDataAdapter(actor).getCaseWorkspaceData({
+      guildId: 'guild-1',
+      caseId: 'case-stale',
+    });
+    expect(data).not.toBeNull();
+    expect(data?.protocolSource).toBe(expected);
+  }
+);
+
 it('rejects a case report and membership belonging to another member', async () => {
   state.detail.mockResolvedValue(fixtureCaseDetails[0]);
   state.query.mockImplementation(async (sql: string) => ({

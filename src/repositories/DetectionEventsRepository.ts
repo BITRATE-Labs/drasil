@@ -373,10 +373,16 @@ export class DetectionEventsRepository implements IDetectionEventsRepository {
           data: { latest_verification_event_id: verificationEventId },
         });
         if (changed.count === 1) {
-          await transaction.verification_events.update({
-            where: { id: verificationEventId },
-            data: { case_revision: { increment: 1 }, updated_at: new Date() },
-          });
+          // Creating the case establishes its primary detection. Only a fresh
+          // secondary link should interrupt a scheduled review or advance evidence.
+          await transaction.$executeRaw`
+            UPDATE verification_events
+            SET case_revision=case_revision+1,
+                metadata=(CASE WHEN jsonb_typeof(metadata)='object' THEN metadata ELSE '{}'::jsonb END)
+                  || jsonb_build_object('review_activity',jsonb_build_object(
+                    'kind','evidence','at',to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')))
+            WHERE id=${verificationEventId}::uuid AND detection_event_id IS DISTINCT FROM ${detectionEventId}::uuid
+          `;
         }
         return await transaction.detection_events.findUnique({
           where: { id: detectionEventId },

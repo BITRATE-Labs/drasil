@@ -31,11 +31,16 @@ export interface DetectionAccountingInput {
   admin_actions?: DetectionAccountingAction[];
 }
 
+export function isAdvertisingReview(event: DetectionAccountingInput): boolean {
+  return metadataToRecord(event.metadata).advertising_review_only === true;
+}
+
 export function isDetectionEventExcludedFromAccounting(event: DetectionAccountingInput): boolean {
   return getDetectionEventAccountingStatus(event).excluded;
 }
 
 export function isDetectionEventMarkedFalsePositive(event: DetectionAccountingInput): boolean {
+  if (isAdvertisingReview(event)) return false;
   const metadata = metadataToRecord(event.metadata);
   const accountingActions = [...(event.admin_actions ?? [])]
     .filter(
@@ -59,6 +64,8 @@ export function isDetectionEventMarkedFalsePositive(event: DetectionAccountingIn
 export function getDetectionEventAccountingStatus(
   event: DetectionAccountingInput
 ): DetectionAccountingStatus {
+  if (isAdvertisingReview(event))
+    return { excluded: true, scope: 'server', reason: 'Advertising review only' };
   const metadata = metadataToRecord(event.metadata);
   const accountingActions = [...(event.admin_actions ?? [])]
     .filter(

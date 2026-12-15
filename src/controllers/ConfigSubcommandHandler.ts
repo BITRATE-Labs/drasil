@@ -1420,9 +1420,10 @@ export class ConfigSubcommandHandler {
       `Stale threshold: \`${settings.staleHours}h\``,
       `Admin reminder repeat interval: \`${settings.repeatHours}h\``,
       `Very stale threshold: \`${settings.veryStaleDays}d\``,
-      'Admin reminder batches post to the admin channel, mention configured case responder roles, and may include long-pending membership screening.',
-      'Case review and pending-screening alerts remain independently enabled.',
-      'User-facing support reminders post every 24h until the very-stale threshold.',
+      'One admin post prioritizes failed actions, replies, evidence and due decisions. Waiting cases alone do not ping staff.',
+      'Review next opens the highest priority case. Open queue includes scheduled reviews and their owners.',
+      'Membership screening has its own enable setting and shares the admin post.',
+      'Member reminders repeat every 24h until a reply or the very-stale threshold.',
     ].join('\n');
   }
 

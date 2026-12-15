@@ -88,6 +88,7 @@ export const captchaOutcomeSchema = z.discriminatedUnion('action_type', [
     effect: z.string(),
     held_reason: z.string().nullable(),
     resolved: z.boolean(),
+    case_finalized: z.literal(true).optional(),
   }),
   z.object({
     action_type: z.literal('notify_captcha_attention'),

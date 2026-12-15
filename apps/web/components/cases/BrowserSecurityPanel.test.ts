@@ -108,6 +108,33 @@ it('leaves evidence-only and automatic passes in their actual pending case state
     );
   }
 });
+it('labels pending trap checks and their original request without promising release', () => {
+  const check = {
+    ...challenge,
+    status: 'passed',
+    requestSource: 'automatic_trap_role',
+    passEffect: 'verify_trap_only',
+    passedAt: '2026-10-25T11:02:00Z',
+  } as const;
+  const html = render({
+    ...check,
+    history: [
+      {
+        ...check,
+        caseRevisionAtIssue: 0,
+        requestedBy: null,
+        presentedAt: null,
+        outcome: null,
+        outcomeAt: null,
+      },
+    ],
+  });
+  expect(html).toContain('Case open');
+  expect(html.match(/Automatic trap-role check/g)).toHaveLength(2);
+  expect(html).toContain('A clean pass requests restoration');
+  expect(html).not.toContain('join-only');
+  expect(render({ ...check, passEffect: 'evidence_only' })).toContain('Evidence only');
+});
 it('shows bypass provenance and complete generation history', () => {
   const html = render({
     ...challenge,

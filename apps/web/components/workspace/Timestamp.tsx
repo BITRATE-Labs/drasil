@@ -68,13 +68,24 @@ export function Timestamp({
   value,
   format = 'datetime',
   prefix,
+  compact = false,
 }: {
   readonly value: string | null;
   readonly format?: 'datetime' | 'date' | 'time';
   readonly prefix?: string;
+  readonly compact?: boolean;
 }) {
   const now = useContext(ClockContext);
   if (value === null) return <span>{prefix ? `${prefix} ` : null}Unknown date</span>;
+  if (compact && now !== null) {
+    const absolute = dateTimeFormat.format(new Date(value));
+    return (
+      <time dateTime={value} title={absolute}>
+        {prefix ? `${prefix} ` : null}
+        {relativeAge(value, now, format)}
+      </time>
+    );
+  }
   return (
     <time
       dateTime={value}

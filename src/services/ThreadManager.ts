@@ -25,6 +25,7 @@ import {
 import { IConfigService } from '../config/ConfigService';
 import { TYPES } from '../di/symbols';
 import { VerificationStatus, VerificationEvent, ReportIntake } from '../repositories/types';
+import { isTrapCheckResolution } from '../utils/verificationResolution';
 import { IVerificationEventRepository } from '../repositories/VerificationEventRepository';
 import { IUserRepository } from '../repositories/UserRepository';
 import { IServerRepository } from '../repositories/ServerRepository';
@@ -1814,6 +1815,9 @@ export class ThreadManager implements IThreadManager {
       verificationEvent.thread_id
     );
 
+    // Closing the evidence thread alone cannot finish an interrupted trap receipt.
+    if (resolution === VerificationStatus.VERIFIED && isTrapCheckResolution(verificationEvent))
+      return resolvedMainThread;
     return resolvedMainThread || resolvedPrivateEvidenceThread;
   }
 
@@ -1951,7 +1955,9 @@ export class ThreadManager implements IThreadManager {
       snapshot?.avatar_url ? `- Avatar at time of case: ${snapshot.avatar_url}` : null,
       verificationEvent.notes ? `- Notes: ${verificationEvent.notes}` : null,
       '',
-      'No further moderator action is pending.',
+      resolution === VerificationStatus.VERIFIED && isTrapCheckResolution(verificationEvent)
+        ? 'Other cases and restrictions are unchanged.'
+        : 'No further moderator action is pending.',
       'If you have any questions, please contact a moderator.',
     ].filter((line): line is string => line !== null);
 

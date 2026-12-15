@@ -2,6 +2,7 @@ import { buildReportActions } from './reportApplicationTestHarness';
 import type { AuthorityPort } from '@drasil/application';
 import { buildCaseApplication } from './caseApplicationTestHarness';
 import { CommandHandler } from '../../controllers/CommandHandler';
+import { InteractionHandler } from '../../controllers/InteractionHandler';
 
 export function restoreUserInstallReportingEnvAfterEach(): void {
   const originalUserInstallReportingEnabled = process.env.DRASIL_USER_INSTALL_REPORTING_ENABLED;
@@ -53,6 +54,7 @@ export const buildHandler = (overrides: HandlerOverrides = {}) => {
   const userModerationService = {
     banUser: overrides.banUser ?? jest.fn().mockResolvedValue(true),
     banUserById: overrides.banUserById ?? jest.fn().mockResolvedValue(true),
+    kickUser: jest.fn().mockResolvedValue(true),
   } as any;
 
   const updateSetupConfiguration =
@@ -253,6 +255,21 @@ export const buildHandler = (overrides: HandlerOverrides = {}) => {
   );
 
   return {
+    interactionHandler: new InteractionHandler(
+      client,
+      notificationManager,
+      userModerationService,
+      securityActionService,
+      configService,
+      caseRepository,
+      {} as never,
+      {} as never,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      application
+    ),
     handler: new CommandHandler(
       client,
       {} as any,

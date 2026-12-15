@@ -13,6 +13,8 @@ import {
   VerificationStatus,
 } from '../../repositories/types';
 import { CASE_ROLE_RELEASE_ATTEMPT_PREFIX } from '../../utils/caseRoleRelease';
+import { canTakeReview, pendingCaseReviews } from '../../utils/caseReviewQueue';
+import { getCaseReviewReminderSettings } from '../../utils/caseReviewReminderSettings';
 
 describe('VerificationThreadAnalysisService (unit)', () => {
   let recorder: ReturnType<typeof createTracingRecorder> | undefined;
@@ -370,6 +372,63 @@ describe('VerificationThreadAnalysisService (unit)', () => {
     );
   });
 
+  it('prioritizes a new reply after reopening without resetting the first response or reminders', async () => {
+    const repository = new InMemoryVerificationEventRepository();
+    const event = await repository.createFromDetection(
+      null,
+      'guild-1',
+      'user-1',
+      VerificationStatus.PENDING
+    );
+    const now = Date.now();
+    const reminder = {
+      reminderCount: 1,
+      lastReminderAt: new Date(now - 7200000).toISOString(),
+      userRespondedAt: new Date(now - 3600000).toISOString(),
+    };
+    await repository.update(event.id, {
+      thread_id: 'thread-1',
+      metadata: { support_thread_reminder: reminder, subject_evidence_message_ids: ['original'] },
+      status: VerificationStatus.VERIFIED,
+    });
+    const reopened = await repository.reopen(event.id);
+    const config = getCaseReviewReminderSettings({});
+    const due = new Date(now - 5 * 86400000);
+    const queue = pendingCaseReviews('guild-1', [{ ...reopened!, created_at: due }], config, now);
+    expect(queue.actionable[0].reason).toBe('overdue');
+    expect(canTakeReview(queue.actionable[0])).toBe(true);
+    const notify = jest.fn();
+    const service = new VerificationThreadAnalysisService(
+      {
+        getServerConfig: jest
+          .fn()
+          .mockResolvedValue({ settings: { verification_ai_thread_analysis_enabled: false } }),
+      } as unknown as ConstructorParameters<typeof VerificationThreadAnalysisService>[0],
+      {} as ConstructorParameters<typeof VerificationThreadAnalysisService>[1],
+      {
+        mirrorVerificationThreadMessageToEvidenceThread: jest.fn(),
+        notifyVerificationThreadUserResponse: notify,
+      } as unknown as ConstructorParameters<typeof VerificationThreadAnalysisService>[2],
+      repository,
+      new InMemoryDetectionEventsRepository()
+    );
+    for (const [id, at] of [
+      ['again', now],
+      ['later', now + 1000],
+    ] as const) {
+      const { message } = buildMessage({ id, createdTimestamp: at });
+      await service.handleThreadMessage(
+        message as unknown as Parameters<typeof service.handleThreadMessage>[0]
+      );
+      const current = await repository.findById(event.id);
+      const [next] = pendingCaseReviews('guild-1', [current!], config, at).actionable;
+      expect(next.reason).toBe('reply');
+      expect(next.item.activityAt).toBe(at);
+      expect(current?.metadata).toMatchObject({ support_thread_reminder: reminder });
+    }
+    expect(notify).not.toHaveBeenCalled();
+  });
+
   it('does not rewrite support reminder response metadata after the first target reply', async () => {
     const verificationRepo = new InMemoryVerificationEventRepository();
     const detectionRepo = new InMemoryDetectionEventsRepository();
@@ -414,7 +473,7 @@ describe('VerificationThreadAnalysisService (unit)', () => {
       verificationRepo,
       detectionRepo
     );
-    const updateSpy = jest.spyOn(verificationRepo, 'update');
+    const updateSpy = jest.spyOn(verificationRepo, 'patchMetadata');
 
     const { message } = buildMessage({ id: 'msg-2' });
     const handled = await service.handleThreadMessage(message as any);
@@ -588,7 +647,9 @@ describe('VerificationThreadAnalysisService (unit)', () => {
       attention_state: CaseAttentionState.PARKED,
       containment_status: CaseContainmentStatus.CONTAINED,
     });
-    jest.spyOn(verificationRepo, 'update').mockRejectedValueOnce(new Error('db unavailable'));
+    jest
+      .spyOn(verificationRepo, 'patchMetadata')
+      .mockRejectedValueOnce(new Error('db unavailable'));
     const notificationManager = {
       mirrorVerificationThreadMessageToEvidenceThread: jest.fn().mockResolvedValue(true),
       notifyVerificationThreadUserResponse: jest.fn().mockResolvedValue(true),
@@ -839,7 +900,7 @@ describe('VerificationThreadAnalysisService (unit)', () => {
       detectionRepo
     );
     const updateSpy = jest
-      .spyOn(verificationRepo, 'update')
+      .spyOn(verificationRepo, 'patchMetadata')
       .mockRejectedValueOnce(new Error('db down'));
     const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
 
@@ -1047,6 +1108,7 @@ describe('VerificationThreadAnalysisService (unit)', () => {
 
     const updated = await verificationRepo.findById(verificationEvent.id);
     expect(updated?.metadata).toEqual({
+      review_activity: { kind: 'reply', at: '2026-06-03T12:00:00.000Z' },
       subject_evidence_message_ids: ['msg-1'],
       support_thread_reminder: {
         reminderCount: 0,
@@ -1369,6 +1431,7 @@ describe('VerificationThreadAnalysisService (unit)', () => {
 
       const updated = await verificationRepo.findById(verificationEvent.id);
       expect(updated?.metadata).toEqual({
+        review_activity: { kind: 'reply', at: '2026-06-03T12:00:00.000Z' },
         subject_evidence_message_ids: ['msg-1'],
         support_thread_reminder: {
           reminderCount: 0,
@@ -1416,7 +1479,7 @@ describe('VerificationThreadAnalysisService (unit)', () => {
         case_revision: 1,
         metadata: { subject_evidence_message_ids: ['msg-1'] },
       }),
-      update: jest
+      patchMetadata: jest
         .fn()
         .mockResolvedValueOnce({ ...verificationEvent, metadata: supportThreadReminderMetadata })
         .mockRejectedValueOnce(new Error('db down')),
@@ -1468,7 +1531,7 @@ describe('VerificationThreadAnalysisService (unit)', () => {
         message
       );
       expect(notificationManager.updateVerificationThreadAnalysis).toHaveBeenCalled();
-      expect(verificationRepo.update).toHaveBeenCalledTimes(2);
+      expect(verificationRepo.patchMetadata).toHaveBeenCalledTimes(2);
       expect(warnSpy).toHaveBeenCalledWith(
         '[VerificationThreadAnalysis] Failed to persist metadata for verification event verification-1',
         expect.any(Error)

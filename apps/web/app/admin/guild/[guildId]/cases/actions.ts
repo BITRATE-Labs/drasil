@@ -18,6 +18,7 @@ import { getCurrentAdminSession, getCurrentDiscordToken } from '@/lib/session';
 import { createSetupDashboardService } from '@/lib/setupDashboardService';
 import { createSetupDataAdapter } from '@/lib/setupDataAdapter';
 import type { WorkspaceActions } from '@/lib/workspaceActionTypes';
+import { assertWorkspaceDecision } from '@/lib/workspaceDecision';
 import { assertWorkspaceConfirmation, resolveWorkspaceReturnTo } from '@/lib/workspaceConfirmation';
 import {
   evaluateCasePolicy,
@@ -401,18 +402,30 @@ async function performQueueCaseAction(
 
   const setupService = createSetupDashboardService();
   const guild = await setupService.assertCanManageGuild(guildId, token.accessToken);
-  {
-    const detail = await createActiveCaseDataAdapter().getCaseDetail(guildId, caseId);
-    if (
-      !detail ||
-      detail.guildId !== guildId ||
-      detail.id !== caseId ||
-      !detail.allowedActions.includes(parsedAction)
-    )
-      throw new Error('Case action is no longer available. Refresh the case before continuing.');
-    assertWorkspaceConfirmation(formData ?? new FormData(), {
-      recordId: detail.id,
+  const adapter = createActiveCaseDataAdapter();
+  const detail = await adapter.getCaseDetail(guildId, caseId);
+  if (
+    !detail ||
+    detail.guildId !== guildId ||
+    detail.id !== caseId ||
+    !detail.allowedActions.includes(parsedAction)
+  )
+    throw new Error('Case action is no longer available. Refresh the case before continuing.');
+  assertWorkspaceConfirmation(formData ?? new FormData(), {
+    recordId: detail.id,
+    targetUserId: detail.userId,
+  });
+  const memberDecision =
+    parsedAction === 'ban_user' || parsedAction === 'kick_user' || parsedAction === 'ban_by_id';
+  if (memberDecision) {
+    assertWorkspaceDecision(formData, {
+      guildId,
+      actorId: session.userId,
+      action: parsedAction,
+      kind: 'case',
+      recordId: caseId,
       targetUserId: detail.userId,
+      caseRevision: detail.caseRevision,
     });
   }
   const options = await assertCanQueueCaseAction(
@@ -422,7 +435,10 @@ async function performQueueCaseAction(
     formData,
     createWebActionContext({ guildId, userId: session.userId })
   );
-  const result = await createActiveCaseDataAdapter().queueCaseAction({
+  const result = await adapter.queueCaseAction({
+    ...(memberDecision
+      ? { expectedCaseRevision: detail.caseRevision, expectedTargetUserId: detail.userId }
+      : {}),
     action: parsedAction as WebCaseAction,
     adminId: session.userId,
     attemptId: options.attemptId,

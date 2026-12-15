@@ -101,7 +101,10 @@ export function CaseTools({
           aria-controls={controlled}
           onClick={() => setExpanded((value) => !value)}
         >
-          <span aria-hidden="true">{expanded ? '▾' : '▸'}</span> Case tools
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+            <path fill="currentColor" d={expanded ? 'M0 2h10L5 8Z' : 'M2 0v10l6-5Z'} />
+          </svg>{' '}
+          Case tools
         </ActionButton>
       ) : null}
       <div id={`${id}-quarantine`} hidden={collapsible && !expanded && !relevant.quarantine}>

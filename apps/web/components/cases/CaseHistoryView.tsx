@@ -1,18 +1,18 @@
 'use client';
 
+import styles from './CaseHistoryView.module.css';
 import { LegacyWorkspacePage } from '@/components/workspace/LegacyWorkspacePage';
 import { useEffect, useMemo, useRef, useState, type Ref } from 'react';
 import type { CaseSummary } from '@drasil/contracts';
 import { CaseIdentity } from './CaseIdentity';
 import { DiscordExternalLink } from './DiscordExternalLink';
 import {
-  confidenceStatusClass,
+  caseSignal,
   formatConfidence,
   formatDetectionType,
   formatPresenceState,
   formatSurfaceKind,
   formatUtc,
-  presenceStatusClass,
   surfaceKindClass,
 } from '@/lib/casePresentation';
 import {
@@ -20,6 +20,7 @@ import {
   caseHistoryPresenceFilterOptions,
   caseHistorySortOptions,
   getVisibleHistoryCases,
+  historyActionLabel,
   type CaseHistoryPresenceFilter,
   type CaseHistorySortMode,
 } from '@/lib/caseHistoryViewModel';
@@ -34,23 +35,26 @@ interface CaseHistoryViewProps {
 
 function SurfaceLinks({ item }: { readonly item: CaseSummary }) {
   if (item.surfaces.length === 0) {
-    return <p className="muted">No Discord surfaces recorded.</p>;
+    return null;
   }
 
   return (
-    <div className="surface-list" aria-label="Discord surfaces">
-      {item.surfaces.map((surface) => (
-        <DiscordExternalLink
-          className={surfaceKindClass(surface.kind)}
-          desktopHref={surface.desktopUrl}
-          href={surface.url}
-          key={`${item.id}-${surface.kind}`}
-          label={`${formatSurfaceKind(surface.kind)} for ${item.userIdentity.displayLabel}`}
-        >
-          {formatSurfaceKind(surface.kind)}
-        </DiscordExternalLink>
-      ))}
-    </div>
+    <details className={styles.links}>
+      <summary>Discord links</summary>
+      <div className="surface-list" aria-label="Discord surfaces">
+        {item.surfaces.map((surface) => (
+          <DiscordExternalLink
+            className={surfaceKindClass(surface.kind)}
+            desktopHref={surface.desktopUrl}
+            href={surface.url}
+            key={`${item.id}-${surface.kind}`}
+            label={`${formatSurfaceKind(surface.kind)} for ${item.userIdentity.displayLabel}`}
+          >
+            {formatSurfaceKind(surface.kind)}
+          </DiscordExternalLink>
+        ))}
+      </div>
+    </details>
   );
 }
 
@@ -61,53 +65,30 @@ function ResolvedCaseRow({
   readonly guildId: string;
   readonly item: CaseSummary;
 }) {
+  const signal = caseSignal(item);
   return (
-    <article className="inbox-row">
-      <div className="inbox-main">
-        <div className="case-card-header">
-          <CaseIdentity
-            headingLevel={2}
-            href={`/admin/guild/${guildId}/cases/${item.id}`}
-            identity={item.userIdentity}
-          />
-          <span className={presenceStatusClass(item.presenceState)}>
-            {formatPresenceState(item.presenceState)}
-          </span>
-        </div>
-
-        <div className="case-meta compact">
-          <div>
-            <span className="muted">Latest detection</span>
-            <strong>{formatDetectionType(item.latestDetectionType)}</strong>
-          </div>
-          <div>
-            <span className="muted">Signal</span>
-            <span className={confidenceStatusClass(item.confidence)}>
-              {formatConfidence(item.confidence)}
-            </span>
-          </div>
-          <div>
-            <span className="muted">Resolved or updated</span>
-            <strong>{formatUtc(item.updatedAt)}</strong>
-          </div>
-          <div>
-            <span className="muted">Last moderator action</span>
-            <strong>
-              {item.lastActionType ? formatDetectionType(item.lastActionType) : 'None recorded'}
-            </strong>
-          </div>
-        </div>
-
+    <article className={styles.row}>
+      <CaseIdentity
+        headingLevel={2}
+        href={`/admin/guild/${guildId}/cases/${item.id}`}
+        identity={item.userIdentity}
+      />
+      <div>
+        <span className={styles.label}>Last action</span>
+        <strong>{historyActionLabel(item)}</strong>
+        <p>{formatPresenceState(item.presenceState)}</p>
+      </div>
+      <div>
+        <span className={styles.label}>Latest detection</span>
+        <span>{formatDetectionType(item.latestDetectionType)}</span>
+        {signal !== null && <p>Signal · {formatConfidence(signal)}</p>}
+      </div>
+      <div className={styles.when}>
+        <span className={styles.label}>Resolved or updated</span>
+        <time dateTime={item.updatedAt ?? undefined} title="Resolved or updated">
+          {formatUtc(item.updatedAt)}
+        </time>
         <SurfaceLinks item={item} />
-
-        <div className="actions">
-          <a
-            className="button secondary compact-button"
-            href={`/admin/guild/${guildId}/cases/${item.id}`}
-          >
-            Open Detail
-          </a>
-        </div>
       </div>
     </article>
   );
@@ -135,7 +116,7 @@ function CaseHistoryControls({
   readonly visibleCount: number;
 }) {
   return (
-    <section className="panel inbox-toolbar" aria-label="History controls">
+    <section className={styles.toolbar} aria-label="History controls">
       <div className="inbox-controls">
         <div className="field">
           <label htmlFor="history-search">Search</label>
@@ -183,11 +164,11 @@ function CaseHistoryControls({
       {visibleCount > 0 ? (
         <details className="inline-action export-action">
           <summary className="button secondary compact-button inline-action-summary">
-            Export Visible
+            Export results
           </summary>
           <div className="inline-action-panel export-panel">
             <label className="field">
-              <span>Visible History Packet</span>
+              <span>Matching cases</span>
               <textarea
                 aria-label="Visible history export"
                 readOnly
@@ -236,60 +217,68 @@ export function CaseHistoryView({
       sessionUsername={sessionUsername}
       currentPage="history"
     >
-      <section className="panel stack">
-        <div className="section-heading">
-          <h1 className="page-title">History</h1>
-          <p className="lede">Review resolved cases, outcomes and past moderation decisions.</p>
-        </div>
-        <div className="case-meta compact">
-          <div>
-            <span className="muted">Resolved cases</span>
-            <strong>{totalResolvedCaseCount}</strong>
-          </div>
-          <div>
-            <span className="muted">Shown</span>
-            <strong>{shownCount}</strong>
-          </div>
-          <div>
-            <span className="muted">Banned</span>
-            <strong>{bannedCount}</strong>
-          </div>
-          <div>
-            <span className="muted">Still in server</span>
-            <strong>{retainedCount}</strong>
-          </div>
-        </div>
-      </section>
+      <div className={styles.history}>
+        <header>
+          <h1>History</h1>
+          <p>
+            {totalResolvedCaseCount} resolved {totalResolvedCaseCount === 1 ? 'case' : 'cases'}
+          </p>
+        </header>
+        {cases.length > 0 && (
+          <>
+            <CaseHistoryControls
+              exportText={visibleExportText}
+              onPresenceFilterChange={setPresenceFilter}
+              onSearchChange={setSearchQuery}
+              onSortChange={setSortMode}
+              presenceFilter={presenceFilter}
+              searchInputRef={searchInputRef}
+              searchQuery={searchQuery}
+              sortMode={sortMode}
+              visibleCount={shownCount}
+            />
+            <p className={styles.counts} role="status">
+              <strong>{shownCount} shown</strong> <span>{bannedCount} banned</span>{' '}
+              <span>{retainedCount} still in server</span>
+            </p>
+          </>
+        )}
 
-      <CaseHistoryControls
-        exportText={visibleExportText}
-        onPresenceFilterChange={setPresenceFilter}
-        onSearchChange={setSearchQuery}
-        onSortChange={setSortMode}
-        presenceFilter={presenceFilter}
-        searchInputRef={searchInputRef}
-        searchQuery={searchQuery}
-        sortMode={sortMode}
-        visibleCount={shownCount}
-      />
-
-      {cases.length === 0 ? (
-        <section className="panel stack">
-          <h2>No resolved cases</h2>
-          <p className="muted">Resolved cases will appear here after moderators finish reviews.</p>
-        </section>
-      ) : visibleCases.length === 0 ? (
-        <section className="panel stack">
-          <h2>No matching cases</h2>
-          <p className="muted">Change the filters or search text to bring cases back into view.</p>
-        </section>
-      ) : (
-        <section className="inbox-list" aria-label="Resolved cases">
-          {visibleCases.map((item) => (
-            <ResolvedCaseRow guildId={guildId} item={item} key={item.id} />
-          ))}
-        </section>
-      )}
+        {cases.length === 0 ? (
+          <section className="panel stack">
+            <h2>No resolved cases</h2>
+            <p className="muted">Cases move here when a moderator finishes a review.</p>
+            <a href={`/admin/guild/${guildId}/inbox`}>Open inbox</a>
+          </section>
+        ) : visibleCases.length === 0 ? (
+          <section className="panel stack">
+            <h2>No matching cases</h2>
+            <button
+              type="button"
+              className="button secondary"
+              onClick={() => {
+                setSearchQuery('');
+                setPresenceFilter('all');
+                searchInputRef.current?.focus();
+              }}
+            >
+              Clear filters
+            </button>
+          </section>
+        ) : (
+          <section aria-label="Resolved cases">
+            <div className={styles.columns} aria-hidden="true">
+              <span>Member</span>
+              <span>Last action</span>
+              <span>Latest detection</span>
+              <span>Resolved or updated</span>
+            </div>
+            {visibleCases.map((item) => (
+              <ResolvedCaseRow guildId={guildId} item={item} key={item.id} />
+            ))}
+          </section>
+        )}
+      </div>
     </LegacyWorkspacePage>
   );
 }

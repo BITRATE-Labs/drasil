@@ -1,3 +1,4 @@
+import { memberHeading } from '@/lib/casePresentation';
 import type { CaseSummary } from '@drasil/contracts';
 import { Timestamp } from '@/components/workspace/Timestamp';
 import styles from './InboxWorkspace.module.css';
@@ -23,7 +24,9 @@ export function ParkedRecoveryList({
               href={`/admin/guild/${encodeURIComponent(guildId)}/cases/${encodeURIComponent(item.id)}?${new URLSearchParams({ returnTo: returnHref })}`}
             >
               <span className={styles.rowTop}>
-                <strong>{item.userIdentity.displayLabel}</strong>
+                <strong>
+                  <bdi>{memberHeading(item.userIdentity.displayLabel, item.userId)}</bdi>
+                </strong>
                 <span>Parked</span>
               </span>
               <span>Account recovery</span>

@@ -7,8 +7,10 @@ import {
   type ActionDenialCode,
   type CaseActions,
   type CaseDependencies,
+  type CaseEnforcementInput,
   type CaseWorkflows,
   type CaseOutcome,
+  type ExpectedCaseRevision,
 } from '@drasil/application';
 import {
   PermissionFlagsBits,
@@ -47,6 +49,18 @@ export function createBotCaseDependencies(deps: BotCaseDependencies): CaseDepend
   const member = async (guildId: string, userId: string): Promise<GuildMember> =>
     (await guild(guildId)).members.fetch(userId);
   const moderator = (userId: string): Promise<User> => deps.client.users.fetch(userId);
+  const enforcementOptions = (
+    input: CaseEnforcementInput
+  ): [
+    detectionEventId?: string,
+    lifecycle?: NativeEnforcementLifecycle,
+    expectedCase?: ExpectedCaseRevision,
+  ] => {
+    if (input.expectedCase)
+      return [input.detectionEventId, deps.nativeLifecycle, input.expectedCase];
+    if (deps.nativeLifecycle) return [input.detectionEventId, deps.nativeLifecycle];
+    return input.detectionEventId || input.sourceSurface === 'web' ? [input.detectionEventId] : [];
+  };
   const enforcePermission = async (
     guildId: string,
     permission: bigint,
@@ -196,21 +210,11 @@ export function createBotCaseDependencies(deps: BotCaseDependencies): CaseDepend
               return null;
             });
         if (!target) return false;
-        if (deps.nativeLifecycle)
-          return deps.userModerationService.kickUser(
-            target,
-            input.reason,
-            await moderator(input.actorId),
-            input.detectionEventId,
-            deps.nativeLifecycle
-          );
         return deps.userModerationService.kickUser(
           target,
           input.reason,
           await moderator(input.actorId),
-          ...(input.detectionEventId || input.sourceSurface === 'web'
-            ? [input.detectionEventId]
-            : [])
+          ...enforcementOptions(input)
         );
       },
       async ban(input): ReturnType<CaseWorkflows['ban']> {
@@ -238,21 +242,11 @@ export function createBotCaseDependencies(deps: BotCaseDependencies): CaseDepend
             await moderator(input.actorId)
           );
         }
-        if (deps.nativeLifecycle)
-          return deps.userModerationService.banUser(
-            target,
-            input.reason,
-            await moderator(input.actorId),
-            input.detectionEventId,
-            deps.nativeLifecycle
-          );
         return deps.userModerationService.banUser(
           target,
           input.reason,
           await moderator(input.actorId),
-          ...(input.detectionEventId || input.sourceSurface === 'web'
-            ? [input.detectionEventId]
-            : [])
+          ...enforcementOptions(input)
         );
       },
       async banById(input): ReturnType<CaseWorkflows['banById']> {
@@ -262,9 +256,7 @@ export function createBotCaseDependencies(deps: BotCaseDependencies): CaseDepend
           input.targetUserId,
           input.reason,
           await moderator(input.actorId),
-          ...(input.detectionEventId || input.sourceSurface === 'web'
-            ? [input.detectionEventId]
-            : [])
+          ...enforcementOptions(input)
         );
       },
       async repair(input): ReturnType<CaseWorkflows['repair']> {

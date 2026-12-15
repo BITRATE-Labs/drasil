@@ -2,7 +2,13 @@ import type { EvidenceSourceRecord } from '@/lib/evidenceSources';
 import { Timestamp } from '@/components/workspace/Timestamp';
 import styles from './CaseEvidenceReader.module.css';
 
-export function CaseEvidenceRecord({ record }: { readonly record: EvidenceSourceRecord }) {
+export function CaseEvidenceRecord({
+  record,
+  showLabel = true,
+}: {
+  readonly record: EvidenceSourceRecord;
+  readonly showLabel?: boolean;
+}) {
   const body = (
     <>
       <span
@@ -23,7 +29,7 @@ export function CaseEvidenceRecord({ record }: { readonly record: EvidenceSource
       </span>
       <div className={styles.messageBody}>
         <header>
-          <h4>{record.label}</h4>
+          {showLabel && <h4>{record.label}</h4>}
           <span>
             {record.origin === 'case_evidence'
               ? 'Saved with case'

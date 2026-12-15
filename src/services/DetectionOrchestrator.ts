@@ -7,6 +7,15 @@ import { hashIdentifier } from '../observability/hash';
  * - Produces a final label: "OK" or "SUSPICIOUS"
  */
 import { injectable, inject, optional } from 'inversify';
+import {
+  advertisingProfile,
+  decidePitch,
+  prepareAdvertising,
+  separatePromotion,
+  type AdvertisingSource,
+  type AdvertisingTrace,
+} from './advertising';
+import { MESSAGE_CONTEXT_PREVIEW_MAX_LENGTH } from '../repositories/MessageContextRepository';
 import { IHeuristicService } from './HeuristicService';
 import { GPTProfileAnalysis, IGPTService, ReportAIAnalysis, UserProfileData } from './GPTService';
 import { JevProfileAnalysis, JevService } from './JevService';
@@ -28,6 +37,7 @@ import {
 } from './ProductAnalyticsService';
 
 export interface DetectionResult {
+  advertising?: AdvertisingTrace;
   label: 'OK' | 'SUSPICIOUS';
   confidence: number;
   reasons: string[];
@@ -54,6 +64,7 @@ export type DetectionGptTriggerReason =
   'first_recent_messages' | 'new_account' | 'new_server_member' | 'borderline_score';
 
 export interface DetectionMessageOptions {
+  advertising?: AdvertisingSource;
   /** Requires profileData because GPT analysis is profile-context based. */
   forceGpt?: boolean;
 }
@@ -299,12 +310,27 @@ export class DetectionOrchestrator implements IDetectionOrchestrator {
           let jevAnalysis: JevProfileAnalysis | undefined;
 
           if (shouldUseGPT) {
+            const scan = options.advertising
+              ? await prepareAdvertising(options.advertising, serverId, userId, content)
+              : undefined;
+            const providerProfile = scan ? advertisingProfile(profileData, scan) : profileData;
             [gptAnalysis, jevAnalysis] = await Promise.all([
-              this.gptService.analyzeProfile(profileData),
-              this.jevService?.analyzeProfile(profileData),
+              scan?.prompt
+                ? this.gptService.analyzeProfile(providerProfile, scan.prompt)
+                : this.gptService.analyzeProfile(providerProfile),
+              scan?.prompt
+                ? this.jevService?.analyzeProfile(providerProfile, {
+                    classifyCurrentPromotion: true,
+                  })
+                : this.jevService?.analyzeProfile(providerProfile),
             ]);
 
-            if (gptAnalysis.result === 'SUSPICIOUS') {
+            const { observation, fraud, gptFlagged, jevFlagged } = separatePromotion(
+              scan,
+              gptAnalysis,
+              jevAnalysis
+            );
+            if (gptFlagged) {
               suspicionScore = Math.max(suspicionScore, gptAnalysis.confidence);
               reasons = [...reasons, ...gptAnalysis.reasons];
             } else if (!gptAnalysis.isFallback) {
@@ -314,21 +340,15 @@ export class DetectionOrchestrator implements IDetectionOrchestrator {
               reasons = [...reasons, ...gptAnalysis.reasons];
             }
 
-            const jevFlagged = jevAnalysis?.result === 'SUSPICIOUS';
             if (jevFlagged) {
               reasons.push('Suspicious profile or message context');
             }
 
             result = {
-              label:
-                suspicionScore >= 0.5 || gptAnalysis.result === 'SUSPICIOUS' || jevFlagged
-                  ? 'SUSPICIOUS'
-                  : 'OK',
+              label: suspicionScore >= 0.5 || gptFlagged || jevFlagged ? 'SUSPICIOUS' : 'OK',
               confidence: Math.max(
                 suspicionScore >= 0.5 ? this.toConfidence(suspicionScore) : 0,
-                gptAnalysis.result === 'SUSPICIOUS' && suspicionScore < 0.5
-                  ? gptAnalysis.confidence
-                  : 0,
+                gptFlagged && suspicionScore < 0.5 ? gptAnalysis.confidence : 0,
                 jevFlagged ? (jevAnalysis?.suspiciousProbability ?? 0) : 0
               ),
               reasons: reasons,
@@ -339,6 +359,32 @@ export class DetectionOrchestrator implements IDetectionOrchestrator {
               jevAnalysis,
               gptTriggerReasons,
             };
+            if (scan && observation) {
+              result.advertising = await decidePitch(
+                scan,
+                observation,
+                result.label === 'OK' ? 'clear' : fraud ? 'fraud' : 'other'
+              );
+              if (result.label === 'OK' && result.advertising.outcome === 'staff') {
+                result.reasons = [result.advertising.reason];
+                const review = await this.detectionEventsRepository.create({
+                  server_id: serverId,
+                  user_id: userId,
+                  detection_type: result.triggerSource,
+                  confidence: 0,
+                  reasons: result.reasons,
+                  message_id: scan.evidence[0].ref.id,
+                  channel_id: scan.evidence[0].ref.channelId,
+                  metadata: withDetectionTestingMetadata({
+                    advertising: result.advertising,
+                    advertising_review_only: true,
+                    excluded_from_accounting: true,
+                    content: content.trim().slice(0, MESSAGE_CONTEXT_PREVIEW_MAX_LENGTH),
+                  }),
+                });
+                result.detectionEventId = review.id;
+              }
+            }
           } else {
             result = {
               label: suspicionScore >= 0.5 ? 'SUSPICIOUS' : 'OK',
@@ -363,6 +409,7 @@ export class DetectionOrchestrator implements IDetectionOrchestrator {
                 // message_id and channel_id are not needed here; context is available later via event payload
                 metadata: withDetectionTestingMetadata({
                   content: content,
+                  ...(result.advertising ? { advertising: result.advertising } : {}),
                   ...(gptAnalysis ? { gpt: this.createGptMetadata(gptAnalysis) } : {}),
                   ...(jevAnalysis ? { jev: this.createJevMetadata(jevAnalysis) } : {}),
                 }),

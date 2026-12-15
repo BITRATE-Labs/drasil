@@ -1,3 +1,6 @@
+import { trapFixture, trapMember } from '../fakes/trapMember';
+import type { IRoleGateService } from '../../services/RoleGateService';
+import * as readiness from '../../services/captcha/readiness';
 import { Guild, GuildMember, User } from 'discord.js';
 import { UserModerationService } from '../../services/UserModerationService';
 import { AdminActionService } from '../../services/AdminActionService';
@@ -106,6 +109,7 @@ describe('UserModerationService (unit)', () => {
     moderationQueueService?: IModerationQueueService;
     roleQuarantineService?: IRoleQuarantineService;
     captchaChallengeRepository?: ICaptchaChallengeRepository;
+    roleGateService?: IRoleGateService;
   }
 
   function buildService(overrides: ServiceOverrides = {}): UserModerationService {
@@ -122,7 +126,8 @@ describe('UserModerationService (unit)', () => {
       dependencies.moderationQueueService,
       dependencies.roleQuarantineService,
       dependencies.captchaChallengeRepository,
-      detectionEventsRepository
+      detectionEventsRepository,
+      dependencies.roleGateService
     );
   }
 
@@ -254,6 +259,148 @@ describe('UserModerationService (unit)', () => {
     expect(await serverMemberRepository.findByServerAndUser(member.guild.id, member.id)).toBeNull();
   });
 
+  it.each([
+    'clean',
+    'permission',
+    'role grant',
+    'gate failed',
+    'stale before gate',
+    'stale after gate',
+    'stale commit',
+    'failed compensation',
+    'snapshot',
+  ] as const)(
+    'executes only the pinned trap release and preserves the restriction for %s',
+    async (scenario) => {
+      jest.spyOn(readiness, 'isBotCaptchaMethodConfigured').mockReturnValue(true);
+      const trap = trapFixture();
+      await serverRepository.getOrCreateServer(trap.serverId);
+      await userRepository.getOrCreateUser(trap.userId, 'example');
+      const event = await createPendingCase(trap.serverId, trap.userId, trap.detectionId);
+      await verificationEventRepository.setThreadIdentity(event.id, trap.threadId, 'verification', {
+        trap_case_role_id: trap.caseRoleId,
+        user_snapshot: { id: trap.userId, joined_at: trap.joinedAt },
+      });
+      trap.verificationEventId = event.id;
+      trap.snapshotId = scenario === 'snapshot' ? 'quarantine-1' : null;
+      const { member, held, permission, roles } = trapMember(trap);
+      if (scenario === 'permission') permission.mockReturnValue(false);
+      const review = jest.fn().mockResolvedValue({ outcome: 'restore', binding: trap });
+      if (scenario === 'stale before gate') review.mockResolvedValueOnce({ outcome: 'staff' });
+      if (scenario === 'stale after gate')
+        review
+          .mockResolvedValueOnce({ outcome: 'restore', binding: trap })
+          .mockResolvedValueOnce({ outcome: 'staff' });
+      const gate = {
+        previewResolution: jest.fn().mockResolvedValue({
+          enabled: true,
+          shouldRemoveHoneypot: true,
+          honeypotRole: {
+            roleId: trap.roleId,
+            exists: true,
+            current: !trap.snapshotId,
+            quarantined: !!trap.snapshotId,
+          },
+          activeSnapshotId: trap.snapshotId,
+          shouldAddMemberAccess: scenario === 'role grant',
+          memberAccessRole: null,
+          warnings: [],
+        }),
+        applyResolution: jest.fn().mockImplementation(async () => {
+          expect((await verificationEventRepository.findById(event.id))?.metadata).toMatchObject({
+            trap_release: {
+              case_id: event.id,
+              challenge_id: 'challenge-1',
+              generation: 1,
+              attempt_id: expect.any(String),
+            },
+          });
+          if (scenario !== 'gate failed') held.delete(trap.roleId);
+          return {
+            applied: true,
+            warnings: [],
+            results: [
+              {
+                operation: 'remove_honeypot',
+                roleId: trap.roleId,
+                status:
+                  scenario === 'gate failed'
+                    ? 'failed'
+                    : trap.snapshotId
+                      ? 'kept_removed_by_quarantine'
+                      : 'removed',
+              },
+            ],
+          };
+        }),
+      };
+      const quarantine = buildRoleQuarantine({
+        abandonActiveSnapshot: jest.fn(),
+        restoreMemberRoles: jest.fn().mockResolvedValue({
+          status: 'restored',
+          snapshotId: trap.snapshotId,
+          attemptedRoleIds: [trap.roleId],
+          restoredRoleIds: [],
+          skippedRoles: [],
+          failedRestores: [],
+        }),
+      });
+      const service = buildService({
+        captchaChallengeRepository: {
+          reviewTrapCheck: review,
+        } as unknown as ICaptchaChallengeRepository,
+        roleGateService: gate as unknown as IRoleGateService,
+        roleQuarantineService: quarantine,
+      });
+      roleManager.removeCaseRole.mockImplementation(async () => {
+        expect(held.has(trap.roleId)).toBe(false);
+        return held.delete(trap.caseRoleId);
+      });
+      roleManager.assignCaseRole.mockImplementation(async () => {
+        if (scenario === 'failed compensation') return false;
+        held.set(trap.caseRoleId, roles.get(trap.caseRoleId)!);
+        return true;
+      });
+      const commit = jest.spyOn(verificationEventRepository, 'completeCaptchaVerification');
+      if (scenario === 'stale commit' || scenario === 'failed compensation')
+        commit.mockResolvedValueOnce(null);
+      const result = await service.resolveCaptchaCase(member, {
+        trap,
+        verificationEventId: event.id,
+        challengeId: 'challenge-1',
+        generation: 1,
+        expectedCaseRevision: 0,
+      });
+      expect(member.roles.add).not.toHaveBeenCalled();
+      if (scenario === 'clean' || scenario === 'snapshot') {
+        expect(result).toEqual({ status: 'resolved' });
+        expect(commit).toHaveBeenCalledWith(expect.objectContaining({ trap }));
+        expect(roleManager.removeCaseRole).toHaveBeenCalledWith(member, trap.caseRoleId);
+        expect(quarantine.restoreMemberRoles).not.toHaveBeenCalled();
+      } else {
+        expect(result.status).toBe('held');
+        if (scenario === 'stale commit' || scenario === 'failed compensation') {
+          expect(roleManager.assignCaseRole).toHaveBeenCalledWith(member, trap.caseRoleId, {
+            verificationChannelId: trap.verificationChannelId,
+          });
+          expect(held.has(trap.caseRoleId)).toBe(scenario === 'stale commit');
+          expect(result.reason).toBe(
+            scenario === 'failed compensation' ? 'trap_compensation_failed' : 'trap_check_held'
+          );
+        } else {
+          expect(roleManager.removeCaseRole).not.toHaveBeenCalled();
+          expect(commit).not.toHaveBeenCalled();
+        }
+        if (
+          scenario === 'permission' ||
+          scenario === 'role grant' ||
+          scenario === 'stale before gate'
+        )
+          expect(gate.applyResolution).not.toHaveBeenCalled();
+        if (scenario === 'permission') expect(result.reason).toBe('trap_role_review');
+      }
+    }
+  );
   it('verifies a user and records admin action', async () => {
     const guildId = 'guild-verify';
     const userId = 'user-verify';
@@ -443,6 +590,81 @@ describe('UserModerationService (unit)', () => {
     await expect(adminActionRepository.findByUserAndServer(userId, guildId)).resolves.toHaveLength(
       actionCount
     );
+  });
+
+  it('retries a committed trap receipt without changing newer roles, membership or audit time', async () => {
+    const trap = trapFixture();
+    const { member } = trapMember(trap);
+    await serverRepository.getOrCreateServer(trap.serverId);
+    await userRepository.getOrCreateUser(trap.userId, 'example');
+    const original = await createPendingCase(trap.serverId, trap.userId);
+    const resolvedAt = new Date('2026-02-01T00:01:00Z');
+    const input = {
+      verificationEventId: original.id,
+      challengeId: 'original-trap',
+      generation: 1,
+      expectedCaseRevision: original.case_revision,
+    };
+    await verificationEventRepository.completeCaptchaVerification({
+      id: original.id,
+      serverId: trap.serverId,
+      userId: trap.userId,
+      ...input,
+      resolvedBy: 'drasil:captcha',
+      resolvedAt,
+    });
+    await verificationEventRepository.patchMetadata(original.id, {
+      trap_protocol_revision: trap.revision,
+      captcha_resolution: {
+        challenge_id: input.challengeId,
+        generation: input.generation,
+        protocol_revision: trap.revision,
+        decision: 'restore',
+        joined_at: trap.joinedAt,
+        case_role_id: trap.caseRoleId,
+        trap_role_id: trap.roleId,
+      },
+    });
+    const newer = await createPendingCase(trap.serverId, trap.userId);
+    const service = buildService();
+    jest.spyOn(verificationEventRepository, 'claimCaptchaFinalization').mockResolvedValueOnce(null);
+    await expect(service.resolveCaptchaCase(member, input)).rejects.toThrow(
+      'Failed to claim CAPTCHA finalization'
+    );
+    expect(threadManager.resolveVerificationThread).not.toHaveBeenCalled();
+    threadManager.resolveVerificationThread.mockResolvedValueOnce(false);
+    await expect(service.resolveCaptchaCase(member, input)).rejects.toThrow(
+      'Failed to resolve CAPTCHA case thread'
+    );
+    await expect(
+      adminActionRepository.findByUserAndServer(trap.userId, trap.serverId)
+    ).resolves.toHaveLength(0);
+    const held = { status: 'held', reason: 'other_pending_case', caseFinalized: true };
+    await expect(service.resolveCaptchaCase(member, input)).resolves.toEqual(held);
+    await expect(service.resolveCaptchaCase(member, input)).resolves.toEqual(held);
+    expect(threadManager.resolveVerificationThread).toHaveBeenCalledTimes(2);
+    expect(threadManager.resolveVerificationThread).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: original.id }),
+      VerificationStatus.VERIFIED,
+      'Drasil security check'
+    );
+    expect(
+      await moderationOutcomeRepository.findByUserAndServer(trap.userId, trap.serverId)
+    ).toEqual([
+      expect.objectContaining({
+        verification_event_id: original.id,
+        occurred_at: resolvedAt,
+        actor_id: 'drasil:captcha',
+      }),
+    ]);
+    await expect(
+      adminActionRepository.findByUserAndServer(trap.userId, trap.serverId)
+    ).resolves.toHaveLength(1);
+    await expect(verificationEventRepository.findById(newer.id)).resolves.toEqual(newer);
+    expect(roleManager.assignCaseRole).not.toHaveBeenCalled();
+    expect(roleManager.removeCaseRole).not.toHaveBeenCalled();
+    expect(member.roles.add).not.toHaveBeenCalled();
+    expect(member.roles.remove).not.toHaveBeenCalled();
   });
 
   it('resumes unfinished CAPTCHA resolution effects after the case commit', async () => {
@@ -1136,6 +1358,62 @@ describe('UserModerationService (unit)', () => {
       true
     );
 
+    expect(member.kick).not.toHaveBeenCalled();
+  });
+
+  it.each(['ban', 'ban by ID', 'kick'] as const)(
+    'blocks a %s when the approved case reopens between the pending read and terminal claim',
+    async (action) => {
+      const { guild, userId, moderator, service } = preemptiveBanFixture();
+      const member = buildMember(guild.id, userId);
+      const event = await createPendingCase(guild.id, userId);
+      const expectedCase = { caseId: event.id, revision: event.case_revision };
+      const claim = verificationEventRepository.claimTerminalActions.bind(
+        verificationEventRepository
+      );
+      jest
+        .spyOn(verificationEventRepository, 'claimTerminalActions')
+        .mockImplementationOnce(async (...args) => {
+          await verificationEventRepository.update(event.id, {
+            status: VerificationStatus.VERIFIED,
+          });
+          await verificationEventRepository.reopen(event.id);
+          return claim(...args);
+        });
+
+      const args = ['Reason', moderator, undefined, undefined, expectedCase] as const;
+      const result =
+        action === 'ban by ID'
+          ? service.banUserById(guild as unknown as Guild, userId, ...args)
+          : action === 'ban'
+            ? service.banUser(member, ...args)
+            : service.kickUser(member, ...args);
+
+      await expect(result).rejects.toMatchObject({ code: 'stale_state' });
+      expect(member.ban).not.toHaveBeenCalled();
+      expect(member.kick).not.toHaveBeenCalled();
+      expect(guild.bans.create).not.toHaveBeenCalled();
+      expect(await verificationEventRepository.findById(event.id)).toMatchObject({
+        case_revision: expectedCase.revision + 1,
+        status: VerificationStatus.PENDING,
+        quarantine_attempt_id: null,
+      });
+    }
+  );
+
+  it('does not turn a closed case into a standalone kick when no pending cases remain', async () => {
+    const member = buildMember('guild-1', 'user-1');
+    const expectedCase = { caseId: 'closed-case', revision: 0 };
+    await expect(
+      buildService().kickUser(
+        member,
+        'Reason',
+        { id: 'mod' } as User,
+        undefined,
+        undefined,
+        expectedCase
+      )
+    ).rejects.toMatchObject({ code: 'stale_state' });
     expect(member.kick).not.toHaveBeenCalled();
   });
 

@@ -2,6 +2,8 @@ import {
   readAutomaticModerationResponse,
   formatAutomaticModerationResponse,
 } from '@drasil/application';
+import { detectionSignal } from './casePresentation';
+import { workspaceDecisionProof } from './workspaceDecision';
 import { filterCaseKindActions } from './caseActionEligibility';
 import { caseConversationSources, reportConversationSources } from './conversationTypes';
 import { readAttentionReply } from './conversationDataAdapter';
@@ -101,7 +103,10 @@ export function createModerationWorkspaceDataAdapter(
       );
     return loadedSettings;
   }
-  async function policy(item: ModerationInboxItem): Promise<WorkspaceActionPolicy> {
+  async function policy(
+    item: ModerationInboxItem,
+    caseRevision?: number
+  ): Promise<WorkspaceActionPolicy> {
     const rawSettings = (await settings()) ?? settingsSchema.parse({});
     const current = readCasePolicy(rawSettings);
     const moderate = hasAuthority(actor, MODERATION_PERMISSIONS);
@@ -135,8 +140,31 @@ export function createModerationWorkspaceDataAdapter(
       if (action === 'refresh_notification') return canQueueCaseActions && hasAuthority(actor, 0n);
       return canQueueCaseActions && moderate;
     });
+    const decisionProofs: NonNullable<WorkspaceActionPolicy['decisionProofs']> = {};
+    const targetUserId = item.subject.userId;
+    if (
+      targetUserId &&
+      ((item.kind === 'case' && caseRevision !== undefined) ||
+        item.kind === 'submitted_report' ||
+        item.kind === 'observed_alert')
+    ) {
+      for (const action of allowedActions) {
+        if (action === 'ban_user' || action === 'kick_user' || action === 'ban_by_id') {
+          decisionProofs[action] = workspaceDecisionProof({
+            guildId: item.guildId,
+            actorId: actor.userId,
+            kind: item.kind,
+            recordId: item.sourceId,
+            targetUserId,
+            action,
+            caseRevision,
+          });
+        }
+      }
+    }
     return {
       allowedActions,
+      ...(Object.keys(decisionProofs).length ? { decisionProofs } : {}),
       canQueueCaseActions:
         canQueueCaseActions &&
         hasAuthority(actor, MODERATION_PERMISSIONS | KICK_MEMBERS | BAN_MEMBERS),
@@ -173,8 +201,14 @@ export function createModerationWorkspaceDataAdapter(
     if (!inScope(guildId)) return null;
     const [initialDetail, linkage] = await Promise.all([
       cases.getCaseDetail(guildId, caseId),
-      getPostgresPool().query<{ report_id: string | null; detection_id: string | null }>(
-        `select de.metadata->>'reportIntakeId' as report_id, de.id::text as detection_id
+      getPostgresPool().query<{
+        report_id: string | null;
+        detection_id: string | null;
+        detection_type: string;
+        advertising_review: boolean | null;
+      }>(
+        `select de.metadata->>'reportIntakeId' as report_id, de.id::text as detection_id,
+                de.detection_type, de.metadata->'advertising_review_only' = 'true'::jsonb as advertising_review
          from verification_events ve join detection_events de on de.server_id = ve.server_id and de.user_id = ve.user_id
            and (de.id = ve.detection_event_id or de.latest_verification_event_id = ve.id)
          where ve.server_id = $1 and ve.id::text = $2 order by (de.id = ve.detection_event_id) desc, de.detected_at desc nulls last`,
@@ -203,7 +237,7 @@ export function createModerationWorkspaceDataAdapter(
       detail.userId !== initialDetail.userId
     )
       return null;
-    const effectivePolicy = await policy(caseSummaryToInboxItem(detail));
+    const effectivePolicy = await policy(caseSummaryToInboxItem(detail), detail.caseRevision);
     const attention =
       detail.caseKind === 'compromised_account'
         ? await getPostgresPool().query<ModerationQueueRow>(
@@ -261,7 +295,16 @@ export function createModerationWorkspaceDataAdapter(
         ? report
         : null;
     const configured = await settings();
+    // Member-wide detection history can include unrelated cases. Only use a directly linked event.
     return caseWorkspaceDataSchema.parse({
+      protocolSource:
+        linked?.detection_type === 'user_report' || linked?.report_id
+          ? 'report'
+          : linked?.detection_type === 'honeypot_role'
+            ? 'trap'
+            : linked?.advertising_review
+              ? 'advertising'
+              : undefined,
       securityCheckConfiguration: configured
         ? {
             method: getEffectiveCaptchaMethod(configured),
@@ -619,7 +662,10 @@ function detectionItem(
     title: 'Observed alert',
     summary: detection.reasons.join(' '),
     statusLabel: observedAction ?? (detection.latestCaseId ? 'case opened' : 'pending'),
-    signalLabel: `${Math.round(detection.confidence * 100)}% confidence`,
+    signalLabel:
+      detectionSignal(detection.detectionType, detection.confidence) === null
+        ? null
+        : `${Math.round(detection.confidence * 100)}% confidence`,
     createdAt: detection.detectedAt,
     updatedAt,
     stale: staleHours >= 24,

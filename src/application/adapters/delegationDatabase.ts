@@ -4,7 +4,7 @@ import type {
   DelegationQueryClient,
   DelegationSqlValue,
 } from '@drasil/application/postgres';
-function queryClient(client: Prisma.TransactionClient): DelegationQueryClient {
+export function createBotQueryClient(client: Prisma.TransactionClient): DelegationQueryClient {
   return {
     async query<Row extends Record<string, unknown>>(
       text: string,
@@ -19,7 +19,8 @@ function queryClient(client: Prisma.TransactionClient): DelegationQueryClient {
 
 export function createBotDelegationDatabase(prisma: PrismaClient): DelegationDatabase {
   return {
-    ...queryClient(prisma),
-    transaction: (operation) => prisma.$transaction((client) => operation(queryClient(client))),
+    ...createBotQueryClient(prisma),
+    transaction: (operation) =>
+      prisma.$transaction((client) => operation(createBotQueryClient(client))),
   };
 }

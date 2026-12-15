@@ -1,13 +1,42 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+
+async function expectAdminPrivacy(page: Page): Promise<void> {
+  await expect(
+    page.getByRole('heading', { name: 'Admin alert channel privacy', exact: true })
+  ).toHaveCount(1);
+  const privacy = page.getByRole('group', { name: 'Channel access', exact: true });
+  await expect(privacy.getByText('#drasil-admin', { exact: true })).toBeVisible();
+  await expect(
+    privacy.getByRole('heading', { name: 'Roles with access (1)', exact: true })
+  ).toBeVisible();
+  await expect(privacy.getByText('@Manual Intake', { exact: true })).toBeVisible();
+  await expect(
+    privacy.getByRole('heading', { name: 'Direct member access (2)', exact: true })
+  ).toBeVisible();
+  await expect(privacy.getByText('member-1', { exact: true })).toBeVisible();
+  await expect(
+    privacy.getByText('Member ending in 7426', { exact: true }).filter({ visible: true })
+  ).toHaveCount(1);
+  const account = privacy.getByText('920000000000007426', { exact: true });
+  await expect(account).toBeHidden();
+  const details = privacy.locator('summary').filter({ hasText: 'Discord IDs' });
+  await details.click();
+  await expect(account).toBeVisible();
+  await details.click();
+}
 
 test('landing page opens the moderation workspace', async ({ page }) => {
   await page.goto('/');
 
   await expect(page).toHaveTitle(/Drasil Moderation/);
-  await expect(page.getByRole('heading', { name: /shared protection/i })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /review reports and decide/i })).toBeVisible();
   await expect(page.getByRole('link', { name: /open moderation workspace/i })).toHaveAttribute(
     'href',
-    '/api/auth/discord?returnTo=/admin'
+    '/admin'
+  );
+  await expect(page.getByRole('link', { name: 'Report a user', exact: true })).toHaveAttribute(
+    'href',
+    '/report'
   );
 });
 
@@ -37,26 +66,30 @@ test('report portal queues a direct user report for a shared configured guild', 
 }) => {
   await page.goto('/report');
 
-  await expect(page.getByRole('heading', { name: /report a server user/i })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /report a member/i })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Fixture Guild' })).toBeVisible();
 
-  await page.getByRole('link', { name: 'Report User' }).click();
+  await page.getByRole('link', { name: 'Start report' }).click();
   await expect(page.getByRole('heading', { name: 'Fixture Guild' })).toBeVisible();
 
-  await expect(page.getByRole('heading', { name: 'Open Report Thread' })).toBeVisible();
-  await page.getByLabel('Close this report intake').check();
-  await page.getByRole('button', { name: 'Queue close report' }).click();
-  await expect(page.getByText('Report intake close queued')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your open report' })).toBeVisible();
+  await page.getByLabel('Close my current report').check();
+  await page.getByRole('button', { name: 'Request closure' }).click();
+  await expect(page.getByText('Close request queued')).toBeVisible();
 
   await page.getByRole('button', { name: 'Start guided report' }).click();
-  await expect(page.getByText('Guided report queued')).toBeVisible();
+  await expect(page.getByText('Private report thread requested')).toBeVisible();
 
   await page.getByLabel('Discord user ID').fill('123456789012345678');
   await page.getByLabel(/report reason/i).fill('Suspicious direct message and impersonation.');
   await page.getByLabel('Submit this report for moderator review').check();
   await page.getByRole('button', { name: 'Submit report' }).click();
 
-  await expect(page.getByText('Report queued for 123456789012345678')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Report queued' })).toBeVisible();
+  const target = page.getByText('123456789012345678', { exact: true });
+  await expect(target).not.toBeVisible();
+  await page.getByText('Reported account', { exact: true }).click();
+  await expect(target).toBeVisible();
 });
 
 test('theme toggle persists a selected mode', async ({ page }) => {
@@ -94,9 +127,7 @@ test('guided onboarding shows readiness and keeps apply actions administrator-on
     '/admin/guild/guild-1/setup'
   );
   await expect(page.getByText('Review these warnings')).toBeVisible();
-  await expect(
-    page.getByText(/#drasil-admin grants View Channel directly to member member-1/)
-  ).toBeVisible();
+  await expectAdminPrivacy(page);
   await page.getByRole('button', { name: 'Dismiss' }).click();
   await expect(page.getByText('Review these warnings')).toHaveCount(0);
 
@@ -115,9 +146,7 @@ test('guided onboarding shows readiness and keeps apply actions administrator-on
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByRole('button', { name: 'Continue' }).click();
   await expect(page.getByText('Review these warnings')).toBeVisible();
-  await expect(
-    page.getByText(/#drasil-admin grants View Channel directly to member member-1/)
-  ).toBeVisible();
+  await expectAdminPrivacy(page);
   await expect(page.getByText('#report-scam is not visible to @everyone.')).toBeVisible();
   await expect(page.getByText('Administrator required')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Apply and verify setup' })).toHaveCount(0);
@@ -127,6 +156,17 @@ test('guild setup exposes moderation, report, role gate, and review policy contr
   page,
 }) => {
   await page.goto('/admin/guild/guild-1/setup');
+  await expectAdminPrivacy(page);
+  for (const group of [
+    'Channels and roles',
+    'Detection and response',
+    'Member access',
+    'Case review and reminders',
+    'Verification',
+    'Message cleanup',
+  ]) {
+    await page.locator('summary').getByText(group, { exact: true }).click();
+  }
 
   await expect(page.getByLabel('Security check method')).toHaveValue('none');
   await expect(page.getByLabel('Security check issuance')).toHaveCount(0);
@@ -199,7 +239,10 @@ test('operations queues moderation queue maintenance through the shared action p
 
   await expect(page.getByRole('heading', { name: 'Operations', exact: true })).toBeVisible();
   await expect(page.getByText('#moderation-queue')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Deployment Runtime' })).toBeVisible();
+  const runtime = page.getByRole('heading', { name: 'Deployment Runtime' });
+  await expect(runtime).not.toBeVisible();
+  await page.getByText('Deployment and recovery guides', { exact: true }).click();
+  await expect(runtime).toBeVisible();
   await expect(page.getByText('.github/workflows/deploy-prod.yml')).toBeVisible();
   await expect(page.getByText('docs/deploy/aws.md')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Integrity Snapshot' })).toBeVisible();

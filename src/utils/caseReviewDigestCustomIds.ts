@@ -1,4 +1,6 @@
 export const CASE_REVIEW_DIGEST_OPEN_CUSTOM_ID = 'case_digest:open';
+export const CASE_REVIEW_DIGEST_NEXT_CUSTOM_ID = 'case_digest:next';
+export const CASE_REVIEW_DIGEST_TAKE_PREFIX = 'case_digest:take:';
 export const CASE_REVIEW_DIGEST_PAGE_CUSTOM_ID_PREFIX = 'case_digest:page';
 export const CASE_REVIEW_DIGEST_SELECT_CUSTOM_ID_PREFIX = 'case_digest:select';
 

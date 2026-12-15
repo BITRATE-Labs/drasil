@@ -63,7 +63,11 @@ export interface CaseActionQueueResult {
   readonly status: CaseActionQueueStatus;
 }
 
+type WebCaseDetail = CaseDetail & { readonly caseRevision?: number };
+
 export interface QueueCaseActionInput {
+  readonly expectedCaseRevision?: number;
+  readonly expectedTargetUserId?: string;
   readonly action: WebCaseAction;
   readonly adminId: string;
   readonly attemptId?: string | null;
@@ -86,7 +90,7 @@ export interface ActiveCaseDataAdapter {
   listResolvedCases(guildId: string, limit?: number): Promise<CaseSummary[]>;
   listCasesForMember(guildId: string, userId: string, limit?: number): Promise<CaseSummary[]>;
   countResolvedCases(guildId: string): Promise<number>;
-  getCaseDetail(guildId: string, caseId: string): Promise<CaseDetail | null>;
+  getCaseDetail(guildId: string, caseId: string): Promise<WebCaseDetail | null>;
   queueCaseAction(input: QueueCaseActionInput): Promise<CaseActionQueueResult>;
 }
 
@@ -128,6 +132,8 @@ interface CaseSummaryRow {
   source_channel_id: string | null;
   source_message_id: string | null;
   last_action_type: string | null;
+  resolved_by?: string | null;
+  last_actor_id?: string | null;
   last_action_at: unknown;
   latest_outcome_type: string | null;
   latest_outcome_source: string | null;
@@ -139,8 +145,8 @@ interface CaseSummaryRow {
   captcha_method_revision?: number | null;
   captcha_id?: string | null;
   captcha_status?: 'pending' | 'passed' | 'failed' | 'expired' | 'bypassed' | 'cancelled' | null;
-  captcha_request_source?: 'moderator' | 'automatic_suspicious_join' | null;
-  captcha_pass_effect?: 'evidence_only' | 'verify_join_only' | null;
+  captcha_request_source?: CaptchaChallengeSummary['requestSource'] | null;
+  captcha_pass_effect?: CaptchaChallengeSummary['passEffect'] | null;
   captcha_generation?: number | null;
   captcha_submission_count?: number | null;
   captcha_expires_at?: unknown;
@@ -199,6 +205,19 @@ interface DiscordSurfaceInput {
   readonly guildId: string;
   readonly channelId: string;
   readonly messageId?: string | null;
+}
+
+// A passed check alone is not an automatic decision. Staff can verify the same case later.
+function verificationSource(row: CaseSummaryRow): CaseSummary['verificationSource'] {
+  if (row.status !== 'verified') return;
+  if (row.resolved_by === 'drasil:captcha') return 'security_check';
+  if (
+    row.last_action_type === 'verify' &&
+    row.resolved_by &&
+    row.resolved_by === row.last_actor_id &&
+    /^\d{17,20}$/.test(row.resolved_by)
+  )
+    return 'moderator';
 }
 
 const ACTIONS_BY_PRESENCE_STATE: Partial<Record<CasePresenceState, CaseAction[]>> = {
@@ -504,6 +523,7 @@ export function parseCaseSummaryRow(row: CaseSummaryRow, now = new Date()): Case
   return caseSummarySchema.parse({
     id: row.id,
     status: row.status,
+    verificationSource: verificationSource(row),
     guildId: row.server_id,
     userId: row.user_id,
     userIdentity: resolveUserIdentity(row),
@@ -676,6 +696,7 @@ export function resolveReportIntakeId(
 const SUMMARY_QUERY = `
   select
     ve.id,
+    ve.case_revision,
     ve.server_id,
     ve.user_id,
     ve.detection_event_id,
@@ -684,6 +705,7 @@ const SUMMARY_QUERY = `
     ve.notification_channel_id,
     ve.notification_message_id,
     ve.status,
+    ve.resolved_by,
     ve.case_kind,
     ve.attention_state,
     ve.containment_status,
@@ -703,6 +725,7 @@ const SUMMARY_QUERY = `
     de.channel_id as source_channel_id,
     de.message_id as source_message_id,
     aa.action_type as last_action_type,
+    aa.admin_id as last_actor_id,
     aa.action_at as last_action_at,
     mo.outcome_type as latest_outcome_type,
     mo.source as latest_outcome_source,
@@ -768,7 +791,7 @@ const SUMMARY_QUERY = `
     limit 1
   ) de on true
   left join lateral (
-    select action_type, action_at
+    select action_type, action_at, admin_id
     from admin_actions
     where server_id = ve.server_id and verification_event_id = ve.id
     order by action_at desc nulls last
@@ -850,8 +873,8 @@ export class PostgresActiveCaseDataAdapter implements ActiveCaseDataAdapter {
     return Number(result.rows[0]?.count ?? 0);
   }
 
-  public async getCaseDetail(guildId: string, caseId: string): Promise<CaseDetail | null> {
-    const summaryResult = await getPostgresPool().query<CaseSummaryRow>(
+  public async getCaseDetail(guildId: string, caseId: string): Promise<WebCaseDetail | null> {
+    const summaryResult = await getPostgresPool().query<CaseSummaryRow & { case_revision: number }>(
       `${SUMMARY_QUERY}
        where ve.server_id = $1 and ve.id::text = $2 and ve.user_id is not null
        limit 1`,
@@ -914,7 +937,7 @@ export class PostgresActiveCaseDataAdapter implements ActiveCaseDataAdapter {
         ),
       ]);
 
-    return caseDetailSchema.parse({
+    const detail = caseDetailSchema.parse({
       ...parseCaseSummaryRow(row),
       notes: row.notes,
       evidenceItems: [
@@ -937,6 +960,7 @@ export class PostgresActiveCaseDataAdapter implements ActiveCaseDataAdapter {
       detectionHistory: detectionHistoryResult.rows.map(parseDetectionHistoryRow),
       moderationOutcomes: outcomesResult.rows.map(parseModerationOutcomeRow),
     });
+    return { ...detail, caseRevision: row.case_revision };
   }
 
   public async queueCaseAction(input: QueueCaseActionInput): Promise<CaseActionQueueResult> {
@@ -949,7 +973,15 @@ export class PostgresActiveCaseDataAdapter implements ActiveCaseDataAdapter {
         status: 'case_not_found',
       };
     }
-    if (!detail.allowedActions.includes(input.action)) {
+    const memberDecision =
+      input.action === 'ban_user' || input.action === 'ban_by_id' || input.action === 'kick_user';
+    if (
+      !detail.allowedActions.includes(input.action) ||
+      (memberDecision &&
+        (input.expectedCaseRevision === undefined ||
+          detail.caseRevision !== input.expectedCaseRevision ||
+          detail.userId !== input.expectedTargetUserId))
+    ) {
       return { action: input.action, caseId: input.caseId, requestId: null, status: 'not_allowed' };
     }
 
@@ -1007,6 +1039,7 @@ export class PostgresActiveCaseDataAdapter implements ActiveCaseDataAdapter {
         source: 'web',
       }),
       command: result.outcome,
+      ...(memberDecision ? { expectedCaseRevision: input.expectedCaseRevision } : {}),
     });
 
     return {

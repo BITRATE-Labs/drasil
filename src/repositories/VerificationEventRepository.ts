@@ -1,3 +1,5 @@
+import { reviewTrapCheck, settleTrapRelease, type TrapCheckBinding } from './trapCheck';
+import type { ExpectedCaseRevision } from '@drasil/application';
 import {
   reportBanPhases,
   parseReportBanOwnershipFence,
@@ -52,6 +54,8 @@ export interface TerminalActionCompletion {
 }
 
 export interface CaptchaVerificationCompletionInput {
+  trap?: TrapCheckBinding;
+  releaseAttemptId?: string;
   id: string;
   serverId: string;
   userId: string;
@@ -80,6 +84,32 @@ class TerminalActionClaimConflictError extends Error {}
 
 export const SUBJECT_EVIDENCE_MESSAGE_ID_LIMIT = 100;
 
+export interface VerificationMetadataPatchOptions {
+  touchUpdatedAt?: boolean;
+  expectedPendingThreadId?: string;
+  expectedRepairState?: VerificationEvent['metadata'];
+  /** Compare only the hold so a late alert receipt cannot overwrite a newer decision. */
+  expectedTrapHold?: Record<string, unknown> | null;
+  expectedCaseRevision?: number;
+  expectedTrapRelease?: Record<string, unknown> | null;
+  expectedTrapConfirmation?: Record<string, unknown> | null;
+  expectedTrapPass?: { id: string; generation: number };
+}
+
+const reviewCheck = {
+  captcha_challenges: {
+    select: {
+      id: true,
+      generation: true,
+      status: true,
+      request_source: true,
+      pass_effect: true,
+      delivered_at: true,
+      delivery_error_code: true,
+    },
+  },
+} as const;
+
 export interface IVerificationEventRepository {
   findByUserAndServer(
     userId: string,
@@ -90,6 +120,11 @@ export interface IVerificationEventRepository {
   findByDetectionEvent(detectionEventId: string): Promise<VerificationEvent[]>;
   findPendingByServer(serverId: string): Promise<VerificationEvent[]>;
   findReviewablePendingByServer(serverId: string): Promise<VerificationEvent[]>;
+  scheduleCaseReview(
+    expected: VerificationEvent,
+    ownerId: string,
+    reviewAfter: Date
+  ): Promise<VerificationEvent | null>;
   findParkedByServer(serverId: string): Promise<VerificationEvent[]>;
   findExpiredCaseRoleReleases(staleBefore: Date): Promise<VerificationEvent[]>;
   findExpiredQuarantineAttempts(staleBefore: Date): Promise<VerificationEvent[]>;
@@ -109,7 +144,7 @@ export interface IVerificationEventRepository {
     metadata?: VerificationEvent['metadata']
   ): Promise<VerificationEvent>;
   getVerificationHistory(userId: string, serverId: string): Promise<VerificationEvent[]>;
-  findById(id: string): Promise<VerificationEvent | null>;
+  findById(id: string, options?: { includeReviewCheck: true }): Promise<VerificationEvent | null>;
   findByThreadId(threadId: string): Promise<VerificationEvent | null>;
   claimQuarantineAttempt(
     id: string,
@@ -136,7 +171,8 @@ export interface IVerificationEventRepository {
     serverId: string,
     userId: string,
     attemptId: string,
-    reportBanAttempt?: { operationId: string; attemptToken: string }
+    reportBanAttempt?: { operationId: string; attemptToken: string },
+    expectedCase?: ExpectedCaseRevision
   ): Promise<VerificationEvent[] | null>;
   completeTerminalActions(
     completions: readonly TerminalActionCompletion[],
@@ -170,7 +206,11 @@ export interface IVerificationEventRepository {
   ): Promise<VerificationEvent | null>;
   releaseCaptchaFinalization(id: string, attemptId: string): Promise<boolean>;
   reopen(id: string): Promise<VerificationEvent | null>;
-  recordSubjectCaseEvidence(id: string, messageId: string): Promise<VerificationEvent | null>;
+  recordSubjectCaseEvidence(
+    id: string,
+    messageId: string,
+    replyAt?: Date
+  ): Promise<VerificationEvent | null>;
   rollbackCaseRoleRelease(id: string, attemptId: string): Promise<VerificationEvent | null>;
   renewQuarantineAttempt(id: string, attemptId: string): Promise<boolean>;
   recordQuarantineCaseRole(id: string, attemptId: string, roleId: string): Promise<boolean>;
@@ -201,11 +241,7 @@ export interface IVerificationEventRepository {
   patchMetadata(
     id: string,
     patch: Record<string, unknown>,
-    options?: {
-      touchUpdatedAt?: boolean;
-      expectedPendingThreadId?: string;
-      expectedRepairState?: VerificationEvent['metadata'];
-    }
+    options?: VerificationMetadataPatchOptions
   ): Promise<VerificationEvent | null>;
   update(
     id: string,
@@ -245,10 +281,14 @@ export class VerificationEventRepository implements IVerificationEventRepository
     }
   }
 
-  async findById(id: string): Promise<VerificationEvent | null> {
+  async findById(
+    id: string,
+    options?: { includeReviewCheck: true }
+  ): Promise<VerificationEvent | null> {
     try {
       const event = await this.prisma.verification_events.findUnique({
         where: { id },
+        ...(options?.includeReviewCheck ? { include: reviewCheck } : {}),
       });
       return event as VerificationEvent | null; // Cast needed if type differs
     } catch (error) {
@@ -446,7 +486,8 @@ export class VerificationEventRepository implements IVerificationEventRepository
     serverId: string,
     userId: string,
     attemptId: string,
-    reportBanAttempt?: { operationId: string; attemptToken: string }
+    reportBanAttempt?: { operationId: string; attemptToken: string },
+    expectedCase?: ExpectedCaseRevision
   ): Promise<VerificationEvent[] | null> {
     if (!attemptId.startsWith(CASE_TERMINAL_ACTION_ATTEMPT_PREFIX) || ids.length === 0) {
       throw new RepositoryError(
@@ -464,7 +505,17 @@ export class VerificationEventRepository implements IVerificationEventRepository
           if (owner[0]?.token !== reportBanAttempt.attemptToken || owner[0]?.phase !== 'preparing')
             return null;
         }
-        await transaction.$queryRaw`SELECT id FROM verification_events WHERE id::text = ANY(${[...ids].sort()}::text[]) ORDER BY id FOR UPDATE`;
+        // Reopening preserves the ID. Check the approved revision under the same locks as the claim.
+        const locked = await transaction.$queryRaw<Array<{ id: string; case_revision: number }>>`
+          SELECT id, case_revision FROM verification_events
+          WHERE id::text = ANY(${[...ids].sort()}::text[]) ORDER BY id FOR UPDATE`;
+        if (
+          expectedCase &&
+          !locked.some(
+            (row) => row.id === expectedCase.caseId && row.case_revision === expectedCase.revision
+          )
+        )
+          return null;
         const claimed = await transaction.verification_events.updateMany({
           where: {
             id: { in: [...ids] },
@@ -679,6 +730,47 @@ export class VerificationEventRepository implements IVerificationEventRepository
   ): Promise<VerificationEvent | null> {
     try {
       return await this.prisma.$transaction(async (transaction) => {
+        if (input.trap) {
+          if (!input.releaseAttemptId) return null;
+          const review = await reviewTrapCheck(
+            transaction,
+            {
+              serverId: input.serverId,
+              userId: input.userId,
+              verificationEventId: input.id,
+              caseRevision: input.expectedCaseRevision,
+              challengeId: input.challengeId,
+              generation: input.generation,
+              phase: 'pass',
+              releaseAttemptId: input.releaseAttemptId,
+            },
+            input.trap
+          );
+          if (review.outcome !== 'restore' || input.resolvedBy !== 'drasil:captcha') return null;
+          // The complete trap decision, including independent reports, is locked above.
+          const resolved = await transaction.$queryRaw<VerificationEvent[]>`
+            UPDATE verification_events AS v SET status='verified',resolved_by=${input.resolvedBy},
+              resolved_at=now(),notes='Security check completed.',updated_at=now(),
+              metadata=(v.metadata - 'trap_release') || jsonb_build_object('captcha_resolution',jsonb_build_object(
+                'release_attempt_id',${input.releaseAttemptId}::text,
+                'challenge_id',${input.challengeId}::text,'generation',${input.generation}::integer,
+                'resolved_at',to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+                'protocol_revision',${review.binding.revision}::integer,
+                'case_role_id',${review.binding.caseRoleId}::text,
+                'trap_role_id',${review.binding.roleId}::text,
+                'joined_at',${review.binding.joinedAt}::text,
+                'decision','restore','reason',${review.reason}::text))
+            WHERE v.id=${input.id}::uuid AND v.server_id=${input.serverId} AND v.user_id=${input.userId}
+              AND v.case_revision=${input.expectedCaseRevision} AND v.status='pending'
+              AND v.case_kind='standard' AND v.containment_status='not_applicable'
+              AND NOT EXISTS(SELECT 1 FROM verification_events other WHERE other.server_id=v.server_id
+                AND other.user_id=v.user_id AND other.status='pending' AND other.id<>v.id)
+            RETURNING v.*
+          `;
+          const completed = resolved.at(0);
+          if (completed) await settleTrapRelease(transaction, review.binding, input.resolvedBy);
+          return completed ?? null;
+        }
         // Separate lock statements preserve the parent order and force a fresh snapshot after waits.
         await transaction.$queryRaw`
           SELECT server.guild_id FROM servers AS server
@@ -934,6 +1026,34 @@ export class VerificationEventRepository implements IVerificationEventRepository
           return null;
         }
         const reopenedAt = new Date();
+        // Keep the original challenge and evidence immutable. A reopened case has a
+        // new episode, even when the challenge row and its passed generation survive.
+        await transaction.$executeRaw`
+          WITH retired AS (
+            SELECT v.id, c.id AS challenge_id, c.generation,
+              ARRAY['trap_check','trap_check_hold','trap_release','trap_restriction_confirmed',
+                'trap_protocol_revision','trap_case_role_id','captcha_resolution'] AS keys
+            FROM verification_events v LEFT JOIN captcha_challenges c ON c.verification_event_id=v.id
+            WHERE v.id=${id}::uuid AND (v.metadata ?| ARRAY['trap_check','trap_check_hold','trap_protocol_revision','trap_release']
+              OR c.request_source='automatic_trap_role')
+          )
+          UPDATE verification_events v SET metadata=(v.metadata - r.keys) || jsonb_build_object(
+            'trap_review_history',coalesce(v.metadata->'trap_review_history','[]'::jsonb) ||
+              jsonb_build_array(jsonb_build_object('challenge_id',r.challenge_id,'generation',r.generation,
+                'case_revision',v.case_revision) ||
+                coalesce((SELECT jsonb_object_agg(key,value) FROM jsonb_each(v.metadata)
+                  WHERE key=ANY(r.keys)),'{}'::jsonb)))
+          FROM retired r WHERE v.id=r.id
+        `;
+        await transaction.$executeRaw`
+          UPDATE verification_events
+          SET review_after = NULL,
+              metadata = CASE WHEN jsonb_typeof(metadata) = 'object'
+                THEN (metadata - 'review_owner_id') || '{"review_activity":null}'::jsonb
+                ELSE metadata END
+          WHERE id = ${id}::uuid
+            AND (review_after IS NOT NULL OR metadata ? 'review_activity' OR metadata ? 'support_thread_reminder')
+        `;
         await transaction.captcha_challenges.updateMany({
           where: {
             verification_event_id: id,
@@ -971,9 +1091,14 @@ export class VerificationEventRepository implements IVerificationEventRepository
 
   public async recordSubjectCaseEvidence(
     id: string,
-    messageId: string
+    messageId: string,
+    replyAt?: Date
   ): Promise<VerificationEvent | null> {
     try {
+      const activity = {
+        kind: replyAt ? 'reply' : 'evidence',
+        at: (replyAt ?? new Date()).toISOString(),
+      };
       const rows = await this.prisma.$queryRaw<VerificationEvent[]>`
         WITH candidate AS (
           SELECT
@@ -1010,7 +1135,7 @@ export class VerificationEventRepository implements IVerificationEventRepository
               )
             ),
             true
-          ),
+          ) || jsonb_build_object('review_activity', ${JSON.stringify(activity)}::jsonb),
           updated_at = now()
         FROM candidate
         WHERE target.id = candidate.id
@@ -1318,6 +1443,38 @@ export class VerificationEventRepository implements IVerificationEventRepository
     }
   }
 
+  public async scheduleCaseReview(
+    expected: VerificationEvent,
+    ownerId: string,
+    reviewAfter: Date
+  ): Promise<VerificationEvent | null> {
+    try {
+      // Compare the displayed snapshot, including repairs which can change metadata without
+      // touching updated_at. Neither the member's clock nor a live challenge revision moves.
+      const rows = await this.prisma.$queryRaw<VerificationEvent[]>`
+        UPDATE verification_events
+        SET review_after = ${reviewAfter},
+            metadata = CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END
+              || jsonb_build_object('review_owner_id', ${ownerId}::text, 'review_activity', NULL)
+        WHERE id = ${expected.id}::uuid AND server_id = ${expected.server_id} AND user_id = ${expected.user_id}
+          AND status = 'pending' AND resolved_at IS NULL AND attention_state = 'review_required'
+          AND case_kind = 'standard' AND containment_status = 'not_applicable'
+          AND quarantine_attempt_id IS NULL AND review_after IS NULL
+          AND metadata->>'review_owner_id' IS NULL
+          AND metadata->>'active_moderation_operation' IS NULL
+          AND metadata->>'membership_state' IS DISTINCT FROM 'left_or_removed'
+          AND case_revision = ${expected.case_revision}
+          AND date_trunc('milliseconds', updated_at) = ${expected.updated_at}
+          AND thread_id IS NOT DISTINCT FROM ${expected.thread_id}
+          AND coalesce(metadata,'null'::jsonb) = ${JSON.stringify(expected.metadata)}::jsonb
+        RETURNING *
+      `;
+      return rows[0] ?? null;
+    } catch (error) {
+      this.handleError(error, 'scheduleCaseReview');
+    }
+  }
+
   async findReviewablePendingByServer(serverId: string): Promise<VerificationEvent[]> {
     try {
       const events = await this.prisma.verification_events.findMany({
@@ -1326,6 +1483,7 @@ export class VerificationEventRepository implements IVerificationEventRepository
           status: VerificationStatus.PENDING,
           attention_state: CaseAttentionState.REVIEW_REQUIRED,
         },
+        include: reviewCheck,
         orderBy: { updated_at: 'asc' },
       });
       return events as VerificationEvent[];
@@ -1641,14 +1799,13 @@ export class VerificationEventRepository implements IVerificationEventRepository
   async patchMetadata(
     id: string,
     patch: Record<string, unknown>,
-    options: {
-      touchUpdatedAt?: boolean;
-      expectedPendingThreadId?: string;
-      expectedRepairState?: VerificationEvent['metadata'];
-    } = {}
+    options: VerificationMetadataPatchOptions = {}
   ): Promise<VerificationEvent | null> {
     try {
-      const rows = await this.prisma.$queryRaw<VerificationEvent[]>`
+      const pass = options.expectedTrapPass;
+      const write = (tx: Prisma.TransactionClient): Promise<VerificationEvent[]> => tx.$queryRaw<
+        VerificationEvent[]
+      >`
         UPDATE verification_events
         SET metadata = CASE
           WHEN jsonb_typeof(metadata) = 'object' THEN metadata
@@ -1656,11 +1813,40 @@ export class VerificationEventRepository implements IVerificationEventRepository
         END || ${JSON.stringify(patch)}::jsonb,
         updated_at = CASE WHEN ${options.touchUpdatedAt !== false} THEN now() ELSE updated_at END
         WHERE id = ${id}::uuid AND (${options.expectedPendingThreadId === undefined} OR (status = 'pending' AND thread_id = ${options.expectedPendingThreadId ?? null}))
+          AND (${options.expectedCaseRevision === undefined} OR (
+            status='pending' AND resolved_at IS NULL AND case_revision=${options.expectedCaseRevision ?? null}))
+          AND (${options.expectedTrapConfirmation === undefined} OR
+            COALESCE(metadata->'trap_restriction_confirmed','null'::jsonb)=${JSON.stringify(options.expectedTrapConfirmation ?? null)}::jsonb)
+          AND (${options.expectedTrapRelease === undefined} OR (
+            status='pending' AND resolved_at IS NULL AND
+            COALESCE(metadata->'trap_release','null'::jsonb)=${JSON.stringify(options.expectedTrapRelease ?? null)}::jsonb))
+          ${
+            pass
+              ? Prisma.sql`AND EXISTS(SELECT 1 FROM captcha_challenges c
+            WHERE c.id=${pass.id}::uuid AND c.generation=${pass.generation} AND c.status='passed'
+              AND c.request_source='automatic_trap_role' AND c.verification_event_id=verification_events.id
+              AND c.server_id=verification_events.server_id AND c.user_id=verification_events.user_id
+              AND NOT (coalesce(verification_events.metadata->'trap_review_history','[]'::jsonb) @>
+                ${JSON.stringify([{ challenge_id: pass.id, generation: pass.generation }])}::jsonb))`
+              : Prisma.empty
+          }
+          AND (${options.expectedTrapHold === undefined} OR (
+            status = 'pending' AND resolved_at IS NULL
+            AND COALESCE(metadata->'trap_check_hold', 'null'::jsonb) = ${JSON.stringify(options.expectedTrapHold ?? null)}::jsonb))
           AND (${options.expectedRepairState === undefined} OR (
             COALESCE(metadata->'automatic_moderation_response', 'null'::jsonb) = COALESCE(${JSON.stringify(options.expectedRepairState ?? null)}::jsonb->'automatic_moderation_response', 'null'::jsonb)
             AND COALESCE(metadata->'action_failures', 'null'::jsonb) = COALESCE(${JSON.stringify(options.expectedRepairState ?? null)}::jsonb->'action_failures', 'null'::jsonb)))
         RETURNING *
       `;
+      // A retry can reuse the same challenge id. Wait on the parent first, then
+      // evaluate the current generation and prior decision in a fresh snapshot.
+      const rows = pass
+        ? await this.prisma.$transaction(async (tx) => {
+            await tx.$queryRaw`SELECT id FROM verification_events WHERE id=${id}::uuid FOR UPDATE`;
+            await tx.$queryRaw`SELECT id FROM captcha_challenges WHERE verification_event_id=${id}::uuid FOR SHARE`;
+            return write(tx);
+          })
+        : await write(this.prisma);
       return rows[0] ?? null;
     } catch (error) {
       this.handleError(error, 'patchMetadata');

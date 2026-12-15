@@ -67,12 +67,14 @@ function arrange(family: 'case' | 'report' | 'captcha' | 'cleanup' | 'setup', pr
         id: 'case',
         server_id: 'guild',
         user_id: 'target',
+        case_revision: 2,
         status: 'pending',
       });
       deps.repository.findActive.mockResolvedValue({
         id: 'case',
         server_id: 'guild',
         user_id: 'target',
+        case_revision: 2,
         status: 'pending',
       });
       deps.settings.loadFresh.mockResolvedValue({
@@ -95,7 +97,10 @@ function arrange(family: 'case' | 'report' | 'captcha' | 'cleanup' | 'setup', pr
       const actions = createCaseActions(deps);
       const execute = actions.execute;
       app = mock<QueuedRequestRuntime>({
-        cases: { execute: (context, input) => trace(context, () => execute(context, input)) },
+        cases: {
+          execute: (context, input, expected) =>
+            trace(context, () => execute(context, input, expected)),
+        },
       });
       command = {
         kind: 'ban_case_user',
@@ -276,7 +281,10 @@ function queued(runtime: QueuedRequestRuntime, command: QueuedCommand, source = 
     detection_event_id: encoded.detectionEventId,
     report_intake_id: encoded.reportIntakeId,
     message_deletion_job_id: encoded.messageDeletionJobId,
-    metadata: encoded.metadata,
+    metadata:
+      command.kind === 'ban_case_user'
+        ? { ...encoded.metadata, expected_case_revision: 2 }
+        : encoded.metadata,
   });
   return prepareQueuedAction({ runtime, action: decodeQueuedAction(request), request });
 }
@@ -397,21 +405,21 @@ describe('all case worker semantic parity', () => {
     },
     {
       kind: 'kick_case_user',
-      metadata: {},
+      metadata: { expected_case_revision: 2 },
       permission: 2n,
       workflow: 'kick',
       reason: 'No reason provided for web kick action.',
     },
     {
       kind: 'ban_case_user',
-      metadata: {},
+      metadata: { expected_case_revision: 2 },
       permission: 4n,
       workflow: 'ban',
       reason: 'No reason provided for web ban action.',
     },
     {
       kind: 'ban_case_user_by_id',
-      metadata: {},
+      metadata: { expected_case_revision: 2 },
       permission: 4n,
       workflow: 'banById',
       reason: 'No reason provided for web ban action.',
@@ -451,12 +459,14 @@ describe('all case worker semantic parity', () => {
         id: 'case',
         server_id: 'guild',
         user_id: 'target',
+        case_revision: 2,
         status: 'pending',
       });
       deps.repository.findActive.mockResolvedValue({
         id: 'case',
         server_id: 'guild',
         user_id: 'target',
+        case_revision: 2,
         status: 'pending',
       });
       if (variant.kind === 'reopen_case') {

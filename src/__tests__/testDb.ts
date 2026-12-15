@@ -37,6 +37,7 @@ export async function truncateAllTables(): Promise<void> {
       admin_actions,
       verification_events,
       detection_events,
+      message_contexts,
       server_members,
       servers,
       users

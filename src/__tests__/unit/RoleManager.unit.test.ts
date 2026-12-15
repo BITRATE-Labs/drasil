@@ -114,6 +114,37 @@ describe('RoleManager grant safety', () => {
     }
   );
 
+  it.each(['verification channel', 'case role'] as const)(
+    'rechecks the configured %s before compensating a trap restriction',
+    async (change) => {
+      const { member, channels } = fixture();
+      const target = member as unknown as GuildMember;
+      const guard = { verificationChannelId: 'verification-channel' };
+      const server = {
+        case_role_id: 'case-role',
+        verification_channel_id: guard.verificationChannelId,
+      };
+      const getServerConfig = jest.fn().mockResolvedValue(server);
+      const manager = new RoleManager({ getServerConfig } as unknown as IConfigService);
+      channels.set(guard.verificationChannelId, {
+        id: guard.verificationChannelId,
+        permissionOverwrites: {
+          cache: new Collection([
+            ['case-role', { allow: new PermissionsBitField([PermissionFlagsBits.ViewChannel]) }],
+          ]),
+        },
+      });
+      await expect(manager.assignCaseRole(target, 'case-role', guard)).resolves.toBe(true);
+      if (change === 'verification channel') server.verification_channel_id = 'other-channel';
+      else server.case_role_id = 'other-role';
+      await expect(manager.assignCaseRole(target, 'case-role', guard)).rejects.toThrow();
+      expect(getServerConfig).toHaveBeenLastCalledWith('guild', {
+        forceRefresh: true,
+        failOnReadError: true,
+      });
+      expect(member.roles.add).toHaveBeenCalledTimes(1);
+    }
+  );
   it('revalidates fresh role and channel data at assignment after a successful preflight', async () => {
     const { manager, member, channels } = fixture();
     await manager.assertSafeCaseRole(member as unknown as GuildMember, 'case-role');

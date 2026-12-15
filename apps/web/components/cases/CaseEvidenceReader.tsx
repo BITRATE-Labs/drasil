@@ -1,5 +1,6 @@
 'use client';
 
+import { memberHeading } from '@/lib/casePresentation';
 import { useId, useState, type MouseEvent, type ReactNode } from 'react';
 import type { CaseDetail, ReportDetail } from '@drasil/contracts';
 import { groupEvidenceSources, type EvidenceSourceGroup } from '@/lib/evidenceSources';
@@ -10,6 +11,7 @@ import styles from './CaseEvidenceReader.module.css';
 export interface CaseEvidenceReaderProps {
   readonly detail: CaseDetail;
   readonly report: ReportDetail | null;
+  readonly hasStatement?: boolean;
   readonly onOpenConversation?: (source: EvidenceSourceGroup) => void;
   readonly onContextJump?: (sourceTargetId: string) => void;
   readonly regions?: readonly {
@@ -28,6 +30,7 @@ export interface CaseEvidenceReaderProps {
 export function CaseEvidenceReader({
   detail,
   report,
+  hasStatement = false,
   onOpenConversation,
   onContextJump,
   regions = [],
@@ -86,15 +89,18 @@ export function CaseEvidenceReader({
       ) : null}
     </section>
   );
+  const count = groups.reduce((total, group) => total + group.records.length, 0);
   return (
-    <div className={styles.desk}>
+    <div className={styles.desk} data-empty={count === 0}>
       <nav className={styles.index} aria-label="Evidence sources">
-        <header>
-          <h2>Evidence</h2>
-          <span>
-            {groups.reduce((total, group) => total + group.records.length, 0)} saved records
-          </span>
-        </header>
+        {count > 0 && (
+          <header>
+            <h2>{hasStatement ? 'Other evidence' : 'Evidence'}</h2>
+            <span>
+              {count} saved {count === 1 ? 'record' : 'records'}
+            </span>
+          </header>
+        )}
         {beforeRegions.map(renderRegionLink)}
         {sources.map((source) => (
           <a
@@ -107,7 +113,7 @@ export function CaseEvidenceReader({
             <Timestamp value={source.records[0].createdAt} format="time" />
           </a>
         ))}
-        {afterRegions.map(renderRegionLink)}
+        {sources.length > 0 && afterRegions.map(renderRegionLink)}
         <div className={styles.contextJumps}>
           {contextLinks.map((link) => (
             <a
@@ -176,12 +182,16 @@ export function CaseEvidenceReader({
             </header>
             {source.kind === 'recent_member_previews' ? (
               <p className={styles.previewLabel}>
-                {detail.userIdentity.displayLabel} · saved message previews
+                {memberHeading(detail.userIdentity.displayLabel, detail.userId)} · saved message
+                previews
               </p>
             ) : null}
             {source.records.map((record) => (
               <div key={record.id}>
-                <CaseEvidenceRecord record={record} />
+                <CaseEvidenceRecord
+                  record={record}
+                  showLabel={source.label !== record.label || source.records.length > 1}
+                />
                 {source.kind === 'recent_member_previews' && record.url ? (
                   <a
                     className={styles.previewLink}
@@ -198,7 +208,9 @@ export function CaseEvidenceReader({
           </section>
         ))}
         {afterRegions.map(renderRegion)}
-        {!sources.length ? <p className={styles.empty}>No source evidence saved.</p> : null}
+        {!sources.length && !hasStatement && !afterRegions.length ? (
+          <p className={styles.empty}>No source evidence saved.</p>
+        ) : null}
       </div>
     </div>
   );

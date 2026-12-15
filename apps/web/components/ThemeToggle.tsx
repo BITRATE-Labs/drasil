@@ -59,7 +59,8 @@ export function ThemeToggle() {
         applyTheme(nextTheme);
         setTheme(nextTheme);
       }}
-      title={`Switch to ${nextTheme} mode`}
+      disabled={theme === null}
+      title={theme === null ? undefined : `Switch to ${nextTheme} mode`}
       type="button"
     >
       <svg

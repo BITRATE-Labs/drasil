@@ -5,6 +5,11 @@ import { ServerMember, VerificationStatus } from './types'; // Import Verificati
 import { TYPES } from '../di/symbols';
 import { RepositoryError } from './BaseRepository'; // Keep using RepositoryError
 
+export interface PendingScreeningEpisode {
+  userId: string;
+  pendingSince: Date;
+}
+
 export interface DiscordMemberPendingStateUpdate {
   member: ServerMember;
   wasPending: boolean;
@@ -20,6 +25,7 @@ export interface VerifiedMemberStateInput {
 
 export interface CaseRoleApplicationCompletion {
   caseId: string;
+  trapCaseRoleId?: string;
   joinedAt: Date | null;
   startedAt: Date;
   moderatorId?: string;
@@ -71,7 +77,7 @@ export interface IServerMemberRepository {
   ): Promise<ServerMember[]>;
   markDiscordMemberPendingDigestSent(
     serverId: string,
-    userIds: string[],
+    episodes: PendingScreeningEpisode[],
     sentAt?: Date
   ): Promise<number>;
   updateReputationScore(
@@ -200,6 +206,14 @@ export class ServerMemberRepository implements IServerMemberRepository {
           updated_by: input.moderatorId,
         },
       });
+      // Bind only the restriction confirmed for the original membership. A repair cannot retarget it.
+      if (updated.count === 1 && input.trapCaseRoleId) {
+        await transaction.$executeRaw`
+          UPDATE verification_events SET metadata=metadata||jsonb_build_object('trap_case_role_id',${input.trapCaseRoleId}::text)
+          WHERE id=${input.caseId}::uuid AND case_revision=0 AND metadata ? 'trap_protocol_revision'
+          AND NOT (metadata ? 'trap_case_role_id')
+        `;
+      }
       return updated.count === 1;
     });
   }
@@ -433,10 +447,10 @@ export class ServerMemberRepository implements IServerMemberRepository {
 
   async markDiscordMemberPendingDigestSent(
     serverId: string,
-    userIds: string[],
+    episodes: PendingScreeningEpisode[],
     sentAt: Date = new Date()
   ): Promise<number> {
-    if (userIds.length === 0) {
+    if (episodes.length === 0) {
       return 0;
     }
 
@@ -444,8 +458,12 @@ export class ServerMemberRepository implements IServerMemberRepository {
       const result = await this.prisma.server_members.updateMany({
         where: {
           server_id: serverId,
-          user_id: { in: userIds },
           discord_member_pending: true,
+          discord_member_pending_digest_sent_at: null,
+          OR: episodes.map(({ userId, pendingSince }) => ({
+            user_id: userId,
+            discord_member_pending_since: pendingSince,
+          })),
         },
         data: {
           discord_member_pending_digest_sent_at: sentAt,

@@ -1,6 +1,8 @@
 'use client';
+import { memberHeading } from '@/lib/casePresentation';
 import { recordLabel } from '@/lib/recordLabel';
 
+import { WorkspaceIcon } from '@/components/workspace/WorkspaceIcon';
 import { Timestamp } from '@/components/workspace/Timestamp';
 import { serializeInboxLocation, type InboxLocation } from '@/lib/inboxLocation';
 import type { ModerationInboxItem, ModerationInboxItemKind } from '@drasil/contracts';
@@ -57,15 +59,15 @@ export interface InboxQueueProps {
 export function InboxQueue({ guildId, items, location, onSelect }: InboxQueueProps) {
   return (
     <>
-      <h2 className={styles.queueHeading} tabIndex={-1}>
-        Inbox <span>{items.length}</span>
-      </h2>
       {items.length === 0 ? (
         <p className={styles.empty}>No inbox items match these filters.</p>
       ) : (
         <ul className={styles.queueList}>
           {items.map((item) => {
             const date = sourceDate(item);
+            const name = item.subject.displayLabel;
+            const userId = item.subject.userId;
+            const label = memberHeading(name, userId);
             return (
               <li key={item.id}>
                 <a
@@ -79,9 +81,31 @@ export function InboxQueue({ guildId, items, location, onSelect }: InboxQueuePro
                     }
                   }}
                 >
-                  <span className={styles.rowTop}>
-                    <strong>{item.subject.displayLabel}</strong>
+                  <span className={styles.rowIdentity}>
+                    <span aria-hidden="true" className={styles.initial} data-kind={item.kind}>
+                      {label !== name ? '?' : (Array.from(label.trim())[0]?.toUpperCase() ?? '?')}
+                    </span>
+                    <span>
+                      <strong>
+                        <bdi>{label}</bdi>
+                      </strong>
+                      <span className={styles.rowKind}>
+                        {itemLabel(item)}
+                        {item.signalLabel ? ` · ${recordLabel(item.signalLabel)}` : ''}
+                      </span>
+                    </span>
+                  </span>
+                  <span className={styles.rowSummary}>
+                    {item.summary ||
+                      (item.kind === 'submitted_report' &&
+                      item.links.some((link) => link.label === 'Linked case')
+                        ? 'Linked to a case'
+                        : null)}
+                  </span>
+                  <span className={styles.rowMeta}>
                     <span
+                      className={styles.rowStatus}
+                      data-pending={item.statusLabel === 'pending'}
                       data-severity={
                         item.sourceMetadata?.subtype === 'quarantine_breach'
                           ? 'danger'
@@ -92,22 +116,21 @@ export function InboxQueue({ guildId, items, location, onSelect }: InboxQueuePro
                     >
                       {item.stale ? 'Stale' : recordLabel(item.statusLabel)}
                     </span>
-                  </span>
-                  <span>
-                    {itemLabel(item)}
-                    {item.signalLabel ? ` · ${recordLabel(item.signalLabel)}` : ''}
-                  </span>
-                  {item.summary !== null ? (
-                    <span className={styles.rowSummary}>{item.summary}</span>
-                  ) : null}
-                  <span className={styles.rowDate}>
-                    <Timestamp prefix={date.label} value={date.value} />
-                  </span>
-                  {item.updatedAt !== date.value ? (
                     <span className={styles.rowDate}>
-                      <Timestamp prefix="Queue updated" value={item.updatedAt} />
+                      <Timestamp compact prefix={date.label} value={date.value} />
                     </span>
-                  ) : null}
+                    {item.updatedAt &&
+                    item.updatedAt !== date.value &&
+                    (!date.value ||
+                      Math.abs(Date.parse(item.updatedAt) - Date.parse(date.value)) >= 60_000) ? (
+                      <span className={styles.rowDate}>
+                        <Timestamp compact prefix="Queue updated" value={item.updatedAt} />
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className={styles.rowArrow}>
+                    <WorkspaceIcon name="chevron" size={16} />
+                  </span>
                 </a>
               </li>
             );

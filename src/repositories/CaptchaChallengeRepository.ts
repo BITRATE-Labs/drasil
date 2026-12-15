@@ -1,3 +1,10 @@
+import {
+  reviewTrapCheck,
+  trapProtocolRevision,
+  type TrapCheckTarget,
+  type TrapCheckReview,
+  type TrapCheckBinding,
+} from './trapCheck';
 import { encodeQueuedAction } from '@drasil/application';
 import { buildEnqueueStatement } from '@drasil/application/postgres';
 import { inject, injectable } from 'inversify';
@@ -21,6 +28,7 @@ import {
 export class CaptchaChallengeCaseChangedError extends Error {}
 
 export interface CaptchaChallengeIssueInput {
+  trap?: TrapCheckBinding;
   actionRequestId?: string;
   verificationEventId: string;
   serverId: string;
@@ -158,6 +166,8 @@ function getCaptchaChallengeRetryState(
 }
 
 export interface ICaptchaChallengeRepository {
+  trapProtocolRevision(serverId: string): Promise<number | null>;
+  reviewTrapCheck(target: TrapCheckTarget, expected?: TrapCheckBinding): Promise<TrapCheckReview>;
   requestImageAssistance(binding: CaptchaImageBinding): Promise<boolean>;
   isImageBindingEligible(binding: CaptchaImageBinding): Promise<boolean>;
   invalidateImageMaterial(binding: CaptchaImageBinding, activeKeyVersion: string): Promise<boolean>;
@@ -169,7 +179,7 @@ export interface ICaptchaChallengeRepository {
   findByCaseId(verificationEventId: string): Promise<CaptchaChallenge | null>;
   create(input: CaptchaChallengeIssueInput): Promise<CaptchaChallenge>;
   retry(input: CaptchaChallengeRetryInput): Promise<CaptchaChallenge>;
-  recordDelivery(id: string, generation: number): Promise<boolean>;
+  recordDelivery(id: string, generation: number, trap?: TrapCheckBinding): Promise<boolean>;
   recordPresentation(id: string, generation: number): Promise<boolean>;
   recordPresentationAttempt(id: string, generation: number): Promise<boolean>;
   recordDeliveryFailure(id: string, generation: number, code: string): Promise<boolean>;
@@ -409,15 +419,49 @@ export class CaptchaChallengeRepository implements ICaptchaChallengeRepository {
       : null;
   }
 
+  public trapProtocolRevision(serverId: string): Promise<number | null> {
+    return trapProtocolRevision(this.prisma, serverId);
+  }
+  public reviewTrapCheck(
+    target: TrapCheckTarget,
+    expected?: TrapCheckBinding
+  ): Promise<TrapCheckReview> {
+    return this.prisma.$transaction((tx) => reviewTrapCheck(tx, target, expected));
+  }
+
   public async create(input: CaptchaChallengeIssueInput): Promise<CaptchaChallenge> {
     try {
       return (await this.prisma.$transaction(async (transaction) => {
-        await this.lockCaseRows(transaction, input.serverId, input.verificationEventId);
+        const trapSource =
+          input.requestSource === CaptchaChallengeRequestSource.AUTOMATIC_TRAP_ROLE;
+        if (trapSource || input.trap) {
+          const { trap } = input;
+          if (
+            !trapSource ||
+            !trap ||
+            input.requestedBy != null ||
+            input.actionRequestId != null ||
+            input.passEffect !== trap.passEffect ||
+            input.provider !== trap.method ||
+            input.methodRevision !== trap.methodRevision ||
+            (await reviewTrapCheck(transaction, { ...input, phase: 'issue' }, trap)).outcome !==
+              'send_check'
+          )
+            throw new CaptchaChallengeCaseChangedError('This trap-role case needs review.');
+        } else {
+          await this.lockCaseRows(transaction, input.serverId, input.verificationEventId);
+        }
         const pendingCase = await transaction.$queryRaw<
-          Array<{ id: string; pass_effect: CaptchaChallengePassEffect; settings: Prisma.JsonValue }>
+          Array<{
+            id: string;
+            pass_effect: CaptchaChallengePassEffect;
+            settings: Prisma.JsonValue;
+            requested_at: Date;
+          }>
         >`
-          SELECT verification.id::text, server.settings,
+          SELECT verification.id::text, server.settings, date_trunc('milliseconds',clock_timestamp()) AS requested_at,
             case
+              when ${trapSource} then ${input.passEffect}::captcha_challenge_pass_effect
               when ${input.requestSource}::captcha_challenge_request_source = ${CaptchaChallengeRequestSource.AUTOMATIC_SUSPICIOUS_JOIN}::captcha_challenge_request_source
                 and coalesce(server.settings->>'captcha_pass_action', 'evidence_only') = 'verify_join_only'
               then ${CaptchaChallengePassEffect.VERIFY_JOIN_ONLY}::captcha_challenge_pass_effect
@@ -440,7 +484,7 @@ export class CaptchaChallengeRepository implements ICaptchaChallengeRepository {
                 AND coalesce(server.settings->>'captcha_mode', 'off') = 'suspicious_join'
               )
               OR (
-                ${input.requestSource}::captcha_challenge_request_source = ${CaptchaChallengeRequestSource.MODERATOR}::captcha_challenge_request_source
+                (${trapSource} OR ${input.requestSource}::captcha_challenge_request_source = ${CaptchaChallengeRequestSource.MODERATOR}::captcha_challenge_request_source)
                 AND coalesce(server.settings->>'captcha_mode', 'off') in ('manual', 'suspicious_join')
               )
             )
@@ -451,6 +495,9 @@ export class CaptchaChallengeRepository implements ICaptchaChallengeRepository {
           );
         }
         this.assertIssueMethod(pendingCase[0].settings, input);
+        // Delivery and validation use SQL timestamps. A worker clock must not reorder the evidence.
+        const issuedAt = pendingCase[0].requested_at;
+        const lifetimeHours = getCaptchaSettings(pendingCase[0].settings).challengeLifetimeHours;
         const challenge = await transaction.captcha_challenges.create({
           data: {
             provider: input.provider,
@@ -462,12 +509,16 @@ export class CaptchaChallengeRepository implements ICaptchaChallengeRepository {
             pass_effect: pendingCase[0].pass_effect,
             case_revision_at_issue: input.caseRevision,
             link_token_hash: input.tokenHash,
-            expires_at: input.expiresAt,
+            requested_at: trapSource ? issuedAt : undefined,
+            expires_at: trapSource
+              ? new Date(issuedAt.getTime() + lifetimeHours * 60 * 60 * 1000)
+              : input.expiresAt,
             requested_by: input.requestedBy ?? null,
           },
         });
         await transaction.captcha_challenge_requests.create({
           data: {
+            ...(input.trap ? { trap_binding: { ...input.trap } } : {}),
             captcha_challenge_id: challenge.id,
             generation: challenge.generation,
             provider: challenge.provider,
@@ -662,7 +713,28 @@ export class CaptchaChallengeRepository implements ICaptchaChallengeRepository {
     })) as CaptchaChallenge;
   }
 
-  public async recordDelivery(id: string, generation: number): Promise<boolean> {
+  public async recordDelivery(
+    id: string,
+    generation: number,
+    trap?: TrapCheckBinding
+  ): Promise<boolean> {
+    if (trap) {
+      return this.prisma.$transaction(async (tx) => {
+        const review = await reviewTrapCheck(
+          tx,
+          { ...trap, phase: 'delivery', challengeId: id, generation },
+          trap
+        );
+        if (review.outcome !== 'send_check') return false;
+        return (
+          (await tx.$executeRaw`
+          UPDATE captcha_challenges SET delivered_at=now(),updated_at=now()
+          WHERE id=${id}::uuid AND generation=${generation} AND status='pending'
+            AND delivered_at IS NULL AND delivery_error_code IS NULL AND expires_at>clock_timestamp()
+        `) === 1
+        );
+      });
+    }
     const delivered = await this.prisma.$queryRaw<Array<{ id: string }>>`
       update captcha_challenges as challenge
       set delivered_at = now(),
@@ -671,6 +743,7 @@ export class CaptchaChallengeRepository implements ICaptchaChallengeRepository {
       from verification_events as verification,
            servers as server
       where challenge.id = ${id}::uuid
+        and challenge.request_source <> 'automatic_trap_role'
         and challenge.generation = ${generation}
         and challenge.status = ${CaptchaChallengeStatus.PENDING}::captcha_challenge_status
         and challenge.delivery_error_code is distinct from 'image_key_rotated'

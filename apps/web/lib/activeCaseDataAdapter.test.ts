@@ -211,6 +211,26 @@ describe('case action admission and submission', () => {
 });
 
 describe('activeCaseDataAdapter', () => {
+  it.each([
+    ['verified', 'drasil:captcha', 'drasil:captcha', 'security_check'],
+    ['verified', '910000000000000003', '910000000000000003', 'moderator'],
+    ['verified', '910000000000000003', '910000000000000004', undefined],
+    ['verified', null, null, undefined],
+    ['verified', 'drasil:other', 'drasil:other', undefined],
+    ['pending', 'drasil:captcha', 'drasil:captcha', undefined],
+  ] as const)(
+    'attributes %s to the recorded resolver %s with action by %s',
+    (status, resolver, actor, source) => {
+      const summary = parseCaseSummaryRow({
+        ...baseRow,
+        status,
+        resolved_by: resolver,
+        last_actor_id: actor,
+        last_action_type: 'verify',
+      });
+      expect(summary.verificationSource).toBe(source);
+    }
+  );
   it('preserves failed queue receipts for inline action feedback', () => {
     expect(resolveCaseActionQueueStatus('queued')).toBe('queued');
     expect(resolveCaseActionQueueStatus('processing')).toBe('queued');
@@ -320,67 +340,77 @@ describe('activeCaseDataAdapter', () => {
     }
   );
 
-  it('maps a pending challenge and replaces challenge with bypass', () => {
-    const summary = parseCaseSummaryRow(
-      {
-        ...baseRow,
-        server_settings: { captcha_mode: 'suspicious_join' },
-        captcha_method: 'discord_image',
-        captcha_method_revision: 2,
-        captcha_status: 'pending',
-        captcha_request_source: 'automatic_suspicious_join',
-        captcha_pass_effect: 'verify_join_only',
-        captcha_generation: 1,
-        captcha_submission_count: 2,
-        captcha_expires_at: new Date('2026-06-04T00:00:00.000Z'),
-        captcha_requested_at: new Date('2026-06-03T00:00:00.000Z'),
-        captcha_delivered_at: new Date('2026-06-03T00:01:00.000Z'),
-        captcha_delivery_error_code: null,
-        captcha_passed_at: null,
-        captcha_bypassed_at: null,
-        captcha_bypassed_by: null,
-        captcha_bypass_reason: null,
-        captcha_history: [
-          {
-            generation: 1,
-            requestSource: 'automatic_suspicious_join',
-            passEffect: 'verify_join_only',
-            caseRevisionAtIssue: 0,
-            requestedBy: null,
-            requestedAt: '2026-06-03T00:00:00.000Z',
-            presentedAt: '2026-06-03T00:01:00.000Z',
-            outcome: null,
-            outcomeAt: null,
-            deliveryErrorCode: null,
-            bypassedBy: null,
-            bypassedAt: null,
-            bypassReason: null,
-          },
-        ],
-      },
-      new Date('2026-06-03T01:00:00.000Z')
-    );
+  it.each([
+    ['automatic_suspicious_join', 'verify_join_only'],
+    ['automatic_trap_role', 'verify_trap_only'],
+  ] as const)(
+    'maps a pending %s challenge and replaces challenge with bypass',
+    (requestSource, passEffect) => {
+      const summary = parseCaseSummaryRow(
+        {
+          ...baseRow,
+          server_settings: { captcha_mode: 'suspicious_join' },
+          captcha_method: 'discord_image',
+          captcha_method_revision: 2,
+          captcha_status: 'pending',
+          captcha_request_source: requestSource,
+          captcha_pass_effect: passEffect,
+          captcha_generation: 1,
+          captcha_submission_count: 2,
+          captcha_expires_at: new Date('2026-06-04T00:00:00.000Z'),
+          captcha_requested_at: new Date('2026-06-03T00:00:00.000Z'),
+          captcha_delivered_at: new Date('2026-06-03T00:01:00.000Z'),
+          captcha_delivery_error_code: null,
+          captcha_passed_at: null,
+          captcha_bypassed_at: null,
+          captcha_bypassed_by: null,
+          captcha_bypass_reason: null,
+          captcha_history: [
+            {
+              generation: 1,
+              requestSource,
+              passEffect,
+              caseRevisionAtIssue: 0,
+              requestedBy: null,
+              requestedAt: '2026-06-03T00:00:00.000Z',
+              presentedAt: '2026-06-03T00:01:00.000Z',
+              outcome: null,
+              outcomeAt: null,
+              deliveryErrorCode: null,
+              bypassedBy: null,
+              bypassedAt: null,
+              bypassReason: null,
+            },
+          ],
+        },
+        new Date('2026-06-03T01:00:00.000Z')
+      );
 
-    expect(summary.captchaChallenge).toEqual(
-      expect.objectContaining({
-        method: 'discord_image',
-        methodRevision: 2,
-        status: 'pending',
-        submissionCount: 2,
-        generation: 1,
-      })
-    );
-    expect(summary.captchaChallenge?.history).toEqual([
-      expect.objectContaining({
-        method: 'turnstile',
-        methodRevision: 0,
-        generation: 1,
-        presentedAt: '2026-06-03T00:01:00.000Z',
-      }),
-    ]);
-    expect(summary.allowedActions).toContain('bypass_captcha');
-    expect(summary.allowedActions).not.toContain('challenge_user');
-  });
+      expect(summary.captchaChallenge).toEqual(
+        expect.objectContaining({
+          method: 'discord_image',
+          methodRevision: 2,
+          requestSource,
+          passEffect,
+          status: 'pending',
+          submissionCount: 2,
+          generation: 1,
+        })
+      );
+      expect(summary.captchaChallenge?.history).toEqual([
+        expect.objectContaining({
+          method: 'turnstile',
+          methodRevision: 0,
+          requestSource,
+          passEffect,
+          generation: 1,
+          presentedAt: '2026-06-03T00:01:00.000Z',
+        }),
+      ]);
+      expect(summary.allowedActions).toContain('bypass_captcha');
+      expect(summary.allowedActions).not.toContain('challenge_user');
+    }
+  );
 
   it('offers immediate retry when a pending challenge was not delivered', () => {
     const summary = parseCaseSummaryRow(

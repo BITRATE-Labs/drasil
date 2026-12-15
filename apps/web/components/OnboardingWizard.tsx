@@ -2,6 +2,8 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
+import { AdminChannelPrivacy } from './setup/AdminChannelPrivacy';
+import type { AdminChannelGrant } from '@/lib/setupDashboardService';
 import type { SetupChecklistItem, SetupReadinessStatus } from '@drasil/contracts';
 import { InboxActionForm, type InboxStateAction } from './inbox/InboxActionForm';
 import type { ModerationActionRequestSummary } from '@/lib/moderationActionRequestDataAdapter';
@@ -42,7 +44,7 @@ export function OnboardingWizard({
 }: {
   readonly action: InboxStateAction;
   readonly adminChannels: readonly Option[];
-  readonly adminChannelWarnings: Readonly<Record<string, readonly AdminChannelWarning[]>>;
+  readonly adminChannelWarnings: Readonly<Record<string, readonly AdminChannelGrant[]>>;
   readonly canApplySetup: boolean;
   readonly canPreserveProtectionModes: boolean;
   readonly channels: readonly Option[];
@@ -64,6 +66,7 @@ export function OnboardingWizard({
   const [submissionId] = useState(initialSubmissionId);
   const [showWarnings, setShowWarnings] = useState(true);
   const blockingIssues = checklist.filter((item) => item.status === 'error');
+  const adminAccess = adminChannelWarnings[values.adminChannelId] ?? [];
   const warningIssues = [
     ...checklist
       .filter(
@@ -73,10 +76,6 @@ export function OnboardingWizard({
           !item.key.startsWith('admin-channel-privacy-')
       )
       .map((item) => ({ key: item.key, detail: item.detail })),
-    ...(adminChannelWarnings[values.adminChannelId] ?? []).map((warning) => ({
-      key: `selected-admin-channel-privacy-${warning.key}`,
-      detail: warning.detail,
-    })),
     ...(reportChannelWarnings[values.reportInstructionsChannelId] ?? []).map((warning) => ({
       key: `selected-report-channel-${warning.key}`,
       detail: warning.detail,
@@ -321,7 +320,7 @@ export function OnboardingWizard({
               </dd>
             </div>
           </dl>
-          {showWarnings && warningIssues.length > 0 ? (
+          {showWarnings && (warningIssues.length > 0 || adminAccess.length > 0) ? (
             <div className="onboarding-issues">
               <div className="onboarding-warning-heading">
                 <strong>Review these warnings</strong>
@@ -334,6 +333,12 @@ export function OnboardingWizard({
                 </button>
               </div>
               <ul>
+                {adminAccess.length > 0 && (
+                  <li>
+                    <h3>Admin alert channel privacy</h3>
+                    <AdminChannelPrivacy grants={adminAccess} />
+                  </li>
+                )}
                 {warningIssues.map((issue) => (
                   <li key={issue.key}>{issue.detail}</li>
                 ))}

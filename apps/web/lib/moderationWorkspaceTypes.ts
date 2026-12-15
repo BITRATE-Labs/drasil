@@ -111,6 +111,13 @@ export const moderationActionRequestSummarySchema: z.ZodType<
     .optional(),
 });
 export const workspaceActionPolicySchema = z.object({
+  decisionProofs: z
+    .object({
+      ban_user: z.string().optional(),
+      kick_user: z.string().optional(),
+      ban_by_id: z.string().optional(),
+    })
+    .optional(),
   allowedActions: z.array(moderationInboxActionSchema).readonly(),
   canQueueCaseActions: z.boolean(),
   canOpenReportCases: z.boolean(),
@@ -124,6 +131,7 @@ export const securityCheckConfigurationSchema = z.object({
 });
 export type SecurityCheckConfiguration = z.infer<typeof securityCheckConfigurationSchema>;
 export const caseWorkspaceDataSchema = z.object({
+  protocolSource: z.enum(['report', 'trap', 'advertising']).optional(),
   securityCheckConfiguration: securityCheckConfigurationSchema.nullable().default(null),
   actorUserId: z.string().nullable().default(null),
   recoveryAttention: z.array(moderationInboxItemSchema).optional(),

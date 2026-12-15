@@ -21,7 +21,9 @@ vi.mock('next/navigation', () => ({
     throw Object.assign(new Error(path), { digest: 'NEXT_REDIRECT;replace' });
   },
 }));
+import { workspaceDecisionProof } from '@/lib/workspaceDecision';
 vi.mock('@/lib/session', () => ({
+  getSessionSecret: () => 'test-session-secret',
   getCurrentAdminSession: m.session,
   getCurrentDiscordToken: m.token,
 }));
@@ -49,6 +51,14 @@ function form(changes: Partial<Record<string, string>> = {}) {
     confirmAction: 'on',
     confirmedTargetUserId: 'user-1',
     confirmedRecordId: 'report-1',
+    decisionProof: workspaceDecisionProof({
+      guildId: 'guild-1',
+      actorId: 'admin-1',
+      action: 'ban_user',
+      kind: 'submitted_report',
+      recordId: 'report-1',
+      targetUserId: 'user-1',
+    }),
     reason: 'Reviewed spam',
     ...changes,
   }))
@@ -77,6 +87,26 @@ beforeEach(() => {
   m.queue.mockResolvedValue({ rows: [{ id: 'request-1', status: 'queued' }] });
 });
 describe('confirmed report ban', () => {
+  it('rejects an authorized actor switch before report ban submission', async () => {
+    const data = form();
+    m.session.mockResolvedValue({ userId: 'admin-2' });
+    expect(
+      await submitWorkspaceReportAction(
+        { guildId: 'guild-1', reportId: 'report-1', action: 'ban_user' },
+        data
+      )
+    ).toMatchObject({ kind: 'failed', message: expect.stringContaining('Review') });
+    expect(m.queue).not.toHaveBeenCalled();
+  });
+  it('rejects a forged decision even when the report and session remain eligible', async () => {
+    expect(
+      await submitWorkspaceReportAction(
+        { guildId: 'guild-1', reportId: 'report-1', action: 'ban_user' },
+        form({ decisionProof: 'edited' })
+      )
+    ).toMatchObject({ kind: 'failed' });
+    expect(m.queue).not.toHaveBeenCalled();
+  });
   it('reloads the report and queues its server-side target with a receipt', async () => {
     const data = form();
     data.set('targetUserId', 'attacker');

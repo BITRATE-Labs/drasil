@@ -1,5 +1,11 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
+import { fixtureTimestampIso } from '../lib/e2eFixtures';
+
+test.beforeEach(async ({ page }) => {
+  await page.clock.setFixedTime(new Date(fixtureTimestampIso));
+});
+
 type VisualScheme = 'light' | 'dark';
 
 const visualSchemes: readonly VisualScheme[] = ['light', 'dark'];
@@ -19,11 +25,17 @@ function platformSnapshotName(name: string, scheme: VisualScheme): string {
 
 async function expectVisualSchemes(page: Page, name: string): Promise<void> {
   await page.addStyleTag({ content: nextDevOverlayStyle });
+  // The installation check can scroll the sticky Settings header over the permission list.
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  });
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
   for (const scheme of visualSchemes) {
     await page.emulateMedia({ colorScheme: scheme });
     await expect
       .soft(page)
-      .toHaveScreenshot(platformSnapshotName(name, scheme), { fullPage: true });
+      .toHaveScreenshot(platformSnapshotName(name, scheme), { fullPage: true, caret: 'initial' });
   }
 }
 
@@ -56,7 +68,7 @@ async function expectElementVisualSchemes(
 test('landing page visual baseline @visual', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light' });
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: /shared protection/i })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /review reports and decide/i })).toBeVisible();
   await expectVisualSchemes(page, 'landing-page');
 });
 
@@ -99,7 +111,7 @@ test('admin guild list inbox entry visual baseline @visual', async ({ page }) =>
 test('report portal visual baseline @visual', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light' });
   await page.goto('/report');
-  await expect(page.getByRole('heading', { name: /report a server user/i })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /report a member/i })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Fixture Guild' })).toBeVisible();
   await expectVisualSchemes(page, 'report-portal');
 });
@@ -108,7 +120,11 @@ test('guild setup visual baseline @visual', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light' });
   await page.goto('/admin/guild/guild-1/setup');
   await expect(page.getByRole('heading', { name: /fixture guild/i })).toBeVisible();
+  const installation = page.locator('summary').getByText('Installation', { exact: true });
+  await installation.click();
   await expect(page.getByRole('heading', { name: /install drasil/i })).toBeVisible();
+  await installation.click();
+  await expect(page.getByText('Checked just now', { exact: true })).toBeVisible();
   await expectInboxLink(page, '/admin/guild/guild-1/inbox');
   await expectOperationsLink(page, '/admin/guild/guild-1/operations');
   await expectVisualSchemes(page, 'guild-setup');
