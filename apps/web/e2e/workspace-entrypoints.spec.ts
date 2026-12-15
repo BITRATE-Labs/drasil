@@ -124,6 +124,25 @@ for (const [section, failure] of [
 ] as const) {
   const destination = `/admin/guild/${id.guild}/${section}`;
 
+  test(`${section} sends an unauthorized moderator to the server picker without retrying`, async ({
+    page,
+  }) => {
+    await page.goto(`/admin/guild/${id.foreignGuild}/${section}`);
+    const notice = page.getByRole('alert');
+    await expect(notice.getByRole('heading', { name: 'Server access required' })).toBeVisible();
+    await expect(notice.getByRole('link', { name: 'Choose a server' })).toHaveAttribute(
+      'href',
+      '/admin'
+    );
+    await expect(page.getByText('Try again', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Sign in with Discord', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('navigation', { name: 'Workspace' })).toHaveCount(0);
+    await expect(page.getByText('Moderation test server', { exact: true })).toHaveCount(0);
+    expect(fixtures.calls).toEqual(['GET /users/@me/guilds']);
+    await notice.getByRole('link', { name: 'Choose a server' }).click();
+    await expect(page.getByRole('article').getByText('Moderation test server')).toBeVisible();
+  });
+
   test(`${section} waits for access before showing any server information`, async ({ page }) => {
     const release = fixtures.pauseDirectory();
     const status = page.getByRole('status').filter({ hasText: 'Checking your access' });

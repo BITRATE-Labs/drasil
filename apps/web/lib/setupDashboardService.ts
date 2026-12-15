@@ -26,6 +26,13 @@ import {
 import type { AdminSession } from './session';
 import { createSetupDataAdapter, type SetupDataAdapter } from './setupDataAdapter';
 
+export class GuildAccessDeniedError extends Error {
+  public constructor() {
+    super('You do not have permission to manage this guild.');
+    this.name = 'GuildAccessDeniedError';
+  }
+}
+
 export interface ManageableGuild {
   readonly id: string;
   readonly name: string;
@@ -733,7 +740,7 @@ export class SetupDashboardService {
       return guild.id === guildId && canManageGuild(guild.permissions, guild.owner);
     });
     if (!manageableGuild) {
-      throw new Error('You do not have permission to manage this guild.');
+      throw new GuildAccessDeniedError();
     }
     return manageableGuild;
   }

@@ -136,6 +136,20 @@ export function recordReadDependency(
   }
 }
 
+// The shell may already have streamed with HTTP 200. A successful directory read
+// can still deny access to the selected server. Keep this outcome free of identifiers.
+export function recordDirectoryDenial(
+  sink: (line: string) => void = (line) => console.info(line)
+): void {
+  try {
+    sink(
+      JSON.stringify({ event: 'workspace_access', source: 'directory', outcome: 'access_denied' })
+    );
+  } catch {
+    // A failed diagnostic must not change the access decision.
+  }
+}
+
 /** Processing failure, separate from read transport failures and raw quarantined data. */
 export function reportAnalysisFailure(value: unknown): 'invalid_metadata' | null {
   return value === 'invalid_metadata' ? value : null;

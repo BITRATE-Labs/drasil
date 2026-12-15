@@ -3,6 +3,8 @@ import { Suspense, type ReactNode } from 'react';
 import { PublicShell } from '@/components/workspace/PublicShell';
 import styles from '@/components/workspace/ServerList.module.css';
 import { DiscordApiError } from '@/lib/discordApi';
+import { GuildAccessDeniedError } from '@/lib/setupDashboardService';
+import { recordDirectoryDenial } from '@/lib/readDiagnostics';
 
 interface DirectoryProps<T> {
   readonly returnTo: string;
@@ -35,12 +37,28 @@ async function DirectoryResult<T>({ returnTo, load, children }: DirectoryProps<T
   try {
     result = await load();
   } catch (error) {
-    const denied =
+    if (error instanceof GuildAccessDeniedError) {
+      recordDirectoryDenial();
+      return (
+        <Notice returnTo={returnTo}>
+          <div className={styles.empty} role="alert">
+            <h1>Server access required</h1>
+            <p className="muted">
+              You need to own this server or have Administrator or Manage Server permission.
+            </p>
+            <a className="button" href="/admin">
+              Choose a server
+            </a>
+          </div>
+        </Notice>
+      );
+    }
+    const needsSignIn =
       error instanceof DiscordApiError && (error.status === 401 || error.status === 403);
     const unavailable =
       error instanceof ReadDependencyUnavailableError ||
       (error instanceof DiscordApiError && error.status >= 500);
-    if (!denied && !unavailable) throw error;
+    if (!needsSignIn && !unavailable) throw error;
 
     const picker = returnTo === '/admin';
     const Heading = picker ? 'h2' : 'h1';
@@ -51,9 +69,9 @@ async function DirectoryResult<T>({ returnTo, load, children }: DirectoryProps<T
     return (
       <Notice returnTo={returnTo}>
         <div className={styles.empty} role="alert">
-          <Heading>{denied ? 'Sign in again to check your access' : title}</Heading>
-          <a className="button" href={denied ? directorySignIn(returnTo) : returnTo}>
-            {denied ? 'Sign in with Discord' : 'Try again'}
+          <Heading>{needsSignIn ? 'Sign in again to check your access' : title}</Heading>
+          <a className="button" href={needsSignIn ? directorySignIn(returnTo) : returnTo}>
+            {needsSignIn ? 'Sign in with Discord' : 'Try again'}
           </a>
         </div>
       </Notice>
