@@ -5,7 +5,7 @@ import {
   CASE_REVIEW_DIGEST_NEXT_CUSTOM_ID,
   CASE_REVIEW_DIGEST_OPEN_CUSTOM_ID,
 } from './caseReviewDigestCustomIds';
-import type { CaseReviews, PendingReview } from './caseReviewQueue';
+import { trapReview, type CaseReviews, type PendingReview } from './caseReviewQueue';
 import { buildAdminCaseDetailUrl, buildAdminModerationInboxUrl } from './publicWebLinks';
 
 const MAX_VISIBLE_CASES = 3;
@@ -19,7 +19,7 @@ const reviewCopy: Record<CaseReviewReason, [string, string]> = {
   ],
   check_delivery: [
     'Security check delivery failed',
-    'Check the case thread and retry the security check when ready.',
+    'Check delivery status and review the case before deciding access.',
   ],
   trap_alert: ['Trap-role check needs staff · Staff alert failed', TRAP_REVIEW_INSTRUCTION],
   trap_review: ['Trap-role check needs staff', TRAP_REVIEW_INSTRUCTION],
@@ -76,9 +76,17 @@ export function reviewOptionDescription(
     .join(' · ');
 }
 
-export function reviewInstruction(review: PendingReview): string {
+export function caseRoleDescription(event: VerificationEvent): string {
+  return trapReview(event) === 'restriction_unconfirmed'
+    ? reviewCopy.restriction_unconfirmed.join('. ')
+    : 'Case role: applied while this case is open.';
+}
+
+export function reviewInstruction(review: PendingReview, retryOffered = false): string {
   if (review.item.departed)
     return 'Member left or was removed. Check the evidence and decide whether to close the case.';
+  if (review.reason === 'check_delivery' && retryOffered)
+    return 'Check the case thread and retry the security check when ready.';
   return reviewCopy[review.reason][1];
 }
 

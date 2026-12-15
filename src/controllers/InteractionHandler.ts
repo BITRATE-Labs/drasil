@@ -95,6 +95,7 @@ import {
 } from '../utils/caseReviewDigestCustomIds';
 import { isReviewable, type PendingReview } from '../utils/caseReviewQueue';
 import {
+  caseRoleDescription,
   reviewDescription,
   reviewOptionDescription,
   reviewInstruction,
@@ -748,11 +749,10 @@ export class InteractionHandler implements IInteractionHandler {
       parsed.verificationEventId ??
       (await this.resolveCaseControlBinding(interaction, guildId, parsed.userId));
     parsed = { ...parsed, verificationEventId: selectedCaseId };
-    const selectedCase = review
-      ? await this.verificationEventRepository.findById(selectedCaseId, {
-          includeReviewCheck: true,
-        })
-      : await this.verificationEventRepository.findById(selectedCaseId);
+    // Use a single case and challenge snapshot for the instructions and the control IDs.
+    const selectedCase = await this.verificationEventRepository.findById(selectedCaseId, {
+      includeReviewCheck: true,
+    });
     if (
       review &&
       (!isReviewable(selectedCase, guildId) ||
@@ -773,7 +773,7 @@ export class InteractionHandler implements IInteractionHandler {
       throw new Error('The case menu is no longer bound to a stored case.');
     }
     const activeCase = selectedCase.status === VerificationStatus.PENDING ? selectedCase : null;
-    const captchaCase = activeCase;
+    let retryOffered = false;
     const serverConfig = await this.configService.getServerConfig(guildId);
     const accountQuarantineEnabled = getAccountQuarantineSettings(serverConfig.settings).enabled;
     const captchaSettings = getCaptchaSettings(serverConfig.settings);
@@ -844,20 +844,16 @@ export class InteractionHandler implements IInteractionHandler {
           );
           if (
             this.captchaChallengeService &&
-            captchaCase?.case_kind !== CaseKind.COMPROMISED_ACCOUNT
+            activeCase.case_kind !== CaseKind.COMPROMISED_ACCOUNT
           ) {
-            const captchaChallenge = captchaCase
-              ? await this.captchaChallengeService.findByCaseId(captchaCase.id)
-              : null;
-            const captchaParsed = captchaCase
-              ? { ...parsed, verificationEventId: captchaCase.id }
-              : parsed;
+            const captchaChallenge = activeCase.captcha_challenges;
+            const captchaParsed = { ...parsed, verificationEventId: activeCase.id };
             if (
               !alreadyBanned &&
               captchaSettings.method !== 'none' &&
               captchaSettings.mode !== 'off'
             ) {
-              if (captchaCase && !captchaChallenge) {
+              if (captchaChallenge === null) {
                 actionButtons.push(
                   this.adminActionButton(
                     captchaParsed,
@@ -875,6 +871,7 @@ export class InteractionHandler implements IInteractionHandler {
                   (captchaChallenge.status === CaptchaChallengeStatus.PENDING &&
                     Boolean(captchaChallenge.delivery_error_code)))
               ) {
+                retryOffered = true;
                 actionButtons.push(
                   this.adminActionButton(
                     {
@@ -890,7 +887,6 @@ export class InteractionHandler implements IInteractionHandler {
               }
             }
             if (
-              captchaCase &&
               captchaChallenge &&
               (captchaChallenge.status === CaptchaChallengeStatus.PENDING ||
                 captchaChallenge.status === CaptchaChallengeStatus.FAILED ||
@@ -964,7 +960,7 @@ export class InteractionHandler implements IInteractionHandler {
     const userLabel = await this.resolveUserDisplayLabel(guildId, parsed.userId);
     const details = [`Admin actions for ${userLabel}.`];
     if (review) {
-      details.push(reviewDescription(review) + '. ' + reviewInstruction(review));
+      details.push(reviewDescription(review) + '. ' + reviewInstruction(review, retryOffered));
       const link = reviewLink(review, adminChannelId);
       if (link) details.push(link);
       const offer = this.application?.caseReviews.offer(interaction.user.id, review);
@@ -984,7 +980,7 @@ export class InteractionHandler implements IInteractionHandler {
         details.push(
           memberLeft
             ? 'Membership: left or removed. Use Ban by ID if moderation should continue, or Close No Action if no action is needed.'
-            : 'Case role: applied while this case is open.'
+            : caseRoleDescription(activeCase)
         );
       }
       const latestCaseLinks = this.formatVerificationCaseLinks(

@@ -1152,22 +1152,82 @@ describe('InteractionHandler (unit)', () => {
       expect(verificationEventRepository.scheduleCaseReview).not.toHaveBeenCalled();
     });
 
+    const failedCheck = {
+      id: 'check',
+      generation: 1,
+      request_source: CaptchaChallengeRequestSource.AUTOMATIC_TRAP_ROLE,
+      pass_effect: CaptchaChallengePassEffect.EVIDENCE_ONLY,
+      status: CaptchaChallengeStatus.PENDING,
+      delivered_at: null,
+      delivery_error_code: 'discord_delivery_failed',
+    };
+    const failedCase = {
+      ...buildVerificationEvent('ver-trap', 'trap-user', new Date()),
+      metadata: { trap_check: { effect: 'delivery_failed', challenge_id: 'check', generation: 1 } },
+      captcha_challenges: failedCheck,
+    };
+
+    it.each([
+      { mode: 'manual', error: null },
+      { mode: 'off', error: 'discord_delivery_failed' },
+    ])(
+      'reviews delivery without offering a retry for $mode and $error',
+      async ({ mode, error }) => {
+        const check = { ...failedCheck, delivery_error_code: error };
+        const event = { ...failedCase, captcha_challenges: check };
+        verificationEventRepository.findReviewablePendingByServer.mockResolvedValue([event]);
+        verificationEventRepository.findById.mockResolvedValue(event);
+        (configService.getServerConfig as jest.Mock).mockResolvedValue({
+          settings: { captcha_mode: mode },
+        });
+        const handler = createHandler({
+          captchaChallengeService: {
+            findByCaseId: jest.fn().mockResolvedValue(check),
+          } as unknown as ICaptchaChallengeService,
+        });
+        const interaction = button(next);
+
+        await handler.handleButtonInteraction(interaction);
+
+        const { payload, buttons } = readResponse(interaction);
+        expect(payload.content).toContain('Security check delivery failed.');
+        expect(payload.content).toMatch(/delivery status.*review the case/i);
+        expect(payload.content).not.toMatch(/retry/i);
+        expect(buttons).not.toContainEqual(
+          expect.objectContaining({ label: 'Retry Security Check' })
+        );
+      }
+    );
+
+    it('builds the retry and its instruction from one validated challenge generation', async () => {
+      verificationEventRepository.findReviewablePendingByServer.mockResolvedValue([failedCase]);
+      verificationEventRepository.findById.mockResolvedValue(failedCase);
+      (configService.getServerConfig as jest.Mock).mockResolvedValue({
+        settings: { captcha_mode: 'manual' },
+      });
+      const findByCaseId = jest.fn().mockResolvedValue({ ...failedCheck, generation: 2 });
+      const handler = createHandler({
+        captchaChallengeService: { findByCaseId } as unknown as ICaptchaChallengeService,
+      });
+      const current = button(next);
+
+      await handler.handleButtonInteraction(current);
+
+      const { payload, buttons } = readResponse(current);
+      expect(payload.content).toContain('retry the security check');
+      expect(buttons).toContainEqual(
+        expect.objectContaining({
+          label: 'Retry Security Check',
+          custom_id: 'admin_actions:cpr:c:trap-user:check:1',
+        })
+      );
+      expect(findByCaseId).not.toHaveBeenCalled();
+    });
+
     it('shows the current failed check and rejects a replacement during selection', async () => {
       const handler = createHandler();
-      const check = {
-        id: 'check',
-        generation: 1,
-        request_source: CaptchaChallengeRequestSource.AUTOMATIC_TRAP_ROLE,
-        pass_effect: CaptchaChallengePassEffect.EVIDENCE_ONLY,
-        status: CaptchaChallengeStatus.PENDING,
-        delivered_at: null,
-        delivery_error_code: 'discord_delivery_failed',
-      };
-      const event = {
-        ...buildVerificationEvent('ver-trap', 'trap-user', new Date()),
-        metadata: { trap_check: { effect: 'delivery_failed' } },
-        captcha_challenges: check,
-      };
+      const event = failedCase;
+      const check = failedCheck;
       verificationEventRepository.findReviewablePendingByServer.mockResolvedValue([event]);
       verificationEventRepository.findById.mockResolvedValueOnce(event).mockResolvedValueOnce({
         ...event,
@@ -1183,7 +1243,7 @@ describe('InteractionHandler (unit)', () => {
       await handler.handleButtonInteraction(current);
       const text = readResponse(current).payload.content;
       expect(text).toContain('Security check delivery failed.');
-      expect(text).toContain('retry the security check');
+      expect(text).toMatch(/delivery status.*review the case/i);
       const replaced = button(next);
       await handler.handleButtonInteraction(replaced);
       expect(readResponse(replaced).payload.content).toContain('This case changed.');
@@ -1596,6 +1656,29 @@ describe('InteractionHandler (unit)', () => {
     );
   });
 
+  it('warns about an unconfirmed restriction from the linked case menu', async () => {
+    const event = {
+      ...buildVerificationEvent('ver-1', 'user-1'),
+      metadata: { trap_check_hold: { effect: 'held', reason: 'trap_compensation_failed' } },
+    };
+    verificationEventRepository.findById.mockResolvedValue(event);
+    const interaction = buildInteraction(
+      buildAdminActionCustomId('menu', 'case', 'user-1', undefined, 'ver-1'),
+      'guild-1',
+      { id: 'admin-2' } as User
+    );
+    grantOnlyModerationPermission(interaction);
+
+    await createHandler().handleButtonInteraction(interaction);
+
+    const response = (interaction.reply as jest.Mock).mock.calls[0][0];
+    expect(response.content).toContain('Restriction unconfirmed.');
+    expect(response.content).toMatch(/access now.*restrictions/i);
+    expect(response.content).not.toContain('Case role: applied');
+    expect(userModerationService.applyCaseRole).not.toHaveBeenCalled();
+    expect(userModerationService.verifyUser).not.toHaveBeenCalled();
+  });
+
   it('shows case kick action to kick-only moderators by default', async () => {
     const activeCase = buildVerificationEvent('ver-1', 'user-1');
     verificationEventRepository.findActiveByUserAndServer.mockResolvedValue(activeCase);
@@ -1619,7 +1702,21 @@ describe('InteractionHandler (unit)', () => {
     { captcha_mode: 'manual' as const },
     { captcha_method: 'none' as const, captcha_mode: 'suspicious_join' as const },
   ])('binds CAPTCHA controls to the selected case while disabled=%j', async (settings) => {
-    const selectedCase = buildVerificationEvent('ver-selected', 'user-1');
+    const selectedCase = {
+      ...buildVerificationEvent('ver-selected', 'user-1'),
+      captcha_challenges:
+        settings.captcha_method === 'none'
+          ? {
+              id: 'challenge-1',
+              generation: 1,
+              status: CaptchaChallengeStatus.PENDING,
+              request_source: CaptchaChallengeRequestSource.MODERATOR,
+              pass_effect: CaptchaChallengePassEffect.EVIDENCE_ONLY,
+              delivered_at: null,
+              delivery_error_code: null,
+            }
+          : null,
+    };
     const newestCase = buildVerificationEvent('ver-newest', 'user-1');
     verificationEventRepository.findActiveByUserAndServer.mockResolvedValue(newestCase);
     verificationEventRepository.findById.mockResolvedValue(selectedCase);
@@ -1628,14 +1725,8 @@ describe('InteractionHandler (unit)', () => {
       settings,
     });
     const captchaChallengeService = {
-      findByCaseId: jest
-        .fn()
-        .mockResolvedValue(
-          settings.captcha_method === 'none'
-            ? { id: 'challenge-1', generation: 1, status: 'pending' }
-            : null
-        ),
-    } as any;
+      findByCaseId: jest.fn(),
+    } as unknown as ICaptchaChallengeService;
     const handler = createHandler({ captchaChallengeService });
     const interaction = buildInteraction(
       buildAdminActionCustomId('menu', 'case', 'user-1', undefined, 'ver-selected'),
@@ -1646,9 +1737,12 @@ describe('InteractionHandler (unit)', () => {
 
     await handler.handleButtonInteraction(interaction);
 
-    expect(verificationEventRepository.findById).toHaveBeenCalledWith('ver-selected');
-    expect(captchaChallengeService.findByCaseId).toHaveBeenCalledWith('ver-selected');
-    const response = (interaction.reply as jest.Mock).mock.calls[0][0] as any;
+    expect(verificationEventRepository.findById).toHaveBeenCalledWith('ver-selected', {
+      includeReviewCheck: true,
+    });
+    expect(captchaChallengeService.findByCaseId).not.toHaveBeenCalled();
+    const response = (interaction.reply as jest.Mock).mock.calls[0][0];
+    expect(response.content).toContain('Case role: applied while this case is open.');
     const buttons = response.components.flatMap(
       (row: { toJSON(): { components: any[] } }) => row.toJSON().components
     );

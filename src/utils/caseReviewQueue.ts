@@ -49,9 +49,9 @@ function metadataRecord(value: unknown): Record<string, unknown> {
     : {};
 }
 
-function trapReview(
+export function trapReview(
   event: VerificationEvent,
-  metadata: Record<string, unknown>
+  metadata: Record<string, unknown> = metadataRecord(event.metadata)
 ): CaseReviewFailure | 'trap_review' | undefined {
   const hold = metadataRecord(metadata.trap_check_hold);
   const receipt = metadataRecord(metadata.trap_check);
@@ -81,8 +81,12 @@ function trapReview(
   )
     return 'check_delivery';
 
-  // Pre-issue holds have no challenge. Suppress them once a replacement reaches the member.
-  if (held && (bound ? matches(hold) : awaitingDelivery))
+  // Cancelling an undelivered replacement does not complete a pre-issue handoff.
+  const stillHeld =
+    !current?.delivered_at &&
+    current?.status !== CaptchaChallengeStatus.BYPASSED &&
+    current?.status !== CaptchaChallengeStatus.PASSED;
+  if (held && (bound ? matches(hold) : stillHeld))
     return hold.staff_notice === 'failed' ? 'trap_alert' : 'trap_review';
   if (
     current?.status === CaptchaChallengeStatus.PASSED &&

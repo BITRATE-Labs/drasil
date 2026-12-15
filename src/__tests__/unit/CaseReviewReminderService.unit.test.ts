@@ -614,11 +614,47 @@ describe('CaseReviewReminderService (unit)', () => {
     );
     expect(queue.actionable.map(({ item }) => item.id)).toEqual(['b', 'c', 'd', 'a', 'f']);
     expect(reviewInstruction(queue.actionable[0])).toMatch(/access now.*restriction/i);
-    expect(reviewInstruction(queue.actionable[1])).toMatch(/retry the security check/i);
+    expect(reviewInstruction(queue.actionable[1])).toMatch(/delivery status.*review the case/i);
     expect(reviewInstruction(queue.actionable[4])).toMatch(/evidence.*access/i);
     expect(reviewOptionDescription(queue.actionable[1], new Map())).toBe(
       'Security check delivery failed'
     );
+  });
+
+  it('keeps a failed staff alert actionable when an undelivered replacement is cancelled', () => {
+    const now = new Date();
+    const metadata = {
+      trap_check_hold: { decision: 'staff', effect: 'held', staff_notice: 'failed' },
+    };
+    const check = {
+      id: 'replacement',
+      generation: 2,
+      request_source: CaptchaChallengeRequestSource.MODERATOR,
+      pass_effect: CaptchaChallengePassEffect.EVIDENCE_ONLY,
+      status: CaptchaChallengeStatus.CANCELLED,
+      delivered_at: null,
+      delivery_error_code: null,
+    };
+    const queue = pendingCaseReviews(
+      'guild-1',
+      [
+        { ...buildPendingCase(now, metadata, { id: 'cancelled' }), captcha_challenges: check },
+        {
+          ...buildPendingCase(now, metadata, { id: 'delivered' }),
+          captcha_challenges: { ...check, delivered_at: now },
+        },
+        {
+          ...buildPendingCase(now, metadata, { id: 'bypassed' }),
+          captcha_challenges: { ...check, status: CaptchaChallengeStatus.BYPASSED },
+        },
+      ],
+      getCaseReviewReminderSettings(),
+      now.getTime()
+    );
+
+    expect(queue.actionable.map(({ item }) => item.id)).toEqual(['cancelled']);
+    expect(reviewOptionDescription(queue.actionable[0], new Map())).toContain('Staff alert failed');
+    expect(queue.waiting).toHaveLength(2);
   });
 
   it('uses the current check after a retry, repair, cancellation or held pass', () => {
@@ -702,8 +738,8 @@ describe('CaseReviewReminderService (unit)', () => {
       'staff-pass',
     ]);
     expect(reviewInstruction(queue.actionable[0])).toMatch(/access now/);
-    expect(reviewInstruction(queue.actionable[1])).toMatch(/retry the security check/i);
-    expect(reviewInstruction(queue.actionable[2])).toMatch(/retry the security check/i);
+    expect(reviewInstruction(queue.actionable[1])).toMatch(/delivery status.*review the case/i);
+    expect(reviewInstruction(queue.actionable[2])).toMatch(/delivery status.*review the case/i);
     expect(reviewInstruction(queue.actionable[3])).toMatch(/evidence.*access/i);
     expect(queue.waiting).toHaveLength(8);
   });
