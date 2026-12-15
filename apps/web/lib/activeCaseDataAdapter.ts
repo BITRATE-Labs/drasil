@@ -207,6 +207,19 @@ interface DiscordSurfaceInput {
   readonly messageId?: string | null;
 }
 
+// A passed check alone is not an automatic decision. Staff can verify the same case later.
+function verificationSource(row: CaseSummaryRow): CaseSummary['verificationSource'] {
+  if (row.status !== 'verified') return;
+  if (row.resolved_by === 'drasil:captcha') return 'security_check';
+  if (
+    row.last_action_type === 'verify' &&
+    row.resolved_by &&
+    row.resolved_by === row.last_actor_id &&
+    /^\d{17,20}$/.test(row.resolved_by)
+  )
+    return 'moderator';
+}
+
 const ACTIONS_BY_PRESENCE_STATE: Partial<Record<CasePresenceState, CaseAction[]>> = {
   banned: ['view_history', 'sync_existing_ban'],
   kicked: ['view_history'],
@@ -488,19 +501,6 @@ function appendRefreshNotificationAction(
     actionList.push('refresh_notification');
   }
   return actionList;
-}
-
-// A passed check alone is not an automatic decision. Staff can verify the same case later.
-function verificationSource(row: CaseSummaryRow): CaseSummary['verificationSource'] {
-  if (row.status !== 'verified') return;
-  if (row.resolved_by === 'drasil:captcha') return 'security_check';
-  if (
-    row.last_action_type === 'verify' &&
-    row.resolved_by &&
-    row.resolved_by === row.last_actor_id &&
-    /^\d{17,20}$/.test(row.resolved_by)
-  )
-    return 'moderator';
 }
 
 export function parseCaseSummaryRow(row: CaseSummaryRow, now = new Date()): CaseSummary {

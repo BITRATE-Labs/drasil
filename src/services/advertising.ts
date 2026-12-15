@@ -361,6 +361,31 @@ const fraudSignals = new Set([
 ]);
 const independentSignals = new Set([...fraudSignals, 'mass_mention', 'harassment']);
 
+function independentRisk(analysis: GPTProfileAnalysis | JevProfileAnalysis | undefined): {
+  flagged: boolean;
+  fraud: boolean;
+} {
+  const flagged =
+    analysis?.result === 'SUSPICIOUS' &&
+    analysis.reasonCodes.some((code) => independentSignals.has(code));
+  return { flagged, fraud: flagged && analysis.reasonCodes.some((code) => fraudSignals.has(code)) };
+}
+
+// Without a bound pitch citation, profile context alone cannot identify the current post.
+function messageOnlyConcern(
+  scan: AdvertisingScan,
+  gpt: GPTProfileAnalysis,
+  independent: boolean
+): boolean {
+  return (
+    gpt.result === 'SUSPICIOUS' &&
+    !independent &&
+    gpt.primarySignal === 'message_content' &&
+    scan.source.history?.length === 0 &&
+    scan.source.channel.length === 0
+  );
+}
+
 export function separatePromotion(
   scan: AdvertisingScan | undefined,
   gpt: GPTProfileAnalysis,
@@ -384,22 +409,16 @@ export function separatePromotion(
     return { gptFlagged: gptSuspicious, jevFlagged: jevSuspicious && !profilePromotion };
 
   // A missing assessment is not an unrelated verdict. Keep only independent risks actionable.
-  const gptFlagged = gptSuspicious && gpt.reasonCodes.some((code) => independentSignals.has(code));
-  const jevFlagged = jevSuspicious && jev.reasonCodes.some((code) => independentSignals.has(code));
-  const fraud =
-    (gptFlagged && gpt.reasonCodes.some((code) => fraudSignals.has(code))) ||
-    (jevFlagged && jev.reasonCodes.some((code) => fraudSignals.has(code)));
+  const { flagged: gptFlagged, fraud: gptFraud } = independentRisk(gpt);
+  const { flagged: jevFlagged, fraud: jevFraud } = independentRisk(jev);
+  const fraud = gptFraud || jevFraud;
   const ambiguous =
     (gptSuspicious && !gptFlagged) ||
     (jevSuspicious && !jevFlagged && !profilePromotion && !currentPromotion);
-  // Without a bound pitch citation, profile context alone cannot identify the current post.
-  const onlyMessageConcern =
-    gptSuspicious &&
-    !gptFlagged &&
-    gpt.primarySignal === 'message_content' &&
-    scan.source.history?.length === 0 &&
-    scan.source.channel.length === 0;
-  if (!scan.evidence[0].text || (!currentPromotion && !gpt.advertising && !onlyMessageConcern))
+  if (
+    !scan.evidence[0].text ||
+    (!currentPromotion && !gpt.advertising && !messageOnlyConcern(scan, gpt, gptFlagged))
+  )
     return { gptFlagged, jevFlagged };
   let observation: AdvertisingObservation =
     gpt.isFallback || !gpt.advertising ? { kind: 'unavailable' } : gpt.advertising;

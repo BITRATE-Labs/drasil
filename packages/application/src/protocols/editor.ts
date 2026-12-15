@@ -7,6 +7,7 @@ import {
   PROTOCOL_GUIDANCE_LIMIT,
   type ProtocolChannel,
   type ProtocolEdit,
+  type ProtocolRule,
   type ProtocolState,
 } from './model';
 
@@ -184,57 +185,49 @@ export function protocolChannelSelection(
   return { explicit, matches };
 }
 
-// Match complete requests only. Guidance is data for contextual assessment and never an action.
-export function resolveProtocolEdit(
-  state: ProtocolState,
-  request: ProtocolEditRequest,
-  channels: readonly ProtocolChannel[]
-): ProtocolEditResult {
-  const input = protocolEditRequestSchema.safeParse(request);
-  if (!input.success) return unsupported;
-  const { text, pass, channelId, invitedReplies, repeat } = input.data;
-  const sentence = text
-    .toLowerCase()
-    .replace(/’/g, "'")
-    .replace(/\s+/g, ' ')
-    .replace(/^please,? /, '')
-    .replace(/[.!]$/, '')
-    .trim();
-  const rule = currentProtocol(state).rule;
+const directRequest = (
+  sentence: string,
+  text: string,
+  pass: ProtocolEditRequest['pass'],
+  rule: ProtocolRule
+): ProtocolEditResult | null => {
   const existing = rule.advertising;
-  if (!channelId && !invitedReplies && !repeat) {
-    const decision = trapRequest(sentence, pass, rule.trap === 'manual');
-    if (decision) return decision;
-    if (existing) {
-      const replies = /^allow invited replies$/.test(sentence)
-        ? 'allow'
-        : /^(?:send invited replies to staff|review invited replies)$/.test(sentence)
-          ? 'review'
-          : null;
-      if (replies)
-        return {
-          kind: 'edit',
-          edit: { kind: 'advertising', ...existing, invitedReplies: replies },
-        };
-    }
-    if (/^guidance:\s*\S/i.test(text)) {
-      const guidance = text.slice('guidance:'.length).trim();
-      return guidance.length <= PROTOCOL_GUIDANCE_LIMIT
-        ? { kind: 'edit', edit: { kind: 'guidance', text: guidance } }
-        : unsupported;
-    }
-    if (
-      /^(?:handle advertising manually|(?:stop applying|disable) the advertising exception)$/.test(
-        sentence
-      )
+  const decision = trapRequest(sentence, pass, rule.trap === 'manual');
+  if (decision) return decision;
+  if (existing) {
+    const replies = /^allow invited replies$/.test(sentence)
+      ? 'allow'
+      : /^(?:send invited replies to staff|review invited replies)$/.test(sentence)
+        ? 'review'
+        : null;
+    if (replies)
+      return {
+        kind: 'edit',
+        edit: { kind: 'advertising', ...existing, invitedReplies: replies },
+      };
+  }
+  if (/^guidance:\s*\S/i.test(text)) {
+    const guidance = text.slice('guidance:'.length).trim();
+    return guidance.length <= PROTOCOL_GUIDANCE_LIMIT
+      ? { kind: 'edit', edit: { kind: 'guidance', text: guidance } }
+      : unsupported;
+  }
+  if (
+    /^(?:handle advertising manually|(?:stop applying|disable) the advertising exception)$/.test(
+      sentence
     )
-      return { kind: 'edit', edit: { kind: 'manualAdvertising' } };
-  }
-  if (pass) return unsupported;
-  if (!channelId && !invitedReplies) {
-    const threshold = repeatRequest(sentence, repeat, existing?.repeat);
-    if (threshold) return threshold;
-  }
+  )
+    return { kind: 'edit', edit: { kind: 'manualAdvertising' } };
+
+  return null;
+};
+
+function advertisingRequest(
+  input: ProtocolEditRequest,
+  channels: readonly ProtocolChannel[],
+  existing: ProtocolRule['advertising']
+): ProtocolEditResult {
+  const { text, channelId, invitedReplies, repeat } = input;
   const selection = protocolChannelSelection(text, channels);
   if (!selection || (existing && (invitedReplies || repeat))) return unsupported;
   const { explicit, matches } = selection;
@@ -278,4 +271,34 @@ export function resolveProtocolEdit(
       repeat: threshold,
     },
   };
+}
+
+// Match complete requests only. Guidance is data for contextual assessment and never an action.
+export function resolveProtocolEdit(
+  state: ProtocolState,
+  request: ProtocolEditRequest,
+  channels: readonly ProtocolChannel[]
+): ProtocolEditResult {
+  const input = protocolEditRequestSchema.safeParse(request);
+  if (!input.success) return unsupported;
+  const { text, pass, channelId, invitedReplies, repeat } = input.data;
+  const sentence = text
+    .toLowerCase()
+    .replace(/’/g, "'")
+    .replace(/\s+/g, ' ')
+    .replace(/^please,? /, '')
+    .replace(/[.!]$/, '')
+    .trim();
+  const rule = currentProtocol(state).rule;
+  const existing = rule.advertising;
+  if (!channelId && !invitedReplies && !repeat) {
+    const direct = directRequest(sentence, text, pass, rule);
+    if (direct) return direct;
+  }
+  if (pass) return unsupported;
+  if (!channelId && !invitedReplies) {
+    const threshold = repeatRequest(sentence, repeat, existing?.repeat);
+    if (threshold) return threshold;
+  }
+  return advertisingRequest(input.data, channels, existing);
 }

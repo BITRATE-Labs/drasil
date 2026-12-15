@@ -143,6 +143,15 @@ describe('advertising', () => {
     }
   );
 
+  it('keeps earlier pitch evidence when an invitation cannot be verified', () => {
+    expect(
+      evaluateAdvertising(advertising(), {
+        ...ad,
+        assessment: { ...pitch, invitationId: invitation.id },
+      })
+    ).toMatchObject({ outcome: 'staff', evidenceIds: [message.id, prior.id] });
+  });
+
   it('keeps a verified invitation for explicit review', () => {
     const state = advertising();
     const review = publish(state, {

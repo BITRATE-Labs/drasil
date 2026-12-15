@@ -329,6 +329,25 @@ export function trapReleaseMarker(
   };
 }
 
+function isRestrictedTrapCase(
+  gate: ReturnType<typeof getRoleGateSettings>,
+  row: TrapEvidence,
+  serverId: string
+): boolean {
+  const roles = [
+    row.case_role_id,
+    row.role_id,
+    ...(gate.memberAccessRoleId ? [gate.memberAccessRoleId] : []),
+  ];
+  return (
+    gate.enabled &&
+    gate.honeypotResponseMode === 'restrict' &&
+    row.role_id === gate.honeypotRoleId &&
+    !roles.includes(serverId) &&
+    new Set(roles).size === roles.length
+  );
+}
+
 export async function reviewTrapCheck(
   tx: Prisma.TransactionClient,
   target: TrapCheckTarget,
@@ -351,11 +370,6 @@ export async function reviewTrapCheck(
     (settings.data.member_access_role_id != null && !gate.memberAccessRoleId)
   )
     return unavailable;
-  const roles = [
-    row.case_role_id,
-    row.role_id,
-    ...(gate.memberAccessRoleId ? [gate.memberAccessRoleId] : []),
-  ];
   const binding: TrapCheckBinding = {
     serverId: target.serverId,
     userId: target.userId,
@@ -390,12 +404,7 @@ export async function reviewTrapCheck(
     revision: row.revision,
     identityCurrent: row.identity_current,
     evidenceCurrent: generationCurrent,
-    trapRoleCase:
-      gate.enabled &&
-      gate.honeypotResponseMode === 'restrict' &&
-      row.role_id === gate.honeypotRoleId &&
-      !roles.includes(target.serverId) &&
-      new Set(roles).size === roles.length,
+    trapRoleCase: isRestrictedTrapCase(gate, row, target.serverId),
     checkReady: check.mode !== 'off',
     otherCase: row.other_case,
     otherSignal: row.other_signal,

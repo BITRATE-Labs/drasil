@@ -1381,6 +1381,7 @@ integration('Trap check admission and release', () => {
     'stale phase',
     'failed provider',
     'missing prior attempt',
+    'attempt before delivery',
   ])('rejects %s at release', async (reason) => {
     const { target, completion } = await pass();
     if (reason === 'no attempt') await prisma.captcha_challenge_attempts.deleteMany();
@@ -1388,6 +1389,16 @@ integration('Trap check admission and release', () => {
       await prisma.captcha_challenge_attempts.updateMany({
         data: { provider_error_codes: ['failed'] },
       });
+    if (reason === 'attempt before delivery') {
+      expect(
+        await prisma.$executeRaw`
+        UPDATE captcha_challenge_attempts a
+        SET created_at = c.delivered_at - interval '1 second'
+        FROM captcha_challenges c
+        WHERE a.captcha_challenge_id = c.id AND c.id = ${target.challengeId}::uuid
+      `
+      ).toBe(1);
+    }
     if (reason === 'missing prior attempt')
       await prisma.captcha_challenge_attempts.updateMany({ data: { submission_number: 2 } });
     if (reason === 'wrong member')

@@ -124,6 +124,38 @@ export function evaluateTrapRole(
   return decideTrap(activeRule(policy.data), evidence.data);
 }
 
+function indexPitchEvidence(
+  message: AdvertisingFacts['message'],
+  context: AdvertisingFacts['context']
+): Map<string, AdvertisingFacts['message']> | null {
+  const prior = new Map([[message.id, message]]);
+  for (const item of context) {
+    const existing = prior.get(item.id);
+    if (
+      existing &&
+      (existing.at !== item.at ||
+        existing.authorId !== item.authorId ||
+        existing.channelId !== item.channelId)
+    )
+      return null;
+    prior.set(item.id, item);
+  }
+  return prior;
+}
+
+function isPriorInvitation(
+  message: AdvertisingFacts['message'],
+  invitation: AdvertisingFacts['message'] | undefined
+): invitation is AdvertisingFacts['message'] {
+  return (
+    !!invitation &&
+    invitation.id !== message.id &&
+    invitation.channelId === message.channelId &&
+    invitation.authorId !== message.authorId &&
+    invitation.at < message.at
+  );
+}
+
 export function decideAdvertising(
   active: ActiveProtocol,
   facts: AdvertisingFacts
@@ -145,18 +177,8 @@ export function decideAdvertising(
     return staff('The pitch assessment is unavailable.', evidenceIds);
   if (assessment.messageId !== message.id || assessment.kind === 'uncertain')
     return staff('The message or invitation is unclear.', evidenceIds);
-  const prior = new Map([[message.id, message]]);
-  for (const item of context) {
-    const existing = prior.get(item.id);
-    if (
-      existing &&
-      (existing.at !== item.at ||
-        existing.authorId !== item.authorId ||
-        existing.channelId !== item.channelId)
-    )
-      return staff('The same message has conflicting evidence.', evidenceIds);
-    prior.set(item.id, item);
-  }
+  const prior = indexPitchEvidence(message, context);
+  if (!prior) return staff('The same message has conflicting evidence.', evidenceIds);
   if (assessment.kind === 'unrelated')
     return {
       outcome: 'unchanged',
@@ -174,13 +196,7 @@ export function decideAdvertising(
   }
   if (assessment.invitationId) {
     const invitation = prior.get(assessment.invitationId);
-    if (
-      !invitation ||
-      invitation.id === message.id ||
-      invitation.channelId !== message.channelId ||
-      invitation.authorId === message.authorId ||
-      invitation.at >= message.at
-    )
+    if (!isPriorInvitation(message, invitation))
       return staff('The commission request could not be verified.', evidenceIds);
     const invitationEvidence = [message.id, invitation.id];
     return rule.invitedReplies === 'allow'

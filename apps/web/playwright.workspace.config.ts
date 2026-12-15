@@ -1,19 +1,11 @@
 import { defineConfig, devices } from '@playwright/test';
+import { workspaceSpecs } from './e2e/workspaceSpecs';
 const port = 3002;
 const baseURL = `http://127.0.0.1:${port}`;
 export default defineConfig({
   testDir: './e2e',
   outputDir: 'workspace-test-results',
-  testMatch: [
-    'moderation-workspace.spec.ts',
-    'workspace-access.spec.ts',
-    'workspace-entrypoints.spec.ts',
-    'case-flow.spec.ts',
-    'case-rules.spec.ts',
-    'report-ban.spec.ts',
-    'message-cleanup.spec.ts',
-    'restriction-audit.spec.ts',
-  ],
+  testMatch: workspaceSpecs,
   workers: 1,
   fullyParallel: false,
   timeout: 30_000,

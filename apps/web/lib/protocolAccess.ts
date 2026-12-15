@@ -99,6 +99,53 @@ function hasValidOverwrites(
   );
 }
 
+const rolePrerequisites = (
+  source: ProtocolSource,
+  bot: BotMembership,
+  roleById: ReadonlyMap<string, AuthorityRole>,
+  channels: readonly DiscordChannel[]
+): string[] => {
+  const {
+    settings,
+    caseRoleId,
+    verificationChannelId,
+    scope: { guildId },
+  } = source;
+  const missing: string[] = [];
+  const highest = Math.max(-1, ...bot.roleIds.map((id) => roleById.get(id)?.position ?? -1));
+  const canManageRole = (id: string | null | undefined) => {
+    const role = id && roleById.get(id);
+    return (
+      !!role &&
+      snowflake.safeParse(id).success &&
+      id !== guildId &&
+      !bot.roleIds.includes(role.id) &&
+      role.managed === false &&
+      role.position !== undefined &&
+      Number.isInteger(role.position) &&
+      role.position >= 0 &&
+      role.position < highest
+    );
+  };
+  if (
+    !caseRoleId ||
+    !canManageRole(caseRoleId) ||
+    parsePermissions(roleById.get(caseRoleId)?.permissions) !== 0n ||
+    hasUnsafeCaseRoleChannelAllows(caseRoleId, channels, verificationChannelId)
+  )
+    missing.push('Choose a permission-free case role below Drasil’s highest role.');
+  const trapRoleId = settings.honeypot_role_id;
+  if (!canManageRole(trapRoleId) || trapRoleId === caseRoleId)
+    missing.push('Select a separate trap role below Drasil’s highest role.');
+  const accessRoleId = settings.member_access_role_id;
+  if (
+    accessRoleId != null &&
+    (!canManageRole(accessRoleId) || accessRoleId === caseRoleId || accessRoleId === trapRoleId)
+  )
+    missing.push('Choose a separate member access role below Drasil’s highest role.');
+  return missing;
+};
+
 function deliveryPrerequisites(
   source: ProtocolSource,
   roles: readonly AuthorityRole[],
@@ -106,7 +153,7 @@ function deliveryPrerequisites(
   bot: BotMembership | null
 ): string[] {
   const { guildId } = source.scope;
-  const { settings, caseRoleId, adminChannelId, verificationChannelId } = source;
+  const { adminChannelId, verificationChannelId } = source;
   const missing: string[] = [];
   const roleById = new Map(roles.map((role) => [role.id, role]));
   if (!bot || !snowflake.safeParse(bot.id).success || bot.roleIds.some((id) => !roleById.has(id)))
@@ -139,37 +186,7 @@ function deliveryPrerequisites(
     );
 
   if (!hasPermission(guildPermissions, P.ManageRoles)) missing.push('Grant Drasil Manage Roles.');
-  const highest = Math.max(-1, ...bot.roleIds.map((id) => roleById.get(id)?.position ?? -1));
-  const canManageRole = (id: string | null | undefined) => {
-    const role = id && roleById.get(id);
-    return (
-      !!role &&
-      snowflake.safeParse(id).success &&
-      id !== guildId &&
-      !bot.roleIds.includes(role.id) &&
-      role.managed === false &&
-      role.position !== undefined &&
-      Number.isInteger(role.position) &&
-      role.position >= 0 &&
-      role.position < highest
-    );
-  };
-  if (
-    !caseRoleId ||
-    !canManageRole(caseRoleId) ||
-    parsePermissions(roleById.get(caseRoleId)?.permissions) !== 0n ||
-    hasUnsafeCaseRoleChannelAllows(caseRoleId, channels, verificationChannelId)
-  )
-    missing.push('Choose a permission-free case role below Drasil’s highest role.');
-  const trapRoleId = settings.honeypot_role_id;
-  if (!canManageRole(trapRoleId) || trapRoleId === caseRoleId)
-    missing.push('Select a separate trap role below Drasil’s highest role.');
-  const accessRoleId = settings.member_access_role_id;
-  if (
-    accessRoleId != null &&
-    (!canManageRole(accessRoleId) || accessRoleId === caseRoleId || accessRoleId === trapRoleId)
-  )
-    missing.push('Choose a separate member access role below Drasil’s highest role.');
+  missing.push(...rolePrerequisites(source, bot, roleById, channels));
   return missing;
 }
 
