@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocked = vi.hoisted(() => ({
   clientQuery: vi.fn(),
@@ -19,10 +19,15 @@ import { buildSetupSettingsPatch, PostgresSetupDataAdapter } from './setupDataAd
 describe('createSetupDataAdapter', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.stubEnv('DATABASE_URL', 'postgresql://test:test@localhost:5432/test');
     mocked.connect.mockResolvedValue({
       query: mocked.clientQuery,
       release: mocked.release,
     });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   it('looks up active setup states in a single query only for the requested servers', async () => {
@@ -178,7 +183,6 @@ describe('createSetupDataAdapter', () => {
   });
 
   it('cancels pending CAPTCHA generations in the mode-off settings write', async () => {
-    vi.stubEnv('DATABASE_URL', 'postgresql://test:test@localhost:5432/test');
     const server = {
       guild_id: 'guild-1',
       case_role_id: null,

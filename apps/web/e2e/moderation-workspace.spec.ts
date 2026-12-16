@@ -283,7 +283,9 @@ test('completed generic maintenance stays historical after reload', async ({ pag
   await expect(trigger).toBeDisabled();
   const receipt = page
     .getByRole('status')
-    .filter({ hasText: 'This request already completed for this case.' });
+    .filter({ hasText: 'Discord alert updated for this case.' });
+  await expect(receipt.getByText('Discord alert updated for this case.')).toBeVisible();
+  await expect(receipt.locator('details')).not.toHaveAttribute('open', '');
   await receipt.getByText('Request details').click();
   await expect(receipt).toContainText(`Request ${result.rows[0].id}`);
   await expect(

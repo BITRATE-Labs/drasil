@@ -81,6 +81,11 @@ export function ActionReceipt(input: ActionReceiptProps) {
   else if (decision && pending)
     message = status === 'processing' ? decision.processing : decision.queued;
   else if (confirmed && decision) message = decision.completed;
+  else if (input.historicalCompletion && completed) {
+    if (input.actionId === 'refresh_notification') message = 'Discord alert updated for this case.';
+    else if (input.actionId === 'repair_thread') message = 'Thread repair completed for this case.';
+    else message = 'Already completed for this case.';
+  }
   const showDetails = Boolean(requestId || operationId || actor || request);
   const details = (
     <>
@@ -127,7 +132,6 @@ export function ActionReceipt(input: ActionReceiptProps) {
         <details className={styles.audit}>
           <summary>Request details</summary>
           {details}
-          {input.historicalCompletion && <p>This request already completed for this case.</p>}
         </details>
       )}
       {!input.submitting && request?.resultSummary ? (

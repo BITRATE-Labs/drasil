@@ -43,7 +43,15 @@ test('the case leads with its own opener and reason, with a copyable identity an
   await expect(page.getByRole('region', { name: 'Member detection history' })).toContainText(
     'Opened this case'
   );
-  await expect(page.getByText(/Admin case opened by/)).toHaveCount(0);
+  const original = page.getByText(/Admin case opened by/);
+  const disclosure = page
+    .getByRole('region', { name: 'Member detection history' })
+    .getByText('Original record', { exact: true });
+  await expect(original).toBeHidden();
+  await disclosure.click();
+  await expect(original).toBeVisible();
+  await expect(original).toContainText(`<@${id.actor}>`);
+  await disclosure.click();
   const portrait = page.locator('article > header img[src*="/avatars/"]').first();
   await expect(portrait).toHaveAttribute('src', avatar);
   await expect

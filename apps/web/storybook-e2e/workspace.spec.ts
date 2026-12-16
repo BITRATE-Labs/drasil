@@ -509,10 +509,14 @@ test('case tools retain their draft, request result and polling through disclosu
   await tools.getByRole('button', { name: 'Advanced', exact: true }).click();
   await expect(tools.getByRole('status')).toContainText('Request queued.');
   await page.getByRole('button', { name: 'Complete case request', exact: true }).click();
-  await expect(tools.getByRole('status')).toContainText('Request completed.');
+  await expect(
+    tools.getByRole('status').getByText('Discord alert updated for this case.')
+  ).toBeVisible();
   await tools.getByRole('button', { name: 'Advanced', exact: true }).click();
   await tools.getByRole('button', { name: 'Advanced', exact: true }).click();
-  await expect(tools.getByRole('status')).toContainText('Request completed.');
+  await expect(
+    tools.getByRole('status').getByText('Discord alert updated for this case.')
+  ).toBeVisible();
   const completedCount = await page.getByTestId('refreshes').textContent();
   await page.clock.runFor(4200);
   await expect(page.getByTestId('refreshes')).toHaveText(completedCount ?? '');

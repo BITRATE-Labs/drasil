@@ -152,7 +152,7 @@ test('temporary refresh failure retains historical receipts and recovers', async
   await page.getByRole('button', { name: 'Advanced', exact: true }).click();
   const receipt = page
     .getByRole('status')
-    .filter({ hasText: 'This request already completed for this case.' });
+    .filter({ hasText: 'Discord alert updated for this case.' });
   await expect(receipt).toContainText(`Request ${result.rows[0].id}`);
   fixtures.setProviderFailure('roles', 503);
   await page.getByRole('button', { name: 'Refresh item', exact: true }).click();

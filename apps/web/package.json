@@ -29,7 +29,7 @@
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",
-    "@bitrate-labs/design-system": "https://codeload.github.com/BITRATE-Labs/basic-design-system/tar.gz/refs/tags/v0.2.1",
+    "@bitrate-labs/design-system": "https://codeload.github.com/BITRATE-Labs/basic-design-system/tar.gz/a6d9ee9d14fdbe16402238a55e2857c9d7154be4",
     "@drasil/application": "file:../../packages/application",
     "@drasil/contracts": "file:../../packages/contracts",
     "@drasil/mcp-runtime": "file:lib/mcp/runtime",

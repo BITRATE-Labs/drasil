@@ -1,6 +1,6 @@
 import type { CaseWorkspaceData } from '@/lib/moderationWorkspaceTypes';
 import { detectionSignal } from '@/lib/casePresentation';
-import { DetectionReason } from './DetectionReason';
+import { DetectionReason, OriginalDetectionRecord } from './DetectionReason';
 import type { CaseDetail } from '@drasil/contracts';
 import { Timestamp } from '@/components/workspace/Timestamp';
 import { recordLabel } from './caseRecordLabel';
@@ -34,7 +34,10 @@ export function CaseChecks({
       opening.source === 'moderator' &&
       opening.openedBy &&
       opening.reason ? (
-        <p>Opened this case</p>
+        <>
+          <p>Opened this case</p>
+          <OriginalDetectionRecord reasons={item.reasons} />
+        </>
       ) : (
         <ul>
           {item.reasons.map((reason, index) => (

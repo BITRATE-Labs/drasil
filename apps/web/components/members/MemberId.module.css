@@ -15,6 +15,7 @@
 .value code {
   color: var(--dr-text);
   user-select: all;
+  font-family: inherit;
   font-size: 14px;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;

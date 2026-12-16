@@ -4,6 +4,7 @@ import {
   fetchDiscordGuildMember,
   discordAvatarUrl,
   DiscordApiError,
+  type DiscordGuildMember,
   type DiscordUser,
 } from './discordApi';
 import { createMemberProfileDataAdapter } from './memberProfileDataAdapter';
@@ -71,7 +72,19 @@ async function lookup(guildId: string, userId: string, recorded: boolean): Promi
       ? await readAccount(guildId, userId, recorded)
       : null;
   const person = account ?? local;
-  if (!person) return { profile: null, presence };
+  return {
+    profile: person ? displayProfile(guildId, person, member, guildBanner) : null,
+    presence,
+  };
+}
+
+function displayProfile(
+  guildId: string,
+  person: DiscordUser,
+  member: DiscordGuildMember | null | undefined,
+  guildBanner: string | null
+): DiscordProfile {
+  const userId = person.id;
   const server = 'https://cdn.discordapp.com/guilds/' + guildId + '/users/' + userId;
   const localAvatar = validHash(member?.avatar);
   const globalBanner = validHash(person.banner);
@@ -88,19 +101,16 @@ async function lookup(guildId: string, userId: string, recorded: boolean): Promi
       ? 'https://cdn.discordapp.com/banners/' + userId + '/' + globalBanner + '.webp?size=512'
       : null;
   return {
-    profile: {
-      identity: {
-        id: userId,
-        username: person.username,
-        nickname,
-        globalName,
-        displayName,
-        displayLabel: displayName,
-        avatarUrl,
-      },
-      bannerUrl,
+    identity: {
+      id: userId,
+      username: person.username,
+      nickname,
+      globalName,
+      displayName,
+      displayLabel: displayName,
+      avatarUrl,
     },
-    presence,
+    bannerUrl,
   };
 }
 

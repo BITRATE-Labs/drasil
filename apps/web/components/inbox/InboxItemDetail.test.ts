@@ -188,7 +188,7 @@ it('retains a completed maintenance receipt after reload even when the action is
     })
   );
   expect(html).toContain('Request historical-maintenance');
-  expect(html).toContain('This request already completed for this case.');
+  expect(html).toContain('Discord alert updated for this case.');
   expect(html.replace(/<svg\b[^]*?<\/svg>/g, '')).toMatch(/disabled=""[^>]*>Update Discord alert/);
   expect(submit).not.toHaveBeenCalled();
 });
