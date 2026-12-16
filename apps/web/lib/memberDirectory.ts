@@ -34,26 +34,21 @@ function matchingAccount(
   );
 }
 
-// Cache only global artwork and display fields. A member can leave or rejoin at any time.
-async function readAccount(
-  guildId: string,
-  userId: string,
-  recorded: boolean
-): Promise<DiscordUser | null> {
+// Only called after confirming current membership or finding server-local history.
+// Cache artwork and display fields, never eligibility to open the profile.
+async function readAccount(guildId: string, userId: string): Promise<DiscordUser | null> {
   const key = guildId + ':' + userId;
-  const cached = recorded && cache.get(key);
+  const cached = cache.get(key);
   if (cached && cached.expiresAt > Date.now()) return cached.account;
   const account = await fetchDiscordAccount(userId).catch(() => null);
   if (!matchingAccount(account, userId)) return null;
-  if (recorded) {
-    const { id, username, global_name, avatar, banner } = account;
-    cache.delete(key);
-    if (cache.size >= cacheLimit) cache.delete(cache.keys().next().value!);
-    cache.set(key, {
-      account: { id, username, global_name, avatar, banner },
-      expiresAt: Date.now() + cacheLifetimeMs,
-    });
-  }
+  const { id, username, global_name, avatar, banner } = account;
+  cache.delete(key);
+  if (cache.size >= cacheLimit) cache.delete(cache.keys().next().value!);
+  cache.set(key, {
+    account: { id, username, global_name, avatar, banner },
+    expiresAt: Date.now() + cacheLifetimeMs,
+  });
   return account;
 }
 
@@ -69,7 +64,7 @@ async function lookup(guildId: string, userId: string, recorded: boolean): Promi
   const guildBanner = validHash(member?.banner);
   const account =
     !local || (!guildBanner && local.banner === undefined)
-      ? await readAccount(guildId, userId, recorded)
+      ? await readAccount(guildId, userId)
       : null;
   const person = account ?? local;
   return {

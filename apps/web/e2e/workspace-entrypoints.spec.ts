@@ -306,8 +306,11 @@ test('server settings retain folded fields and reveal a validation error before 
   await page.goto(`/admin/guild/${id.guild}/setup`);
   const group = page.locator('summary').filter({ hasText: 'Detection and response' });
   const threshold = page.getByLabel('Message burst threshold');
+  // The streamed settings can be attached inside a hidden Suspense segment before reveal.
+  await expect(group).toBeVisible();
   await expect(threshold).not.toBeVisible();
   await group.press('Enter');
+  await expect(threshold).toBeVisible();
   await threshold.fill('7');
   await group.click();
   await expect(threshold).not.toBeVisible();

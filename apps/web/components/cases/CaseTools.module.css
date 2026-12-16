@@ -25,6 +25,14 @@
   font-size: 15px;
   font-weight: 600;
 }
+.outcome {
+  color: var(--dr-muted);
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+.trigger[aria-expanded='true'] .outcome {
+  display: none;
+}
 .trigger:hover {
   background: color-mix(in srgb, var(--dr-positive) 6%, transparent);
 }

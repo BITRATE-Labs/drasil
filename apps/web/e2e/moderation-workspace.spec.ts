@@ -278,7 +278,10 @@ test('completed generic maintenance stays historical after reload', async ({ pag
   );
   await page.goto(`/admin/guild/${id.guild}/cases/${id.case}`);
   await page.reload();
-  await page.getByRole('button', { name: 'Advanced', exact: true }).click();
+  const advanced = page.getByRole('button', { name: 'Advanced Alert updated', exact: true });
+  await expect(advanced).toHaveAttribute('aria-expanded', 'false');
+  await expect(advanced.getByText('Alert updated')).toBeVisible();
+  await advanced.click();
   const trigger = page.getByRole('button', { name: 'Update Discord alert', exact: true });
   await expect(trigger).toBeDisabled();
   const receipt = page

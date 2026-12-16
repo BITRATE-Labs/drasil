@@ -649,7 +649,7 @@ export function MemberProfileView({
       currentPage="history"
     >
       <div className={styles.profile}>
-        <ProfileBanner src={bannerUrl ?? null} />
+        <ProfileBanner src={bannerUrl ?? null} guildId={guildId} userId={profile.userId} />
         <MemberSummary
           guildId={guildId}
           manualFlagRequestId={manualFlagRequestId}

@@ -149,9 +149,24 @@ export function DiscordText({
   );
 }
 
-export function ProfileBanner({ src }: { src: string | null }) {
+export function ProfileBanner({
+  src,
+  guildId,
+  userId,
+}: {
+  src: string | null;
+  guildId: string;
+  userId: string;
+}) {
   const [broken, setBroken] = useState<string | null>(null);
-  return src && src !== broken ? (
+  if (!src || src === broken) return null;
+  const match =
+    /^https:\/\/cdn\.discordapp\.com\/(?:guilds\/(\d+)\/users\/(\d+)\/banners|banners\/(\d+))\/[\w-]{1,128}\.webp\?size=512$/.exec(
+      src
+    );
+  if (!match || (match[2] ?? match[3]) !== userId || (match[1] && match[1] !== guildId))
+    return null;
+  return (
     <img
       className={styles.banner}
       src={src}
@@ -159,7 +174,7 @@ export function ProfileBanner({ src }: { src: string | null }) {
       referrerPolicy="no-referrer"
       onError={() => setBroken(src)}
     />
-  ) : null;
+  );
 }
 
 export function PersonMatch({ query, guildId }: { query: string; guildId: string }) {
@@ -276,7 +291,7 @@ export function PersonContents({
   const prefix = '/admin/guild/' + encodeURIComponent(guildId);
   return (
     <>
-      <ProfileBanner src={person.bannerUrl} />
+      <ProfileBanner src={person.bannerUrl} guildId={guildId} userId={userId} />
       <div className={styles.body}>
         <div className={styles.title}>
           <DiscordAvatar

@@ -317,6 +317,8 @@ export class PostgresMemberProfileDataAdapter implements MemberProfileDataAdapte
             or exists (select 1 from report_intakes r where r.server_id = $1 and r.reporter_id = $2)
             or exists (select 1 from moderation_outcomes o where o.server_id = $1 and o.actor_id = $2)
             or exists (select 1 from detection_events de where de.server_id = $1
+                 -- Use the type index before reading the participant from the event JSON.
+                 and de.detection_type in ('admin_case', 'role_intake', 'user_report')
                  and (${detectionParticipantSql}) = $2)
          limit 1`,
         [guildId, userId]
@@ -368,7 +370,10 @@ export class PostgresMemberProfileDataAdapter implements MemberProfileDataAdapte
            select latest_verification_event_id
            from detection_events
            where server_id = ri.server_id
-             and metadata ->> 'reportIntakeId' = ri.id::text
+             and user_id = ri.confirmed_target_user_id
+             -- Match the predicate and expression of idx_detection_events_report_intake_id.
+             and metadata ? 'reportIntakeId'
+             and metadata #>> '{reportIntakeId}' = ri.id::text
            order by detected_at desc nulls last
            limit 1
          ) de on true

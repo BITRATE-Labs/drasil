@@ -64,7 +64,10 @@ export function CaseTools({
     detail.id
   );
   const scopedRequests = data.requests.filter(
-    (request) => request.verificationEventId === detail.id && request.targetUserId === detail.userId
+    (request) =>
+      request.guildId === detail.guildId &&
+      request.verificationEventId === detail.id &&
+      request.targetUserId === detail.userId
   );
   const hasRequest = (types: readonly string[]) =>
     scopedRequests.some((request) => types.includes(request.actionType));
@@ -155,11 +158,21 @@ export function CaseTools({
     );
 
   // Keep the panels mounted so a draft, receipt or running poll survives collapse.
-  const activeRepair = scopedRequests.some(
-    (request) =>
-      ['refresh_case_notification', 'repair_active_case'].includes(request.actionType) &&
-      ['queued', 'processing', 'failed'].includes(request.status)
+  const repairs = scopedRequests.filter((request) =>
+    ['refresh_case_notification', 'repair_active_case'].includes(request.actionType)
   );
+  const activeRepair = repairs.some((request) =>
+    ['queued', 'processing', 'failed'].includes(request.status)
+  );
+  const completedRepairs = new Set(
+    repairs.filter((request) => request.status === 'completed').map((request) => request.actionType)
+  );
+  const summary = [
+    completedRepairs.has('refresh_case_notification') && 'Alert updated',
+    completedRepairs.has('repair_active_case') && 'Thread updated',
+  ]
+    .filter(Boolean)
+    .join(' · ');
   return (
     <Accordion
       className={styles.tools}
@@ -180,6 +193,7 @@ export function CaseTools({
         <AccordionItem value="advanced">
           <AccordionTrigger className={styles.trigger}>
             <WorkspaceIcon name="repair" size={17} /> Advanced
+            {!activeRepair && summary && <span className={styles.outcome}>{summary}</span>}
           </AccordionTrigger>
           <AccordionContent>{advanced}</AccordionContent>
         </AccordionItem>

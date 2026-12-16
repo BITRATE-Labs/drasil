@@ -149,7 +149,7 @@ test('temporary refresh failure retains historical receipts and recovers', async
     [id.guild, id.actor, id.member, id.case, { action_type: 'refresh_case_notification' }]
   );
   await page.goto(`${inbox}?selected=case:${id.case}`);
-  await page.getByRole('button', { name: 'Advanced', exact: true }).click();
+  await page.getByRole('button', { name: 'Advanced Alert updated', exact: true }).click();
   const receipt = page
     .getByRole('status')
     .filter({ hasText: 'Discord alert updated for this case.' });

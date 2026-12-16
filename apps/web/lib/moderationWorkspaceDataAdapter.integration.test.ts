@@ -145,8 +145,37 @@ it('requires a local participant or activity before exposing a stored account', 
   expect(reporter?.identity.username).toBe('Stored reporter');
   expect(reporter?.presenceState).toBe('unknown');
   const subject = await directory.getMemberProfile(guildId, targetId);
-  expect(subject?.reports.map((report) => report.id)).toContain(reportId);
+  expect(subject?.reports).toContainEqual(
+    expect.objectContaining({ id: reportId, latestCaseId: caseId })
+  );
   expect(subject?.reports.map((report) => report.id)).not.toContain(foreignIntakeId);
+});
+
+it('only links profile reports to detections for the confirmed member', async () => {
+  await pool.query(
+    `insert into detection_events(server_id, user_id, detection_type, confidence, metadata, detected_at)
+     values ($1, $2, 'user_report', 1, jsonb_build_object('reportIntakeId',$3::text), '2030-01-01')`,
+    [guildId, reporterId, reportId]
+  );
+  const member = await createMemberProfileDataAdapter().getMemberProfile(guildId, targetId);
+  expect(member?.reports).toContainEqual(
+    expect.objectContaining({ id: reportId, latestCaseId: caseId })
+  );
+});
+
+it('recognizes earlier case openers only in the server and detection type that recorded them', async () => {
+  const opener = '910000000000009007';
+  const members = createMemberProfileDataAdapter();
+  await pool.query(
+    `update detection_events set detection_type='admin_case', metadata=$1, detected_at='2020-01-01' where id=$2`,
+    [{ adminId: opener }, caseDetectionId]
+  );
+  expect(await members.getMemberProfile(guildId, opener)).toMatchObject({ userId: opener });
+  expect(await members.getMemberProfile(otherGuildId, opener)).toBeNull();
+  await pool.query("update detection_events set detection_type='message_frequency' where id=$1", [
+    caseDetectionId,
+  ]);
+  expect(await members.getMemberProfile(guildId, opener)).toBeNull();
 });
 
 it('attributes an observed opening only to an action on this exact case, member and originating detection', async () => {

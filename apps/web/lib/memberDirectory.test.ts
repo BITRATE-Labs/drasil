@@ -108,6 +108,21 @@ describe('member profiles', () => {
     expect(account).toHaveBeenCalledTimes(1);
   });
 
+  it('reuses artwork for a verified member but checks membership on every visit', async () => {
+    member.mockResolvedValue({ roles: [], user: { id, username: 'rowan' } });
+    account.mockResolvedValue({ id, username: 'rowan', banner: 'sky' });
+    for (let i = 0; i < 2; i++) {
+      expect(await loadDiscordPerson(guild, id)).toMatchObject({
+        kind: 'ready',
+        card: { recorded: false, bannerUrl: expect.stringContaining('/sky.webp') },
+      });
+    }
+    member.mockRejectedValueOnce(new DiscordApiError(404, 'Unknown member'));
+    expect(await loadDiscordPerson(guild, id)).toEqual({ kind: 'not_found' });
+    expect(member).toHaveBeenCalledTimes(3);
+    expect(account).toHaveBeenCalledTimes(1);
+  });
+
   it('shares in-flight artwork, keeps server nicknames separate and refreshes stored history independently', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     readProfile.mockImplementation(async (server) => history(server));
