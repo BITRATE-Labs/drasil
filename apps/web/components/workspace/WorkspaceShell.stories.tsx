@@ -192,7 +192,13 @@ function InboxRegion({
               {report.evidence.map((record) => (
                 <CaseEvidenceRecord
                   key={record.id}
+                  guildId={report.guildId}
+                  member={{
+                    id: report.targetUserId ?? '',
+                    displayLabel: report.targetDisplayName ?? report.targetUserId ?? '',
+                  }}
                   record={{
+                    kind: record.kind,
                     id: record.id,
                     sourceId: record.id,
                     origin: 'report_evidence',

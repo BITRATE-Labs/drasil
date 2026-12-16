@@ -5,9 +5,14 @@ import type { CaseWorkspaceData } from '@/lib/moderationWorkspaceTypes';
 import { memberHeading, formatPresenceState } from '@/lib/casePresentation';
 import { caseReadingOrder } from '@/lib/evidenceSources';
 import { WorkspaceIcon } from '@/components/workspace/WorkspaceIcon';
+import { DiscordAvatar } from '@/components/DiscordAvatar';
+import { PersonLink, DiscordText } from '@/components/members/Person';
+import { MemberId } from '@/components/members/MemberId';
 import { Timestamp } from '@/components/workspace/Timestamp';
 import { CaseEvidenceReader } from './CaseEvidenceReader';
 import type { CaseEvidenceReaderProps } from './CaseEvidenceReader';
+import { EvidenceSourceStatus } from './EvidenceContent';
+import { CaseOpening } from './CaseOpening';
 import { CaseChecks } from './CaseChecks';
 import { CaseHistory } from './CaseHistory';
 import { pendingTrapReview } from '@/lib/caseActionEffects';
@@ -43,6 +48,8 @@ export function CaseWorkspaceView({
   const { detail, report, membership } = data;
   const review = pendingTrapReview(data);
   const heading = memberHeading(detail.userIdentity.displayLabel, detail.userId);
+  const presence = formatPresenceState(detail.presenceState);
+  const status = recordLabel(detail.status);
   const reading = caseReadingOrder(detail, report);
   const { statement } = reading;
   const guidance =
@@ -103,41 +110,67 @@ export function CaseWorkspaceView({
     <article ref={root} className={styles.main}>
       {!embedded && (
         <div className={styles.location}>
-          <a href={explicitInboxReturnHref(detail.guildId, returnHref)}>← Back to inbox</a>
+          <a href={explicitInboxReturnHref(detail.guildId, returnHref)}>
+            <WorkspaceIcon name="back" size={16} /> Back to inbox
+          </a>
         </div>
       )}
       <header className={styles.header}>
-        <div className={styles.identity}>
-          <h1 ref={identity}>
-            <bdi>{heading}</bdi>
-          </h1>
-          <p>
-            Opened <Timestamp value={detail.createdAt} />
-          </p>
+        <div className={styles.person}>
+          <DiscordAvatar
+            className={styles.portrait}
+            guildId={detail.guildId}
+            userId={detail.userId}
+            url={detail.userIdentity.avatarUrl}
+            fallback={
+              heading === detail.userIdentity.displayLabel
+                ? (Array.from(heading.trim())[0]?.toUpperCase() ?? '?')
+                : '?'
+            }
+          />
+          <div className={styles.name}>
+            <div className={styles.identity}>
+              <h1 ref={identity}>
+                <PersonLink guildId={detail.guildId} userId={detail.userId} label={heading} />
+              </h1>
+              <p>
+                Opened <Timestamp value={detail.createdAt} />
+              </p>
+            </div>
+            <MemberId key={detail.userId} userId={detail.userId} />
+          </div>
         </div>
         <div className={styles.member}>
-          <span>{formatPresenceState(detail.presenceState)}</span>
-          <span className={styles.status}>{recordLabel(detail.status)}</span>
-          <a href={`/admin/guild/${detail.guildId}/members/${detail.userId}`}>Member history</a>
+          {presence.toLowerCase() !== status.toLowerCase() && <span>{presence}</span>}
+          <span className={styles.status}>{status}</span>
+          <a href={`/admin/guild/${detail.guildId}/members/${detail.userId}`}>
+            <WorkspaceIcon name="person" size={15} /> Member history
+          </a>
           {thread ? (
             <a href={thread.url} target="_blank" rel="noreferrer">
-              Case thread<span className={styles.srOnly}> in a new tab</span>
+              <WorkspaceIcon name="open" size={14} /> Case thread
+              <span className={styles.srOnly}> in a new tab</span>
             </a>
           ) : null}
         </div>
         {statement && (
           <div className={styles.statement}>
             <strong>Reporter statement</strong>
-            <blockquote dir="auto">{statement.text}</blockquote>
+            <EvidenceSourceStatus source={statement.reportCopy?.source} />
+            <blockquote dir="auto">
+              <DiscordText text={statement.text} guildId={detail.guildId} />
+            </blockquote>
             <div>
               {statement.reportCopy && (
                 <Timestamp
                   compact
-                  prefix="Submitted with report"
+                  prefix={
+                    statement.caseCopy ? 'Saved with case and report' : 'Submitted with report'
+                  }
                   value={statement.reportCopy.createdAt}
                 />
               )}
-              {statement.caseCopy && (
+              {statement.caseCopy && !statement.reportCopy && (
                 <Timestamp compact prefix="Saved with case" value={statement.caseCopy.createdAt} />
               )}
             </div>
@@ -187,6 +220,15 @@ export function CaseWorkspaceView({
             onOpenConversation={onOpenConversation}
             onContextJump={setReturnSource}
             regions={[
+              ...(data.opening
+                ? [
+                    {
+                      id: id + '-opening',
+                      label: 'Case opened',
+                      content: <CaseOpening data={data} />,
+                    },
+                  ]
+                : []),
               ...(conversation
                 ? [{ id: `${id}-conversation`, label: 'Conversation', content: conversation }]
                 : []),
@@ -219,9 +261,11 @@ export function CaseWorkspaceView({
           {membership ? (
             <section className={styles.membership} aria-label="Member context">
               <h2>Member context</h2>
-              <p>
-                Joined <Timestamp value={membership.joinDate} />
-              </p>
+              {membership.joinDate && (
+                <p>
+                  Joined <Timestamp value={membership.joinDate} />
+                </p>
+              )}
               <p>
                 {membership.caseRoleActive === null
                   ? 'Case role state unknown'
@@ -231,12 +275,14 @@ export function CaseWorkspaceView({
               </p>
             </section>
           ) : null}
-          <CaseChecks detail={detail} headingId={`${id}-checks`} />
-          <CaseHistory detail={detail} headingId={`${id}-history`} />
+          <CaseChecks detail={detail} opening={data.opening} headingId={`${id}-checks`} />
+          <CaseHistory detail={detail} actorUserId={data.actorUserId} headingId={`${id}-history`} />
           {detail.notes !== null ? (
             <details className={styles.record}>
               <summary>Case notes</summary>
-              <p>{detail.notes}</p>
+              <p>
+                <DiscordText guildId={detail.guildId} text={detail.notes} />
+              </p>
             </details>
           ) : null}
           <details className={styles.record}>
@@ -244,8 +290,6 @@ export function CaseWorkspaceView({
             <dl>
               <dt>Case ID</dt>
               <dd>{detail.id}</dd>
-              <dt>Member ID</dt>
-              <dd>{detail.userId}</dd>
               <dt>Last queue update</dt>
               <dd>
                 <Timestamp value={detail.updatedAt} />

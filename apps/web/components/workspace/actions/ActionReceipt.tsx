@@ -1,7 +1,10 @@
+import { PersonLink } from '@/components/members/Person';
 import {
   deriveWorkspaceActionPresentation,
   type WorkspaceActionPresentationInput,
 } from '@/lib/workspaceActionPresentation';
+import { WorkspaceIcon } from '../WorkspaceIcon';
+import type { WorkspaceConfirmedActionId } from '@/lib/workspaceActionTypes';
 import styles from './Actions.module.css';
 import { Timestamp } from '../Timestamp';
 import { workspaceRequestReceipt } from '@/lib/inboxActionState';
@@ -9,10 +12,51 @@ import { workspaceRequestReceipt } from '@/lib/inboxActionState';
 export interface ActionReceiptProps extends WorkspaceActionPresentationInput {
   readonly guildId: string;
   readonly historicalCompletion?: boolean;
+  readonly actionId?: WorkspaceConfirmedActionId;
+  readonly submitting?: boolean;
 }
+interface DecisionCopy {
+  sending: string;
+  queued: string;
+  processing: string;
+  status: string;
+  completed: string;
+}
+const banCopy = {
+  sending: 'Requesting ban…',
+  queued: 'Ban queued',
+  processing: 'Banning member…',
+  status: 'banned',
+  completed: 'Member banned.',
+};
+const decisions: Partial<Record<WorkspaceConfirmedActionId, DecisionCopy>> = {
+  ban_user: banCopy,
+  ban_by_id: banCopy,
+  kick_user: {
+    sending: 'Requesting kick…',
+    queued: 'Kick queued',
+    processing: 'Removing member…',
+    status: 'kicked',
+    completed: 'Member kicked.',
+  },
+  verify_user: {
+    sending: 'Requesting verification…',
+    queued: 'Verification queued',
+    processing: 'Verifying member…',
+    status: 'verified',
+    completed: 'Member verified. This case is closed.',
+  },
+  close_no_action: {
+    sending: 'Requesting closure…',
+    queued: 'Closure queued',
+    processing: 'Closing case…',
+    status: 'closed_no_action',
+    completed: 'Case closed without verification.',
+  },
+};
 export function ActionReceipt(input: ActionReceiptProps) {
   const presentation = deriveWorkspaceActionPresentation(input);
-  if (presentation.kind === 'idle') return null;
+  if (!input.submitting && presentation.kind === 'idle') return null;
   const request = input.durableRequest;
   const requestId = request?.id ?? workspaceRequestReceipt(input.localResult)?.id;
   const ban = request?.observedBanResult;
@@ -20,14 +64,24 @@ export function ActionReceipt(input: ActionReceiptProps) {
   const actor =
     request?.actorUserId ??
     (input.localResult?.kind === 'report_closure' ? input.localResult.result.actor.id : null);
-  const caseDecision =
-    request?.actionType === 'verify_case_user' || request?.actionType === 'close_case_no_action';
-  const completedCase =
-    caseDecision &&
-    presentation.kind === 'completed' &&
+  const decision = input.actionId ? decisions[input.actionId] : undefined;
+  const pending = input.submitting || presentation.kind === 'pending';
+  const completed = presentation.kind === 'completed' && !pending;
+  const status = request?.status ?? workspaceRequestReceipt(input.localResult)?.status;
+  const confirmed =
+    decision &&
+    completed &&
+    request?.status === 'completed' &&
     input.record &&
+    'caseKind' in input.record &&
     request.verificationEventId === input.record.id &&
-    request.status === 'completed';
+    input.record.status === decision.status;
+  let message = presentation.message;
+  if (input.submitting) message = decision?.sending ?? 'Submitting…';
+  else if (decision && pending)
+    message = status === 'processing' ? decision.processing : decision.queued;
+  else if (confirmed && decision) message = decision.completed;
+  const showDetails = Boolean(requestId || operationId || actor || request);
   const details = (
     <>
       {requestId ? (
@@ -40,7 +94,11 @@ export function ActionReceipt(input: ActionReceiptProps) {
         </p>
       ) : null}
       {operationId ? <p>Operation {operationId}</p> : null}
-      {actor ? <p>Requested by {actor}</p> : null}
+      {actor ? (
+        <p>
+          Requested by <PersonLink userId={actor} guildId={input.guildId} />
+        </p>
+      ) : null}
       {request ? (
         <p>
           <Timestamp prefix="Requested" value={request.requestedAt} />
@@ -54,36 +112,28 @@ export function ActionReceipt(input: ActionReceiptProps) {
     </>
   );
   return (
-    <div role="status" aria-live="polite" className={styles.receipt} data-kind={presentation.kind}>
-      <p>
-        {completedCase &&
-        input.record?.status === 'verified' &&
-        request?.actionType === 'verify_case_user'
-          ? 'Member verified. This case is closed.'
-          : completedCase &&
-              input.record?.status === 'closed_no_action' &&
-              request?.actionType === 'close_case_no_action'
-            ? 'Case closed without verification.'
-            : presentation.message}
+    <div
+      role="status"
+      aria-live="polite"
+      className={styles.receipt}
+      data-kind={pending ? 'pending' : presentation.kind}
+      data-decision-running={decision && pending ? 'true' : undefined}
+    >
+      <p className={styles.outcome}>
+        <WorkspaceIcon name={pending ? 'saving' : completed ? 'check' : 'warn'} size={17} />
+        {message}
       </p>
-      {input.historicalCompletion ? (
-        <p>
-          This request already completed for this case. This historical receipt does not start
-          another operation.
-        </p>
-      ) : null}
-      {caseDecision && (presentation.kind === 'completed' || presentation.kind === 'pending') ? (
+      {!input.submitting && showDetails && (
         <details className={styles.audit}>
           <summary>Request details</summary>
           {details}
+          {input.historicalCompletion && <p>This request already completed for this case.</p>}
         </details>
-      ) : (
-        details
       )}
-      {request?.resultSummary ? (
-        <p>{request.resultSummary}</p>
-      ) : ban?.status === 'ban_outcome_unknown' ? (
-        <p>
+      {!input.submitting && request?.resultSummary ? (
+        <p className={styles.followUp}>{request.resultSummary}</p>
+      ) : !input.submitting && ban?.status === 'ban_outcome_unknown' ? (
+        <p className={styles.followUp}>
           Use /review-report-ban operation:{ban.operationId} reason:&lt;review reason&gt; if no
           current ban exists.
         </p>

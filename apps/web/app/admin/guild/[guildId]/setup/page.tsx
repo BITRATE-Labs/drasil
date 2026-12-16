@@ -208,7 +208,7 @@ export default async function GuildSetupPage({ params }: PageProps) {
   return (
     <ServerDirectory
       returnTo={destination}
-      load={() => service.getDashboard(guildId, token.accessToken)}
+      load={() => service.getPageDashboard(guildId, session, token)}
     >
       {(data) => <GuildSettings session={session} data={data} />}
     </ServerDirectory>
@@ -353,7 +353,9 @@ async function GuildSettings({
     <LegacyWorkspacePage
       guildId={guildId}
       guildName={dashboard.guildName}
+      guildIcon={data.guildIcon}
       sessionUsername={session.username}
+      sessionAvatarUrl={session.avatarUrl}
       currentPage="setup"
     >
       <form action={saveAction} className={styles.settings}>

@@ -1,0 +1,41 @@
+.memberId,
+.value {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.memberId {
+  flex-wrap: wrap;
+  color: var(--dr-muted);
+  font-size: 13px;
+  line-height: 1.25;
+  row-gap: 0;
+}
+.value code {
+  color: var(--dr-text);
+  user-select: all;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  padding: 0;
+  background: transparent;
+}
+.feedback {
+  color: var(--dr-positive);
+}
+.feedback[data-state='blocked'] {
+  color: var(--dr-warning);
+}
+.feedback:empty {
+  display: none;
+}
+@media (max-width: 540px) {
+  .feedback[data-state='copied'] {
+    position: absolute;
+    clip-path: inset(50%);
+    height: 1px;
+    width: 1px;
+    overflow: hidden;
+  }
+}

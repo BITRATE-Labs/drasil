@@ -2,104 +2,308 @@
   max-width: 980px;
   margin: 0 auto;
 }
-.title,
-.links {
+.directory {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 260px);
+  align-items: center;
+  gap: 26px 20px;
+}
+.title {
   display: flex;
   gap: 8px 20px;
   align-items: center;
   flex-wrap: wrap;
 }
-.title {
-  justify-content: space-between;
-  padding: 12px 0 24px;
-  border-bottom: 1px solid var(--dr-line);
-}
 .title h1,
-.server h2,
-.empty h2 {
+.servers h2,
+.servers h3 {
   margin: 0;
-  letter-spacing: -0.035em;
+  letter-spacing: -0.028em;
 }
 .title h1 {
-  font-size: clamp(26px, 3vw, 36px);
-  line-height: 1.18;
+  font-size: clamp(26px, 3vw, 34px);
+  line-height: 1.2;
 }
-.title a,
-.links a {
-  color: var(--dr-positive);
+.title a {
+  color: var(--dr-positive-strong);
   font-size: 14px;
   text-underline-offset: 4px;
+}
+.title .refresh {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-inline-start: -12px;
+  color: var(--dr-muted-strong);
+  border-radius: 8px;
+}
+.title .refresh:hover {
+  color: var(--dr-text);
+  background: var(--dr-raised);
+}
+.tiles,
+.setup,
+.loading,
+.empty,
+.directory > [role='alert'] {
+  grid-column: 1/-1;
+}
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(208px, 1fr));
+  gap: 14px;
+}
+.tile a {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+.banner {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+  /* Fade into the theme surface before the labels, including on tall, wrapped tiles. */
+  mask-image: linear-gradient(#000a, #0006 56px, #0001 112px, transparent 172px);
+}
+/* Keep the plain tile if a browser can't fade artwork or the reader needs more contrast. */
+@supports not (mask-image: linear-gradient(black, transparent)) {
+  .banner {
+    display: none;
+  }
+}
+@media (forced-colors: active), (prefers-contrast: more) {
+  .banner {
+    display: none;
+  }
+}
+.tile:only-child .banner {
+  object-position: center 34%;
+  mask-image: linear-gradient(to right, #0006, #0002 116px, #0003 65%, #0001 calc(100% - 92px));
+}
+.tile:only-child {
+  grid-column: 1/-1;
+}
+.tile:only-child a {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 20px;
+  padding: 20px 24px;
+  min-height: 0;
+  text-align: left;
+}
+.tile:only-child h2 {
+  margin: 0;
+  font-size: 21px;
+}
+.tile a,
+.placeholder {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  padding: 24px 12px 20px;
+  min-height: 192px;
+  height: 100%;
+  border-radius: 14px;
+  border: 1px solid var(--dr-line);
+  background: var(--dr-surface);
+  text-align: center;
+}
+.tile a,
+.row a {
+  color: var(--dr-text);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.tile h2 {
+  margin: 14px 0 6px;
+  max-width: 100%;
+  font-size: 18px;
+  line-height: 1.35;
+}
+.go,
+.alternate {
   display: inline-flex;
   align-items: center;
-  padding: 6px 0;
+  gap: 7px;
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 500;
 }
-.servers .server {
-  grid-template-columns: minmax(0, 1fr) auto minmax(115px, auto);
+.tile .go,
+.row .alternate {
+  color: var(--dr-positive-strong);
+}
+.tile a:hover,
+.tile a:focus-visible {
+  background: color-mix(in srgb, var(--dr-positive) 6%, var(--dr-surface));
+  border-color: var(--dr-positive);
+}
+.setup {
+  margin-top: 12px;
+}
+.setup h2,
+.empty h2 {
+  font-size: 20px;
+}
+.rows {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 36px;
+  margin-top: 12px;
+}
+.row,
+.reportServer {
+  display: flex;
   align-items: center;
-  gap: 8px 24px;
-  padding: 24px 0;
+  gap: 16px;
+  border-top: 1px solid var(--dr-line);
+  min-width: 0;
 }
-.servers .reportServer {
-  grid-template-columns: minmax(0, 1fr) auto;
+.row .setupLink {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex: 1;
+  min-width: 0;
+  padding: 16px 0;
 }
-.servers .intro {
+.row .alternate {
+  padding: 12px 4px;
+}
+.row h3,
+.reportServer h2 {
+  font-size: 17px;
+  line-height: 1.4;
+}
+.row .go {
+  margin-top: 3px;
+  font-size: 13px;
+  color: var(--dr-muted-strong);
+}
+.row a:hover .go,
+.row a:focus-visible .go,
+.row .alternate:hover {
+  color: var(--dr-positive-strong);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.empty p {
+  color: var(--dr-muted-strong);
+  margin-top: 6px;
+}
+.loading .tiles {
+  margin-top: 14px;
+}
+.placeholder::before,
+.placeholder::after {
+  content: '';
+  background: var(--dr-raised);
+  border-radius: 30%;
+  width: 70px;
+  height: 70px;
+}
+.placeholder::after {
+  height: 14px;
+  width: 55%;
+  border-radius: 4px;
+  margin-top: 18px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .placeholder::before,
+  .placeholder::after {
+    animation: waiting 1s ease-in-out infinite alternate;
+  }
+  @keyframes waiting {
+    to {
+      background: var(--dr-selected);
+    }
+  }
+  .go svg {
+    transition: transform 0.14s;
+  }
+  .servers a:hover .go svg {
+    transform: translateX(3px);
+  }
+}
+.reportTitle {
+  align-items: start;
+  flex-direction: column;
+  padding-bottom: 24px;
+}
+.intro {
   margin: 0;
   max-width: 62ch;
   font-size: 15px;
-  color: var(--dr-muted);
+  color: var(--dr-muted-strong);
 }
-.servers .reportTitle {
-  align-items: start;
-  flex-direction: column;
+.reportServer {
+  padding: 18px 0;
 }
-.server + .server {
-  margin-top: 0;
+.reportServer h2 {
+  flex: 1;
 }
-.server h2,
-.empty h2 {
-  font-size: 21px;
-}
-.links {
-  gap: 2px 18px;
-  margin-top: 4px;
-}
-.server > [data-state] {
-  font-size: 14px;
-  color: var(--dr-warning);
-}
-.server > [data-state='ready'] {
-  color: var(--dr-positive);
-}
-.server > [data-state='blocked'] {
-  color: var(--dr-danger);
-}
-.server > a {
+.reportServer a {
   gap: 10px;
 }
-.empty {
-  padding-top: 24px;
-}
-@media (max-width: 700px) {
-  .servers .server {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 12px;
+@media (max-width: 699px) {
+  .directory {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
   }
-  .servers .reportServer {
+  .tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .tile:only-child a {
+    grid-template-columns: auto minmax(0, 1fr);
+    padding: 16px;
+    gap: 0 14px;
+  }
+  .tile:only-child .banner {
+    mask-image: linear-gradient(to right, #0006, #0001 92px);
+  }
+  .tile:only-child a > :first-child {
+    grid-row: 1/3;
+  }
+  .tile:only-child h2 {
+    align-self: end;
+    font-size: 17px;
+  }
+  .tile:only-child .go {
+    align-self: start;
+  }
+  .tile a,
+  .placeholder {
+    min-height: 170px;
+    padding: 16px 8px;
+  }
+  .tile h2 {
+    font-size: 16px;
+    margin: 12px 0 4px;
+  }
+  .rows {
     grid-template-columns: minmax(0, 1fr);
   }
-  .reportServer > a {
+  .row .setupLink {
+    padding-block: 13px;
+    gap: 12px;
+  }
+  .row h3 {
+    font-size: 16px;
+  }
+  .reportServer {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 12px;
+  }
+  .reportServer a {
+    grid-column: 2;
     justify-self: start;
-  }
-  .server > div {
-    grid-column: 1/-1;
-  }
-  .server > [data-state] {
-    justify-self: start;
-  }
-  .links {
-    gap: 2px 14px;
-  }
-  .links a {
-    min-height: 36px;
   }
 }

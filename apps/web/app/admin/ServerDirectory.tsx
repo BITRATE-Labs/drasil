@@ -83,9 +83,22 @@ async function DirectoryResult<T>({ returnTo, load, children }: DirectoryProps<T
 export function ServerDirectory<T>(props: DirectoryProps<T>) {
   const pending = (
     <Notice returnTo={props.returnTo}>
-      <p role="status" className="muted">
-        {props.returnTo === '/admin' ? 'Checking your Discord servers…' : 'Checking your access…'}
-      </p>
+      {props.returnTo === '/admin' ? (
+        <div className={styles.loading}>
+          <p role="status" className="muted">
+            Checking your Discord servers…
+          </p>
+          <div className={styles.tiles} aria-hidden="true">
+            {[0, 1, 2, 3].map((key) => (
+              <div key={key} className={styles.placeholder} />
+            ))}
+          </div>
+        </div>
+      ) : (
+        <p role="status" className="muted">
+          Checking your access…
+        </p>
+      )}
     </Notice>
   );
   return (

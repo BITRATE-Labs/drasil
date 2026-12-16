@@ -2,6 +2,8 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { TurnstileChallengeForm } from '@/components/captcha/TurnstileChallengeForm';
 import { AccountControl } from '@/components/AccountControl';
 import { PublicShell } from './PublicShell';
+import { ServerPicker as Directory } from '@/app/admin/ServerPicker';
+import styles from './ServerList.module.css';
 import { WorkspaceReadFailure } from './WorkspaceReadFailure';
 
 const meta = {
@@ -12,9 +14,18 @@ const meta = {
   parameters: { layout: 'fullscreen', a11y: { test: 'error' } },
   args: {
     children: (
-      <main className="shell stack">
-        <h1>Choose a Server</h1>
-        <p className="lede">Select a server to review moderation, history and settings.</p>
+      <main className={`shell ${styles.servers} ${styles.directory}`}>
+        <div className={styles.title}>
+          <h1>Choose a server</h1>
+        </div>
+        <Directory
+          guilds={[
+            { id: 'guild-1', name: 'Pine Grove', icon: null, readiness: 'ready' },
+            { id: 'guild-2', name: 'Harbor Studio', icon: null, readiness: 'ready' },
+            { id: 'guild-3', name: 'Lunar Arcade', icon: null, readiness: 'needs_setup' },
+            { id: 'guild-4', name: 'Night School', icon: null, readiness: 'not_installed' },
+          ]}
+        />
       </main>
     ),
   },

@@ -1,3 +1,4 @@
+import { PersonLink } from '@/components/members/Person';
 import styles from './OperationsView.module.css';
 import { LegacyWorkspacePage } from '@/components/workspace/LegacyWorkspacePage';
 import { formatUtc } from '@/lib/casePresentation';
@@ -18,7 +19,9 @@ interface OperationsViewProps {
   readonly recentRequests: readonly ModerationActionRequestSummary[];
   readonly roles: readonly DiscordRole[];
   readonly roleIntakeDefaultRoleId: string | null;
+  readonly guildIcon?: string | null;
   readonly sessionUsername: string;
+  readonly sessionAvatarUrl?: string | null;
 }
 
 type QueueModerationQueueOperation = (
@@ -166,7 +169,9 @@ export function OperationsView({
   recentRequests,
   roles,
   roleIntakeDefaultRoleId,
+  guildIcon,
   sessionUsername,
+  sessionAvatarUrl,
 }: OperationsViewProps) {
   const totalIntegrityFindings =
     integritySnapshot.findingCounts.error +
@@ -177,7 +182,9 @@ export function OperationsView({
     <LegacyWorkspacePage
       guildId={guildId}
       guildName={guildName}
+      guildIcon={guildIcon}
       sessionUsername={sessionUsername}
+      sessionAvatarUrl={sessionAvatarUrl}
       currentPage="operations"
     >
       <div className={styles.operations}>
@@ -232,7 +239,12 @@ export function OperationsView({
                     <details>
                       <summary>Record details</summary>
                       {finding.subject}
-                      {finding.userId ? ` for ${finding.userId}` : ''}
+                      {finding.userId ? (
+                        <>
+                          {' '}
+                          for <PersonLink guildId={guildId} userId={finding.userId} />
+                        </>
+                      ) : null}
                     </details>
                   </div>
                 </article>
@@ -469,7 +481,9 @@ export function OperationsView({
                     {request.targetUserId && (
                       <details>
                         <summary>Member ID</summary>
-                        <code>{request.targetUserId}</code>
+                        <PersonLink userId={request.targetUserId} guildId={guildId}>
+                          <code>{request.targetUserId}</code>
+                        </PersonLink>
                       </details>
                     )}
                     {request.lastError ? <p className="danger-text">{request.lastError}</p> : null}

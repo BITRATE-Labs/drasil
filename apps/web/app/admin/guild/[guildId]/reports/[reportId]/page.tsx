@@ -25,7 +25,9 @@ export default async function RecordPage({
     <WorkspaceShell
       guildId={guildId}
       guildName={guild.name}
+      guildIcon={guild.icon}
       sessionUsername={session.username}
+      sessionAvatarUrl={session.avatarUrl}
       currentPage="inbox"
     >
       <ModerationRecordRoute

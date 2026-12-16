@@ -9,7 +9,7 @@ import {
 
 const INITIAL_ATTEMPT_TIMEOUT_MS = 2000;
 // One Discord response can contain the full list of 200 servers and permissions.
-const SERVER_LIST_INITIAL_TIMEOUT_MS = 6000;
+const SERVER_LIST_ATTEMPT_TIMEOUT_MS = 6000;
 const TRANSIENT_HTTP_STATUSES = new Set([502, 503, 504]);
 const TRANSIENT_TRANSPORT_CODES = new Set([
   'ECONNRESET',
@@ -141,16 +141,19 @@ async function attempt<T>(args: {
   budget: ReadRecoveryBudget;
   signal: AbortSignal;
   number: number;
-  firstAttemptTimeoutMs?: number;
+  serverListDeadline?: number;
 }): Promise<AttemptResult<T>> {
   const { signal, budget } = args;
   signal.throwIfAborted();
   const remaining = budget.remainingReadRecoveryMs();
   if (remaining <= 0) throw new ReadDependencyUnavailableError({});
   const timeoutMs =
-    args.number === 1
-      ? (args.firstAttemptTimeoutMs ?? Math.min(INITIAL_ATTEMPT_TIMEOUT_MS, remaining))
-      : remaining;
+    args.serverListDeadline !== undefined
+      ? Math.min(SERVER_LIST_ATTEMPT_TIMEOUT_MS, args.serverListDeadline - args.now())
+      : args.number === 1
+        ? Math.min(INITIAL_ATTEMPT_TIMEOUT_MS, remaining)
+        : remaining;
+  if (timeoutMs <= 0) throw new ReadDependencyUnavailableError({});
   const controller = new AbortController();
   const started = args.now();
   let response: Response | undefined;
@@ -264,7 +267,7 @@ export async function fetchDiscordRead<T>(
   // Nested reads keep the caller's deadline, cancellation and diagnostic context.
   if (deps.operation === 'list_guilds' && !currentReadRequestContext()) {
     return withReadRequestContext({ operation: deps.operation, now: deps.now }, () =>
-      readWithRecovery(input, init, decode, deps, SERVER_LIST_INITIAL_TIMEOUT_MS)
+      readWithRecovery(input, init, decode, deps, SERVER_LIST_ATTEMPT_TIMEOUT_MS)
     );
   }
   return readWithRecovery(input, init, decode, deps);
@@ -275,11 +278,17 @@ async function readWithRecovery<T>(
   init: RequestInit,
   decode: (response: Response) => Promise<T>,
   deps: DiscordReadDependencies,
-  firstAttemptTimeoutMs?: number
+  directoryAttemptMs?: number
 ): Promise<T> {
   const context = currentReadRequestContext();
   const now = deps.now ?? (() => performance.now());
   const budget = context ?? createReadRecoveryBudget(now);
+  // An early 429 can leave less time than a healthy list needs. Backoff must still fit
+  // the recovery budget. Reuse unspent first-attempt time only for a standalone list.
+  const serverListDeadline =
+    directoryAttemptMs === undefined
+      ? undefined
+      : now() + directoryAttemptMs + budget.remainingReadRecoveryMs();
   const signals = [init.signal, context?.signal].filter(
     (signal): signal is AbortSignal => signal != null
   );
@@ -296,7 +305,7 @@ async function readWithRecovery<T>(
       budget,
       signal,
       number,
-      firstAttemptTimeoutMs,
+      serverListDeadline,
     });
     if (result.kind === 'success') return result.value;
     signal.throwIfAborted();

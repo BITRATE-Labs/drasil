@@ -16,6 +16,8 @@ export interface ActionConfirmationProps {
     readonly tone?: 'positive' | 'neutral' | 'warning' | 'danger';
   };
   readonly actionLabel: string;
+  readonly acknowledgement?: string;
+  readonly submitLabel?: string;
   readonly description: string;
   readonly reason: string;
   readonly reasonReadOnly?: boolean;
@@ -32,6 +34,8 @@ export function ActionConfirmation({
   guildId,
   singleMember,
   actionLabel,
+  acknowledgement,
+  submitLabel,
   description,
   reason,
   reasonReadOnly = false,
@@ -148,7 +152,7 @@ export function ActionConfirmation({
         {!singleMember ? (
           <label className={styles.confirm}>
             <input ref={confirmation} type="checkbox" name="confirmAction" required />
-            <span>Confirm {actionLabel}</span>
+            <span>{acknowledgement ?? `Confirm ${actionLabel}`}</span>
           </label>
         ) : null}
         <div className={styles.buttons}>
@@ -168,7 +172,7 @@ export function ActionConfirmation({
             </ActionButton>
           ) : (
             <ActionButton type="submit" disabled={blocked}>
-              Confirm {actionLabel}
+              {submitLabel ?? `Confirm ${actionLabel}`}
             </ActionButton>
           )}
         </div>

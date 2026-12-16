@@ -24,7 +24,7 @@ test('embedded cases keep one back control, readable evidence and reachable acti
   const detail = page.getByRole('region', { name: 'Selected inbox item' });
   const source = detail.getByText(fullSource, { exact: true }).first();
   await expect(source).toBeVisible();
-  await expect(detail.getByText('Saved with case', { exact: true }).first()).toBeVisible();
+  await expect(detail.getByText('Saved with case and report', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Back to inbox' })).toHaveCount(1);
   await expect(page.getByRole('link', { name: /Back to inbox/ })).toHaveCount(0);
   for (const width of [780, 1024, 1280, 1440]) {

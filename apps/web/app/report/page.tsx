@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { ServerIcon } from '@/components/workspace/ServerIcon';
 import { WorkspaceIcon } from '@/components/workspace/WorkspaceIcon';
 import styles from '@/components/workspace/ServerList.module.css';
 import { redirect } from 'next/navigation';
@@ -28,7 +29,7 @@ export default async function ReportPage() {
           <Link className="button secondary" href="/admin">
             Admin
           </Link>
-          <AccountControl username={session.username} />
+          <AccountControl username={session.username} avatarUrl={session.avatarUrl} />
         </>
       }
     >
@@ -48,11 +49,12 @@ export default async function ReportPage() {
           </div>
         ) : (
           reportGuilds.map((guild) => (
-            <article className={`${styles.server} ${styles.reportServer}`} key={guild.id}>
+            <article className={styles.reportServer} key={guild.id}>
+              <ServerIcon guild={guild} size="row" />
               <h2>
                 <bdi>{guild.name}</bdi>
               </h2>
-              <Link className="button" href={`/report/guild/${guild.id}`}>
+              <Link prefetch={false} className="button" href={`/report/guild/${guild.id}`}>
                 Start report <WorkspaceIcon name="forward" size={16} />
               </Link>
             </article>

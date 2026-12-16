@@ -78,7 +78,9 @@ it('keeps incomplete containment in review and shows recorded effects', () => {
 });
 it('blocks duplicate containment while the case is in progress', () => {
   const html = render({ ...data, detail: { ...data.detail, containmentStatus: 'in_progress' } });
-  expect(html).toMatch(/disabled=""[^>]*>Preview account quarantine/);
+  expect(html.replace(/<svg\b[^]*?<\/svg>/g, '')).toMatch(
+    /disabled=""[^>]*>Preview account quarantine/
+  );
 });
 
 it.each(['recovery_reply', 'quarantine_breach'] as const)(
@@ -154,7 +156,9 @@ it('offers a fresh own matching preview, including incomplete attempts', () => {
   };
   const html = render(withPreview(partial), { preview: partial, execute: null });
   expect(html).toContain('Attempt account quarantine');
-  expect(html).not.toMatch(/disabled=""[^>]*>Attempt account quarantine/);
+  expect(html.replace(/<svg\b[^]*?<\/svg>/g, '')).not.toMatch(
+    /disabled=""[^>]*>Attempt account quarantine/
+  );
   expect(html).toContain('Member (member-role)');
   expect(html).toContain('Incomplete containment remains in review');
 });
@@ -171,7 +175,9 @@ it.each(['expired', 'foreign actor', 'unknown actor', 'foreign target', 'replace
     const value = withPreview(request);
     if (kind === 'replaced') value.requests = [{ ...request, id: 'newer-preview' }, request];
     const html = render(value, { preview: request, execute: null });
-    expect(html).toMatch(/disabled=""[^>]*>Attempt account quarantine/);
+    expect(html.replace(/<svg\b[^]*?<\/svg>/g, '')).toMatch(
+      /disabled=""[^>]*>Attempt account quarantine/
+    );
     expect(html).toContain('Saved preview');
     expect(html).toContain('Refresh quarantine preview');
   }
@@ -191,7 +197,9 @@ it('requires a confirmed preview refresh after execution rejects the saved bindi
     { ...withPreview(request), requests: [failed, request] },
     { preview: request, execute: failed }
   );
-  expect(html).toMatch(/disabled=""[^>]*>Attempt account quarantine/);
+  expect(html.replace(/<svg\b[^]*?<\/svg>/g, '')).toMatch(
+    /disabled=""[^>]*>Attempt account quarantine/
+  );
   expect(html).toContain('Saved preview no longer matches the member or server.');
   expect(html).toContain('Refresh quarantine preview');
 });
@@ -210,5 +218,7 @@ it('keeps the previous saved preview readable while a confirmed refresh is queue
   );
   expect(html).toContain('Saved preview');
   expect(html).toContain('preview-1');
-  expect(html).toMatch(/disabled=""[^>]*>Attempt account quarantine/);
+  expect(html.replace(/<svg\b[^]*?<\/svg>/g, '')).toMatch(
+    /disabled=""[^>]*>Attempt account quarantine/
+  );
 });

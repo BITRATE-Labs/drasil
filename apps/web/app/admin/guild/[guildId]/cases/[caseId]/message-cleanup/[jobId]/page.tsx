@@ -22,10 +22,7 @@ export default async function MessageCleanupJobPage({ params }: PageProps) {
     );
   }
 
-  const guild = await createSetupDashboardService().assertCanManageGuild(
-    guildId,
-    token.accessToken
-  );
+  const guild = await createSetupDashboardService().getPageGuild(guildId, session, token);
   const isAdministrator =
     guild.owner ||
     hasPermission(parsePermissions(guild.permissions), DISCORD_PERMISSIONS.Administrator);
@@ -42,7 +39,9 @@ export default async function MessageCleanupJobPage({ params }: PageProps) {
     <MessageCleanupJobDetail
       detail={detail}
       guildName={guild.name}
+      guildIcon={guild.icon}
       sessionUsername={session.username}
+      sessionAvatarUrl={session.avatarUrl}
     />
   );
 }

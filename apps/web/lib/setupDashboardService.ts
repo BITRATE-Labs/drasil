@@ -1,3 +1,4 @@
+import { ReadDependencyUnavailableError } from '@drasil/application';
 import {
   deriveSetupReadiness,
   type SetupChecklistItem,
@@ -23,7 +24,8 @@ import {
   hasPermission,
   parsePermissions,
 } from './discordPermissions';
-import type { AdminSession } from './session';
+import type { AdminSession, DiscordTokenSession } from './session';
+import { loadWorkspaceAccess } from './workspaceAccess';
 import { createSetupDataAdapter, type SetupDataAdapter } from './setupDataAdapter';
 
 export class GuildAccessDeniedError extends Error {
@@ -38,9 +40,11 @@ export interface ManageableGuild {
   readonly name: string;
   readonly readiness: SetupReadinessStatus;
   readonly icon: string | null;
+  readonly banner?: string | null;
 }
 
 export interface SetupDashboardContext {
+  readonly guildIcon?: string | null;
   readonly dashboard: SetupDashboard;
   readonly adminChannelWarnings: readonly AdminChannelGrant[];
   readonly channels: readonly DiscordChannel[];
@@ -716,19 +720,13 @@ export class SetupDashboardService {
       return canManageGuild(guild.permissions, guild.owner);
     });
     const guildIds = guilds.map((guild) => guild.id);
-    const [installedGuildIds, coreConfiguredGuildIds] = await Promise.all([
-      this.adapter.listConfiguredGuildIds(guildIds),
-      this.adapter.listCoreConfiguredGuildIds(guildIds),
-    ]);
+    const active = await this.adapter.listActiveGuildSetup(guildIds);
     return guilds.map((guild) => ({
       id: guild.id,
       name: guild.name,
       icon: guild.icon,
-      readiness: coreConfiguredGuildIds.has(guild.id)
-        ? 'ready'
-        : installedGuildIds.has(guild.id)
-          ? 'needs_setup'
-          : 'not_installed',
+      banner: guild.banner,
+      readiness: active.get(guild.id) ?? 'not_installed',
     }));
   }
 
@@ -743,6 +741,39 @@ export class SetupDashboardService {
       throw new GuildAccessDeniedError();
     }
     return manageableGuild;
+  }
+
+  /** Read-only admin pages. Onboarding and writes retain their separate live checks. */
+  public async getPageGuild(
+    guildId: string,
+    session: AdminSession,
+    token: DiscordTokenSession
+  ): Promise<DiscordGuildSummary> {
+    if (!/^[A-Za-z0-9_-]+$/.test(guildId)) throw new GuildAccessDeniedError();
+    const access = await loadWorkspaceAccess(guildId, session, token);
+    if (access.kind === 'authentication_required')
+      throw new DiscordApiError(401, 'Sign in again to check access.');
+    if (access.kind === 'access_denied') throw new GuildAccessDeniedError();
+    if (access.kind === 'unavailable') {
+      // Without an installed bot, these pages previously relied on the live OAuth list.
+      // Never use the navigation cache, or retry a member denial through a second path.
+      if (access.botAccessMissing) return this.assertCanManageGuild(guildId, token.accessToken);
+      throw new ReadDependencyUnavailableError({ retryAfterSeconds: access.retryAfterSeconds });
+    }
+    return {
+      ...access.guild,
+      icon: access.guild.icon ?? null,
+      owner: access.actor.owner,
+      permissions: access.actor.permissions,
+    };
+  }
+
+  public async getPageDashboard(
+    guildId: string,
+    session: AdminSession,
+    token: DiscordTokenSession
+  ): Promise<SetupDashboardContext> {
+    return this.loadDashboard(await this.getPageGuild(guildId, session, token));
   }
 
   public async getDashboard(guildId: string, accessToken: string): Promise<SetupDashboardContext> {
@@ -777,6 +808,7 @@ export class SetupDashboardService {
 
     return {
       adminChannelWarnings,
+      guildIcon: manageableGuild.icon,
       canApplySetup:
         manageableGuild.owner ||
         hasPermission(

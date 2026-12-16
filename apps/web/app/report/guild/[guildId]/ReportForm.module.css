@@ -3,6 +3,9 @@
   line-height: 1.5;
 }
 .report header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
   padding-bottom: 20px;
 }
 .report :is(h1, h2, p) {

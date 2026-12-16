@@ -111,8 +111,15 @@ for (const [label, actionType, reason] of [
       await submit.click();
     }
     await expect(dialog).toHaveCount(0);
-    await expect(page.getByRole('status').filter({ hasText: 'Request queued.' })).toBeVisible();
-    await expect(trigger).toBeDisabled();
+    const receipt = page
+      .getByRole('status')
+      .filter({ hasText: label === 'Ban member' ? 'Ban queued' : 'Kick queued' });
+    await expect(receipt).toBeVisible();
+    await expect(receipt.locator('details')).not.toHaveAttribute('open', '');
+    await expect(trigger).toBeHidden();
+    await expect(
+      page.getByRole('region', { name: 'Case decisions' }).getByRole('button')
+    ).toHaveCount(0);
     expect(await requests()).toEqual([
       {
         action_type: actionType,
@@ -221,9 +228,12 @@ for (const surface of ['inbox', 'canonical'] as const)
       `/admin/guild/${id.guild}/${surface === 'inbox' ? `inbox?selected=report:${id.report}` : `reports/${id.report}`}`
     );
     const receipt = page.getByRole('status').filter({ hasText: 'Ban outcome unknown' });
+    await receipt.getByText('Request details').click();
     await expect(receipt).toContainText('Operation review-operation');
     await expect(receipt).toContainText(`/review-report-ban operation:review-operation`);
-    await expect(receipt).toContainText(`Requested by ${id.actor}`);
+    await expect(
+      receipt.getByRole('link', { name: `Member ending in ${id.actor.slice(-4)}` })
+    ).toHaveAttribute('href', `/admin/guild/${id.guild}/members/${id.actor}`);
     await expect(receipt.locator('time').first()).toHaveAttribute(
       'datetime',
       '2026-10-24T12:00:00.000Z'
@@ -256,6 +266,7 @@ for (const surface of ['inbox', 'canonical'] as const)
       "insert into moderation_action_requests(server_id,actor_id,actor_surface,action_type,target_user_id,verification_event_id,idempotency_key,status) select $1,$2,'web','refresh_case_notification',$3,$4,'newer-'||n,'completed' from generate_series(1,26) n",
       [id.guild, id.actor, id.member, id.case]
     );
+    await reviewed.getByText('Request details').click();
     await reviewed.getByRole('link', { name: `Request ${requestId}` }).click();
     await expect(page.locator(`[id="request-${requestId}"]`)).toBeVisible();
   });
@@ -267,14 +278,17 @@ test('completed generic maintenance stays historical after reload', async ({ pag
   );
   await page.goto(`/admin/guild/${id.guild}/cases/${id.case}`);
   await page.reload();
-  await page.getByRole('button', { name: 'Case tools', exact: true }).click();
-  const trigger = page.getByRole('button', { name: 'Refresh notification', exact: true });
+  await page.getByRole('button', { name: 'Advanced', exact: true }).click();
+  const trigger = page.getByRole('button', { name: 'Update Discord alert', exact: true });
   await expect(trigger).toBeDisabled();
   const receipt = page
     .getByRole('status')
     .filter({ hasText: 'This request already completed for this case.' });
+  await receipt.getByText('Request details').click();
   await expect(receipt).toContainText(`Request ${result.rows[0].id}`);
-  await expect(receipt).toContainText(`Requested by ${id.actor}`);
+  await expect(
+    receipt.getByRole('link', { name: `Member ending in ${id.actor.slice(-4)}` })
+  ).toHaveAttribute('href', `/admin/guild/${id.guild}/members/${id.actor}`);
   await expect(receipt.locator('time').last()).toHaveAttribute(
     'datetime',
     '2026-10-24T12:00:00.000Z'
@@ -867,6 +881,7 @@ for (const state of ['blocked', 'partial', 'finalization'] as const)
         ).toBe(1);
       }
     }
+    fixtures.setProviderFailure('directory', 503);
     await page.getByRole('link', { name: 'View cleanup job', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/message-cleanup/${jobId}$`));
     await expect(
@@ -920,7 +935,7 @@ for (const theme of ['light', 'dark'] as const)
         const top = await focused.evaluate((node) => node.getBoundingClientRect().top);
         expect(top).toBeGreaterThanOrEqual(0);
       }
-      const sourceJump = sources.getByRole('link', { name: /Source message/ }).first();
+      const sourceJump = sources.getByRole('link', { name: /Reported message/ }).first();
       await sourceJump.focus();
       await page.keyboard.press('Enter');
       await expect(page.locator(':focus')).toHaveAttribute('tabindex', '-1');
@@ -1018,14 +1033,14 @@ test('ordinary case reads saved sources first and keeps inactive tools and their
   page,
 }) => {
   await page.goto(`/admin/guild/${id.guild}/cases/${id.case}`);
-  const source = page.getByRole('region', { name: 'Records from one source message' });
+  const source = page.getByRole('region', { name: 'Reported message', exact: true });
   const tools = page.getByRole('button', { name: 'Case tools', exact: true });
   await expect(
     page.getByRole('button', { name: 'Request security check', exact: true })
   ).toBeHidden();
   await expect(tools).toHaveAttribute('aria-expanded', 'false');
-  await expect(source.getByText('Saved with case', { exact: true })).toBeVisible();
-  await expect(source.getByText('Submitted with report', { exact: true })).toBeVisible();
+  await expect(source.getByText('Saved with case and report', { exact: true })).toBeVisible();
+  await expect(source.getByText(fullSource, { exact: true })).toHaveCount(1);
   const sourceTop = await source.evaluate((node) => node.getBoundingClientRect().top);
   expect(sourceTop).toBeLessThan(await tools.evaluate((node) => node.getBoundingClientRect().top));
   await tools.click();
@@ -1084,7 +1099,10 @@ for (const surface of ['inbox', 'canonical'] as const)
             ? 'Ban outcome unknown'
             : 'Record and notification updates are pending.'
         );
-        await expect(receipt).toContainText(`Requested by ${id.actor}`);
+        await receipt.getByText('Request details').click();
+        await expect(
+          receipt.getByRole('link', { name: `Member ending in ${id.actor.slice(-4)}` })
+        ).toHaveAttribute('href', `/admin/guild/${id.guild}/members/${id.actor}`);
         await expect(receipt.getByRole('link', { name: `Request ${requestId}` })).toHaveAttribute(
           'href',
           `/admin/guild/${id.guild}/operations?request=${requestId}#request-${requestId}`

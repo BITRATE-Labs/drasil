@@ -1,5 +1,7 @@
 'use client';
 
+import { PersonLink, DiscordText } from '@/components/members/Person';
+import { DiscordAvatar } from '@/components/DiscordAvatar';
 import { DetectionReason } from '@/components/cases/DetectionReason';
 import { detectionSignal, memberHeading } from '@/lib/casePresentation';
 import { CaseEvidenceReader } from '@/components/cases/CaseEvidenceReader';
@@ -36,6 +38,8 @@ import {
   type ReportEvidenceItem,
 } from '@drasil/contracts';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { EvidenceContent } from '../cases/EvidenceContent';
+import { evidenceLabel } from '@/lib/evidenceSources';
 import { ReportIdentityReview } from './ReportIdentityReview';
 import { reportIntakeStatusLabel } from '@drasil/contracts';
 import { inboxKindLabels } from './InboxQueue';
@@ -141,7 +145,29 @@ function detailActions(detail: WorkspaceItemDetail): readonly ModerationInboxAct
       return [];
   }
 }
+const advancedTools: Partial<
+  Record<ModerationInboxAction, { label: string; description: string }>
+> = {
+  refresh_notification: {
+    label: 'Update Discord alert',
+    description:
+      'Refresh the status and buttons on the existing staff alert in Discord. The case stays as it is.',
+  },
+  repair_thread: {
+    label: 'Repair case thread',
+    description:
+      'Restore access to the verification thread or create a replacement. Drasil may reapply the case role and send the member a verification prompt.',
+  },
+  create_thread: {
+    label: 'Create case thread',
+    description:
+      'Set up the verification thread for this member. Drasil may reapply the case role and send a verification prompt.',
+  },
+};
+
 function actionLabel(action: ModerationInboxAction, detail: WorkspaceItemDetail): string {
+  const tool = advancedTools[action];
+  if (tool) return tool.label;
   switch (action) {
     case 'verify_user':
       if (detail.kind === 'case') {
@@ -181,6 +207,8 @@ function actionLabel(action: ModerationInboxAction, detail: WorkspaceItemDetail)
   }
 }
 function actionEffect(action: ModerationInboxAction, detail: WorkspaceItemDetail): string {
+  const tool = advancedTools[action];
+  if (tool) return tool.description;
   switch (action) {
     case 'ban_user':
       return 'Once banned, they can’t rejoin this server. Drasil will close their open cases here. Deleting their messages is a separate action.';
@@ -212,11 +240,6 @@ function actionEffect(action: ModerationInboxAction, detail: WorkspaceItemDetail
       return `Clear this reply from the attention queue. The conversation remains available in Discord.${detail.kind === 'support_attention' && detail.subtype !== 'support_reply' ? ' This does not establish account recovery or release quarantine.' : ''}`;
     case 'sync_existing_ban':
       return 'Update this case from the existing Discord ban.';
-    case 'refresh_notification':
-      return 'Refresh the case notification in Discord.';
-    case 'repair_thread':
-    case 'create_thread':
-      return 'Create or repair this case thread in Discord.';
     case 'reopen_case':
       return 'Reopen this moderation case.';
     default:
@@ -304,9 +327,15 @@ function isAllowed(detail: WorkspaceItemDetail, action: ModerationInboxAction): 
   return true;
 }
 function ReportEvidence({
+  guildId,
+  memberName,
+  memberId,
   items,
   sources = [],
 }: {
+  readonly guildId: string;
+  readonly memberName: string;
+  readonly memberId: string | null;
   readonly items: readonly ReportEvidenceItem[];
   readonly sources?: readonly ConversationSource[];
 }) {
@@ -336,26 +365,14 @@ function ReportEvidence({
       {items.length ? (
         items.map((item) => (
           <article key={item.id} className={styles.source}>
-            <h3>{recordLabel(item.kind)}</h3>
+            <h3>{evidenceLabel(item.kind)}</h3>
             <Timestamp value={item.createdAt} prefix="Recorded" />
-            {item.content !== null ? (
-              <blockquote>{item.content}</blockquote>
-            ) : !item.attachment ? (
-              <p>Content not recorded.</p>
-            ) : null}
-            {item.attachment ? (
-              <p>
-                {item.attachment.url ? (
-                  <a href={item.attachment.url} target="_blank" rel="noreferrer">
-                    {item.attachment.name ?? 'Attachment'}
-                  </a>
-                ) : (
-                  `${item.attachment.name ?? 'Attachment'} · Link unavailable`
-                )}
-                {item.attachment.contentType ? ` · ${item.attachment.contentType}` : ''}
-                {item.attachment.size !== null ? ` · ${item.attachment.size} bytes` : ''}
-              </p>
-            ) : null}
+            <EvidenceContent
+              guildId={guildId}
+              memberId={memberId}
+              memberName={memberName}
+              item={item}
+            />
             {sources.some((candidate) => candidate.sourceKey === `evidence:${item.id}`) ? (
               <button
                 onClick={(event) => {
@@ -489,9 +506,12 @@ function SelectedDetail({
       : retainedActions;
   const maintenanceActions =
     detail.kind === 'case'
-      ? retainedActions.filter((action) => !routineCaseActions.includes(action))
+      ? retainedActions.filter(
+          (action) => !routineCaseActions.includes(action) && !advancedTools[action]
+        )
       : [];
   const scopedRequests = useMemo(() => matchingInboxRequests(detail), [detail]);
+  const repairs = retainedActions.filter((action) => advancedTools[action]);
   useEffect(() => {
     setOffered((previous) =>
       displayedActions.every((action) => previous.some((entry) => entry.action === action))
@@ -531,6 +551,7 @@ function SelectedDetail({
       ? queueItem.subject.displayLabel
       : item.subject.displayLabel;
   const heading = memberHeading(memberLabel, item.subject.userId);
+  const avatarUrl = item.subject.avatarUrl ?? (sameSubject ? queueItem.subject.avatarUrl : null);
   const target = {
     ...requestTarget(detail),
     guildId: item.guildId,
@@ -642,9 +663,24 @@ function SelectedDetail({
         cleanupActions={cleanupActions}
         returnHref={returnHref}
         actionArea={
-          <section className={styles.actions} aria-label="Case decisions">
+          <section
+            className={[styles.actions, styles.decisions].join(' ')}
+            aria-label="Case decisions"
+          >
             {primaryActions.map(renderAction)}
           </section>
+        }
+        advanced={
+          repairs.length ? (
+            <section aria-label="Discord repairs" className={styles.repairs}>
+              {repairs.map((action) => (
+                <div key={action}>
+                  <p>{advancedTools[action]?.description}</p>
+                  {renderAction(action)}
+                </div>
+              ))}
+            </section>
+          ) : null
         }
         maintenance={
           maintenanceActions.length ? (
@@ -666,7 +702,22 @@ function SelectedDetail({
           {detail.kind === 'report_attention' && !detail.intake.targetUserId ? (
             'Report review'
           ) : (
-            <bdi>{heading}</bdi>
+            <>
+              {item.subject.userId && avatarUrl && (
+                <DiscordAvatar
+                  className={styles.initial}
+                  url={avatarUrl}
+                  userId={item.subject.userId}
+                  guildId={item.guildId}
+                  fallback={heading === memberLabel ? Array.from(heading)[0]?.toUpperCase() : '?'}
+                />
+              )}
+              {item.subject.userId ? (
+                <PersonLink userId={item.subject.userId} guildId={item.guildId} label={heading} />
+              ) : (
+                <bdi>{heading}</bdi>
+              )}
+            </>
           )}
         </h1>
         {item.title !== inboxKindLabels[detail.kind] && <p>{item.title}</p>}
@@ -675,7 +726,14 @@ function SelectedDetail({
             {!detail.intake.targetUserId && <p>Target not confirmed</p>}
             <details className={styles.muted} key={detail.intake.id}>
               <summary>Account details</summary>
-              <p>Reporter ID {detail.intake.reporterId}</p>
+              <p>
+                Reporter{' '}
+                <PersonLink
+                  guildId={item.guildId}
+                  userId={detail.intake.reporterId}
+                  label={detail.intake.reporterDisplayName}
+                />
+              </p>
               {detail.intake.targetUserId && <p>Target ID {detail.intake.targetUserId}</p>}
               <p>Report ID {detail.intake.id}</p>
             </details>
@@ -708,7 +766,9 @@ function SelectedDetail({
         !(
           detail.kind === 'observed_alert' && detail.detection.reasons.join(' ') === item.summary
         ) ? (
-          <p>{item.summary}</p>
+          <p>
+            <DiscordText text={item.summary} guildId={item.guildId} />
+          </p>
         ) : null}
       </header>
       <div className={styles.links}>
@@ -742,21 +802,24 @@ function SelectedDetail({
           <dl>
             <dt>Reporter</dt>
             <dd>
-              {detail.report.reporterDisplayName ? (
-                <bdi>{detail.report.reporterDisplayName}</bdi>
-              ) : (
-                <details>
-                  <summary>Reporter account</summary>
-                  {detail.report.reporterId}
-                </details>
-              )}
+              <PersonLink
+                guildId={item.guildId}
+                userId={detail.report.reporterId}
+                label={detail.report.reporterDisplayName}
+              />
             </dd>
             <dt>Submitted</dt>
             <dd>
               <Timestamp value={detail.report.createdAt} />
             </dd>
           </dl>
-          <ReportEvidence items={detail.report.evidence} sources={detail.conversationSources} />
+          <ReportEvidence
+            guildId={item.guildId}
+            memberId={item.subject.userId}
+            memberName={heading}
+            items={detail.report.evidence}
+            sources={detail.conversationSources}
+          />
         </>
       ) : detail.kind === 'observed_alert' ? (
         <section>
@@ -777,14 +840,19 @@ function SelectedDetail({
           ) : null}
           {detail.reviewClosure ? (
             <p>
-              Last review closed by {detail.reviewClosure.actorId},{' '}
+              Last review closed by{' '}
+              <PersonLink guildId={item.guildId} userId={detail.reviewClosure.actorId} />,{' '}
               <Timestamp value={detail.reviewClosure.closedAt} />
             </p>
           ) : null}
           <ul>
             {detail.detection.reasons.map((reason, index) => (
               <li key={index}>
-                <DetectionReason type={detail.detection.detectionType} reason={reason} />
+                <DetectionReason
+                  guildId={item.guildId}
+                  type={detail.detection.detectionType}
+                  reason={reason}
+                />
               </li>
             ))}
           </ul>
@@ -799,7 +867,12 @@ function SelectedDetail({
           <p>{detail.intake.statusLabel ?? reportIntakeStatusLabel(detail.intake.status)}</p>
           <ReportIdentityReview review={detail.intake.identityReview} />
           <Reply reply={detail.reply} />
-          <ReportEvidence items={detail.intake.evidence} />
+          <ReportEvidence
+            guildId={item.guildId}
+            memberId={item.subject.userId}
+            memberName={heading}
+            items={detail.intake.evidence}
+          />
         </>
       ) : detail.kind === 'support_attention' ? (
         <>
@@ -840,12 +913,6 @@ function SelectedDetail({
         <section className={styles.actions} aria-label="Moderation actions">
           {primaryActions.map(renderAction)}
         </section>
-      ) : null}
-      {maintenanceActions.length ? (
-        <details className={styles.tools}>
-          <summary>Case tools</summary>
-          <div className={styles.actions}>{maintenanceActions.map(renderAction)}</div>
-        </details>
       ) : null}
     </article>
   );

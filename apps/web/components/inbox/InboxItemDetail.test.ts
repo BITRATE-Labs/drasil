@@ -61,9 +61,11 @@ it('distinguishes embedded and standalone case navigation and links to future ru
   expect(embedded).toContain('/admin/guild/' + detail.guildId + '/rules?caseId=' + detail.id);
   expect(embedded).toContain('Rules for future cases');
   const header = embedded.split('</header>')[0];
-  expect(header).not.toContain('Member ID');
+  expect(header).toContain('Member ID');
+  expect(header).toContain('aria-label="Copy member ID"');
+  expect(header).toContain(detail.userId);
   expect(embedded).toContain('<summary>Record details</summary>');
-  expect(embedded).toContain('<dt>Member ID</dt><dd>' + detail.userId + '</dd>');
+  expect(embedded).not.toContain('<dt>Member ID</dt>');
   expect(submit).not.toHaveBeenCalled();
 });
 
@@ -187,7 +189,7 @@ it('retains a completed maintenance receipt after reload even when the action is
   );
   expect(html).toContain('Request historical-maintenance');
   expect(html).toContain('This request already completed for this case.');
-  expect(html).toMatch(/disabled=""[^>]*>Refresh notification/);
+  expect(html.replace(/<svg\b[^]*?<\/svg>/g, '')).toMatch(/disabled=""[^>]*>Update Discord alert/);
   expect(submit).not.toHaveBeenCalled();
 });
 

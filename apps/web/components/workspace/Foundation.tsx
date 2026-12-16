@@ -1,4 +1,5 @@
 import type { ComponentPropsWithRef, ReactNode } from 'react';
+import { WorkspaceIcon, type WorkspaceIconName } from './WorkspaceIcon';
 import { TimestampClock } from './Timestamp';
 import styles from './Foundation.module.css';
 
@@ -28,16 +29,22 @@ export function DrasilBrand({ href = '#inbox' }: { readonly href?: string }) {
 }
 
 interface ActionButtonProps extends ComponentPropsWithRef<'button'> {
+  readonly icon?: WorkspaceIconName;
   readonly tone?: 'neutral' | 'positive' | 'warning' | 'danger';
 }
 
 export function ActionButton({
+  icon,
+  children,
   tone = 'neutral',
   className = '',
   type = 'button',
   ...props
 }: ActionButtonProps) {
   return (
-    <button {...props} type={type} className={`${styles.button} ${className}`} data-tone={tone} />
+    <button {...props} type={type} className={`${styles.button} ${className}`} data-tone={tone}>
+      {icon && <WorkspaceIcon name={icon} size={16} />}
+      {children}
+    </button>
   );
 }

@@ -10,7 +10,11 @@ async function event(page: Page, value: string) {
 async function review(page: Page, label: string) {
   await page.getByRole('button', { name: label, exact: true }).click();
   const dialog = page.getByRole('dialog', { name: label, exact: true });
-  const confirmation = dialog.getByRole('checkbox', { name: `Confirm ${label}`, exact: true });
+  const confirmation = dialog.getByRole('checkbox', {
+    name:
+      label === 'Find messages to delete' ? 'I checked the member and scope' : `Confirm ${label}`,
+    exact: true,
+  });
   await expect(confirmation).not.toBeChecked();
   await confirmation.check();
   return dialog;
@@ -29,13 +33,13 @@ for (const [scope, label] of [
   }) => {
     await page.goto(url('new-preview'));
     await page.getByLabel('Scope', { exact: true }).selectOption(scope);
-    const dialog = await review(page, 'Preview messages');
+    const dialog = await review(page, 'Find messages to delete');
     await expect(dialog).toContainText(label);
     await expect(dialog.getByRole('textbox')).toHaveAttribute('maxlength', '1000');
-    await dialog.getByRole('button', { name: 'Confirm Preview messages' }).click();
+    await dialog.getByRole('button', { name: 'Find messages' }).click();
     await expect(page.getByTestId('submission-count')).toHaveText('0');
     await dialog.getByRole('textbox').fill('Reviewed messages');
-    await dialog.getByRole('button', { name: 'Confirm Preview messages' }).click();
+    await dialog.getByRole('button', { name: 'Find messages' }).click();
     await expect(page.getByTestId('submission-count')).toHaveText('1');
     expect((await payloads(page))[0]).toMatchObject({
       actionType: 'preview_case_message_deletion',
@@ -87,8 +91,10 @@ for (const story of ['denied', 'indexing', 'partial-window', 'too-many'])
   test(`${story} offers new preview without guessed execution`, async ({ page }) => {
     await page.goto(url(story));
     await expect(page.getByRole('button', { name: /^Delete \d/ })).toHaveCount(0);
-    await page.getByRole('button', { name: 'New preview' }).click();
-    await expect(page.getByRole('button', { name: 'Preview messages', exact: true })).toBeEnabled();
+    await page.getByRole('button', { name: 'Review another selection' }).click();
+    await expect(
+      page.getByRole('button', { name: 'Find messages to delete', exact: true })
+    ).toBeEnabled();
   });
 test('ordinary ban stays independent of cleanup', async ({ page }) => {
   await page.goto(url());
@@ -219,10 +225,11 @@ test('scope and mode changes require a fresh reviewed preview intent', async ({ 
   await expect(page.getByRole('button', { name: 'Delete 1 message', exact: true })).toHaveCount(0);
   await page.getByLabel('Cleanup action').selectOption('ban_with_cleanup');
   await page.getByLabel('Scope', { exact: true }).selectOption('last_hour');
-  const dialog = await review(page, 'Preview messages');
-  await expect(dialog).toContainText('ban and delete messages');
+  const dialog = await review(page, 'Find messages to delete');
+  await expect(dialog).toContainText('This step does not ban the member or delete messages.');
+  await expect(dialog).toContainText('Last hour');
   await dialog.getByRole('textbox').fill('Reviewed combined cleanup scope');
-  await dialog.getByRole('button', { name: 'Confirm Preview messages' }).click();
+  await dialog.getByRole('button', { name: 'Find messages' }).click();
   await expect(page.getByTestId('submission-count')).toHaveText('1');
   expect((await payloads(page))[0]).toMatchObject({
     actionType: 'preview_case_message_deletion',
@@ -234,7 +241,9 @@ test('an already banned case offers only continuation of the original finalizati
   page,
 }) => {
   await page.goto(url('finalization'));
-  await expect(page.getByRole('button', { name: 'New preview', exact: true })).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Review another selection', exact: true })
+  ).toHaveCount(0);
   const dialog = await review(page, 'Retry case finalization');
   await expect(dialog).toContainText('job cleanup-job-combined');
   await dialog.getByRole('button', { name: 'Confirm Retry case finalization' }).click();
@@ -248,9 +257,9 @@ test('an already banned case offers only continuation of the original finalizati
 for (const change of ['scope', 'mode'] as const)
   test(`completed preview renews through ${change} selection exactly once`, async ({ page }) => {
     await page.goto(url('new-preview'));
-    let dialog = await review(page, 'Preview messages');
+    let dialog = await review(page, 'Find messages to delete');
     await dialog.getByRole('textbox').fill('First reviewed preview');
-    await dialog.getByRole('button', { name: 'Confirm Preview messages' }).click();
+    await dialog.getByRole('button', { name: 'Find messages' }).click();
     await expect(page.getByTestId('submission-count')).toHaveText('1');
     const first = (await payloads(page))[0];
     await event(page, 'preview-complete');
@@ -258,8 +267,10 @@ for (const change of ['scope', 'mode'] as const)
     if (change === 'scope')
       await page.getByLabel('Scope', { exact: true }).selectOption('last_hour');
     else await page.getByLabel('Cleanup action').selectOption('ban_with_cleanup');
-    await expect(page.getByRole('button', { name: 'Preview messages', exact: true })).toBeEnabled();
-    dialog = await review(page, 'Preview messages');
+    await expect(
+      page.getByRole('button', { name: 'Find messages to delete', exact: true })
+    ).toBeEnabled();
+    dialog = await review(page, 'Find messages to delete');
     await dialog.getByRole('textbox').fill('Second reviewed preview');
     await dialog.evaluate((element) => element.setAttribute('data-renewed-intent', 'retained'));
     await page.locator('select[aria-label="Scope"]').selectOption('last_7_days', { force: true });
@@ -267,9 +278,9 @@ for (const change of ['scope', 'mode'] as const)
     await expect(
       page.getByRole('status').filter({ hasText: 'message cleanup scope or preview changed' })
     ).toBeVisible();
-    dialog = await review(page, 'Preview messages');
+    dialog = await review(page, 'Find messages to delete');
     await expect(dialog.getByRole('textbox')).toHaveValue('Second reviewed preview');
-    await dialog.getByRole('button', { name: 'Confirm Preview messages' }).click();
+    await dialog.getByRole('button', { name: 'Find messages' }).click();
     await expect(page.getByTestId('submission-count')).toHaveText('2');
     const second = (await payloads(page))[1];
     expect(second.fields.idempotencyKey).not.toBe(first.fields.idempotencyKey);
@@ -285,15 +296,15 @@ for (const status of ['pending', 'uncertain'] as const)
   }) => {
     await page.goto(url(status === 'pending' ? 'new-preview' : 'response-loss'));
     if (status === 'uncertain')
-      await page.getByRole('button', { name: 'New preview', exact: true }).click();
-    const dialog = await review(page, 'Preview messages');
+      await page.getByRole('button', { name: 'Review another selection', exact: true }).click();
+    const dialog = await review(page, 'Find messages to delete');
     await dialog.getByRole('textbox').fill('Reviewed preview');
-    await dialog.getByRole('button', { name: 'Confirm Preview messages' }).click();
+    await dialog.getByRole('button', { name: 'Find messages' }).click();
     await expect(page.getByTestId('submission-count')).toHaveText('1');
     await page.getByLabel('Scope', { exact: true }).selectOption('last_hour');
     await page.getByLabel('Cleanup action').selectOption('ban_with_cleanup');
     await expect(
-      page.getByRole('button', { name: 'Preview messages', exact: true })
+      page.getByRole('button', { name: 'Find messages to delete', exact: true })
     ).toBeDisabled();
     if (status === 'uncertain') {
       await expect(

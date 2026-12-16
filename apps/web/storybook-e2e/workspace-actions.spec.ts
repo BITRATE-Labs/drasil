@@ -90,9 +90,9 @@ test('response loss reconciles matching pending request and reload retains it', 
   await dialog.getByLabel('Reason', { exact: true }).fill('Reviewed links');
   await expect(dialog.getByRole('checkbox')).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Ban member', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('Request processing.');
+  await expect(page.getByRole('status')).toContainText('Banning member…');
   await page.reload();
-  await expect(page.getByRole('status')).toContainText('Request processing.');
+  await expect(page.getByRole('status')).toContainText('Banning member…');
   await expect(page.getByRole('button', { name: 'Ban member', exact: true })).toBeDisabled();
 });
 
@@ -122,7 +122,7 @@ test('active request polling stops when the consumer unmounts', async ({ page })
   );
   await page.clock.install();
   await page.goto(story.replace('interactive', 'response-loss-pending'));
-  await expect(page.getByRole('status')).toContainText('Request processing.');
+  await expect(page.getByRole('status')).toContainText('Banning member…');
   await page.clock.fastForward(2_200);
   await expect(page.getByTestId('refresh-count')).not.toHaveText('0');
   await page.getByRole('button', { name: 'Leave action area' }).click();
@@ -160,7 +160,7 @@ test('explicit refresh after response loss retains its newly found matching requ
   await dialog.getByRole('button', { name: 'Ban member', exact: true }).click();
   await page.getByRole('button', { name: 'Refresh durable state', exact: true }).click();
   await expect(page.getByTestId('refresh-count')).toHaveText('1');
-  await expect(page.getByRole('status')).toContainText('Request processing.');
+  await expect(page.getByRole('status')).toContainText('Banning member…');
   await expect(page.getByRole('button', { name: 'Ban member', exact: true })).toBeDisabled();
 });
 
@@ -179,7 +179,7 @@ test('known failed receipt stays bound to request B when another matching action
     page.getByRole('button', { name: 'Refresh durable state', exact: true })
   ).toBeVisible();
   await page.getByRole('button', { name: 'Supply returned request' }).click();
-  await expect(page.getByRole('status')).toContainText('Request processing.');
+  await expect(page.getByRole('status')).toContainText('Banning member…');
   await expect(page.getByRole('button', { name: 'Ban member', exact: true })).toBeDisabled();
 });
 
@@ -192,7 +192,7 @@ test('local polling survives same-ID rerenders and stops on replacement under a 
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('checkbox')).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Ban member', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('Request queued.');
+  await expect(page.getByRole('status')).toContainText('Ban queued');
   const countBeforeRerender = Number(await page.getByTestId('refresh-count').textContent());
   await page.getByRole('button', { name: 'Rerender same intent' }).click();
   await page.clock.fastForward(2_200);

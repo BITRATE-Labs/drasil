@@ -54,6 +54,7 @@ export const reportEvidenceKindSchema = z.enum([
 ]);
 
 export const reportEvidenceAttachmentSchema = z.object({
+  linkExpired: z.boolean().optional(),
   id: z.string().nullable(),
   name: z.string().nullable(),
   url: z.string().url().nullable(),

@@ -1,3 +1,4 @@
+import { parseAttachment } from './reportEvidenceAttachment';
 import { projectReportEvidenceSource } from '@drasil/contracts';
 import { reportAnalysisFailure } from './readDiagnostics';
 import {
@@ -7,7 +8,6 @@ import {
   reportDetailSchema,
   type ReportAttentionRecord,
   type ReportDetail,
-  type ReportEvidenceAttachment,
   type ReportEvidenceItem,
   type ReportQueueAction,
   type ReportQueueStatus,
@@ -84,27 +84,6 @@ function metadataToRecord(value: unknown): Record<string, unknown> {
   return {};
 }
 
-function readString(value: unknown): string | null {
-  return typeof value === 'string' && value.trim() ? value : null;
-}
-
-function readNumber(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
-}
-
-function readUrl(value: unknown): string | null {
-  const candidate = readString(value);
-  if (!candidate) {
-    return null;
-  }
-
-  try {
-    return new URL(candidate).toString();
-  } catch {
-    return null;
-  }
-}
-
 function resolveAllowedActions(row: ReportDetailRow): ReportQueueAction[] {
   const actions: ReportQueueAction[] = row.thread_id ? ['open_report_thread'] : [];
   if (row.status !== 'submitted' || metadataToRecord(row.metadata).report_ban_operation_id)
@@ -122,22 +101,6 @@ function resolveAllowedActions(row: ReportDetailRow): ReportQueueAction[] {
   if (!row.latest_case_id)
     actions.push('mark_actioned', 'dismiss_no_action', 'mark_false_positive');
   return actions;
-}
-
-function parseAttachment(row: ReportEvidenceRow): ReportEvidenceAttachment | null {
-  const metadata = metadataToRecord(row.metadata);
-  const url = readUrl(metadata.url) ?? readUrl(metadata.proxyUrl);
-  if (!row.attachment_id && !url) {
-    return null;
-  }
-
-  return {
-    id: row.attachment_id ?? readString(metadata.id),
-    name: readString(metadata.name),
-    url,
-    contentType: readString(metadata.contentType),
-    size: readNumber(metadata.size),
-  };
 }
 
 function parseEvidenceRow(guildId: string, row: ReportEvidenceRow): ReportEvidenceItem {

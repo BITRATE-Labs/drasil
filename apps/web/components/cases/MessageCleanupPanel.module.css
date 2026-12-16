@@ -49,3 +49,9 @@
     flex-direction: column;
   }
 }
+
+.explanation {
+  max-width: 64ch;
+  color: var(--dr-muted);
+  font-size: 14px;
+}

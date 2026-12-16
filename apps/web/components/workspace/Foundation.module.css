@@ -26,6 +26,8 @@
   --dr-line: light-dark(#bdbdc7, #3c3c43);
   --dr-boundary: light-dark(#93939e, #676771);
   --dr-positive: light-dark(#286446, #a5d2b4);
+  --dr-positive-strong: light-dark(#26503c, var(--dr-positive));
+  --dr-muted-strong: light-dark(#4d4d54, var(--dr-muted));
   --dr-warning: light-dark(#78500c, #ebc889);
   --dr-danger: light-dark(#a12632, #f2a0a0);
   background: var(--dr-canvas);
@@ -82,7 +84,11 @@
   object-fit: contain;
   flex: 0 0 auto;
 }
+.button > svg {
+  flex: none;
+}
 .button {
+  gap: 7px;
   display: inline-flex;
   align-items: center;
   justify-content: center;

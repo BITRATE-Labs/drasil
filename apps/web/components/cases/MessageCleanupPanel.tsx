@@ -109,7 +109,7 @@ function CleanupExecution({
   return (
     <>
       {receipt?.status === 'failed' && visible ? (
-        <ActionButton onClick={() => setToken(`execute-${crypto.randomUUID()}`)}>
+        <ActionButton icon="reopen" onClick={() => setToken(`execute-${crypto.randomUUID()}`)}>
           Review cleanup retry
         </ActionButton>
       ) : null}
@@ -246,44 +246,53 @@ export function MessageCleanupPanel({ integration, policy }: MessageCleanupPanel
   return (
     <section className={styles.panel} aria-label="Message cleanup">
       <h2>Message cleanup</h2>
-      <div className={styles.options}>
-        <label>
-          Action
-          <select
-            aria-label="Cleanup action"
-            value={mode}
-            onChange={(event) => {
-              const nextMode = event.target.value as MessageCleanupJobMode;
-              const nextJob =
-                nextMode === 'delete_only' ? integration.deleteOnlyJob : integration.combinedJob;
-              setMode(nextMode);
-              setScope(nextJob?.scope ?? 'source_message');
-              if (nextJob) setNewPreview(false);
-              else enterPreviewIntent();
-            }}
-          >
-            <option value="delete_only">Delete messages</option>
-            <option value="ban_with_cleanup">Ban and delete messages</option>
-          </select>
-        </label>
-        <label>
-          Scope
-          <select
-            aria-label="Scope"
-            value={scope}
-            onChange={(event) => {
-              setScope(event.target.value as MessageCleanupScope);
-              enterPreviewIntent();
-            }}
-          >
-            {scopes.map((value) => (
-              <option key={value.value} value={value.value}>
-                {value.label}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
+      {workspace.canPreview && newPreview && (
+        <p className={styles.explanation}>
+          {mode === 'ban_with_cleanup'
+            ? 'Review the messages first. Banning the member and deleting messages require a separate confirmation.'
+            : 'See which messages match before you decide what to delete. Nothing is deleted during review.'}
+        </p>
+      )}
+      {(workspace.canPreview || workspace.latestJobs.length > 0) && (
+        <div className={styles.options}>
+          <label>
+            Action
+            <select
+              aria-label="Cleanup action"
+              value={mode}
+              onChange={(event) => {
+                const nextMode = event.target.value as MessageCleanupJobMode;
+                const nextJob =
+                  nextMode === 'delete_only' ? integration.deleteOnlyJob : integration.combinedJob;
+                setMode(nextMode);
+                setScope(nextJob?.scope ?? 'source_message');
+                if (nextJob) setNewPreview(false);
+                else enterPreviewIntent();
+              }}
+            >
+              <option value="delete_only">Delete messages</option>
+              <option value="ban_with_cleanup">Ban and delete messages</option>
+            </select>
+          </label>
+          <label>
+            Scope
+            <select
+              aria-label="Scope"
+              value={scope}
+              onChange={(event) => {
+                setScope(event.target.value as MessageCleanupScope);
+                enterPreviewIntent();
+              }}
+            >
+              {scopes.map((value) => (
+                <option key={value.value} value={value.value}>
+                  {value.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
       {integration.requests
         .filter(
           (request) =>
@@ -360,12 +369,14 @@ export function MessageCleanupPanel({ integration, policy }: MessageCleanupPanel
           </div>
         ))}
       {workspace.canPreview && !newPreview ? (
-        <ActionButton disabled={busy} onClick={enterPreviewIntent}>
-          New preview
+        <ActionButton icon="search" disabled={busy} onClick={enterPreviewIntent}>
+          Review another selection
         </ActionButton>
       ) : null}
       {previewRequest?.status === 'failed' ? (
-        <ActionButton onClick={enterPreviewIntent}>Review preview retry</ActionButton>
+        <ActionButton icon="reopen" onClick={enterPreviewIntent}>
+          Retry message search
+        </ActionButton>
       ) : null}
       {workspace.canPreview ? (
         <ConfirmedAction
@@ -382,8 +393,8 @@ export function MessageCleanupPanel({ integration, policy }: MessageCleanupPanel
           }}
           action={{
             id: 'preview_case_message_deletion',
-            label: 'Preview messages',
-            description: `Create a saved preview for ${scopes.find((value) => value.value === scope)?.label}. Action: ${mode === 'delete_only' ? 'delete messages' : 'ban and delete messages'}. Preview limit 500; execution limit 100 messages.`,
+            label: 'Find messages to delete',
+            description: `Drasil will save up to 500 matching messages for review (${scopes.find((value) => value.value === scope)?.label}). ${mode === 'delete_only' ? 'No messages will be deleted.' : 'This step does not ban the member or delete messages.'} You can confirm deletion of up to 100 messages afterward.`,
             reasonRequired: true,
             reasonMaxLength: MESSAGE_CLEANUP_REASON_MAX_LENGTH,
             disabled: !previewToken || busy || !newPreview,
@@ -399,8 +410,11 @@ export function MessageCleanupPanel({ integration, policy }: MessageCleanupPanel
       ) : null}
       {!workspace.canPreview ? (
         <p>
-          New preview unavailable:{' '}
-          {workspace.blockedReason?.split('_').join(' ') ?? 'case unavailable'}.
+          {workspace.blockedReason === 'missing_evidence_thread'
+            ? 'Message cleanup needs an evidence thread to save copies before deletion.'
+            : workspace.blockedReason === 'missing_target_user'
+              ? 'Message cleanup needs a confirmed member.'
+              : 'Message cleanup is available while the case is open.'}
         </p>
       ) : null}
     </section>

@@ -251,7 +251,9 @@ export interface ProtocolViewer {
 interface EditorAccess {
   readonly channelDigest: string;
   readonly guildName: string;
+  readonly guildIcon?: string | null;
   readonly username: string;
+  readonly avatarUrl: string | null;
   readonly canUseWorkspace: boolean;
   readonly actor: ProtocolActor;
   readonly prerequisites: string[];
@@ -359,7 +361,9 @@ export async function runProtocolAction<T>(
         channelDigest,
         prerequisites,
         guildName: guild.name || 'Selected server',
+        guildIcon: guild.icon,
         username: session.username,
+        avatarUrl: session.avatarUrl,
         canUseWorkspace: canManageGuild(facts.permissions, facts.owner),
       });
     });

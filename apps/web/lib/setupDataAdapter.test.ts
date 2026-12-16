@@ -25,6 +25,29 @@ describe('createSetupDataAdapter', () => {
     });
   });
 
+  it('looks up active setup states in a single query only for the requested servers', async () => {
+    const adapter = new PostgresSetupDataAdapter();
+    expect(await adapter.listActiveGuildSetup([])).toEqual(new Map());
+    expect(mocked.query).not.toHaveBeenCalled();
+    mocked.query.mockResolvedValueOnce({
+      rows: [
+        { guild_id: 'a', ready: true },
+        { guild_id: 'b', ready: false },
+      ],
+    });
+    const ids = ['a', 'b', 'c'];
+    expect(await adapter.listActiveGuildSetup(ids)).toEqual(
+      new Map([
+        ['a', 'ready'],
+        ['b', 'needs_setup'],
+      ])
+    );
+    expect(mocked.query).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining('guild_id = any($1::text[])'),
+      [ids]
+    );
+  });
+
   it('defaults to the postgres adapter', async () => {
     vi.stubEnv('DRASIL_WEB_DATA_PROVIDER', '');
     const { createSetupDataAdapter } = await import('./setupDataAdapter');

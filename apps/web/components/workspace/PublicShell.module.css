@@ -31,8 +31,11 @@
   width: auto;
   max-width: 100%;
 }
-.actions :global(.account-label),
 .actions :global(.account-avatar) {
+  flex: none;
+  border-radius: 50%;
+}
+.actions :global(.account-label) {
   display: none;
 }
 .actions :global(.account-name) {

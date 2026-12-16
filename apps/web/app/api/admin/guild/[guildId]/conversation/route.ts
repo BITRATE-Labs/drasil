@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getCurrentAdminSession, getCurrentDiscordToken } from '@/lib/session';
-import { createSetupDashboardService } from '@/lib/setupDashboardService';
+import { loadWorkspaceAccess } from '@/lib/workspaceAccess';
 import {
   conversationQuerySchema,
   conversationReadResultSchema,
@@ -34,13 +34,18 @@ export async function GET(
   if (!query.success)
     return NextResponse.json({ error: 'Invalid conversation query.' }, { status: 400, headers });
   try {
-    const guild = await createSetupDashboardService().assertCanManageGuild(
-      guildId,
-      token.accessToken
-    );
-    if (guild.id !== guildId) throw new Error('Guild mismatch');
+    const access = await loadWorkspaceAccess(guildId, session, token);
+    if (access.kind === 'authentication_required')
+      return NextResponse.json({ error: 'Authentication required.' }, { status: 401, headers });
+    if (access.kind === 'unavailable')
+      return NextResponse.json(
+        { kind: 'unavailable', reason: 'upstream' },
+        { status: 503, headers }
+      );
+    if (access.kind !== 'ready' || access.guild.id !== guildId)
+      return NextResponse.json({ error: 'Guild access denied.' }, { status: 403, headers });
   } catch {
-    return NextResponse.json({ error: 'Guild access denied.' }, { status: 403, headers });
+    return NextResponse.json({ kind: 'unavailable', reason: 'upstream' }, { status: 503, headers });
   }
   try {
     const result = await readConversationPage({

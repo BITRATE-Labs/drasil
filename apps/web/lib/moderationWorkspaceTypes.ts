@@ -130,7 +130,19 @@ export const securityCheckConfigurationSchema = z.object({
   methodRevision: z.number().int().min(0).max(2147483647),
 });
 export type SecurityCheckConfiguration = z.infer<typeof securityCheckConfigurationSchema>;
+const caseParticipantSchema = z.object({ id: z.string(), name: nullableString }).nullable();
 export const caseWorkspaceDataSchema = z.object({
+  opening: z
+    .object({
+      detectionId: z.string(),
+      source: z.enum(['moderator', 'role', 'report', 'automatic']),
+      detectionType: z.string(),
+      openedBy: caseParticipantSchema,
+      assignedBy: caseParticipantSchema,
+      reportedBy: caseParticipantSchema,
+      reason: z.string().nullable(),
+    })
+    .optional(),
   protocolSource: z.enum(['report', 'trap', 'advertising']).optional(),
   securityCheckConfiguration: securityCheckConfigurationSchema.nullable().default(null),
   actorUserId: z.string().nullable().default(null),

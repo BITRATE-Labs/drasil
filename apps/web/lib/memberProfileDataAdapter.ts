@@ -20,6 +20,7 @@ export interface MemberProfileDataAdapter {
 
 interface MemberBaseRow {
   discord_id: string | null;
+  member_user_id: string | null;
   username: string | null;
   metadata: unknown;
   join_date: unknown;
@@ -161,7 +162,7 @@ function resolvePresenceState(
   if (row?.verification_status === 'kicked') {
     return 'kicked';
   }
-  if (row?.discord_id || row?.verification_status) {
+  if (row?.member_user_id || row?.verification_status) {
     return 'in_server';
   }
   return 'unknown';
@@ -298,6 +299,7 @@ export class PostgresMemberProfileDataAdapter implements MemberProfileDataAdapte
       getPostgresPool().query<MemberBaseRow>(
         `select
            u.discord_id,
+           sm.user_id as member_user_id,
            u.username,
            u.metadata,
            sm.join_date,
@@ -309,7 +311,15 @@ export class PostgresMemberProfileDataAdapter implements MemberProfileDataAdapte
          from (select $2::text as user_id) target
          left join users u on u.discord_id = target.user_id
          left join server_members sm on sm.server_id = $1 and sm.user_id = target.user_id
-         where u.discord_id is not null or sm.user_id is not null
+         where sm.user_id is not null
+            or exists (select 1 from admin_actions a where a.server_id = $1 and a.admin_id = $2)
+            or exists (select 1 from report_intakes r where r.server_id = $1 and r.reporter_id = $2)
+            or exists (select 1 from moderation_outcomes o where o.server_id = $1 and o.actor_id = $2)
+            or exists (select 1 from detection_events d where d.server_id = $1
+                 and ((d.detection_type = 'admin_case' and d.metadata->>'adminId' = $2)
+                   or (d.detection_type = 'role_intake' and d.metadata->>'assignedById' = $2)
+                   or (d.detection_type = 'user_report' and d.metadata->>'type'='user_report'
+                       and d.metadata->>'reportIntakeId' is null and d.metadata->>'reporterId' = $2)))
          limit 1`,
         [guildId, userId]
       ),

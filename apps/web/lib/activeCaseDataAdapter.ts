@@ -1,3 +1,4 @@
+import { parseAttachment } from './reportEvidenceAttachment';
 import {
   evaluateCasePolicy,
   formatCaseActionFailures,
@@ -169,6 +170,7 @@ interface DetectionHistoryRow {
 }
 
 interface CaseEvidenceRow {
+  attachment_id: string | null;
   id: string;
   kind: string;
   source_message_id: string | null;
@@ -642,9 +644,8 @@ function parseDetectionHistoryRow(row: DetectionHistoryRow): CaseDetectionHistor
 }
 
 function parseEvidenceRow(row: CaseEvidenceRow, guildId: string): CaseEvidenceItem {
-  const metadata = metadataToRecord(row.metadata);
-  const attachmentUrl = readString(metadata.url) ?? readString(metadata.proxyUrl);
   return {
+    attachment: parseAttachment(row),
     id: row.id,
     kind: row.kind,
     content: row.content,
@@ -652,7 +653,7 @@ function parseEvidenceRow(row: CaseEvidenceRow, guildId: string): CaseEvidenceIt
     url:
       row.source_channel_id && row.source_message_id
         ? discordMessageUrl(guildId, row.source_channel_id, row.source_message_id)
-        : attachmentUrl,
+        : null,
   };
 }
 
@@ -899,7 +900,7 @@ export class PostgresActiveCaseDataAdapter implements ActiveCaseDataAdapter {
 
     const evidenceQuery = reportIntakeId
       ? getPostgresPool().query<CaseEvidenceRow>(
-          `select id, kind, source_message_id, source_channel_id, content, metadata, created_at
+          `select id, kind, source_message_id, source_channel_id, attachment_id, content, metadata, created_at
            from report_intake_evidence evidence
            where intake_id = $1 and exists (select 1 from report_intakes ri where ri.id = evidence.intake_id and ri.server_id = $2 and ri.confirmed_target_user_id = $3)
            order by created_at asc nulls last

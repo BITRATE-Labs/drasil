@@ -3,6 +3,9 @@ import type { CaseDetail, ReportDetail, ReportEvidenceAttachment } from '@drasil
 export interface EvidenceSourceRecord {
   readonly id: string;
   readonly sourceId: string;
+  readonly kind: string;
+  readonly shared?: boolean;
+  readonly source?: ReportDetail['evidence'][number]['source'];
   readonly origin: 'case_evidence' | 'report_evidence' | 'member_preview';
   readonly label: string;
   readonly content: string | null;
@@ -26,9 +29,13 @@ const labels: Readonly<Record<string, string>> = {
   screenshot: 'Screenshot',
   message_link: 'Submitted message link',
   followup_answer: 'Reporter follow-up',
-  candidate_confirmation: 'Target confirmation',
+  candidate_confirmation: 'Reported member',
   admin_note: 'Moderator note',
 };
+
+export function evidenceLabel(kind: string): string {
+  return labels[kind] ?? kind.replace(/_/g, ' ');
+}
 
 function messageIdentity(url: string | null): { channelId: string; messageId: string } | null {
   if (!url) return null;
@@ -57,8 +64,25 @@ interface CaseReadingOrder {
   readonly report: ReportDetail | null;
 }
 
-// Lead with one verbatim statement. Only pair an identical, unlinked copy across the two
-// collections. Keep distinct statements, attachments and message links in their original groups.
+// The two projections can read the very same saved row. Identical quotations,
+// dates or Discord message IDs alone do not identify a submission.
+function sameEvidence(
+  item: CaseDetail['evidenceItems'][number],
+  report: ReportDetail['evidence'][number]
+): boolean {
+  return (
+    item.id === report.id &&
+    item.kind === report.kind &&
+    item.content === report.content &&
+    item.url === report.sourceMessageUrl &&
+    item.createdAt === report.createdAt &&
+    (!item.attachment ||
+      !report.attachment ||
+      (item.attachment.id === report.attachment.id &&
+        item.attachment.url === report.attachment.url))
+  );
+}
+
 export function caseReadingOrder(
   detail: CaseDetail,
   report: ReportDetail | null
@@ -75,8 +99,11 @@ export function caseReadingOrder(
     (item) =>
       item.kind === 'reporter_text' &&
       !item.url &&
+      !item.attachment &&
       item.content?.trim() &&
-      (!reportCopy || item.content === reportCopy.content)
+      (reportCopy
+        ? sameEvidence(item, reportCopy)
+        : !report?.evidence.some((evidence) => evidence.id === item.id))
   );
   const text = reportCopy?.content ?? caseCopy?.content;
   if (!text) return { statement: null, detail, report };
@@ -129,6 +156,7 @@ export function groupEvidenceSources({
         id: `preview:${item.id}`,
         sourceId: item.id,
         origin: 'member_preview',
+        kind: 'member_preview',
         label: 'Source message preview',
         content: item.contentPreview,
         createdAt: item.createdAt,
@@ -141,33 +169,42 @@ export function groupEvidenceSources({
         : messageIdentity(item.url)
     );
   }
+  const reportItems = new Map(report?.evidence.map((item) => [item.id, item]));
   for (const item of detail.evidenceItems) {
+    const counterpart = reportItems.get(item.id);
+    const shared = !!counterpart && sameEvidence(item, counterpart);
+    if (shared) reportItems.delete(item.id);
     add(
       {
         id: `case:${item.id}`,
         sourceId: item.id,
         origin: 'case_evidence',
-        label: labels[item.kind] ?? item.kind.replace(/_/g, ' '),
+        shared,
+        source: shared ? counterpart.source : undefined,
+        kind: item.kind,
+        label: evidenceLabel(item.kind),
         content: item.content,
         createdAt: item.createdAt,
         url: item.url,
-        attachment: null,
+        attachment: (shared ? counterpart.attachment : null) ?? item.attachment ?? null,
       },
       'saved_source',
       messageIdentity(item.url)
     );
   }
-  for (const item of report?.evidence ?? []) {
+  for (const item of reportItems.values()) {
     add(
       {
         id: `report:${item.id}`,
         sourceId: item.id,
         origin: 'report_evidence',
-        label: labels[item.kind] ?? item.kind.replace(/_/g, ' '),
+        kind: item.kind,
+        label: evidenceLabel(item.kind),
         content: item.content,
         createdAt: item.createdAt,
         url: item.sourceMessageUrl,
         attachment: item.attachment,
+        source: item.source,
       },
       'saved_source',
       messageIdentity(item.sourceMessageUrl)
@@ -179,6 +216,7 @@ export function groupEvidenceSources({
         id: `preview:${item.id}`,
         sourceId: item.id,
         origin: 'member_preview',
+        kind: 'member_preview',
         label: 'Recent member message preview',
         content: item.contentPreview,
         createdAt: item.createdAt,

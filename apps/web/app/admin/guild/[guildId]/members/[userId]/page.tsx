@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { notFound, redirect } from 'next/navigation';
+import { notFound } from 'next/navigation';
 import { MemberProfileView } from '@/components/members/MemberProfileView';
-import { createMemberProfileDataAdapter } from '@/lib/memberProfileDataAdapter';
-import { getCurrentAdminSession, getCurrentDiscordToken } from '@/lib/session';
-import { createSetupDashboardService } from '@/lib/setupDashboardService';
+import { PersonContents } from '@/components/members/Person';
+import { WorkspaceShell } from '@/components/workspace/WorkspaceShell';
+import { WorkspaceAccessFailure } from '@/components/workspace/WorkspaceReadFailure';
+import { loadWorkspaceRoute } from '@/lib/workspaceRouteData';
+import { memberPath } from '@/lib/memberCard';
+import { loadDiscordPerson } from '@/lib/memberDirectory';
 import {
   queueDetectionAccountingAction,
   queueMemberManualFlagAction,
@@ -17,17 +20,26 @@ type PageProps = {
 
 export default async function MemberProfilePage({ params }: PageProps) {
   const { guildId, userId } = await params;
-  const [session, token] = await Promise.all([getCurrentAdminSession(), getCurrentDiscordToken()]);
-  if (!session || !token) {
-    redirect(`/api/auth/discord?returnTo=/admin/guild/${guildId}/members/${userId}`);
-  }
-
-  const setupService = createSetupDashboardService();
-  const guild = await setupService.assertCanManageGuild(guildId, token.accessToken);
-  const profile = await createMemberProfileDataAdapter().getMemberProfile(guildId, userId);
-  if (!profile) {
-    notFound();
-  }
+  const access = await loadWorkspaceRoute(guildId, memberPath(guildId, userId));
+  if (access.kind !== 'ready') return <WorkspaceAccessFailure code={access.kind} />;
+  const { session, guild } = access;
+  const person = await loadDiscordPerson(guildId, userId);
+  if (person.kind === 'not_found') notFound();
+  if (person.kind !== 'ready') return <WorkspaceAccessFailure code="unavailable" />;
+  if (!person.history)
+    return (
+      <WorkspaceShell
+        guildId={guildId}
+        guildName={guild.name}
+        currentPage="history"
+        guildIcon={guild.icon}
+        sessionUsername={session.username}
+        sessionAvatarUrl={session.avatarUrl}
+      >
+        <PersonContents person={person.card} />
+      </WorkspaceShell>
+    );
+  const profile = { ...person.history, identity: person.card.identity };
 
   return (
     <MemberProfileView
@@ -36,11 +48,14 @@ export default async function MemberProfilePage({ params }: PageProps) {
       manualFlagRequestId={randomUUID()}
       openCaseRequestId={randomUUID()}
       profile={profile}
+      bannerUrl={person.card.bannerUrl}
       queueDetectionAccountingAction={queueDetectionAccountingAction}
       queueMemberManualFlagAction={queueMemberManualFlagAction}
       queueMemberOpenCaseAction={queueMemberOpenCaseAction}
       queueObservedDetectionUndoAction={queueObservedDetectionUndoAction}
+      guildIcon={guild.icon}
       sessionUsername={session.username}
+      sessionAvatarUrl={session.avatarUrl}
     />
   );
 }

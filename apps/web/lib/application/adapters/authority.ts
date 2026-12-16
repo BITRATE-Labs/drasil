@@ -24,7 +24,11 @@ export type FreshGuildAuthorityResult =
   | {
       readonly kind: 'available';
       readonly value: {
-        readonly guild: { readonly id: string; readonly name?: string };
+        readonly guild: {
+          readonly id: string;
+          readonly name?: string;
+          readonly icon?: string | null;
+        };
         readonly actor: AuthorityFacts;
         readonly memberId?: string;
         readonly roles: readonly AuthorityRole[];
@@ -34,6 +38,7 @@ export type FreshGuildAuthorityResult =
 const guildSchema = z.object({
   id: z.string().min(1),
   name: z.string().optional(),
+  icon: z.string().nullish().catch(null),
   owner_id: z.string().min(1),
 });
 const memberSchema = z.object({
@@ -49,6 +54,12 @@ const rolesSchema = z.array(
   })
 );
 
+export class BotGuildAccessDeniedError extends DiscordApiError {
+  constructor() {
+    super(403, 'Bot cannot access the server.');
+  }
+}
+
 async function endpoint<T>(source: GuildAuthoritySource, read: () => Promise<T>): Promise<T> {
   try {
     return await read();
@@ -62,6 +73,8 @@ async function endpoint<T>(source: GuildAuthoritySource, read: () => Promise<T>)
       latencyMs: null,
       attempt: 1,
     });
+    if (source === 'guild' && error instanceof DiscordApiError && error.status === 403)
+      throw new BotGuildAccessDeniedError();
     throw error;
   }
 }
@@ -96,7 +109,7 @@ export async function loadFreshGuildAuthority(
   return {
     kind: 'available',
     value: {
-      guild: { id: guild.data.id, name: guild.data.name },
+      guild: { id: guild.data.id, name: guild.data.name, icon: guild.data.icon },
       memberId: member.data.user?.id,
       roles: roles.data,
       actor: {

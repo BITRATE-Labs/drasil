@@ -1,7 +1,9 @@
+import { DiscordAvatar } from './DiscordAvatar';
 import { WorkspaceIcon } from './workspace/WorkspaceIcon';
 
 interface AccountControlProps {
   readonly username: string;
+  readonly avatarUrl?: string | null;
 }
 
 function initialsFor(username: string): string {
@@ -9,18 +11,16 @@ function initialsFor(username: string): string {
     .split(/\s+/)
     .filter(Boolean)
     .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase())
+    .map((part) => Array.from(part)[0]?.toUpperCase())
     .join('');
 }
 
-export function AccountControl({ username }: AccountControlProps) {
+export function AccountControl({ username, avatarUrl }: AccountControlProps) {
   const initials = initialsFor(username) || 'DA';
 
   return (
     <form action="/api/auth/logout" className="account-control" method="post">
-      <span aria-hidden="true" className="account-avatar">
-        {initials}
-      </span>
+      <DiscordAvatar className="account-avatar" url={avatarUrl} fallback={initials} />
       <span className="account-copy">
         <span className="account-label">Signed in as</span>
         <strong className="account-name">{username}</strong>

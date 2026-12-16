@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { WorkspaceIcon } from './workspace/WorkspaceIcon';
 
 type Theme = 'light' | 'dark';
 
@@ -28,8 +29,7 @@ function currentTheme(): Theme {
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
-function applyTheme(theme: Theme): void {
-  document.documentElement.dataset.theme = theme;
+function saveTheme(theme: Theme): void {
   try {
     localStorage.setItem(themeStorageKey, theme);
   } catch {
@@ -39,6 +39,8 @@ function applyTheme(theme: Theme): void {
 
 export function ThemeToggle() {
   const [theme, setTheme] = useState<Theme | null>(null);
+  const choice = useRef<Theme | null>(null);
+  const cleanup = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const current = currentTheme();
@@ -46,7 +48,9 @@ export function ThemeToggle() {
     if (stored) {
       document.documentElement.dataset.theme = stored;
     }
+    choice.current = current;
     setTheme(current);
+    return () => cleanup.current?.();
   }, []);
 
   const nextTheme = theme === 'dark' ? 'light' : 'dark';
@@ -56,34 +60,55 @@ export function ThemeToggle() {
       aria-label="Toggle light and dark mode"
       className="icon-button theme-toggle"
       onClick={() => {
-        applyTheme(nextTheme);
-        setTheme(nextTheme);
+        cleanup.current?.();
+        const root = document.documentElement;
+        // Navigation can start before the browser takes its first transition snapshot.
+        const requested = choice.current === 'dark' ? 'light' : 'dark';
+        choice.current = requested;
+        saveTheme(requested);
+        const change = () => {
+          if (choice.current !== requested) return;
+          root.dataset.theme = requested;
+          setTheme(requested);
+        };
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          change();
+          return;
+        }
+        // Cross-fade the page once, without persistent transitions on every inbox row.
+        if (document.startViewTransition) {
+          root.dataset.themeFade = 'page';
+          const transition = document.startViewTransition(change);
+          const reset = () => {
+            if (cleanup.current !== finish) return;
+            delete root.dataset.themeFade;
+            cleanup.current = null;
+          };
+          const finish = () => {
+            transition.skipTransition();
+            reset();
+          };
+          cleanup.current = finish;
+          // A second click can skip the first transition before its first frame.
+          void transition.ready.catch(() => undefined);
+          void transition.finished.then(reset, reset);
+          return;
+        }
+        root.dataset.themeFade = 'colors';
+        const timer = window.setTimeout(resetColors, 380);
+        function resetColors() {
+          window.clearTimeout(timer);
+          delete root.dataset.themeFade;
+          cleanup.current = null;
+        }
+        cleanup.current = resetColors;
+        change();
       }}
       disabled={theme === null}
       title={theme === null ? undefined : `Switch to ${nextTheme} mode`}
       type="button"
     >
-      <svg
-        aria-hidden="true"
-        focusable="false"
-        width="16"
-        height="16"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        {theme === 'dark' ? (
-          <>
-            <circle cx="12" cy="12" r="4" />
-            <path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" />
-          </>
-        ) : (
-          <path d="M20.9 13a9 9 0 0 1-9.9-9.9 9 9 0 1 0 9.9 9.9Z" />
-        )}
-      </svg>
+      <WorkspaceIcon name={theme === 'dark' ? 'sun' : 'moon'} size={16} />
     </button>
   );
 }

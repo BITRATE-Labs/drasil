@@ -72,6 +72,15 @@ export function workspaceFixtures(options: WorkspaceFixtureOptions = {}) {
   let selectedRoleIds: string[] = [];
   let identityId: string = id.actor;
   let directoryReady: Promise<void> | undefined;
+  type ListedServer = {
+    id: string;
+    name: string;
+    icon: string | null;
+    banner?: string | null;
+    owner: boolean;
+    permissions: string;
+  };
+  let servers: readonly ListedServer[] | undefined;
   const failures = new Map<string, number>();
   const malformedResponses = new Set<string>();
   const calls: string[] = [];
@@ -132,14 +141,51 @@ export function workspaceFixtures(options: WorkspaceFixtureOptions = {}) {
       };
       const bot = { id: id.bot, username: 'Welcome bot', bot: true, avatar: null };
       let body: unknown;
-      if (url.pathname === '/users/@me/guilds') body = unauthorized ? [] : [guild];
+      if (url.pathname === '/users/@me/guilds') body = unauthorized ? [] : (servers ?? [guild]);
       else if (url.pathname === '/users/@me')
         body = request.headers.authorization?.startsWith('Bearer ')
           ? { id: identityId, username: 'Test moderator' }
           : bot;
       else if (url.pathname === `/guilds/${id.guild}`)
-        body = { ...guild, owner_id: selectedOwner ? id.actor : id.bot };
+        body = {
+          ...guild,
+          ...servers?.find((item) => item.id === id.guild),
+          owner_id: selectedOwner ? id.actor : id.bot,
+        };
+      else if (
+        url.pathname === `/guilds/${id.foreignGuild}` &&
+        servers?.some((item) => item.id === id.foreignGuild)
+      )
+        body = { ...servers.find((item) => item.id === id.foreignGuild), owner_id: id.actor };
       else if (url.pathname === `/users/${id.bot}`) body = bot;
+      else if (url.pathname === `/users/${id.member}`)
+        body = {
+          id: id.member,
+          username: 'case_member',
+          global_name: 'Case member',
+          avatar: 'fixture',
+          banner: 'landscape',
+        };
+      else if (url.pathname === `/guilds/${id.guild}/members/${id.member}` && !restrictionSnapshot)
+        body = {
+          user: {
+            id: id.member,
+            username: 'case_member',
+            global_name: 'Case member',
+            avatar: 'fixture',
+          },
+          roles: [],
+        };
+      else if (url.pathname === `/guilds/${id.guild}/members/910000000000000088`)
+        body = {
+          user: {
+            id: '910000000000000088',
+            username: 'visiting_member',
+            avatar: null,
+            banner: null,
+          },
+          roles: [],
+        };
       else if (url.pathname.endsWith('/roles'))
         body = restrictionSnapshot
           ? restrictionSnapshot.facts.roles.map((r) => ({
@@ -266,6 +312,7 @@ export function workspaceFixtures(options: WorkspaceFixtureOptions = {}) {
     selectedPermissions = '8';
     selectedRoleIds = [];
     identityId = id.actor;
+    servers = undefined;
     directoryReady = undefined;
     failures.clear();
     malformedResponses.clear();
@@ -323,7 +370,7 @@ export function workspaceFixtures(options: WorkspaceFixtureOptions = {}) {
         id.channel,
         id.message,
         JSON.stringify({
-          url: 'https://example.invalid/screenshot.png',
+          url: 'https://cdn.discordapp.com/attachments/fixture/screenshot.png',
           name: 'screenshot.png',
           contentType: 'image/png',
           size: 123,
@@ -405,6 +452,9 @@ export function workspaceFixtures(options: WorkspaceFixtureOptions = {}) {
     pool,
     calls,
     finishCase,
+    setServers(value: readonly ListedServer[]) {
+      servers = value;
+    },
     pauseDirectory() {
       let release = (): void => undefined;
       directoryReady = new Promise<void>((resolve) => {

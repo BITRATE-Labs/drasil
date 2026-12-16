@@ -31,3 +31,7 @@ export async function fetchDiscordGuildMember(_guildId: string, userId: string) 
 export async function fetchDiscordGuildRoles(guildId: string) {
   return [{ id: guildId, name: '@everyone', permissions: '8', position: 0, managed: false }];
 }
+
+export async function fetchDiscordUser(_accessToken: string): Promise<DiscordUser> {
+  return { id: 'fixture-admin', username: 'Fixture Admin' };
+}

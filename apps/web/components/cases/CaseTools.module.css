@@ -1,8 +1,55 @@
 .tools {
-  display: grid;
-  gap: 16px;
+  min-width: 0;
 }
-.toggle {
-  justify-self: start;
-  gap: 6px;
+.tools [data-slot='accordion-item'] {
+  border-bottom: 1px solid var(--dr-line);
+}
+.tools [data-slot='accordion-item'] > h3 {
+  margin: 0;
+}
+.tools [data-slot='accordion-content'][hidden] {
+  display: none;
+}
+.trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  color: var(--dr-text);
+  border: none;
+  padding: 15px 4px;
+  background: none;
+  min-height: 48px;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+}
+.trigger:hover {
+  background: color-mix(in srgb, var(--dr-positive) 6%, transparent);
+}
+.trigger:focus-visible {
+  outline-offset: -2px;
+}
+.trigger svg {
+  color: var(--dr-muted);
+  flex: none;
+}
+.trigger [data-slot='accordion-trigger-icon'] {
+  width: 16px;
+  height: 16px;
+  margin-left: auto;
+}
+.trigger[aria-expanded='true'] [data-slot='accordion-trigger-icon']:not(:last-child),
+.trigger[aria-expanded='false'] [data-slot='accordion-trigger-icon']:last-child {
+  display: none;
+}
+.panels {
+  display: grid;
+  gap: 8px;
+  padding-bottom: 12px;
+  min-width: 0;
+}
+.panels > :first-child {
+  border-top: 0;
 }

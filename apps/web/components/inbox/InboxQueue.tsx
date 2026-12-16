@@ -1,7 +1,9 @@
 'use client';
+import { DiscordText } from '@/components/members/Person';
 import { memberHeading } from '@/lib/casePresentation';
 import { recordLabel } from '@/lib/recordLabel';
 
+import { DiscordAvatar } from '@/components/DiscordAvatar';
 import { WorkspaceIcon } from '@/components/workspace/WorkspaceIcon';
 import { Timestamp } from '@/components/workspace/Timestamp';
 import { serializeInboxLocation, type InboxLocation } from '@/lib/inboxLocation';
@@ -82,9 +84,18 @@ export function InboxQueue({ guildId, items, location, onSelect }: InboxQueuePro
                   }}
                 >
                   <span className={styles.rowIdentity}>
-                    <span aria-hidden="true" className={styles.initial} data-kind={item.kind}>
-                      {label !== name ? '?' : (Array.from(label.trim())[0]?.toUpperCase() ?? '?')}
-                    </span>
+                    <DiscordAvatar
+                      className={styles.initial}
+                      kind={item.kind}
+                      url={item.subject.avatarUrl}
+                      userId={userId}
+                      guildId={guildId}
+                      fallback={
+                        !userId || label !== name
+                          ? '?'
+                          : (Array.from(label.trim())[0]?.toUpperCase() ?? '?')
+                      }
+                    />
                     <span>
                       <strong>
                         <bdi>{label}</bdi>
@@ -96,11 +107,12 @@ export function InboxQueue({ guildId, items, location, onSelect }: InboxQueuePro
                     </span>
                   </span>
                   <span className={styles.rowSummary}>
-                    {item.summary ||
-                      (item.kind === 'submitted_report' &&
-                      item.links.some((link) => link.label === 'Linked case')
-                        ? 'Linked to a case'
-                        : null)}
+                    {item.summary ? (
+                      <DiscordText text={item.summary} inlineOnly />
+                    ) : item.kind === 'submitted_report' &&
+                      item.links.some((link) => link.label === 'Linked case') ? (
+                      'Linked to a case'
+                    ) : null}
                   </span>
                   <span className={styles.rowMeta}>
                     <span

@@ -1,0 +1,276 @@
+import { expect, test, fixtures } from './workspaceTest';
+import { fullSource, workspaceIds as id } from './workspaceFixtures';
+import type { Page } from '@playwright/test';
+
+const casePath = `/admin/guild/${id.guild}/cases/${id.case}`;
+const profile = `/admin/guild/${id.guild}/members/${id.member}`;
+const avatar = `https://cdn.discordapp.com/avatars/${id.member}/fixture.png?size=128`;
+
+async function fakeImages(page: Page) {
+  await page.route('https://cdn.discordapp.com/**', (route) =>
+    route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><rect width="120" height="120" fill="#40596d"/><circle cx="60" cy="52" r="28" fill="#f6cf8f"/><path d="M0 72L25 46L68 79L98 53L120 84V120H0Z" fill="#8ed9c8"/></svg>',
+    })
+  );
+}
+
+test('the case leads with its own opener and reason, with a copyable identity and a profile that preserves the review', async ({
+  page,
+  context,
+}, testInfo) => {
+  await fakeImages(page);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await fixtures.pool.query(
+    "update verification_events set metadata=$1, notification_message_id='910000000000000097' where id=$2",
+    [{ user_snapshot: { avatar_url: avatar, display_name: 'Case member' } }, id.case]
+  );
+  await fixtures.pool.query(
+    "update detection_events set detection_type='admin_case',metadata=$1,reasons=$2 where id=$3",
+    [
+      { adminId: id.actor, reason: 'Unsolicited friend requests after a warning' },
+      [`Admin case opened by <@${id.actor}>. Reason: Unsolicited friend requests after a warning`],
+      id.detection,
+    ]
+  );
+  await page.goto(casePath);
+  const opening = page.getByRole('region', { name: 'Case opened', exact: true });
+  await expect(opening.getByRole('link', { name: 'You' })).toHaveAttribute(
+    'href',
+    `/admin/guild/${id.guild}/members/${id.actor}`
+  );
+  await expect(opening).toContainText('Unsolicited friend requests after a warning');
+  await expect(page.getByRole('region', { name: 'Member detection history' })).toContainText(
+    'Opened this case'
+  );
+  await expect(page.getByText(/Admin case opened by/)).toHaveCount(0);
+  const portrait = page.locator('article > header img[src*="/avatars/"]').first();
+  await expect(portrait).toHaveAttribute('src', avatar);
+  await expect
+    .poll(() => portrait.evaluate((image: HTMLImageElement) => image.naturalWidth))
+    .toBeGreaterThan(0);
+  await expect(portrait).toHaveCSS('opacity', '1');
+  await page.getByRole('button', { name: 'Copy member ID', exact: true }).click();
+  await expect(page.getByText('Copied', { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(id.member);
+  const name = page.getByRole('heading', { name: 'Case member', exact: true }).getByRole('link');
+  await page.screenshot({ path: testInfo.outputPath('case-open.png'), fullPage: true });
+  await name.press('Enter');
+  const panel = page.getByRole('dialog', { name: 'Member profile' });
+  await expect(panel.getByText('@case_member')).toBeVisible();
+  await expect(panel.locator('img[src*="/banners/"]')).toHaveAttribute(
+    'src',
+    `https://cdn.discordapp.com/banners/${id.member}/landscape.webp?size=512`
+  );
+  await expect(panel.getByText('Recent cases')).toBeVisible();
+  await expect(panel.getByText('Reports about this member')).toBeVisible();
+  await expect(panel.getByRole('link', { name: 'Full member history' })).toHaveAttribute(
+    'href',
+    profile
+  );
+  await page.screenshot({ path: testInfo.outputPath('person.png'), animations: 'disabled' });
+  await page.keyboard.press('Escape');
+  await expect(name).toBeFocused();
+  await expect(page).toHaveURL(casePath);
+  await page.setViewportSize({ width: 375, height: 840 });
+  await page.getByRole('button', { name: 'Advanced', exact: true }).click();
+  await expect(
+    page.getByRole('button', { name: 'Update Discord alert', exact: true })
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Case tools', exact: true })).toHaveAttribute(
+    'aria-expanded',
+    'false'
+  );
+  await expect(page.getByText(/refresh the status and buttons/i).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Find messages to delete' })).toBeHidden();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({
+    path: testInfo.outputPath('case-mobile.png'),
+    fullPage: true,
+    animations: 'disabled',
+  });
+});
+
+test('one evidence row shared by case and report renders once, including attachments and member confirmation', async ({
+  page,
+}, testInfo) => {
+  await fakeImages(page);
+  const link = 'https://cdn.discordapp.com/attachments/fixture/one.png';
+  await fixtures.pool.query(
+    "insert into admin_actions(server_id,user_id,admin_id,verification_event_id,detection_event_id,action_type) values ($1,$2,$3,$4,$5,'open_case')",
+    [id.guild, id.member, id.actor, id.case, id.detection]
+  );
+  await fixtures.pool.query(
+    `insert into report_intake_evidence(intake_id,kind,content,source_channel_id,source_message_id,metadata)
+      values ($1,'candidate_confirmation',$2,null,null,'{}'),
+      ($1,'screenshot',null,$3,'910000000000000099',$4),
+      ($1,'reporter_text','They kept sending friend requests.',$3,'910000000000000098','{}')`,
+    [
+      id.linkedReport,
+      id.member,
+      id.channel,
+      { url: link, name: 'one.png', contentType: 'image/png', size: 1024 },
+    ]
+  );
+  await page.goto(casePath);
+  const origin = page.getByRole('region', { name: 'Case opened', exact: true });
+  await expect(origin.getByRole('heading')).toHaveText('You opened this case');
+  await expect(origin.getByRole('link', { name: 'Reporter' })).toHaveAttribute(
+    'href',
+    `/admin/guild/${id.guild}/members/${id.reporter}`
+  );
+  await expect(page.getByText(fullSource, { exact: true })).toHaveCount(1);
+  await expect(page.getByText('They kept sending friend requests.', { exact: true })).toHaveCount(
+    1
+  );
+  await expect(page.getByRole('link', { name: /Open screenshot/ })).toHaveAttribute('href', link);
+  await expect(page.getByText('Content not recorded.')).toHaveCount(0);
+  const target = page.getByRole('region', { name: 'Reported member', exact: true });
+  await expect(target).toContainText('Case member was confirmed as the reported member.');
+  await expect(target.getByRole('link', { name: 'Case member' })).toHaveAttribute('href', profile);
+  await expect(target).not.toContainText(id.member);
+  await expect(page.getByRole('navigation', { name: 'Evidence sources' })).toContainText(
+    '4 saved records'
+  );
+  await page.getByRole('button', { name: 'Case tools', exact: true }).click();
+  await page.getByRole('button', { name: 'Advanced', exact: true }).click();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({
+    path: testInfo.outputPath('case-evidence.png'),
+    fullPage: true,
+    animations: 'disabled',
+  });
+  expect(
+    (
+      await fixtures.pool.query(
+        'select count(*) as records from report_intake_evidence where intake_id=$1',
+        [id.linkedReport]
+      )
+    ).rows[0].records
+  ).toBe('4');
+});
+
+test('a stale screenshot link keeps the saved filename and a path to the exact source', async ({
+  page,
+}) => {
+  const sourceId = '910000000000000099';
+  await fixtures.pool.query(
+    "insert into report_intake_evidence(intake_id,kind,source_channel_id,source_message_id,metadata) values ($1,'screenshot',$2,$3,$4)",
+    [
+      id.linkedReport,
+      id.channel,
+      sourceId,
+      {
+        url: 'https://cdn.discordapp.com/attachments/1/2/old.png?ex=5a000000&hm=fixture',
+        name: 'old.png',
+      },
+    ]
+  );
+  await page.goto(casePath);
+  const file = page.getByRole('region', { name: 'Screenshot', exact: true });
+  await expect(file).toContainText('old.png');
+  await expect(file).toContainText('Screenshot link expired.');
+  await expect(file.getByRole('link', { name: /Open screenshot/ })).toHaveCount(0);
+  await expect(file.getByRole('link', { name: /View in Discord/ })).toHaveAttribute(
+    'href',
+    `https://discord.com/channels/${id.guild}/${id.channel}/${sourceId}`
+  );
+});
+
+test('exact mentions work with no cases, while access and unknown people stay scoped', async ({
+  page,
+  context,
+}) => {
+  const visitor = '910000000000000088';
+  await page.goto(`/admin/guild/${id.guild}/history`);
+  await page.getByRole('searchbox').fill(`<@!${visitor}>`);
+  await page.getByRole('link', { name: /View member ending in 0088/ }).click();
+  const panel = page.getByRole('dialog', { name: 'Member profile' });
+  await expect(panel.getByRole('heading', { name: 'visiting_member' })).toBeVisible();
+  await expect(panel).toContainText('No cases, reports or detections');
+  expect(
+    (await fixtures.pool.query('select * from users where discord_id=$1', [visitor])).rowCount
+  ).toBe(0);
+  expect(fixtures.calls).not.toContain(`GET /users/${visitor}`);
+  await panel.getByRole('button', { name: 'Close profile' }).click();
+  const response = await page.request.get('/api' + profile);
+  expect(response.status()).toBe(200);
+  expect(response.headers()['cache-control']).toContain('no-store');
+  fixtures.setSelectedAuthority(false, '0');
+  expect((await page.request.get('/api' + profile)).status()).toBe(403);
+  await context.clearCookies();
+  expect((await page.request.get('/api' + profile)).status()).toBe(401);
+});
+
+test('only a manual theme change fades and reduced motion switches immediately', async ({
+  page,
+}, testInfo) => {
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
+  await page.goto(casePath);
+  const root = page.locator('html');
+  await expect(root).not.toHaveAttribute('data-theme-fade', /.+/);
+  const toggle = page.getByRole('button', { name: 'Toggle light and dark mode' });
+  const fade = await toggle.evaluate((button: HTMLButtonElement) => {
+    button.click();
+    return {
+      mode: document.documentElement.dataset.themeFade,
+      saved: localStorage.getItem('drasil-theme'),
+    };
+  });
+  expect(['page', 'colors']).toContain(fade.mode);
+  expect(fade.saved).toBe('dark');
+  await expect(root).toHaveAttribute('data-theme', 'dark');
+  await expect(root).not.toHaveAttribute('data-theme-fade', /.+/);
+  await page.screenshot({ path: testInfo.outputPath('case-dark.png'), fullPage: true });
+  await page.reload();
+  await expect(root).toHaveAttribute('data-theme', 'dark');
+  await expect(root).not.toHaveAttribute('data-theme-fade', /.+/);
+  const afterTwoClicks = await toggle.evaluate((button: HTMLButtonElement) => {
+    button.click();
+    button.click();
+    return localStorage.getItem('drasil-theme');
+  });
+  expect(afterTwoClicks).toBe('dark');
+  await expect(root).not.toHaveAttribute('data-theme-fade', /.+/);
+  await expect(root).toHaveAttribute('data-theme', 'dark');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await toggle.click();
+  await expect(root).toHaveAttribute('data-theme', 'light');
+  await expect(root).not.toHaveAttribute('data-theme-fade', /.+/);
+});
+
+test('a case decision gets one compact pending and completed result without losing the audit link', async ({
+  page,
+}, testInfo) => {
+  await page.goto(casePath);
+  const decisions = page.getByRole('region', { name: 'Case decisions' });
+  await decisions.getByRole('button', { name: 'Ban member' }).click();
+  const modal = page.getByRole('dialog');
+  await modal.getByLabel('Reason', { exact: true }).fill('Controlled fixture only');
+  await modal.getByRole('button', { name: 'Ban member' }).click();
+  const status = decisions.getByRole('status');
+  await expect(status).toContainText('Ban queued');
+  await expect(decisions.getByRole('button')).toHaveCount(0);
+  await expect(status.getByText('Request details')).toBeVisible();
+  await expect(status.getByRole('link', { name: /Request / })).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('pending.png') });
+  await fixtures.pool.query(
+    "insert into moderation_outcomes(server_id,user_id,verification_event_id,detection_event_id,outcome_type,source,actor_id) values ($1,$2,$3,$4,'banned','drasil',$5)",
+    [id.guild, id.member, id.case, id.detection, id.actor]
+  );
+  const requestId = await fixtures.finishCase('banned');
+  await expect(status).toContainText('Member banned.', { timeout: 12000 });
+  await expect(page.getByText('Banned', { exact: true })).toHaveCount(1);
+  await expect(page.getByText('In server', { exact: true })).toHaveCount(0);
+  await expect(
+    page.getByRole('region', { name: 'Moderation history' }).getByRole('link', { name: 'You' })
+  ).toBeVisible();
+  await expect(status.getByRole('link', { name: /Request / })).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('done.png') });
+  await status.getByText('Request details').click();
+  await expect(status.getByRole('link', { name: 'Request ' + requestId })).toHaveAttribute(
+    'href',
+    `/admin/guild/${id.guild}/operations?request=${requestId}#request-${requestId}`
+  );
+});

@@ -46,9 +46,9 @@ export function CaseEvidenceReader({
     label:
       group.kind === 'recent_member_previews'
         ? `Recent member previews · ${group.channelId ? `Channel ID ${group.channelId}` : 'Channel not recorded'}`
-        : group.messageId
-          ? 'Source message'
-          : group.records[0].label,
+        : group.records.length === 1
+          ? group.records[0].label
+          : 'Source message',
   }));
   const navigate = (event: MouseEvent<HTMLAnchorElement>): void => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -101,7 +101,7 @@ export function CaseEvidenceReader({
             </span>
           </header>
         )}
-        {beforeRegions.map(renderRegionLink)}
+        {sources.length > 0 && beforeRegions.map(renderRegionLink)}
         {sources.map((source) => (
           <a
             key={source.id}
@@ -190,6 +190,8 @@ export function CaseEvidenceReader({
               <div key={record.id}>
                 <CaseEvidenceRecord
                   record={record}
+                  member={detail.userIdentity}
+                  guildId={detail.guildId}
                   showLabel={source.label !== record.label || source.records.length > 1}
                 />
                 {source.kind === 'recent_member_previews' && record.url ? (

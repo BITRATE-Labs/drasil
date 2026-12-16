@@ -128,8 +128,10 @@ it('shows ban success and failed finalization independently with same-job retry'
 });
 it('blocks a partial time window and offers new preview', () => {
   const html = render(job({ scope: 'last_day' }));
-  expect(html).toContain('New preview');
-  expect(html).not.toMatch(/<button[^>]*>Delete 1 message<\/button>/);
+  expect(html).toContain('Review another selection');
+  expect(html.replace(/<svg\b[^]*?<\/svg>/g, '')).not.toMatch(
+    /<button[^>]*>Delete 1 message<\/button>/
+  );
 });
 it('never offers mutations without cleanup authority', () => {
   expect(render(job(), false)).not.toContain('>Delete 1 message<');
@@ -190,6 +192,10 @@ it('CaseTools retains finalization-only review with no ordinary actions on a ban
       cleanup: integration,
     })
   );
-  expect(html).toMatch(/<button[^>]*>Retry case finalization<\/button>/);
-  expect(html).not.toMatch(/<button[^>]*>Preview messages<\/button>/);
+  expect(html.replace(/<svg\b[^]*?<\/svg>/g, '')).toMatch(
+    /<button[^>]*>Retry case finalization<\/button>/
+  );
+  expect(html.replace(/<svg\b[^]*?<\/svg>/g, '')).not.toMatch(
+    /<button[^>]*>Find messages to delete<\/button>/
+  );
 });

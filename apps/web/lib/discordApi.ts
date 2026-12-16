@@ -24,6 +24,7 @@ export interface DiscordUser {
   readonly bot?: boolean;
   readonly global_name?: string | null;
   readonly avatar?: string | null;
+  readonly banner?: string | null;
 }
 
 export interface DiscordOAuthTokenResponse {
@@ -37,6 +38,7 @@ export interface DiscordGuildSummary {
   readonly id: string;
   readonly name: string;
   readonly icon: string | null;
+  readonly banner?: string | null;
   readonly owner: boolean;
   readonly permissions: string;
 }
@@ -66,6 +68,9 @@ export interface DiscordChannel {
 }
 
 export interface DiscordGuildMember {
+  readonly nick?: string | null;
+  readonly avatar?: string | null;
+  readonly banner?: string | null;
   readonly joined_at?: string | null;
   readonly roles: readonly string[];
   readonly user?: DiscordUser;
@@ -184,6 +189,11 @@ async function fetchBotJson<T>(path: string): Promise<T> {
   );
 }
 
+export async function fetchDiscordAccount(userId: string): Promise<DiscordUser> {
+  assertDiscordId(userId);
+  return fetchBotJson<DiscordUser>('/users/' + userId);
+}
+
 export async function fetchDiscordBotUser(): Promise<DiscordUser> {
   return fetchBotJson<DiscordUser>('/users/@me');
 }
@@ -264,9 +274,12 @@ export async function fetchBotChannelMessages(
   return messages.reverse();
 }
 
-export async function fetchDiscordGuild(
-  guildId: string
-): Promise<{ readonly id: string; readonly owner_id: string; readonly name?: string }> {
+export async function fetchDiscordGuild(guildId: string): Promise<{
+  readonly id: string;
+  readonly owner_id: string;
+  readonly name?: string;
+  readonly icon?: string | null;
+}> {
   return fetchBotJson(`/guilds/${guildId}`);
 }
 export async function fetchDiscordGuildMember(

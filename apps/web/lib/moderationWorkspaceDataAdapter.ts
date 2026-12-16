@@ -59,6 +59,10 @@ import {
 } from './moderationWorkspaceTypes';
 
 /** Request-scoped authenticated actor facts. The factory rejects reads outside this guild. */
+function participant(id?: string | null, name?: string | null) {
+  return id && /^\d{17,20}$/.test(id) ? { id, name: name?.trim() || null } : null;
+}
+
 export type ModerationWorkspaceReadActor = AuthorityFacts;
 export interface ModerationWorkspaceDataAdapter {
   getInboxItemDetail(input: {
@@ -206,11 +210,39 @@ export function createModerationWorkspaceDataAdapter(
         detection_id: string | null;
         detection_type: string;
         advertising_review: boolean | null;
+        is_opening: boolean;
+        source_actor: string | null;
+        source_name: string | null;
+        moderator_id: string | null;
+        moderator_name: string | null;
+        opening_reason: string | null;
       }>(
         `select de.metadata->>'reportIntakeId' as report_id, de.id::text as detection_id,
+                de.id = ve.detection_event_id as is_opening,
+                actor.discord_id as source_actor, source_user.username as source_name,
+                action.admin_id as moderator_id, moderator.username as moderator_name,
+                case when de.detection_type in ('admin_case','role_intake') or (
+                  de.detection_type='user_report' and de.metadata->>'type'='user_report' and de.metadata->>'reportIntakeId' is null
+                ) then de.metadata->>'reason' end as opening_reason,
                 de.detection_type, de.metadata->'advertising_review_only' = 'true'::jsonb as advertising_review
          from verification_events ve join detection_events de on de.server_id = ve.server_id and de.user_id = ve.user_id
            and (de.id = ve.detection_event_id or de.latest_verification_event_id = ve.id)
+         left join lateral (
+           select case when de.detection_type = 'admin_case' then de.metadata->>'adminId'
+                    when de.detection_type = 'role_intake' then de.metadata->>'assignedById'
+                    when de.detection_type = 'user_report' and de.metadata->>'type'='user_report'
+                      and de.metadata->>'reportIntakeId' is null then de.metadata->>'reporterId'
+                  end as discord_id
+         ) actor on true
+         left join users source_user on source_user.discord_id = actor.discord_id
+         left join lateral (
+           select a.admin_id from admin_actions a
+           where a.server_id=ve.server_id and a.user_id=ve.user_id
+             and a.verification_event_id=ve.id and a.detection_event_id=ve.detection_event_id
+             and a.action_type='open_case'
+           order by a.action_at asc nulls last, a.id asc limit 1
+         ) action on de.id = ve.detection_event_id
+         left join users moderator on moderator.discord_id = action.admin_id
          where ve.server_id = $1 and ve.id::text = $2 order by (de.id = ve.detection_event_id) desc, de.detected_at desc nulls last`,
         [guildId, caseId]
       ),
@@ -296,7 +328,39 @@ export function createModerationWorkspaceDataAdapter(
         : null;
     const configured = await settings();
     // Member-wide detection history can include unrelated cases. Only use a directly linked event.
+    const opening = linkage.rows.find((row) => row.is_opening && row.detection_id);
+    const openingReport =
+      opening?.detection_type === 'user_report' && opening.report_id === matchingReport?.id
+        ? matchingReport
+        : null;
+    const sourceActor = participant(opening?.source_actor, opening?.source_name);
+    const fromModerator = opening?.detection_type === 'admin_case';
+    const fromRole = opening?.detection_type === 'role_intake';
+    const fromReport = opening?.detection_type === 'user_report';
     return caseWorkspaceDataSchema.parse({
+      opening: opening
+        ? {
+            detectionId: opening.detection_id,
+            detectionType: opening.detection_type,
+            source: fromModerator
+              ? 'moderator'
+              : fromRole
+                ? 'role'
+                : fromReport
+                  ? 'report'
+                  : 'automatic',
+            openedBy: fromModerator
+              ? sourceActor
+              : participant(opening.moderator_id, opening.moderator_name),
+            assignedBy: fromRole ? sourceActor : null,
+            reportedBy: fromReport
+              ? openingReport
+                ? participant(openingReport.reporterId, openingReport.reporterDisplayName)
+                : sourceActor
+              : null,
+            reason: opening.opening_reason?.trim() || null,
+          }
+        : undefined,
       protocolSource:
         linked?.detection_type === 'user_report' || linked?.report_id
           ? 'report'

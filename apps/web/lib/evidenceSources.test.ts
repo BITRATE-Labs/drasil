@@ -7,6 +7,43 @@ const base = fixtureCaseDetails[0];
 const url = 'https://discord.com/channels/guild-1/channel-1/message-1';
 
 describe('groupEvidenceSources', () => {
+  it('shows one attachment for a shared evidence row while retaining separate submissions and changed versions', () => {
+    const screenshot = {
+      id: 'capture',
+      kind: 'screenshot' as const,
+      content: null,
+      createdAt: null,
+    };
+    const attachment = {
+      id: 'file',
+      name: 'image.png',
+      url: 'https://cdn.discordapp.com/attachments/1/2/image.png',
+      contentType: 'image/png',
+      size: 896,
+    };
+    const copy = { ...screenshot, attachment, sourceMessageUrl: null };
+    const detail = { ...base, messageContext: [], evidenceItems: [{ ...screenshot, url: null }] };
+    const paired = groupEvidenceSources({
+      detail,
+      report: { ...fixtureReportDetails[0], evidence: [copy, { ...copy, id: 'other' }] },
+    }).flatMap((group) => group.records);
+    expect(paired).toHaveLength(2);
+    expect(paired[0]).toMatchObject({ shared: true, attachment, sourceId: 'capture' });
+    expect(paired[1]).toMatchObject({ sourceId: 'other', origin: 'report_evidence' });
+    for (const change of [
+      { content: 'Added caption' },
+      { createdAt: '2026-10-22T18:06:00Z' },
+      { sourceMessageUrl: url },
+      { attachment: { ...attachment, id: 'second' } },
+    ]) {
+      const distinct = groupEvidenceSources({
+        detail: { ...detail, evidenceItems: [{ ...screenshot, attachment, url: null }] },
+        report: { ...fixtureReportDetails[0], evidence: [{ ...copy, ...change }] },
+      });
+      expect(distinct.flatMap((group) => group.records)).toHaveLength(2);
+    }
+  });
+
   it('keeps both saved quotations when their message is the same', () => {
     const detail = {
       ...base,
@@ -139,7 +176,13 @@ describe('groupEvidenceSources', () => {
 
 describe('caseReadingOrder', () => {
   const content = 'First line\nSecond line  ';
-  const caseCopy = { id: 'case-text', kind: 'reporter_text', content, createdAt: null, url: null };
+  const caseCopy = {
+    id: 'report-text',
+    kind: 'reporter_text',
+    content,
+    createdAt: '2026-10-22T18:06:00Z',
+    url: null,
+  };
   const reportCopy = {
     id: 'report-text',
     kind: 'reporter_text' as const,
@@ -158,6 +201,12 @@ describe('caseReadingOrder', () => {
     expect(reading.report?.evidence).toEqual([]);
     expect(detail.evidenceItems).toEqual([caseCopy]);
     expect(report.evidence).toEqual([reportCopy]);
+  });
+  it('does not hide a second submission with identical wording', () => {
+    const second = { ...caseCopy, id: 'another' };
+    const reading = caseReadingOrder({ ...detail, evidenceItems: [second] }, report);
+    expect(reading.statement?.caseCopy).toBeUndefined();
+    expect(reading.detail.evidenceItems).toEqual([second]);
   });
   it('preserves differences even in whitespace, repetitions, other evidence types and source links', () => {
     const different = { ...caseCopy, content: content.trim() };

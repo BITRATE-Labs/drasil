@@ -2,7 +2,7 @@
 import { fixtureGuildId, fixtureServerRecord, updateFixtureServerRecord } from '@/lib/e2eFixtures';
 import { ActionDeniedError, type SetupWritePrecondition } from '@drasil/application';
 import { type GuildSetupUpdate, type SetupServerRecord } from '@drasil/contracts';
-import { type SetupDataAdapter } from '../../lib/setupDataAdapter';
+import { type SetupDataAdapter, type ActiveGuildSetup } from '../../lib/setupDataAdapter';
 export * from '../../lib/setupDataAdapter';
 
 export class FixtureSetupDataAdapter implements SetupDataAdapter {
@@ -12,12 +12,14 @@ export class FixtureSetupDataAdapter implements SetupDataAdapter {
     return new Set(guildIds.includes(fixtureGuildId) ? [fixtureGuildId] : []);
   }
 
-  public async listCoreConfiguredGuildIds(guildIds: readonly string[]): Promise<Set<string>> {
-    return new Set(
-      guildIds.includes(fixtureGuildId) && hasCoreSetupConfiguration(fixtureServerRecord())
-        ? [fixtureGuildId]
-        : []
-    );
+  public async listActiveGuildSetup(guildIds: readonly string[]): Promise<ActiveGuildSetup> {
+    if (!guildIds.includes(fixtureGuildId)) return new Map();
+    return new Map([
+      [
+        fixtureGuildId,
+        hasCoreSetupConfiguration(fixtureServerRecord()) ? 'ready' : 'needs_setup',
+      ] as const,
+    ]);
   }
 
   public async getServer(guildId: string): Promise<SetupServerRecord | null> {

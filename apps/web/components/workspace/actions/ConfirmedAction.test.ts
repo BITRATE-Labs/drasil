@@ -219,9 +219,11 @@ it('keeps completed maintenance historical, inspectable and disabled', () => {
       submit: vi.fn(),
     })
   );
-  expect(html).toMatch(/disabled=""[^>]*>Refresh notification/);
+  expect(html.replace(/<svg\b[^]*?<\/svg>/g, '')).toMatch(/disabled=""[^>]*>Refresh notification/);
   expect(html).toContain('This request already completed for this case.');
-  expect(html).toContain('historical receipt');
+  expect(html).toMatch(
+    /<details[^>]*><summary>Request details<\/summary>[^]*?This request already completed for this case\./
+  );
   expect(html).toContain('Notification refreshed.');
   expect(html).toContain('dateTime="2026-10-25T12:00:00Z"');
 });

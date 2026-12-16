@@ -64,8 +64,14 @@ function createAdapter(
   return {
     provider: 'postgres',
     listConfiguredGuildIds: vi.fn(async () => new Set<string>(summary.installedGuildIds ?? [])),
-    listCoreConfiguredGuildIds: vi.fn(
-      async () => new Set<string>(summary.coreConfiguredGuildIds ?? [])
+    listActiveGuildSetup: vi.fn(
+      async () =>
+        new Map(
+          (summary.installedGuildIds ?? []).map(
+            (id) =>
+              [id, summary.coreConfiguredGuildIds?.includes(id) ? 'ready' : 'needs_setup'] as const
+          )
+        )
     ),
     getServer: vi.fn(async () => server),
     updateGuildSetup: vi.fn(),
@@ -520,8 +526,8 @@ describe('SetupDashboardService', () => {
     await expect(service.listManageableGuilds('access-token')).resolves.toEqual([
       expect.objectContaining({ id: 'guild-1', readiness: 'not_installed' }),
     ]);
-    expect(adapter.listConfiguredGuildIds).toHaveBeenCalledWith(['guild-1']);
-    expect(adapter.listCoreConfiguredGuildIds).toHaveBeenCalledWith(['guild-1']);
+    expect(adapter.listConfiguredGuildIds).not.toHaveBeenCalled();
+    expect(adapter.listActiveGuildSetup).toHaveBeenCalledWith(['guild-1']);
     expect(fetchGuildResources).not.toHaveBeenCalled();
   });
 
@@ -541,11 +547,12 @@ describe('SetupDashboardService', () => {
     expect(fetchGuildResources).not.toHaveBeenCalled();
   });
 
-  it('loads guild readiness through two batch summary reads', async () => {
+  it('loads guild readiness through one batch summary read', async () => {
     const guilds = Array.from({ length: 7 }, (_, index) => ({
       ...guild,
       id: `guild-${index + 1}`,
       name: `Guild ${index + 1}`,
+      banner: index === 0 ? 'a'.repeat(32) : null,
     }));
     vi.mocked(fetchDiscordGuilds).mockResolvedValue(guilds);
     const adapter = createAdapter(inactiveServer, {
@@ -558,10 +565,12 @@ describe('SetupDashboardService', () => {
 
     expect(result).toHaveLength(7);
     expect(result[0].readiness).toBe('ready');
+    expect(result[0].banner).toBe(guilds[0].banner);
+    expect(fetchDiscordGuilds).toHaveBeenCalledTimes(1);
     expect(result[1].readiness).toBe('needs_setup');
     expect(result[2].readiness).toBe('not_installed');
-    expect(adapter.listConfiguredGuildIds).toHaveBeenCalledTimes(1);
-    expect(adapter.listCoreConfiguredGuildIds).toHaveBeenCalledTimes(1);
+    expect(adapter.listConfiguredGuildIds).not.toHaveBeenCalled();
+    expect(adapter.listActiveGuildSetup).toHaveBeenCalledTimes(1);
     expect(fetchGuildResources).not.toHaveBeenCalled();
   });
 

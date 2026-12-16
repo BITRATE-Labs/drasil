@@ -28,7 +28,9 @@ export default async function ModerationInboxPage({
     <WorkspaceShell
       guildId={guildId}
       guildName={guild.name}
+      guildIcon={guild.icon}
       sessionUsername={session.username}
+      sessionAvatarUrl={session.avatarUrl}
       currentPage="inbox"
     >
       <ModerationInboxRoute

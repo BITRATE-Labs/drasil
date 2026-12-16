@@ -21,7 +21,7 @@ export default async function CaseHistoryPage({ params }: PageProps) {
   return (
     <ServerDirectory
       returnTo={destination}
-      load={() => setupService.assertCanManageGuild(guildId, token.accessToken)}
+      load={() => setupService.getPageGuild(guildId, session, token)}
     >
       {async (guild) => {
         const activeCaseDataAdapter = createActiveCaseDataAdapter();
@@ -35,7 +35,9 @@ export default async function CaseHistoryPage({ params }: PageProps) {
             cases={cases}
             guildId={guildId}
             guildName={guild.name}
+            guildIcon={guild.icon}
             sessionUsername={session.username}
+            sessionAvatarUrl={session.avatarUrl}
             totalResolvedCaseCount={totalResolvedCaseCount}
           />
         );

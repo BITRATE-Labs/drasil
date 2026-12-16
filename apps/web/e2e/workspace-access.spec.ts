@@ -1,6 +1,7 @@
 import { expect, test, fixtures } from './workspaceTest';
 import { workspaceIds as id } from './workspaceFixtures';
 const inbox = `/admin/guild/${id.guild}/inbox`;
+const conversationUrl = `/api/admin/guild/${id.guild}/conversation?recordKind=case&recordId=${id.case}&sourceKey=source_message&page=around`;
 const detailUrl = `/api/admin/guild/${id.guild}/inbox/case:${id.case}`;
 
 test('selected pages and detail work without OAuth guild enumeration', async ({
@@ -18,6 +19,9 @@ test('selected pages and detail work without OAuth guild enumeration', async ({
   const response = await page.request.get(detailUrl);
   expect(response.status()).toBe(200);
   expect(response.headers()['cache-control']).toBe('private, no-store');
+  const conversation = await page.request.get(conversationUrl);
+  expect(conversation.status()).toBe(200);
+  expect(conversation.headers()['cache-control']).toBe('private, no-store');
   expect(fixtures.calls.filter((call) => call.includes('/users/@me/guilds'))).toEqual([]);
 });
 
@@ -37,6 +41,7 @@ test('permission loss removes selected evidence and confirmation and retry resto
   await page.screenshot({ path: testInfo.outputPath('access-denied.png'), fullPage: true });
   await expect(page.getByRole('button', { name: 'Verify member', exact: true })).toHaveCount(0);
   expect((await page.request.get(detailUrl)).status()).toBe(403);
+  expect((await page.request.get(conversationUrl)).status()).toBe(403);
   const queued = await fixtures.pool.query(
     'select count(*)::int as count from moderation_action_requests where server_id=$1',
     [id.guild]
@@ -144,7 +149,7 @@ test('temporary refresh failure retains historical receipts and recovers', async
     [id.guild, id.actor, id.member, id.case, { action_type: 'refresh_case_notification' }]
   );
   await page.goto(`${inbox}?selected=case:${id.case}`);
-  await page.getByRole('button', { name: 'Case tools', exact: true }).click();
+  await page.getByRole('button', { name: 'Advanced', exact: true }).click();
   const receipt = page
     .getByRole('status')
     .filter({ hasText: 'This request already completed for this case.' });

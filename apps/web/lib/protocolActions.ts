@@ -22,7 +22,9 @@ export interface ProtocolEditorData
     Pick<ProtocolEditorProps<string, string>, 'current' | 'history' | 'channels'>,
     ProtocolViewer {
   readonly guildName: string;
+  readonly guildIcon?: string | null;
   readonly username: string;
+  readonly avatarUrl?: string | null;
   readonly canUseWorkspace: boolean;
   readonly prerequisites: string[];
   readonly suggestions: { id: string; authorId: string; fromCase: boolean }[];
@@ -49,12 +51,23 @@ export async function loadProtocolEditor(
     scope,
     async (
       review,
-      { actor, prerequisites, guildName, username, canUseWorkspace, channelDigest }
+      {
+        actor,
+        prerequisites,
+        guildName,
+        guildIcon,
+        username,
+        avatarUrl,
+        canUseWorkspace,
+        channelDigest,
+      }
     ) => ({
       actorId: actor.userId,
       channelDigest,
       guildName,
+      guildIcon,
       username,
+      avatarUrl,
       canUseWorkspace,
       current: review.current,
       history: review.history(),

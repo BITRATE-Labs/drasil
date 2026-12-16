@@ -222,11 +222,15 @@ export function MessageCleanupJobSummaryBlock({ job }: { readonly job: MessageCl
 export function MessageCleanupJobDetail({
   detail,
   guildName,
+  guildIcon,
   sessionUsername,
+  sessionAvatarUrl,
 }: {
   readonly detail: MessageCleanupJobDetailContract;
   readonly guildName: string;
+  readonly guildIcon?: string | null;
   readonly sessionUsername: string;
+  readonly sessionAvatarUrl?: string | null;
 }) {
   const caseHref = `/admin/guild/${detail.guildId}/cases/${detail.verificationEventId}`;
   const active = ['queued', 'discovering', 'executing'].includes(detail.status);
@@ -235,7 +239,9 @@ export function MessageCleanupJobDetail({
     <WorkspaceShell
       guildId={detail.guildId}
       guildName={guildName}
+      guildIcon={guildIcon}
       sessionUsername={sessionUsername}
+      sessionAvatarUrl={sessionAvatarUrl}
       currentPage="inbox"
     >
       <MessageCleanupJobPoller active={active} />
