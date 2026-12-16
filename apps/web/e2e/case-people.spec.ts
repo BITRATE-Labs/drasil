@@ -321,6 +321,10 @@ test('a saved ban remains visible while only live membership enables member acti
   await panel.getByRole('link', { name: 'Full member history' }).click();
   await expect(page).toHaveURL(profile);
   await expect(page.getByText('Ban recorded · Not in server')).toBeVisible();
+  expect(
+    fixtures.calls.filter((call) => call === 'GET /users/' + id.member).length
+  ).toBeLessThanOrEqual(1);
+  expect(fixtures.calls.filter((call) => call.endsWith('/members/' + id.member))).toHaveLength(2);
   const flag = page.locator('summary').filter({ hasText: /^Flag User$/ });
   const openCase = page.locator('summary').filter({ hasText: /^Open Case$/ });
   await expect(flag).toHaveCount(0);

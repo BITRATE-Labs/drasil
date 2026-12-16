@@ -21,8 +21,14 @@ interface Lookup {
   profile: DiscordProfile | null;
   presence: 'in_server' | 'left_or_removed' | 'unknown';
 }
-const cache = new Map<string, { account: DiscordUser; expiresAt: number }>();
-const inFlight = new Map<string, Promise<Lookup>>();
+// Next loads the profile panel route and the full page in separate module graphs.
+// Share artwork and pending reads in the same worker, never a settled membership result.
+const worker = globalThis as typeof globalThis & {
+  drasilMemberArtwork?: Map<string, { account: DiscordUser; expiresAt: number }>;
+  drasilMemberReads?: Map<string, Promise<Lookup>>;
+};
+const cache = (worker.drasilMemberArtwork ??= new Map());
+const inFlight = (worker.drasilMemberReads ??= new Map());
 const validHash = (value?: string | null) =>
   typeof value === 'string' && /^[\w-]{1,128}$/.test(value) ? value : null;
 

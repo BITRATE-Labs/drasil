@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ManageableGuild } from '@/lib/setupDashboardService';
 import { ServerIcon } from '@/components/workspace/ServerIcon';
 import { ServerSearch } from '@/components/workspace/ServerSearch';
@@ -20,6 +20,13 @@ function ServerBanner({ guild }: { readonly guild: ManageableGuild }) {
 
 export function ServerPicker({ guilds }: { readonly guilds: readonly ManageableGuild[] }) {
   const [query, setQuery] = useState('');
+  useEffect(() => {
+    // Consume a successful refresh without a second server navigation.
+    const url = new URL(window.location.href);
+    if (url.pathname !== '/admin' || url.searchParams.get('refresh') !== '1') return;
+    url.searchParams.delete('refresh');
+    window.history.replaceState(window.history.state, '', url);
+  }, []);
   const { ready, setup } = serverGroups(guilds, query);
   if (!guilds.length)
     return (

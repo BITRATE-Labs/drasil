@@ -271,6 +271,7 @@ test('repeat visits reuse navigation but never grant access, and refresh reads D
   await expect(page.getByRole('link', { name: 'Harbor Studio Inbox' })).toBeVisible();
   await expect(pine).toHaveCount(0);
   expect(directoryCalls()).toBe(2);
+  await expect(page).toHaveURL('/admin');
   await page.reload();
   await expect(page.getByRole('link', { name: 'Harbor Studio Inbox' })).toBeVisible();
   await expect(pine).toHaveCount(0);
