@@ -109,9 +109,13 @@ it('uses a matching queue name for observed decisions when the detail contains o
   const html = render(queueItem);
   expect(html).toContain('<h1><bdi>Observed User</bdi></h1>');
   expect(html.match(/<strong><bdi>Observed User<\/bdi><\/strong>/g)).toHaveLength(2);
-  expect(html).toMatch(
-    /<details[^>]*><summary>Account details<\/summary><p>Member ID <code>user-500<\/code><\/p><\/details>/
+  const account = /<details([^>]*)><summary>Account details<\/summary>([^]*?)<\/details>/.exec(
+    html
   );
+  expect(account?.[1]).not.toContain('open');
+  expect(account?.[2]).toContain('Member ID');
+  expect(account?.[2]).toMatch(/<code[^>]*>user-500<\/code>/);
+  expect(account?.[2]).toContain('aria-label="Copy member ID"');
   expect(html).toContain('Alert ID <code>det-observed-1</code>');
   expect(html).toMatch(/Kick member<\/h2>[^]*?Reason \(required\)/);
   expect(html).toMatch(/Ban member<\/h2>[^]*?Reason \(optional\)/);

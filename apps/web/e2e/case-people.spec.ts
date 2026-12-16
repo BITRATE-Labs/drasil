@@ -47,6 +47,8 @@ test('the case leads with its own opener and reason, with a copyable identity an
     `/admin/guild/${id.guild}/members/${id.actor}`
   );
   await expect(opening).toContainText('Unsolicited friend requests after a warning');
+  await expect(page.getByRole('navigation', { name: 'Evidence sources' })).toBeHidden();
+  await expect(page.getByText('No source evidence saved.')).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Member detection history' })).toContainText(
     'Opened this case'
   );
@@ -355,6 +357,45 @@ test('only a manual theme change fades and reduced motion switches immediately',
   await toggle.click();
   await expect(root).toHaveAttribute('data-theme', 'light');
   await expect(root).not.toHaveAttribute('data-theme-fade', /.+/);
+});
+
+test('reporter IDs stay folded and can be copied without opening a profile', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  for (const item of ['report:' + id.report, 'queue:' + id.reportAttention]) {
+    await page.goto(`/admin/guild/${id.guild}/inbox?selected=${item}`);
+    const selected = page.getByRole('region', { name: 'Selected inbox item' });
+    const copy = selected.getByRole('button', { name: 'Copy reporter ID' });
+    await expect(copy).toBeHidden();
+    await selected.getByText('Account details', { exact: true }).first().click();
+    await copy.click();
+    await expect(selected.getByText('Copied', { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(id.reporter);
+  }
+});
+
+test('a collapsed tool shows a live result without reopening the panel', async ({ page }) => {
+  const { rows } = await fixtures.pool.query(
+    `insert into moderation_action_requests
+       (server_id, actor_id, actor_surface, action_type, target_user_id, verification_event_id, idempotency_key, status)
+     values ($1,$2,'web','request_captcha_challenge',$3,$4,'pending-tool','queued') returning id`,
+    [id.guild, id.actor, id.member, id.case]
+  );
+  await page.goto(casePath);
+  const tools = page.getByRole('button', { name: /^Case tools/ });
+  await expect(tools).toHaveAttribute('aria-expanded', 'true');
+  await tools.click();
+  await expect(tools.getByText('Request pending')).toBeVisible();
+  await fixtures.pool.query(
+    "update moderation_action_requests set status='failed', failed_at=now(), updated_at=now(), last_error='Fixture failure' where id=$1",
+    [rows[0].id]
+  );
+  await expect(tools.getByText('Request failed')).toBeVisible({ timeout: 12000 });
+  await expect(tools).toHaveAttribute('aria-expanded', 'false');
+  await tools.click();
+  await expect(tools.getByText('Request failed')).toBeHidden();
 });
 
 test('a failed queued decision releases the other choices without submitting a second request', async ({

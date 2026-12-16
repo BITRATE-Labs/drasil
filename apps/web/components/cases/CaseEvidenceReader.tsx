@@ -215,7 +215,7 @@ export function CaseEvidenceReader({
           </section>
         ))}
         {afterRegions.map(renderRegion)}
-        {!sources.length && !hasStatement && !afterRegions.length ? (
+        {!sources.length && !hasStatement && !regions.length ? (
           <p className={styles.empty}>No source evidence saved.</p>
         ) : null}
       </div>

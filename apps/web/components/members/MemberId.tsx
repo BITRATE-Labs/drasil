@@ -6,9 +6,11 @@ import styles from './MemberId.module.css';
 
 export function MemberId({
   userId,
+  label = 'Member',
   inDialog,
 }: {
   readonly userId: string;
+  readonly label?: 'Member' | 'Reporter' | 'Target';
   readonly inDialog?: boolean;
 }) {
   const [feedback, setFeedback] = useState<'copied' | 'blocked' | null>(null);
@@ -27,12 +29,12 @@ export function MemberId({
   }
   return (
     <div className={styles.memberId}>
-      <span>Member ID</span>
+      <span>{label} ID</span>
       <span className={styles.value}>
         <code dir="ltr">{userId}</code>
         <IconAction
           inDialog={inDialog}
-          label="Copy member ID"
+          label={`Copy ${label.toLowerCase()} ID`}
           icon={feedback === 'copied' ? 'check' : 'copy'}
           onClick={copy}
         />

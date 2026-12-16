@@ -10,6 +10,7 @@
   padding-top: 4px;
 }
 .desk[data-empty='true'] .index {
+  display: none;
   position: static;
   border: 0;
 }
@@ -179,6 +180,9 @@
     flex-basis: 100%;
     gap: 0 4px;
     border-top: 1px solid var(--dr-line);
+  }
+  .desk[data-empty='true'] .index:has(.contextJumps a) {
+    display: flex;
   }
   .desk[data-empty='true'] .contextJumps {
     border-top: 0;

@@ -18,6 +18,20 @@ import { BrowserSecurityPanel } from './BrowserSecurityPanel';
 import { AccountQuarantinePanel } from './AccountQuarantinePanel';
 import styles from './CaseTools.module.css';
 
+// Keep a collapsed panel closed when polling delivers a result.
+function outstandingRequest(requests: CaseWorkspaceData['requests']): string {
+  if (requests.some(({ status }) => status === 'queued' || status === 'processing'))
+    return 'Request pending';
+  // Newest first. A successful retry clears only its own tool's failure.
+  const seen = new Set<string>();
+  for (const { actionType, status } of requests) {
+    if (seen.has(actionType)) continue;
+    if (status === 'failed') return 'Request failed';
+    seen.add(actionType);
+  }
+  return '';
+}
+
 export interface CaseToolsProps {
   readonly data: CaseWorkspaceData;
   readonly actions: WorkspaceActions;
@@ -69,28 +83,27 @@ export function CaseTools({
       request.verificationEventId === detail.id &&
       request.targetUserId === detail.userId
   );
-  const hasRequest = (types: readonly string[]) =>
-    scopedRequests.some((request) => types.includes(request.actionType));
-  const relevant = {
-    quarantine:
-      detail.caseKind === 'compromised_account' || !!requests.preview || !!requests.execute,
-    security:
-      !!detail.captchaChallenge ||
-      hasRequest([
-        'request_captcha_challenge',
-        'retry_captcha_challenge',
-        'bypass_captcha_challenge',
-      ]),
-    cleanup:
-      !!cleanup?.deleteOnlyJob ||
-      !!cleanup?.combinedJob ||
-      hasRequest([
-        'preview_case_message_deletion',
-        'execute_case_message_deletion',
-        'ban_case_user_with_message_cleanup',
-      ]),
-    member: hasRequest(['reopen_case', 'sync_existing_ban', 'ban_case_user_by_id']),
-  };
+  const toolRequests = scopedRequests.filter((request) =>
+    [
+      'preview_account_quarantine',
+      'quarantine_compromised_account',
+      'request_captcha_challenge',
+      'retry_captcha_challenge',
+      'bypass_captcha_challenge',
+      'preview_case_message_deletion',
+      'execute_case_message_deletion',
+      'ban_case_user_with_message_cleanup',
+      'reopen_case',
+      'sync_existing_ban',
+      'ban_case_user_by_id',
+    ].includes(request.actionType)
+  );
+  const relevant =
+    detail.caseKind === 'compromised_account' ||
+    !!detail.captchaChallenge ||
+    !!cleanup?.deleteOnlyJob ||
+    !!cleanup?.combinedJob ||
+    toolRequests.length > 0;
   const routine = (
     <div className={styles.panels}>
       {detail.caseKind === 'compromised_account' ||
@@ -158,12 +171,12 @@ export function CaseTools({
     );
 
   // Keep the panels mounted so a draft, receipt or running poll survives collapse.
+  const toolSummary =
+    outstandingRequest(toolRequests) || (toolRequests.length ? 'Request complete' : '');
   const repairs = scopedRequests.filter((request) =>
     ['refresh_case_notification', 'repair_active_case'].includes(request.actionType)
   );
-  const activeRepair = repairs.some((request) =>
-    ['queued', 'processing', 'failed'].includes(request.status)
-  );
+  const activeRepair = outstandingRequest(repairs);
   const completedRepairs = new Set(
     repairs.filter((request) => request.status === 'completed').map((request) => request.actionType)
   );
@@ -179,13 +192,16 @@ export function CaseTools({
       multiple
       keepMounted
       defaultValue={[
-        ...(Object.values(relevant).some(Boolean) ? ['routine'] : []),
+        ...(relevant ? ['routine'] : []),
         ...(activeRepair && advanced ? ['advanced'] : []),
       ]}
     >
       <AccordionItem value="routine">
         <AccordionTrigger className={styles.trigger}>
           <WorkspaceIcon name="tools" size={17} /> Case tools
+          <span className={styles.outcome} aria-live="polite">
+            {toolSummary}
+          </span>
         </AccordionTrigger>
         <AccordionContent>{routine}</AccordionContent>
       </AccordionItem>
@@ -193,7 +209,9 @@ export function CaseTools({
         <AccordionItem value="advanced">
           <AccordionTrigger className={styles.trigger}>
             <WorkspaceIcon name="repair" size={17} /> Advanced
-            {!activeRepair && summary && <span className={styles.outcome}>{summary}</span>}
+            <span className={styles.outcome} aria-live="polite">
+              {activeRepair || summary}
+            </span>
           </AccordionTrigger>
           <AccordionContent>{advanced}</AccordionContent>
         </AccordionItem>

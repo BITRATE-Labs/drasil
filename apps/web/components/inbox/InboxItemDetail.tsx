@@ -1,5 +1,6 @@
 'use client';
 
+import { MemberId } from '@/components/members/MemberId';
 import { PersonLink, DiscordText } from '@/components/members/Person';
 import { DiscordAvatar } from '@/components/DiscordAvatar';
 import { DetectionReason } from '@/components/cases/DetectionReason';
@@ -747,7 +748,10 @@ function SelectedDetail({
                   label={detail.intake.reporterDisplayName}
                 />
               </p>
-              {detail.intake.targetUserId && <p>Target ID {detail.intake.targetUserId}</p>}
+              <MemberId label="Reporter" userId={detail.intake.reporterId} />
+              {detail.intake.targetUserId && (
+                <MemberId label="Target" userId={detail.intake.targetUserId} />
+              )}
               <p>Report ID {detail.intake.id}</p>
             </details>
           </>
@@ -762,9 +766,10 @@ function SelectedDetail({
                     Discord username <bdi>{detail.report.targetDisplayName}</bdi>
                   </p>
                 )}
-              <p>
-                Member ID <code>{item.subject.userId}</code>
-              </p>
+              <MemberId userId={item.subject.userId} />
+              {detail.kind === 'submitted_report' && (
+                <MemberId label="Reporter" userId={detail.report.reporterId} />
+              )}
             </details>
           )
         ) : (
