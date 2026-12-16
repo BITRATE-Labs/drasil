@@ -48,6 +48,7 @@ import {
   parseModerationQueueRow,
   type ModerationQueueRow,
 } from './moderationInboxDataAdapter';
+import { directReportSql, bulkIntakeSql, detectionParticipantSql } from './detectionParticipant';
 import { getPostgresPool } from './setupDataAdapter';
 import {
   caseWorkspaceDataSchema,
@@ -211,6 +212,7 @@ export function createModerationWorkspaceDataAdapter(
         detection_type: string;
         advertising_review: boolean | null;
         is_opening: boolean;
+        bulk_intake: boolean | null;
         source_actor: string | null;
         source_name: string | null;
         moderator_id: string | null;
@@ -219,20 +221,16 @@ export function createModerationWorkspaceDataAdapter(
       }>(
         `select de.metadata->>'reportIntakeId' as report_id, de.id::text as detection_id,
                 de.id = ve.detection_event_id as is_opening,
+                ${bulkIntakeSql} as bulk_intake,
                 actor.discord_id as source_actor, source_user.username as source_name,
                 action.admin_id as moderator_id, moderator.username as moderator_name,
-                case when de.detection_type in ('admin_case','role_intake') or (
-                  de.detection_type='user_report' and de.metadata->>'type'='user_report' and de.metadata->>'reportIntakeId' is null
-                ) then de.metadata->>'reason' end as opening_reason,
+                case when de.detection_type in ('admin_case','role_intake') or ${directReportSql}
+                  then de.metadata->>'reason' end as opening_reason,
                 de.detection_type, de.metadata->'advertising_review_only' = 'true'::jsonb as advertising_review
          from verification_events ve join detection_events de on de.server_id = ve.server_id and de.user_id = ve.user_id
            and (de.id = ve.detection_event_id or de.latest_verification_event_id = ve.id)
          left join lateral (
-           select case when de.detection_type = 'admin_case' then de.metadata->>'adminId'
-                    when de.detection_type = 'role_intake' then de.metadata->>'assignedById'
-                    when de.detection_type = 'user_report' and de.metadata->>'type'='user_report'
-                      and de.metadata->>'reportIntakeId' is null then de.metadata->>'reporterId'
-                  end as discord_id
+           select ${detectionParticipantSql} as discord_id
          ) actor on true
          left join users source_user on source_user.discord_id = actor.discord_id
          left join lateral (
@@ -334,8 +332,8 @@ export function createModerationWorkspaceDataAdapter(
         ? matchingReport
         : null;
     const sourceActor = participant(opening?.source_actor, opening?.source_name);
-    const fromModerator = opening?.detection_type === 'admin_case';
-    const fromRole = opening?.detection_type === 'role_intake';
+    const fromModerator = opening?.detection_type === 'admin_case' || opening?.bulk_intake;
+    const fromRole = opening?.detection_type === 'role_intake' && !fromModerator;
     const fromReport = opening?.detection_type === 'user_report';
     return caseWorkspaceDataSchema.parse({
       opening: opening

@@ -6,7 +6,7 @@ import { memberHeading, formatPresenceState } from '@/lib/casePresentation';
 import { caseReadingOrder } from '@/lib/evidenceSources';
 import { WorkspaceIcon } from '@/components/workspace/WorkspaceIcon';
 import { DiscordAvatar } from '@/components/DiscordAvatar';
-import { PersonLink, DiscordText } from '@/components/members/Person';
+import { PersonLink, DiscordText, DiscordQuote } from '@/components/members/Person';
 import { MemberId } from '@/components/members/MemberId';
 import { Timestamp } from '@/components/workspace/Timestamp';
 import { CaseEvidenceReader } from './CaseEvidenceReader';
@@ -157,9 +157,7 @@ export function CaseWorkspaceView({
           <div className={styles.statement}>
             <strong>Reporter statement</strong>
             <EvidenceSourceStatus source={statement.reportCopy?.source} />
-            <blockquote dir="auto">
-              <DiscordText text={statement.text} guildId={detail.guildId} />
-            </blockquote>
+            <DiscordQuote text={statement.text} guildId={detail.guildId} />
             <div>
               {statement.reportCopy && (
                 <Timestamp

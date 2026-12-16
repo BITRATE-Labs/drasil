@@ -154,11 +154,29 @@ describe('member profiles', () => {
       card: { identity: { displayLabel: 'River' }, recentCases: [], recentReports: [] },
     });
     expect(readProfile).toHaveBeenCalledTimes(4);
-    expect(member).toHaveBeenCalledTimes(2);
-    vi.setSystemTime(Date.now() + 301000);
-    await loadDiscordPerson(guild, id);
     expect(member).toHaveBeenCalledTimes(3);
     expect(account).not.toHaveBeenCalled();
+  });
+
+  it('rechecks departures, unavailable membership and rejoins despite saved activity and cached artwork', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    readProfile.mockResolvedValue({ ...history(), presenceState: 'in_server' });
+    member
+      .mockRejectedValueOnce(new DiscordApiError(404, 'Unknown member'))
+      .mockRejectedValueOnce(new DiscordApiError(503, 'Offline'))
+      .mockResolvedValue({ user: { id, username: 'moss' }, nick: 'Moss', roles: [] });
+    account.mockResolvedValue({ id, username: 'moss', banner: 'sunset' });
+    const read = () => loadDiscordPerson(guild, id);
+    expect(await read()).toMatchObject({ card: { presenceState: 'left_or_removed' } });
+    expect(await read()).toMatchObject({ card: { presenceState: 'unknown' } });
+    expect(await read()).toMatchObject({
+      card: { presenceState: 'in_server', identity: { displayLabel: 'Moss' } },
+    });
+    expect(member).toHaveBeenCalledTimes(3);
+    expect(account).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(Date.now() + 301000);
+    await read();
+    expect(account).toHaveBeenCalledTimes(2);
   });
 
   it('shows the saved identity when Discord is down, then recovers for a former member without exposing report text', async () => {

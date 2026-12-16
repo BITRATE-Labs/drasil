@@ -189,7 +189,12 @@ it('uses the recorded role assigner, never the service account or a string in th
   await pool.query(
     "update detection_events set detection_type='role_intake', metadata=$1 where id=$2",
     [
-      { assignedById: assigner, adminId: service, reason: 'Review the role assignment' },
+      {
+        type: 'manual_role_intake',
+        assignedById: assigner,
+        adminId: service,
+        reason: 'Review the role assignment',
+      },
       caseDetectionId,
     ]
   );
@@ -201,6 +206,62 @@ it('uses the recorded role assigner, never the service account or a string in th
     reportedBy: null,
     reason: 'Review the role assignment',
   });
+});
+
+it('shows the moderator who started bulk role intake without treating them as a role assigner', async () => {
+  const adminId = '910000000000009005';
+  await pool.query(
+    "update detection_events set detection_type='role_intake', metadata=$1 where id=$2",
+    [
+      { type: 'admin_role_intake', bulk_intake: true, adminId, reason: 'Check this group' },
+      caseDetectionId,
+    ]
+  );
+  const data = await adapter().getCaseWorkspaceData({ guildId, caseId });
+  expect(data?.opening).toMatchObject({
+    source: 'moderator',
+    detectionType: 'role_intake',
+    openedBy: { id: adminId },
+    assignedBy: null,
+    reportedBy: null,
+    reason: 'Check this group',
+  });
+  const members = createMemberProfileDataAdapter();
+  expect(await members.getMemberProfile(guildId, adminId)).toMatchObject({ userId: adminId });
+  expect(await members.getMemberProfile(otherGuildId, adminId)).toBeNull();
+});
+
+it('shows only the local message reporter and reason for an exact guild and target', async () => {
+  const reporter = '910000000000009006';
+  const record = {
+    type: 'message_report',
+    reporterId: reporter,
+    sourceGuildId: guildId,
+    targetUserId: targetId,
+    reason: 'Unsolicited sales message',
+  };
+  const save = async (meta: typeof record) => {
+    await pool.query('update detection_events set metadata=$1 where id=$2', [
+      meta,
+      caseDetectionId,
+    ]);
+    return (await adapter().getCaseWorkspaceData({ guildId, caseId }))?.opening;
+  };
+  const members = createMemberProfileDataAdapter();
+  expect(await save(record)).toMatchObject({
+    source: 'report',
+    reportedBy: { id: reporter },
+    reason: record.reason,
+  });
+  expect(await members.getMemberProfile(guildId, reporter)).toMatchObject({ userId: reporter });
+  for (const other of [
+    { ...record, type: 'external_message_report' },
+    { ...record, sourceGuildId: otherGuildId },
+    { ...record, targetUserId: reporter },
+  ]) {
+    expect(await save(other)).toMatchObject({ source: 'report', reportedBy: null, reason: null });
+    expect(await members.getMemberProfile(guildId, reporter)).toBeNull();
+  }
 });
 
 it.each([false, true])(

@@ -3,6 +3,16 @@
   text-underline-offset: 3px;
   overflow-wrap: anywhere;
 }
+.original {
+  display: inline-flex;
+  padding: 4px 0;
+  font-size: 0.875rem;
+  color: var(--dr-positive);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.original:hover,
 .link:hover {
   text-decoration: underline;
 }

@@ -19,7 +19,8 @@ const discord = vi.hoisted(() => ({
   permissions: '32',
   deleteBotMessage: vi.fn(async () => undefined),
 }));
-vi.mock('./discordApi', () => ({
+vi.mock('./discordApi', async (importOriginal) => ({
+  DiscordApiError: (await importOriginal<typeof import('./discordApi')>()).DiscordApiError,
   fetchDiscordGuild: async () => ({ id: 'guild-1', owner_id: 'owner-1' }),
   fetchDiscordGuildMember: async () => ({ roles: [] }),
   fetchDiscordGuildRoles: async () => [{ id: 'guild-1', permissions: discord.permissions }],

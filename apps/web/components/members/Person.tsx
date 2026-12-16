@@ -73,6 +73,57 @@ export function PersonLink({
   );
 }
 
+const mentionPattern = /(<@!?\d{17,20}>)/g;
+
+// Present links like the rest of the workspace without losing the submitted text.
+export function DiscordQuote({ text, guildId }: { text: string; guildId: string }) {
+  const [original, setOriginal] = useState(false);
+  const mentions = text.match(mentionPattern);
+  if (!mentions) return <blockquote dir="auto">{text}</blockquote>;
+  const ids = [...new Set(mentions.map((mention) => parseMemberId(mention)!))];
+  const endings = new Set(ids.map((id) => id.slice(-4)));
+  const ambiguous = endings.size !== ids.length;
+  return (
+    <>
+      <blockquote
+        dir="auto"
+        onCopy={(event) => {
+          const selection = window.getSelection();
+          // Only replace a complete rendered quote. Leave partial and multi-block selections alone.
+          if (
+            !original &&
+            selection?.rangeCount === 1 &&
+            event.currentTarget.contains(selection.anchorNode) &&
+            event.currentTarget.contains(selection.focusNode) &&
+            selection.toString() === event.currentTarget.textContent
+          ) {
+            event.clipboardData.setData('text/plain', text);
+            event.preventDefault();
+          }
+        }}
+      >
+        {text.split(mentionPattern).map((part, i) => {
+          if (i % 2 === 0) return part;
+          const id = parseMemberId(part)!;
+          return (
+            <PersonLink
+              guildId={guildId}
+              userId={id}
+              key={i}
+              label={ambiguous ? `Member ${ids.indexOf(id) + 1}` : null}
+            >
+              {original ? part : undefined}
+            </PersonLink>
+          );
+        })}
+      </blockquote>
+      <button type="button" className={styles.original} onClick={() => setOriginal(!original)}>
+        {original ? 'Show member labels' : 'Show original text'}
+      </button>
+    </>
+  );
+}
+
 // Only Discord user mentions are identities. Do not turn timestamps, channels or arbitrary numbers into people.
 export function DiscordText({
   text,
@@ -85,7 +136,7 @@ export function DiscordText({
 }) {
   return (
     <>
-      {text.split(/(<@!?\d{17,20}>)/g).map((part, i) => {
+      {text.split(mentionPattern).map((part, i) => {
         if (i % 2 === 0) return part;
         const id = part.slice(part.startsWith('<@!') ? 3 : 2, -1);
         return inlineOnly ? (
@@ -249,7 +300,11 @@ export function PersonContents({
           </div>
         </div>
         <MemberId userId={userId} inDialog={inDialog} />
-        {person.presenceState !== 'unknown' && <p>{formatPresenceState(person.presenceState)}</p>}
+        <p>
+          {person.presenceState === 'unknown'
+            ? 'Current membership unavailable'
+            : formatPresenceState(person.presenceState)}
+        </p>
         {person.recorded && (
           <a className={styles.all} href={memberPath(guildId, userId)}>
             Full member history <WorkspaceIcon name="forward" size={16} />

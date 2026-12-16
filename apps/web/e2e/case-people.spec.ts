@@ -92,6 +92,38 @@ test('the case leads with its own opener and reason, with a copyable identity an
   });
 });
 
+test('an evidence quote keeps both original mentions even when member IDs end alike', async ({
+  page,
+}) => {
+  await fakeImages(page);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  const first = '910000000000010123';
+  const second = '910000000000020123';
+  const quote = `I saw <@${first}> mention <@!${second}>.`;
+  await fixtures.pool.query(
+    "insert into report_intake_evidence(intake_id,kind,content,metadata) values ($1,'reporter_text',$2,'{}')",
+    [id.linkedReport, quote]
+  );
+  await page.goto(casePath);
+  const subject = page.locator('blockquote').filter({ hasText: 'I saw' });
+  await expect(subject).toHaveText('I saw Member 1 mention Member 2.');
+  await expect(subject.getByRole('link', { name: 'Member 1' })).toHaveAttribute(
+    'href',
+    `/admin/guild/${id.guild}/members/${first}`
+  );
+  await expect(subject.getByRole('link', { name: 'Member 2' })).toHaveAttribute(
+    'href',
+    `/admin/guild/${id.guild}/members/${second}`
+  );
+  await subject.evaluate((el) => window.getSelection()?.selectAllChildren(el));
+  await page.keyboard.press('Control+c');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(quote);
+  await page.getByRole('button', { name: 'Show original text' }).click();
+  await expect(subject).toHaveText(quote);
+  await page.getByRole('button', { name: 'Show member labels' }).click();
+  await expect(subject).not.toContainText(first);
+});
+
 test('one evidence row shared by case and report renders once, including attachments and member confirmation', async ({
   page,
 }, testInfo) => {

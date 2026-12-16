@@ -1,5 +1,5 @@
 import type { ReportEvidenceAttachment, ReportEvidenceItem } from '@drasil/contracts';
-import { DiscordText, PersonLink } from '@/components/members/Person';
+import { DiscordQuote, PersonLink } from '@/components/members/Person';
 import { WorkspaceIcon } from '@/components/workspace/WorkspaceIcon';
 import { parseMemberId } from '@/lib/memberCard';
 import { discordAttachmentUrl } from '@/lib/reportEvidenceAttachment';
@@ -50,9 +50,7 @@ export function EvidenceContent({ item, guildId, memberId, memberName }: Evidenc
       ) : confirmation && content === 'rejected' ? (
         <p className={styles.outcome}>The proposed member match was rejected.</p>
       ) : content ? (
-        <blockquote dir="auto">
-          <DiscordText guildId={guildId} text={content} />
-        </blockquote>
+        <DiscordQuote guildId={guildId} text={content} />
       ) : !attachment && !screenshot ? (
         <p>No text was saved for this record.</p>
       ) : null}

@@ -48,13 +48,14 @@ export function memberCard(
   userId: string,
   identity: CaseUserIdentity,
   bannerUrl: string | null,
-  history: MemberProfile | null
+  history: MemberProfile | null,
+  presenceState: MemberCard['presenceState']
 ): MemberCard {
   return memberCardSchema.parse({
     guildId,
     userId,
     identity,
-    presenceState: history?.presenceState ?? 'unknown',
+    presenceState,
     recorded: Boolean(history),
     bannerUrl,
     recentCases: history?.cases.slice(0, 3) ?? [],

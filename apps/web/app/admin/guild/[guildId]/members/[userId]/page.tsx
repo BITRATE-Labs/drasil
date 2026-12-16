@@ -39,7 +39,11 @@ export default async function MemberProfilePage({ params }: PageProps) {
         <PersonContents person={person.card} />
       </WorkspaceShell>
     );
-  const profile = { ...person.history, identity: person.card.identity };
+  const profile = {
+    ...person.history,
+    identity: person.card.identity,
+    presenceState: person.card.presenceState,
+  };
 
   return (
     <MemberProfileView

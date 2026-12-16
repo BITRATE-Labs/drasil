@@ -17,9 +17,9 @@ interface DiscordProfile {
 }
 interface Lookup {
   profile: DiscordProfile | null;
-  unavailable: boolean;
+  presence: 'in_server' | 'left_or_removed' | 'unknown';
 }
-const cache = new Map<string, { profile: DiscordProfile; expiresAt: number }>();
+const cache = new Map<string, { account: DiscordUser; expiresAt: number }>();
 const inFlight = new Map<string, Promise<Lookup>>();
 const validHash = (value?: string | null) =>
   typeof value === 'string' && /^[\w-]{1,128}$/.test(value) ? value : null;
@@ -33,21 +33,45 @@ function matchingAccount(
   );
 }
 
+// Cache only global artwork and display fields. A member can leave or rejoin at any time.
+async function readAccount(
+  guildId: string,
+  userId: string,
+  recorded: boolean
+): Promise<DiscordUser | null> {
+  const key = guildId + ':' + userId;
+  const cached = recorded && cache.get(key);
+  if (cached && cached.expiresAt > Date.now()) return cached.account;
+  const account = await fetchDiscordAccount(userId).catch(() => null);
+  if (!matchingAccount(account, userId)) return null;
+  if (recorded) {
+    const { id, username, global_name, avatar, banner } = account;
+    cache.delete(key);
+    if (cache.size >= cacheLimit) cache.delete(cache.keys().next().value!);
+    cache.set(key, {
+      account: { id, username, global_name, avatar, banner },
+      expiresAt: Date.now() + cacheLifetimeMs,
+    });
+  }
+  return account;
+}
+
 // Only open a global profile for a person known in this guild, or just verified as a member.
 async function lookup(guildId: string, userId: string, recorded: boolean): Promise<Lookup> {
   const member = await fetchDiscordGuildMember(guildId, userId).catch((error: unknown) =>
     error instanceof DiscordApiError && error.status === 404 ? null : undefined
   );
-  if (member?.user && member.user.id !== userId) return { profile: null, unavailable: true };
+  if (member?.user && member.user.id !== userId) return { profile: null, presence: 'unknown' };
   const local = matchingAccount(member?.user, userId) ? member.user : null;
-  if (!recorded && !local) return { profile: null, unavailable: member !== null };
+  const presence = local ? 'in_server' : member === null ? 'left_or_removed' : 'unknown';
+  if (!recorded && !local) return { profile: null, presence };
   const guildBanner = validHash(member?.banner);
   const account =
     !local || (!guildBanner && local.banner === undefined)
-      ? await fetchDiscordAccount(userId).catch(() => null)
+      ? await readAccount(guildId, userId, recorded)
       : null;
-  const person = matchingAccount(account, userId) ? account : local;
-  if (!person) return { profile: null, unavailable: true };
+  const person = account ?? local;
+  if (!person) return { profile: null, presence };
   const server = 'https://cdn.discordapp.com/guilds/' + guildId + '/users/' + userId;
   const localAvatar = validHash(member?.avatar);
   const globalBanner = validHash(person.banner);
@@ -76,27 +100,16 @@ async function lookup(guildId: string, userId: string, recorded: boolean): Promi
       },
       bannerUrl,
     },
-    unavailable: false,
+    presence,
   };
 }
 
-// Cache only presentation data, never permissions, membership, evidence or decisions.
+// Coalesce simultaneous opens without carrying presence over to a subsequent visit.
 async function readIdentity(guildId: string, userId: string, recorded: boolean): Promise<Lookup> {
   const key = [guildId, userId, recorded].join(':');
-  const cached = cache.get(key);
-  if (cached && cached.expiresAt > Date.now())
-    return { profile: cached.profile, unavailable: false };
   const running = inFlight.get(key);
   if (running) return running;
-  const pending = lookup(guildId, userId, recorded)
-    .then((result) => {
-      if (result.profile && recorded) {
-        if (cache.size >= cacheLimit) cache.delete(cache.keys().next().value!);
-        cache.set(key, { profile: result.profile, expiresAt: Date.now() + cacheLifetimeMs });
-      }
-      return result;
-    })
-    .finally(() => inFlight.delete(key));
+  const pending = lookup(guildId, userId, recorded).finally(() => inFlight.delete(key));
   inFlight.set(key, pending);
   return pending;
 }
@@ -113,9 +126,9 @@ export async function loadDiscordPerson(guildId: string, userId: string): Promis
     (history.guildId !== guildId || history.userId !== userId || history.identity.id !== userId)
   )
     return { kind: 'not_found' };
-  const { profile, unavailable } = await readIdentity(guildId, userId, Boolean(history));
+  const { profile, presence } = await readIdentity(guildId, userId, Boolean(history));
   const identity = profile?.identity ?? history?.identity;
-  if (!identity) return { kind: unavailable ? 'unavailable' : 'not_found' };
-  const card = memberCard(guildId, userId, identity, profile?.bannerUrl ?? null, history);
+  if (!identity) return { kind: presence === 'left_or_removed' ? 'not_found' : 'unavailable' };
+  const card = memberCard(guildId, userId, identity, profile?.bannerUrl ?? null, history, presence);
   return { kind: 'ready', card, history };
 }

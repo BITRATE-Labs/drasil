@@ -12,6 +12,7 @@ import {
 import { createActiveCaseDataAdapter } from './activeCaseDataAdapter';
 import { discordMessageUrl } from './discordUrls';
 import { resolveReportSummarySource } from './reportSummaryProvenance';
+import { detectionParticipantSql } from './detectionParticipant';
 import { getPostgresPool } from './setupDataAdapter';
 
 export interface MemberProfileDataAdapter {
@@ -315,11 +316,8 @@ export class PostgresMemberProfileDataAdapter implements MemberProfileDataAdapte
             or exists (select 1 from admin_actions a where a.server_id = $1 and a.admin_id = $2)
             or exists (select 1 from report_intakes r where r.server_id = $1 and r.reporter_id = $2)
             or exists (select 1 from moderation_outcomes o where o.server_id = $1 and o.actor_id = $2)
-            or exists (select 1 from detection_events d where d.server_id = $1
-                 and ((d.detection_type = 'admin_case' and d.metadata->>'adminId' = $2)
-                   or (d.detection_type = 'role_intake' and d.metadata->>'assignedById' = $2)
-                   or (d.detection_type = 'user_report' and d.metadata->>'type'='user_report'
-                       and d.metadata->>'reportIntakeId' is null and d.metadata->>'reporterId' = $2)))
+            or exists (select 1 from detection_events de where de.server_id = $1
+                 and (${detectionParticipantSql}) = $2)
          limit 1`,
         [guildId, userId]
       ),

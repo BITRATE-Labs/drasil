@@ -9,6 +9,6 @@ export async function loadDiscordPerson(guildId: string, userId: string): Promis
   return {
     kind: 'ready',
     history,
-    card: memberCard(guildId, userId, history.identity, null, history),
+    card: memberCard(guildId, userId, history.identity, null, history, history.presenceState),
   };
 }
