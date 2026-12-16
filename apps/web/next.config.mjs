@@ -15,7 +15,8 @@ const nextConfig = {
     return config;
   },
   outputFileTracingRoot: path.resolve(configDir, '..', '..'),
-  transpilePackages: ['@drasil/contracts'],
+  // Bundle the shared controls at build time. Their package includes lint tooling.
+  transpilePackages: ['@drasil/contracts', '@bitrate-labs/design-system'],
   experimental: {
     externalDir: true,
   },

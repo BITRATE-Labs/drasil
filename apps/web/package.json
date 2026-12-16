@@ -29,7 +29,6 @@
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",
-    "@bitrate-labs/design-system": "https://codeload.github.com/BITRATE-Labs/basic-design-system/tar.gz/a6d9ee9d14fdbe16402238a55e2857c9d7154be4",
     "@drasil/application": "file:../../packages/application",
     "@drasil/contracts": "file:../../packages/contracts",
     "@drasil/mcp-runtime": "file:lib/mcp/runtime",
@@ -43,6 +42,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@bitrate-labs/design-system": "https://codeload.github.com/BITRATE-Labs/basic-design-system/tar.gz/a6d9ee9d14fdbe16402238a55e2857c9d7154be4",
     "@eslint/js": "^9.23.0",
     "@modelcontextprotocol/client": "2.3.1",
     "@playwright/test": "1.60.0",
