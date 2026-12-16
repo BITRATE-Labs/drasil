@@ -9,6 +9,7 @@ import {
 import { Popover as BasePopover } from '@base-ui/react/popover';
 import { useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import type { ManageableGuild } from '@/lib/setupDashboardService';
+import { useServerControlsReady } from './useServerControlsReady';
 import { ServerIcon } from './ServerIcon';
 import { ServerSearch } from './ServerSearch';
 import { WorkspaceIcon } from './WorkspaceIcon';
@@ -46,6 +47,7 @@ export function ServerSwitcher({
   readonly guild: ServerIdentity;
   readonly container: RefObject<HTMLDivElement | null>;
 }) {
+  const interactive = useServerControlsReady();
   const [open, setOpen] = useState(false);
   const [compact, setCompact] = useState(false);
   const [query, setQuery] = useState('');
@@ -110,11 +112,13 @@ export function ServerSwitcher({
       <PopoverTrigger
         className={styles.trigger}
         aria-label={`${guild.name}, switch server`}
-        title="Switch server"
+        disabled={!interactive}
+        aria-busy={interactive ? undefined : true}
+        title={interactive ? 'Switch server' : 'Preparing server menu…'}
       >
         <ServerIcon guild={guild} size="current" />
         <bdi>{guild.name}</bdi>
-        <WorkspaceIcon name="switch" size={16} />
+        <WorkspaceIcon name={interactive ? 'switch' : 'saving'} size={16} />
       </PopoverTrigger>
       <PopoverContent
         container={container}

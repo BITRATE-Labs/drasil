@@ -193,6 +193,7 @@ function InboxRegion({
                 <CaseEvidenceRecord
                   key={record.id}
                   guildId={report.guildId}
+                  confirmedTargetId={report.targetUserId}
                   member={{
                     id: report.targetUserId ?? '',
                     displayLabel: report.targetDisplayName ?? report.targetUserId ?? '',

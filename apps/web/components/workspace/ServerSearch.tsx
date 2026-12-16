@@ -1,5 +1,6 @@
 'use client';
 import { useRef } from 'react';
+import { useServerControlsReady } from './useServerControlsReady';
 import { WorkspaceIcon } from './WorkspaceIcon';
 import styles from './ServerSearch.module.css';
 
@@ -10,6 +11,7 @@ export function ServerSearch({
   readonly query: string;
   readonly onChange: (value: string) => void;
 }) {
+  const interactive = useServerControlsReady();
   const ref = useRef<HTMLInputElement>(null);
   return (
     <div className={styles.search}>
@@ -17,7 +19,9 @@ export function ServerSearch({
       <input
         type="text"
         role="searchbox"
-        placeholder="Find a server"
+        disabled={!interactive}
+        aria-busy={interactive ? undefined : true}
+        placeholder={interactive ? 'Find a server' : 'Preparing search…'}
         aria-label="Find a server"
         ref={ref}
         value={query}

@@ -29,7 +29,7 @@ const labels: Readonly<Record<string, string>> = {
   screenshot: 'Screenshot',
   message_link: 'Submitted message link',
   followup_answer: 'Reporter follow-up',
-  candidate_confirmation: 'Reported member',
+  candidate_confirmation: 'Member match',
   admin_note: 'Moderator note',
 };
 

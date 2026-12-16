@@ -7,11 +7,13 @@ import styles from './CaseEvidenceReader.module.css';
 
 export function CaseEvidenceRecord({
   record,
+  confirmedTargetId,
   member,
   guildId,
   showLabel = true,
 }: {
   readonly record: EvidenceSourceRecord;
+  readonly confirmedTargetId: string | null;
   readonly member: Pick<CaseUserIdentity, 'id' | 'displayLabel'>;
   readonly guildId: string;
   readonly showLabel?: boolean;
@@ -49,6 +51,7 @@ export function CaseEvidenceRecord({
           guildId={guildId}
           item={record}
           memberId={member.id}
+          confirmedTargetId={confirmedTargetId}
           memberName={member.displayLabel}
         />
       </div>

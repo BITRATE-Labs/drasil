@@ -330,12 +330,14 @@ function ReportEvidence({
   guildId,
   memberName,
   memberId,
+  confirmedTargetId,
   items,
   sources = [],
 }: {
   readonly guildId: string;
   readonly memberName: string;
   readonly memberId: string | null;
+  readonly confirmedTargetId: string | null;
   readonly items: readonly ReportEvidenceItem[];
   readonly sources?: readonly ConversationSource[];
 }) {
@@ -370,6 +372,7 @@ function ReportEvidence({
             <EvidenceContent
               guildId={guildId}
               memberId={memberId}
+              confirmedTargetId={confirmedTargetId}
               memberName={memberName}
               item={item}
             />
@@ -828,6 +831,7 @@ function SelectedDetail({
             memberId={item.subject.userId}
             memberName={heading}
             items={detail.report.evidence}
+            confirmedTargetId={detail.report.targetUserId}
             sources={detail.conversationSources}
           />
         </>
@@ -882,6 +886,7 @@ function SelectedDetail({
             memberId={item.subject.userId}
             memberName={heading}
             items={detail.intake.evidence}
+            confirmedTargetId={detail.intake.targetUserId}
           />
         </>
       ) : detail.kind === 'support_attention' ? (

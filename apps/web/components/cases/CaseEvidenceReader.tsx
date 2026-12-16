@@ -190,6 +190,11 @@ export function CaseEvidenceReader({
               <div key={record.id}>
                 <CaseEvidenceRecord
                   record={record}
+                  confirmedTargetId={
+                    record.shared || record.origin === 'report_evidence'
+                      ? (report?.targetUserId ?? null)
+                      : null
+                  }
                   member={detail.userIdentity}
                   guildId={detail.guildId}
                   showLabel={source.label !== record.label || source.records.length > 1}

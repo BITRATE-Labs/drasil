@@ -1,5 +1,5 @@
 import { expect, fixtures, test } from './workspaceTest';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { workspaceIds as id } from './workspaceFixtures';
 
 const inbox = `/admin/guild/${id.guild}/inbox`;
@@ -130,6 +130,45 @@ test('server selection shows ready icons first, filters locally and never prefet
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
+test('slow scripts leave server controls visibly busy until the first interaction will work', async ({
+  page,
+}) => {
+  await prepare(page);
+  let scripts = Promise.resolve();
+  await page.route('**/_next/static/**', async (route) => {
+    if (route.request().resourceType() === 'script') await scripts;
+    await route.continue();
+  });
+
+  async function loadSlowly(path: string, control: Locator) {
+    let release!: () => void;
+    scripts = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      await page.goto(path, { waitUntil: 'commit' });
+      await expect(control).toBeVisible();
+      await expect(control).toBeDisabled();
+      await expect(control).toHaveAttribute('aria-busy', 'true');
+    } finally {
+      release();
+    }
+    await expect(control).toBeEnabled();
+    await expect(control).not.toHaveAttribute('aria-busy', 'true');
+  }
+
+  await loadSlowly(inbox, trigger(page));
+  expect(directoryCalls()).toBe(0);
+  await trigger(page).click();
+  await expect(popup(page).getByRole('link', { name: alternate })).toBeVisible();
+  const search = page.getByRole('searchbox', { name: 'Find a server' });
+  await loadSlowly('/admin', search);
+  await search.fill('harbor');
+  await expect(page.getByRole('article')).toHaveCount(1);
+  await expect(page.getByRole('link', { name: 'Harbor Studio Inbox' })).toBeVisible();
+  expect(directoryCalls()).toBe(1);
+});
+
 test('only ready server tiles request banners and a missing image leaves the Inbox link usable', async ({
   page,
 }) => {
@@ -225,6 +264,7 @@ test('server switcher opens beside a selected review, reuses one lookup and swit
   const release = fixtures.pauseDirectory();
   const panel = popup(page);
   try {
+    await expect(button).toBeEnabled();
     await button.focus();
     await page.keyboard.press('Enter');
     await expect(panel.getByRole('status')).toHaveText('Loading servers…');

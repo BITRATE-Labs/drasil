@@ -173,7 +173,7 @@ test('one evidence row shared by case and report renders once, including attachm
   );
   await expect(page.getByRole('link', { name: /Open screenshot/ })).toHaveAttribute('href', link);
   await expect(page.getByText('Content not recorded.')).toHaveCount(0);
-  const target = page.getByRole('region', { name: 'Reported member', exact: true });
+  const target = page.getByRole('region', { name: 'Member match', exact: true });
   await expect(target).toContainText('Case member was confirmed as the reported member.');
   await expect(target.getByRole('link', { name: 'Case member' })).toHaveAttribute('href', profile);
   await expect(target).not.toContainText(id.member);
@@ -196,6 +196,22 @@ test('one evidence row shared by case and report renders once, including attachm
       )
     ).rows[0].records
   ).toBe('4');
+});
+
+test('an earlier member reference cannot confirm a different account', async ({ page }) => {
+  await fixtures.pool.query(
+    "insert into report_intake_evidence(intake_id,kind,content) values ($1,'candidate_confirmation',$2)",
+    [id.linkedReport, id.actor]
+  );
+  await page.goto(casePath);
+  const match = page.getByRole('region', { name: 'Member match', exact: true });
+  await expect(match).toContainText('The report references');
+  await expect(match.getByRole('link')).toHaveAttribute(
+    'href',
+    `/admin/guild/${id.guild}/members/${id.actor}`
+  );
+  await expect(match).not.toContainText('was confirmed');
+  await expect(match).not.toContainText(id.actor);
 });
 
 test('a stale screenshot link keeps the saved filename and a path to the exact source', async ({

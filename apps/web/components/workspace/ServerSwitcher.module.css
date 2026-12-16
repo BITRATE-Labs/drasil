@@ -28,7 +28,20 @@
   flex: none;
   color: var(--dr-muted-strong);
 }
-.trigger:hover,
+.trigger:disabled {
+  cursor: progress;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .trigger[aria-busy='true'] > svg {
+    animation: loading 1s linear infinite;
+  }
+}
+@keyframes loading {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.trigger:enabled:hover,
 .trigger[aria-expanded='true'] {
   border-color: var(--dr-boundary);
   background: var(--dr-raised);

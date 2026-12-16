@@ -8,6 +8,7 @@ import styles from './CaseEvidenceReader.module.css';
 interface EvidenceContentProps {
   readonly guildId: string;
   readonly memberId: string | null;
+  readonly confirmedTargetId: string | null;
   readonly memberName: string;
   readonly item: {
     kind: string;
@@ -28,24 +29,37 @@ export function EvidenceSourceStatus({ source }: { source?: ReportEvidenceItem['
   ].filter(Boolean);
   return facts.length ? <span className={styles.sourceState}>{facts.join(' · ')}</span> : null;
 }
-export function EvidenceContent({ item, guildId, memberId, memberName }: EvidenceContentProps) {
+export function EvidenceContent({
+  item,
+  guildId,
+  memberId,
+  memberName,
+  confirmedTargetId,
+}: EvidenceContentProps) {
   const { kind, content, attachment } = item;
   const confirmation = kind === 'candidate_confirmation';
-  const confirmedId = confirmation && content ? parseMemberId(content) : null;
+  const candidateId = confirmation && content ? parseMemberId(content) : null;
+  // The evidence text names an account. The linked report establishes who was confirmed.
+  const confirmed =
+    candidateId !== null &&
+    candidateId === confirmedTargetId &&
+    candidateId === memberId &&
+    item.source?.versionState !== 'superseded';
   const screenshot = kind === 'screenshot';
   const url = discordAttachmentUrl(attachment?.url);
   const file = attachment?.name;
   return (
     <>
       <EvidenceSourceStatus source={item.source} />
-      {confirmedId ? (
+      {candidateId ? (
         <p className={styles.outcome}>
+          {!confirmed && 'The report references '}
           <PersonLink
             guildId={guildId}
-            userId={confirmedId}
-            label={confirmedId === memberId ? memberName : null}
-          />{' '}
-          was confirmed as the reported member.
+            userId={candidateId}
+            label={candidateId === memberId ? memberName : null}
+          />
+          {confirmed ? ' was confirmed as the reported member.' : '.'}
         </p>
       ) : confirmation && content === 'rejected' ? (
         <p className={styles.outcome}>The proposed member match was rejected.</p>
