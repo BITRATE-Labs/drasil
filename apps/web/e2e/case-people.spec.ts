@@ -141,6 +141,26 @@ test('an evidence quote keeps both original mentions even when member IDs end al
   await expect(subject).not.toContainText(first);
 });
 
+test('moderator notes keep the original mention syntax available on demand', async ({ page }) => {
+  await fakeImages(page);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  const note = 'Checked with <@910000000000010123> and <@!910000000000020123>.';
+  await fixtures.pool.query('update verification_events set notes=$1 where id=$2', [note, id.case]);
+  await page.goto(casePath);
+  const notes = page
+    .locator('details')
+    .filter({ has: page.getByText('Case notes', { exact: true }) });
+  await notes.locator('summary').click();
+  await expect(notes).toContainText('Checked with Member 1 and Member 2.');
+  await notes.getByRole('button', { name: 'Show original text' }).click();
+  await expect(notes).toContainText(note);
+  await notes.locator('p > span').evaluate((el) => window.getSelection()?.selectAllChildren(el));
+  await page.keyboard.press('Control+c');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(note);
+  await notes.getByRole('button', { name: 'Show member labels' }).click();
+  await expect(notes).not.toContainText('910000000000010123');
+});
+
 test('one evidence row shared by case and report renders once, including attachments and member confirmation', async ({
   page,
 }, testInfo) => {

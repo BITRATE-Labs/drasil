@@ -81,53 +81,8 @@ export function PersonLink({
 
 const mentionPattern = /(<@!?\d{17,20}>)/g;
 
-// Present links like the rest of the workspace without losing the submitted text.
 export function DiscordQuote({ text, guildId }: { text: string; guildId: string }) {
-  const [original, setOriginal] = useState(false);
-  const mentions = text.match(mentionPattern);
-  if (!mentions) return <blockquote dir="auto">{text}</blockquote>;
-  const ids = [...new Set(mentions.map((mention) => parseMemberId(mention)!))];
-  const endings = new Set(ids.map((id) => id.slice(-4)));
-  const ambiguous = endings.size !== ids.length;
-  return (
-    <>
-      <blockquote
-        dir="auto"
-        onCopy={(event) => {
-          const selection = window.getSelection();
-          // Only replace a complete rendered quote. Leave partial and multi-block selections alone.
-          if (
-            !original &&
-            selection?.rangeCount === 1 &&
-            event.currentTarget.contains(selection.anchorNode) &&
-            event.currentTarget.contains(selection.focusNode) &&
-            selection.toString() === event.currentTarget.textContent
-          ) {
-            event.clipboardData.setData('text/plain', text);
-            event.preventDefault();
-          }
-        }}
-      >
-        {text.split(mentionPattern).map((part, i) => {
-          if (i % 2 === 0) return part;
-          const id = parseMemberId(part)!;
-          return (
-            <PersonLink
-              guildId={guildId}
-              userId={id}
-              key={i}
-              label={ambiguous ? `Member ${ids.indexOf(id) + 1}` : null}
-            >
-              {original ? part : undefined}
-            </PersonLink>
-          );
-        })}
-      </blockquote>
-      <button type="button" className={styles.original} onClick={() => setOriginal(!original)}>
-        {original ? 'Show member labels' : 'Show original text'}
-      </button>
-    </>
-  );
+  return <DiscordText text={text} guildId={guildId} quote />;
 }
 
 // Only Discord user mentions are identities. Do not turn timestamps, channels or arbitrary numbers into people.
@@ -135,22 +90,64 @@ export function DiscordText({
   text,
   guildId,
   inlineOnly = false,
+  quote = false,
 }: {
   text: string;
   guildId?: string;
   inlineOnly?: boolean;
+  quote?: boolean;
 }) {
+  const [revealed, reveal] = useState<string | null>(null);
+  const mentions = text.match(mentionPattern);
+  if (!mentions) return quote ? <blockquote dir="auto">{text}</blockquote> : text;
+  const original = revealed === text;
+  const ids = [...new Set(mentions.map((mention) => parseMemberId(mention)!))];
+  const ambiguous = new Set(ids.map((id) => id.slice(-4))).size !== ids.length;
+  const parts = text.split(mentionPattern).map((part, i) => {
+    if (i % 2 === 0) return part;
+    const id = parseMemberId(part)!;
+    const label = ambiguous ? `Member ${ids.indexOf(id) + 1}` : null;
+    return inlineOnly ? (
+      <bdi key={i}>{label ?? memberHeading(id, id)}</bdi>
+    ) : (
+      <PersonLink guildId={guildId} userId={id} key={i} label={label}>
+        {original ? part : undefined}
+      </PersonLink>
+    );
+  });
+  if (inlineOnly) return <>{parts}</>;
   return (
     <>
-      {text.split(mentionPattern).map((part, i) => {
-        if (i % 2 === 0) return part;
-        const id = part.slice(part.startsWith('<@!') ? 3 : 2, -1);
-        return inlineOnly ? (
-          <bdi key={i}>{memberHeading(id, id)}</bdi>
-        ) : (
-          <PersonLink key={i} userId={id} guildId={guildId} />
-        );
-      })}
+      {quote ? (
+        <blockquote
+          dir="auto"
+          onCopy={(event) => {
+            const selection = window.getSelection();
+            // Only replace a complete rendered quote. Leave partial and multi-block selections alone.
+            if (
+              !original &&
+              selection?.rangeCount === 1 &&
+              event.currentTarget.contains(selection.anchorNode) &&
+              event.currentTarget.contains(selection.focusNode) &&
+              selection.toString() === event.currentTarget.textContent
+            ) {
+              event.clipboardData.setData('text/plain', text);
+              event.preventDefault();
+            }
+          }}
+        >
+          {parts}
+        </blockquote>
+      ) : (
+        <span dir="auto">{parts}</span>
+      )}{' '}
+      <button
+        type="button"
+        className={styles.original}
+        onClick={() => reveal(original ? null : text)}
+      >
+        {original ? 'Show member labels' : 'Show original text'}
+      </button>
     </>
   );
 }
