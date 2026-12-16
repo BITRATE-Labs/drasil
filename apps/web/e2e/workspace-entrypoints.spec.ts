@@ -62,9 +62,10 @@ test('entrypoints retain brand, account and active workspace destinations', asyn
       .locator('[aria-current="page"]')
   ).toHaveText('History');
   await page
-    .getByRole('link', { name: 'Moderation test server, switch server', exact: true })
+    .getByRole('button', { name: 'Moderation test server, switch server', exact: true })
     .click();
-  await expect(page.getByRole('heading', { name: 'Choose a Server' })).toBeVisible();
+  await page.getByRole('link', { name: 'All servers' }).click();
+  await expect(page.getByRole('heading', { name: 'Choose a server' })).toBeVisible();
 });
 
 test('the server picker shows progress until permissions arrive', async ({ page }) => {
@@ -138,12 +139,15 @@ for (const [section, failure] of [
     await expect(page.getByText('Sign in with Discord', { exact: true })).toHaveCount(0);
     await expect(page.getByRole('navigation', { name: 'Workspace' })).toHaveCount(0);
     await expect(page.getByText('Moderation test server', { exact: true })).toHaveCount(0);
-    expect(fixtures.calls).toEqual(['GET /users/@me/guilds']);
+    expect(fixtures.calls.filter((call) => call.endsWith('/users/@me/guilds'))).toHaveLength(1);
+    expect(fixtures.calls.filter((call) => call.endsWith('/users/@me'))).toHaveLength(1);
     await notice.getByRole('link', { name: 'Choose a server' }).click();
     await expect(page.getByRole('article').getByText('Moderation test server')).toBeVisible();
   });
 
   test(`${section} waits for access before showing any server information`, async ({ page }) => {
+    // Exercise the live directory path when the bot cannot see the selected server.
+    fixtures.setProviderFailure('guild', 404);
     const release = fixtures.pauseDirectory();
     const status = page.getByRole('status').filter({ hasText: 'Checking your access' });
     try {
@@ -159,6 +163,7 @@ for (const [section, failure] of [
   });
 
   test(`${section} can recover in place after a Discord ${failure}`, async ({ page }) => {
+    fixtures.setProviderFailure('guild', 404);
     fixtures.setProviderFailure('directory', failure);
     await page.goto(destination);
     const retry = page.getByRole('alert').getByRole('link', { name: 'Try again' });
@@ -175,6 +180,7 @@ for (const [section, failure] of [
   test(`${section} preserves the sign-in destination when Discord declines access`, async ({
     page,
   }) => {
+    fixtures.setProviderFailure('guild', 403);
     fixtures.setProviderFailure('directory', 401);
     await page.goto(destination);
     const link = page.getByRole('alert').getByRole('link', { name: 'Sign in with Discord' });
@@ -185,6 +191,42 @@ for (const [section, failure] of [
     await expect(page.getByRole('navigation', { name: 'Workspace' })).toHaveCount(0);
   });
 }
+
+test('selected admin pages can open without enumerating servers but recheck permission on every visit', async ({
+  page,
+}) => {
+  fixtures.setProviderFailure('directory', 429);
+  fixtures.setSelectedAuthority(false, '32');
+  for (const section of ['history', 'setup', 'operations']) {
+    await page.goto(`/admin/guild/${id.guild}/${section}`);
+    await expect(page.getByRole('navigation', { name: 'Workspace' })).toBeVisible();
+  }
+  fixtures.setSelectedAuthority(false, '0');
+  for (const section of ['history', 'setup', 'operations']) {
+    await page.goto(`/admin/guild/${id.guild}/${section}`);
+    await expect(page.getByRole('heading', { name: 'Server access required' })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Workspace' })).toHaveCount(0);
+  }
+  expect(fixtures.calls.filter((call) => call.endsWith('/users/@me/guilds'))).toHaveLength(0);
+});
+
+test('an identity failure never falls back to a more permissive directory', async ({ page }) => {
+  const destination = `/admin/guild/${id.guild}/history`;
+  fixtures.setProviderFailure('identity', 401);
+  await page.goto(destination);
+  await expect(page.getByRole('link', { name: 'Sign in with Discord' })).toHaveAttribute(
+    'href',
+    '/api/auth/discord?' + new URLSearchParams({ returnTo: destination })
+  );
+  fixtures.setProviderFailure('identity');
+  for (const error of [403, 500]) {
+    fixtures.setProviderFailure('roles', error);
+    await page.goto(destination);
+    await expect(page.getByRole('link', { name: 'Try again' })).toBeVisible();
+  }
+  await expect(page.getByRole('navigation', { name: 'Workspace' })).toHaveCount(0);
+  expect(fixtures.calls.filter((call) => call.endsWith('/users/@me/guilds'))).toHaveLength(0);
+});
 
 test('signed-out visitors return to their original destination after Discord sign-in', async ({
   context,
@@ -221,7 +263,9 @@ test('mobile menu restores keyboard focus and theme persists through public repo
   await expect(menu).toHaveAttribute('aria-expanded', 'false');
   await expect(menu).toBeFocused();
   await page.getByRole('button', { name: 'Toggle light and dark mode' }).click();
-  const theme = await page.locator('html').getAttribute('data-theme');
+  // The next page must honor the preference even if navigation interrupts the fade.
+  const theme = await page.evaluate(() => localStorage.getItem('drasil-theme'));
+  expect(theme).toMatch(/^(light|dark)$/);
   await page.goto('/');
   await page.getByRole('link', { name: 'Report a user', exact: true }).click();
   await expect(page).toHaveURL('/report');
@@ -253,7 +297,7 @@ test('missing pages remain 404 and unexpected reads recover with a fresh GET', a
   );
   await page.getByRole('button', { name: 'Try again' }).click();
   expect((await navigation).method()).toBe('GET');
-  await expect(page.getByRole('heading', { name: 'Choose a Server' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Choose a server' })).toBeVisible();
 });
 
 test('server settings retain folded fields and reveal a validation error before submission', async ({
@@ -262,8 +306,11 @@ test('server settings retain folded fields and reveal a validation error before 
   await page.goto(`/admin/guild/${id.guild}/setup`);
   const group = page.locator('summary').filter({ hasText: 'Detection and response' });
   const threshold = page.getByLabel('Message burst threshold');
+  // The streamed settings can be attached inside a hidden Suspense segment before reveal.
+  await expect(group).toBeVisible();
   await expect(threshold).not.toBeVisible();
   await group.press('Enter');
+  await expect(threshold).toBeVisible();
   await threshold.fill('7');
   await group.click();
   await expect(threshold).not.toBeVisible();

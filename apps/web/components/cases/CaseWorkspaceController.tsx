@@ -34,6 +34,7 @@ export function CaseWorkspaceController({
   cleanupActions,
   actionArea,
   maintenance,
+  advanced,
   returnHref,
 }: {
   readonly embedded?: boolean;
@@ -42,6 +43,7 @@ export function CaseWorkspaceController({
   readonly cleanupActions?: CaseCleanupActions;
   readonly actionArea: ReactNode;
   readonly maintenance: ReactNode;
+  readonly advanced: ReactNode;
   readonly returnHref: string;
 }) {
   const [sourceKey, setSourceKey] = useState<string | null>(null);
@@ -101,6 +103,7 @@ export function CaseWorkspaceController({
           actions={actions}
           returnHref={returnHref}
           cleanup={cleanup}
+          advanced={advanced}
           collapsible
         >
           {maintenance}

@@ -1,4 +1,5 @@
 import { notFound, redirect } from 'next/navigation';
+import { DirectoryResult, directorySignIn } from '@/app/admin/ServerDirectory';
 import { MessageCleanupJobDetail } from '@/components/cases/MessageCleanupJobDetail';
 import { DISCORD_PERMISSIONS, hasPermission, parsePermissions } from '@/lib/discordPermissions';
 import { createMessageCleanupDataAdapter } from '@/lib/messageCleanupDataAdapter';
@@ -15,34 +16,34 @@ type PageProps = {
 
 export default async function MessageCleanupJobPage({ params }: PageProps) {
   const { guildId, caseId, jobId } = await params;
+  const destination = `/admin/guild/${encodeURIComponent(guildId)}/cases/${encodeURIComponent(caseId)}/message-cleanup/${encodeURIComponent(jobId)}`;
   const [session, token] = await Promise.all([getCurrentAdminSession(), getCurrentDiscordToken()]);
-  if (!session || !token) {
-    redirect(
-      `/api/auth/discord?returnTo=/admin/guild/${guildId}/cases/${caseId}/message-cleanup/${jobId}`
-    );
-  }
-
-  const guild = await createSetupDashboardService().assertCanManageGuild(
-    guildId,
-    token.accessToken
-  );
-  const isAdministrator =
-    guild.owner ||
-    hasPermission(parsePermissions(guild.permissions), DISCORD_PERMISSIONS.Administrator);
-  if (!isAdministrator) {
-    notFound();
-  }
-
-  const detail = await createMessageCleanupDataAdapter().getJobDetail(guildId, caseId, jobId);
-  if (!detail) {
-    notFound();
-  }
+  if (!session || !token) redirect(directorySignIn(destination));
 
   return (
-    <MessageCleanupJobDetail
-      detail={detail}
-      guildName={guild.name}
-      sessionUsername={session.username}
-    />
+    <DirectoryResult
+      returnTo={destination}
+      load={() => createSetupDashboardService().getPageGuild(guildId, session, token)}
+    >
+      {async (guild) => {
+        const isAdministrator =
+          guild.owner ||
+          hasPermission(parsePermissions(guild.permissions), DISCORD_PERMISSIONS.Administrator);
+        if (!isAdministrator) notFound();
+
+        const detail = await createMessageCleanupDataAdapter().getJobDetail(guildId, caseId, jobId);
+        if (!detail) notFound();
+
+        return (
+          <MessageCleanupJobDetail
+            detail={detail}
+            guildName={guild.name}
+            guildIcon={guild.icon}
+            sessionUsername={session.username}
+            sessionAvatarUrl={session.avatarUrl}
+          />
+        );
+      }}
+    </DirectoryResult>
   );
 }

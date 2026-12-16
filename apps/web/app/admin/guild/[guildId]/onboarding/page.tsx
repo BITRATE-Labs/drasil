@@ -43,7 +43,7 @@ export default async function OnboardingPage({
 
   const requestAdapter = createModerationActionRequestDataAdapter();
   const [
-    { dashboard, channels, roles, botRoleIds, botUserId, canApplySetup },
+    { dashboard, channels, roles, botRoleIds, botUserId, canApplySetup, guildIcon },
     requests,
     trackedRequest,
   ] = await Promise.all([
@@ -108,7 +108,9 @@ export default async function OnboardingPage({
     <LegacyWorkspacePage
       guildId={guildId}
       guildName={dashboard.guildName}
+      guildIcon={guildIcon}
       sessionUsername={session.username}
+      sessionAvatarUrl={session.avatarUrl}
       currentPage="setup"
     >
       <Link href={`/admin/guild/${guildId}/setup`}>Full settings</Link>

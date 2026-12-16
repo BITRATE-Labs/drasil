@@ -1,3 +1,4 @@
+import { DiscordText, PersonLink } from '@/components/members/Person';
 import type { CaseDetail } from '@drasil/contracts';
 import { Timestamp } from '@/components/workspace/Timestamp';
 import { recordLabel } from './caseRecordLabel';
@@ -5,9 +6,11 @@ import styles from './CaseHistory.module.css';
 
 export function CaseHistory({
   detail,
+  actorUserId,
   headingId,
 }: {
   readonly detail: CaseDetail;
+  readonly actorUserId?: string | null;
   readonly headingId?: string;
 }) {
   const outcomes = [...detail.moderationOutcomes].sort(
@@ -37,8 +40,21 @@ export function CaseHistory({
               ) : (
                 <p>Time not recorded</p>
               )}
-              {outcome.actorId ? <p>Actor {outcome.actorId}</p> : null}
-              {outcome.reason ? <p className={styles.reason}>{outcome.reason}</p> : null}
+              {outcome.actorId ? (
+                <p>
+                  By{' '}
+                  <PersonLink
+                    guildId={detail.guildId}
+                    userId={outcome.actorId}
+                    label={outcome.actorId === actorUserId ? 'You' : null}
+                  />
+                </p>
+              ) : null}
+              {outcome.reason ? (
+                <p className={styles.reason}>
+                  <DiscordText text={outcome.reason} guildId={detail.guildId} />
+                </p>
+              ) : null}
             </li>
           ))}
         </ol>

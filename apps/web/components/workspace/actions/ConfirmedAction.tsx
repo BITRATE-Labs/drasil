@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type ComponentProps } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
 import { useRouter } from 'next/navigation';
 import type { CaseDetail, MessageCleanupJobDetail, ReportDetail } from '@drasil/contracts';
 import type {
@@ -22,9 +22,35 @@ import {
 import { deriveWorkspaceActionPresentation } from '@/lib/workspaceActionPresentation';
 import { caseMaintenanceActions } from '@/lib/caseActionEffects';
 import { useInboxActionRequestPolling } from '@/components/inbox/InboxActionRequestPoller';
+import type { WorkspaceIconName } from '../WorkspaceIcon';
 import { ActionButton } from '../Foundation';
 import { ActionConfirmation, type ActionConfirmationProps } from './ActionConfirmation';
 import { ActionReceipt } from './ActionReceipt';
+
+const actionIcons: Partial<Record<WorkspaceConfirmedActionId, WorkspaceIconName>> = {
+  verify_user: 'verify',
+  kick_user: 'kick',
+  ban_user: 'ban',
+  ban_by_id: 'ban',
+  close_no_action: 'close',
+  open_case: 'create',
+  mark_false_positive: 'dismiss',
+  mark_actioned: 'check',
+  acknowledge: 'acknowledge',
+  dismiss_no_action: 'close',
+  refresh_notification: 'refresh',
+  repair_thread: 'repair',
+  create_thread: 'message',
+  reopen_case: 'reopen',
+  sync_existing_ban: 'refresh',
+  challenge_user: 'shield',
+  retry_captcha: 'reopen',
+  bypass_captcha: 'verify',
+  quarantine_compromised_account: 'lock',
+  preview_case_message_deletion: 'search',
+  execute_case_message_deletion: 'remove',
+  ban_case_user_with_message_cleanup: 'ban',
+};
 
 export interface ConfirmedActionTarget extends WorkspaceRequestTarget {
   readonly guildId: string;
@@ -55,6 +81,7 @@ export interface ConfirmedActionProps {
   readonly submit: WorkspaceMutation;
   readonly durableRequest: ModerationActionRequestSummary | null;
   readonly hideTrigger?: boolean;
+  readonly onPending?: () => () => void;
   readonly cleanupJob?: MessageCleanupJobDetail | null;
   readonly record?: CaseDetail | ReportDetail | null;
 }
@@ -114,6 +141,7 @@ function ConfirmedActionIntent({
   submit,
   durableRequest,
   hideTrigger = false,
+  onPending,
   cleanupJob = null,
   record = null,
 }: ConfirmedActionProps) {
@@ -175,6 +203,10 @@ function ConfirmedActionIntent({
   const presentationInput = { localResult, durableRequest: durable, cleanupJob, record };
   const presentation = deriveWorkspaceActionPresentation(presentationInput);
   const active = presentation.kind === 'pending';
+  const busy = active || submission.kind === 'submitting';
+  useLayoutEffect(() => {
+    if (busy) return onPending?.();
+  }, [busy, onPending]);
   const uncertain = submission.kind === 'uncertain' && !durable;
   const blocked = Boolean(
     action.disabled ||
@@ -295,10 +327,11 @@ function ConfirmedActionIntent({
   )
     return null;
   return (
-    <div>
+    <div data-action={action.id}>
       {hideTrigger ? null : (
         <ActionButton
           ref={trigger}
+          icon={actionIcons[action.id]}
           tone={action.tone}
           disabled={blocked}
           onClick={() => {
@@ -307,7 +340,7 @@ function ConfirmedActionIntent({
             setOpen(true);
           }}
         >
-          {submission.kind === 'submitting' ? 'Submitting...' : action.label}
+          {action.label}
         </ActionButton>
       )}
       <ActionConfirmation
@@ -318,6 +351,11 @@ function ConfirmedActionIntent({
         }
         guildId={intent.target.guildId}
         actionLabel={intent.action.label}
+        {...(intent.action.id === 'preview_case_message_deletion'
+          ? { acknowledgement: 'I checked the member and scope', submitLabel: 'Find messages' }
+          : ['refresh_notification', 'repair_thread', 'create_thread'].includes(intent.action.id)
+            ? { acknowledgement: 'I checked the member and case', submitLabel: intent.action.label }
+            : {})}
         description={intent.action.description}
         reason={intent.action.frozenReason ?? reason}
         reasonReadOnly={intent.action.frozenReason !== undefined}
@@ -337,6 +375,8 @@ function ConfirmedActionIntent({
       ) : null}
       <ActionReceipt
         {...presentationInput}
+        actionId={action.id}
+        submitting={submission.kind === 'submitting'}
         guildId={target.guildId}
         historicalCompletion={
           durable?.status === 'completed' &&
@@ -346,6 +386,7 @@ function ConfirmedActionIntent({
       />
       {uncertain && submission.kind === 'uncertain' ? (
         <ActionButton
+          icon="refresh"
           disabled={submission.refreshRequested}
           onClick={() => {
             setSubmission({ kind: 'uncertain', loadedAt: target.loadedAt, refreshRequested: true });

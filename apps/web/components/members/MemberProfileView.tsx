@@ -1,4 +1,6 @@
+import { DiscordText, PersonLink, ProfileBanner } from './Person';
 import styles from './MemberProfileView.module.css';
+import { memberPresenceText, recordedMemberOutcome } from '@/lib/memberCard';
 import { LegacyWorkspacePage } from '@/components/workspace/LegacyWorkspacePage';
 import type {
   CaseSummary,
@@ -24,16 +26,20 @@ import {
 import type { DetectionAccountingWebAction } from '@/lib/detectionAccountingActionQueue';
 
 interface MemberProfileViewProps {
+  readonly bannerUrl?: string | null;
   readonly guildId: string;
   readonly guildName: string;
   readonly manualFlagRequestId?: string;
   readonly openCaseRequestId?: string;
   readonly profile: MemberProfile;
+  readonly currentPresence: MemberProfile['presenceState'];
   readonly queueDetectionAccountingAction?: QueueDetectionAccountingAction;
   readonly queueMemberManualFlagAction?: QueueMemberManualFlagAction;
   readonly queueMemberOpenCaseAction?: QueueMemberOpenCaseAction;
   readonly queueObservedDetectionUndoAction?: QueueObservedDetectionUndoAction;
+  readonly guildIcon?: string | null;
   readonly sessionUsername: string;
+  readonly sessionAvatarUrl?: string | null;
 }
 
 type QueueMemberManualFlagAction = (
@@ -78,6 +84,7 @@ function Metric({
 }
 
 function MemberSummary({
+  currentPresence,
   guildId,
   manualFlagRequestId,
   openCaseRequestId,
@@ -89,18 +96,20 @@ function MemberSummary({
   readonly manualFlagRequestId?: string;
   readonly openCaseRequestId?: string;
   readonly profile: MemberProfile;
+  readonly currentPresence: MemberProfile['presenceState'];
   readonly queueMemberManualFlagAction?: QueueMemberManualFlagAction;
   readonly queueMemberOpenCaseAction?: QueueMemberOpenCaseAction;
 }) {
-  const canFlagUser = profile.presenceState === 'in_server' && queueMemberManualFlagAction;
-  const canOpenCase = profile.presenceState === 'in_server' && queueMemberOpenCaseAction;
+  const outcome = recordedMemberOutcome(profile);
+  const canFlagUser = currentPresence === 'in_server' && queueMemberManualFlagAction;
+  const canOpenCase = currentPresence === 'in_server' && queueMemberOpenCaseAction;
 
   return (
     <section className="panel stack">
       <div className="case-card-header">
-        <CaseIdentity headingLevel={1} identity={profile.identity} />
-        <span className={presenceStatusClass(profile.presenceState)}>
-          {formatPresenceState(profile.presenceState)}
+        <CaseIdentity guildId={guildId} headingLevel={1} identity={profile.identity} />
+        <span className={presenceStatusClass(outcome ?? currentPresence)}>
+          {memberPresenceText(currentPresence, outcome)}
         </span>
       </div>
       <div className={styles.facts}>
@@ -284,10 +293,13 @@ function ReportRows({
                 {report.summary ? (
                   report.summarySource === 'ai' ? (
                     <p>
-                      <strong>Assessment</strong> · {report.summary}
+                      <strong>Assessment</strong> ·{' '}
+                      <DiscordText guildId={guildId} text={report.summary} />
                     </p>
                   ) : (
-                    <p>{report.summary}</p>
+                    <p>
+                      <DiscordText guildId={guildId} text={report.summary} />
+                    </p>
                   )
                 ) : (
                   <p>No report summary recorded.</p>
@@ -420,10 +432,22 @@ function DetectionRows({
                         <span className="status warning">Accounting: Ignored</span>
                       </p>
                       <p className="muted">
-                        {detection.accounting.reason ?? 'No accounting reason recorded.'}
-                        {detection.accounting.excludedBy
-                          ? ` by ${detection.accounting.excludedBy}`
-                          : ''}
+                        <DiscordText
+                          guildId={guildId}
+                          text={detection.accounting.reason ?? 'No accounting reason recorded.'}
+                        />
+                        {detection.accounting.excludedBy ? (
+                          <>
+                            {' '}
+                            by{' '}
+                            <PersonLink
+                              userId={detection.accounting.excludedBy}
+                              guildId={guildId}
+                            />
+                          </>
+                        ) : (
+                          ''
+                        )}
                         {detection.accounting.excludedAt
                           ? ` at ${formatUtc(detection.accounting.excludedAt)}`
                           : ''}
@@ -440,13 +464,22 @@ function DetectionRows({
                   {detection.observedActionAt ? (
                     <p className="muted">
                       Actioned {formatUtc(detection.observedActionAt)}
-                      {detection.observedActionBy ? ` by ${detection.observedActionBy}` : ''}
+                      {detection.observedActionBy ? (
+                        <>
+                          {' '}
+                          by <PersonLink userId={detection.observedActionBy} guildId={guildId} />
+                        </>
+                      ) : null}
                     </p>
                   ) : null}
                   {detection.reasons.length > 0 ? (
                     detection.reasons.map((reason, i) => (
                       <div key={i}>
-                        <DetectionReason type={detection.detectionType} reason={reason} />
+                        <DetectionReason
+                          guildId={guildId}
+                          type={detection.detectionType}
+                          reason={reason}
+                        />
                       </div>
                     ))
                   ) : (
@@ -569,7 +602,14 @@ function OutcomeRows({
               <div>
                 <h3>{formatDetectionType(outcome.source)}</h3>
                 <p className="muted">{formatUtc(outcome.occurredAt)}</p>
-                <p>{outcome.reason ?? 'No reason recorded.'}</p>
+                {outcome.actorId && (
+                  <p>
+                    By <PersonLink guildId={guildId} userId={outcome.actorId} />
+                  </p>
+                )}
+                <p>
+                  <DiscordText guildId={guildId} text={outcome.reason ?? 'No reason recorded.'} />
+                </p>
                 <div className="actions">
                   {outcome.verificationEventId ? (
                     <a
@@ -590,26 +630,34 @@ function OutcomeRows({
 }
 
 export function MemberProfileView({
+  bannerUrl,
   guildId,
   guildName,
   manualFlagRequestId,
   openCaseRequestId,
   profile,
+  currentPresence,
   queueDetectionAccountingAction,
   queueMemberManualFlagAction,
   queueMemberOpenCaseAction,
   queueObservedDetectionUndoAction,
+  guildIcon,
   sessionUsername,
+  sessionAvatarUrl,
 }: MemberProfileViewProps) {
   return (
     <LegacyWorkspacePage
       guildId={guildId}
       guildName={guildName}
+      guildIcon={guildIcon}
       sessionUsername={sessionUsername}
+      sessionAvatarUrl={sessionAvatarUrl}
       currentPage="history"
     >
       <div className={styles.profile}>
+        <ProfileBanner src={bannerUrl ?? null} guildId={guildId} userId={profile.userId} />
         <MemberSummary
+          currentPresence={currentPresence}
           guildId={guildId}
           manualFlagRequestId={manualFlagRequestId}
           openCaseRequestId={openCaseRequestId}
@@ -621,7 +669,7 @@ export function MemberProfileView({
         <ReportRows guildId={guildId} reports={profile.reports} />
         <DetectionRows
           canOpenCaseFromSource={
-            profile.presenceState === 'in_server' && Boolean(queueMemberOpenCaseAction)
+            currentPresence === 'in_server' && Boolean(queueMemberOpenCaseAction)
           }
           detections={profile.detections}
           guildId={guildId}

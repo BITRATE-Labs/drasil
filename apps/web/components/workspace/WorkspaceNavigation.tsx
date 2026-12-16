@@ -127,7 +127,6 @@ export function MobileWorkspaceMenu({
             strokeLinecap="round"
           />
         </svg>
-        <span>{guildName}</span>
       </button>
       <div id={id} className={styles.mobileMenuPanel}>
         <WorkspaceLinks
@@ -136,14 +135,7 @@ export function MobileWorkspaceMenu({
           currentPage={currentPage}
           onNavigate={() => setOpen(false)}
         />
-        {account && (
-          <div className={styles.account}>
-            <a href="/admin" className={styles.mobileSwitch}>
-              Switch server
-            </a>
-            {account}
-          </div>
-        )}
+        {account && <div className={styles.account}>{account}</div>}
       </div>
     </div>
   );

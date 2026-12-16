@@ -168,7 +168,9 @@ export function formatSurfaceKind(kind: CaseSurfaceKind): string {
 
 // Compact only a known ID fallback. Keep names and moderation targets intact.
 export function memberHeading(label: string, id: string | null): string {
-  return id && /^\d{15,22}$/.test(id) && (label === id || label === `Target ${id}`)
+  return id &&
+    /^\d{15,22}$/.test(id) &&
+    [id, `Target ${id}`, `<@${id}>`, `<@!${id}>`].includes(label.trim())
     ? `Member ending in ${id.slice(-4)}`
     : label;
 }
@@ -177,7 +179,16 @@ export function formatDetectionType(value: string | null): string {
   if (!value) {
     return 'Unknown detection';
   }
-  if (['gpt_analysis', 'user_report', 'honeypot_role', 'suspicious_content'].includes(value)) {
+  if (
+    [
+      'gpt_analysis',
+      'user_report',
+      'honeypot_role',
+      'suspicious_content',
+      'admin_case',
+      'role_intake',
+    ].includes(value)
+  ) {
     return recordLabel(value);
   }
   return value
@@ -204,7 +215,12 @@ export function formatUtc(value: string | null): string {
 
 // A role assignment or a submitted report is an event, not an estimate of misconduct.
 export function detectionSignal(type: string | null, confidence: number | null): number | null {
-  return type === 'user_report' || type === 'honeypot_role' ? null : confidence;
+  return type === 'user_report' ||
+    type === 'honeypot_role' ||
+    type === 'admin_case' ||
+    type === 'role_intake'
+    ? null
+    : confidence;
 }
 
 export function caseSignal(item: CaseSummary): number | null {

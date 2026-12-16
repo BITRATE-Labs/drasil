@@ -75,9 +75,41 @@
   max-width: 100%;
 }
 .receipt {
-  margin-block: 12px !important;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  font-size: 14px;
+  padding-block: 3px;
   max-width: 42rem;
   overflow-wrap: anywhere;
+}
+.outcome {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0;
+}
+.outcome > svg {
+  flex: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .receipt[data-kind='pending'] .outcome > svg {
+    animation: working 1s linear infinite;
+  }
+}
+@keyframes working {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.followUp,
+.audit[open] {
+  flex-basis: 100%;
+}
+.audit[open] {
+  padding-inline-start: 25px;
 }
 .audit {
   font-size: 13px;
@@ -86,6 +118,7 @@
 .audit summary {
   cursor: pointer;
   padding-block: 6px;
+  width: fit-content;
 }
 .receipt p + p {
   margin-top: 6px;

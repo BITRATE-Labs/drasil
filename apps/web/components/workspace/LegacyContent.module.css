@@ -141,7 +141,4 @@
   .bridge :global(.section-heading) {
     min-width: 0;
   }
-  .bridge :global(.server-row) {
-    gap: 16px;
-  }
 }

@@ -1,0 +1,66 @@
+.icon {
+  --icon-size: 44px;
+  display: inline-grid;
+  place-items: center;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  flex: none;
+  overflow: hidden;
+  border-radius: 30%;
+  font-size: calc(var(--icon-size) * 0.36);
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 1;
+  color: light-dark(#1e5143, #bbebda);
+  background: light-dark(#d7eee6, #25453e);
+}
+.icon[data-initials]::before {
+  content: attr(data-initials);
+}
+.icon[data-tint='1'] {
+  color: light-dark(#694222, #ffdaad);
+  background: light-dark(#ffe9d2, #503a27);
+}
+.icon[data-tint='2'] {
+  color: light-dark(#413685, #dbd2ff);
+  background: light-dark(#e7e2ff, #3d355d);
+}
+.icon[data-tint='3'] {
+  color: light-dark(#1c4e72, #c6e7ff);
+  background: light-dark(#dbeeff, #28485c);
+}
+.icon[data-tint='4'] {
+  color: light-dark(#802f4e, #ffcfdd);
+  background: light-dark(#ffe2e9, #582f40);
+}
+.icon[data-size='tile'] {
+  --icon-size: 76px;
+  box-shadow: 0 0 0 3px var(--dr-surface);
+}
+.icon[data-size='row'] {
+  --icon-size: 52px;
+}
+.icon[data-size='current'] {
+  --icon-size: 34px;
+}
+.icon:has(picture) {
+  background: var(--dr-raised);
+}
+.icon picture,
+.icon img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+@media (max-width: 699px) {
+  .icon[data-size='tile'] {
+    --icon-size: 64px;
+  }
+  .icon[data-size='row'] {
+    --icon-size: 46px;
+  }
+  .icon[data-size='current'] {
+    --icon-size: 30px;
+  }
+}

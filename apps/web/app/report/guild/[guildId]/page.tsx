@@ -1,3 +1,4 @@
+import { ServerIcon } from '@/components/workspace/ServerIcon';
 import Link from 'next/link';
 import styles from './ReportForm.module.css';
 import { redirect } from 'next/navigation';
@@ -65,14 +66,17 @@ export default async function GuildReportPage({ params, searchParams }: PageProp
           <Link className="button secondary" href="/report">
             Change server
           </Link>
-          <AccountControl username={session.username} />
+          <AccountControl username={session.username} avatarUrl={session.avatarUrl} />
         </>
       }
     >
       <main className={`shell ${styles.report}`}>
         <header>
-          <h1>{guild?.name ?? 'Server report'}</h1>
-          {reportDestinationAvailable && <p>Report a member to this server’s moderators.</p>}
+          {guild && <ServerIcon guild={guild} size="row" />}
+          <div>
+            <h1>{guild?.name ?? 'Server report'}</h1>
+            {reportDestinationAvailable && <p>Report a member to this server’s moderators.</p>}
+          </div>
         </header>
         {queuedTarget && (
           <section className={styles.receipt} role="status">

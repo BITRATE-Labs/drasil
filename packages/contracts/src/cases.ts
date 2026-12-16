@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { reportEvidenceAttachmentSchema } from './reports';
 
 export const casePresenceStateSchema = z.enum([
   'in_server',
@@ -147,6 +148,7 @@ export const caseDetectionHistoryItemSchema = z.object({
 });
 
 export const caseEvidenceItemSchema = z.object({
+  attachment: reportEvidenceAttachmentSchema.nullable().optional(),
   id: z.string(),
   kind: z.string(),
   content: z.string().nullable(),

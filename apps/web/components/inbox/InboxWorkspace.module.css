@@ -192,6 +192,10 @@
   gap: 12px;
   min-width: 0;
 }
+.rowIdentity > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .rowIdentity strong {
   font-weight: 600;
   font-size: 15px;
@@ -322,6 +326,9 @@
   padding: clamp(18px, 2.4vw, 32px);
 }
 .record > header h1 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   line-height: 1.25;
   letter-spacing: -0.03em;
 }
@@ -563,4 +570,35 @@
 }
 .parkedRecovery {
   margin-top: 32px;
+}
+
+.repairs > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  flex-wrap: wrap;
+  padding: 16px 4px;
+  border-top: 1px solid var(--dr-line);
+}
+.repairs > div > p {
+  flex: 1 1 19rem;
+  max-width: 62ch;
+  color: var(--dr-muted);
+}
+.repairs > div > div {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* The receipt replaces only its own trigger. Other decisions stay in place. */
+.decisions > [data-action]:has([data-decision-running]) > button:first-child {
+  display: none;
+}
+.decisions > [data-action]:empty {
+  display: none;
+}
+.decisions > [data-action] {
+  max-width: 100%;
+  min-width: 0;
 }

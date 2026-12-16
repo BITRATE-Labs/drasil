@@ -49,8 +49,8 @@ function fixture() {
     async listConfiguredGuildIds() {
       return new Set();
     },
-    async listCoreConfiguredGuildIds() {
-      return new Set();
+    async listActiveGuildSetup() {
+      return new Map();
     },
     async getServer() {
       return server;

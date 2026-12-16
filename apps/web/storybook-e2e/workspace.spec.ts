@@ -465,13 +465,15 @@ for (const width of [1440, 390]) {
       if (value.tone !== 'neutral') expect(value.border).toBe(value.expected);
     }
     await expect(
-      page.getByRole('button', { name: 'Refresh notification', exact: true })
+      page.getByRole('button', { name: 'Update Discord alert', exact: true })
     ).toBeHidden();
-    await page.getByRole('button', { name: 'Case tools', exact: true }).click();
+    await page.getByRole('button', { name: 'Advanced', exact: true }).click();
     await expect(
-      page.getByRole('button', { name: 'Refresh notification', exact: true })
+      page.getByRole('button', { name: 'Update Discord alert', exact: true })
     ).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Repair thread', exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Repair case thread', exact: true })
+    ).toBeVisible();
     await page.screenshot({
       path: testInfo.outputPath(`case-decisions-${width}-dark.png`),
       fullPage: true,
@@ -485,32 +487,36 @@ test('case tools retain their draft, request result and polling through disclosu
   await page.clock.install();
   await page.goto(`${story}&selected=case%3Acase-stale`);
   const tools = page.getByRole('region', { name: 'Case tools', exact: true });
-  await tools.getByRole('button', { name: 'Case tools', exact: true }).click();
-  await tools.getByRole('button', { name: 'Refresh notification', exact: true }).click();
+  await tools.getByRole('button', { name: 'Advanced', exact: true }).click();
+  await tools.getByRole('button', { name: 'Update Discord alert', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Reason', { exact: true }).fill('Retained maintenance context');
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await tools.getByRole('button', { name: 'Case tools', exact: true }).click();
-  await tools.getByRole('button', { name: 'Case tools', exact: true }).click();
-  await tools.getByRole('button', { name: 'Refresh notification', exact: true }).click();
+  await tools.getByRole('button', { name: 'Advanced', exact: true }).click();
+  await tools.getByRole('button', { name: 'Advanced', exact: true }).click();
+  await tools.getByRole('button', { name: 'Update Discord alert', exact: true }).click();
   await expect(dialog.getByLabel('Reason', { exact: true })).toHaveValue(
     'Retained maintenance context'
   );
-  await dialog.getByLabel('Confirm Refresh notification').check();
-  await dialog.getByRole('button', { name: 'Confirm Refresh notification', exact: true }).click();
+  await dialog.getByLabel('I checked the member and case').check();
+  await dialog.getByRole('button', { name: 'Update Discord alert', exact: true }).click();
   await expect(tools.getByRole('status')).toContainText('Request queued.');
   await expect(page.getByTestId('submissions')).toHaveText('1');
-  await tools.getByRole('button', { name: 'Case tools', exact: true }).click();
+  await tools.getByRole('button', { name: 'Advanced', exact: true }).click();
   const before = Number(await page.getByTestId('refreshes').textContent());
   await page.clock.runFor(2200);
   await expect(page.getByTestId('refreshes')).toHaveText(String(before + 1));
-  await tools.getByRole('button', { name: 'Case tools', exact: true }).click();
+  await tools.getByRole('button', { name: 'Advanced', exact: true }).click();
   await expect(tools.getByRole('status')).toContainText('Request queued.');
   await page.getByRole('button', { name: 'Complete case request', exact: true }).click();
-  await expect(tools.getByRole('status')).toContainText('Request completed.');
-  await tools.getByRole('button', { name: 'Case tools', exact: true }).click();
-  await tools.getByRole('button', { name: 'Case tools', exact: true }).click();
-  await expect(tools.getByRole('status')).toContainText('Request completed.');
+  await expect(
+    tools.getByRole('status').getByText('Discord alert updated for this case.')
+  ).toBeVisible();
+  await tools.getByRole('button', { name: 'Advanced', exact: true }).click();
+  await tools.getByRole('button', { name: 'Advanced', exact: true }).click();
+  await expect(
+    tools.getByRole('status').getByText('Discord alert updated for this case.')
+  ).toBeVisible();
   const completedCount = await page.getByTestId('refreshes').textContent();
   await page.clock.runFor(4200);
   await expect(page.getByTestId('refreshes')).toHaveText(completedCount ?? '');
@@ -518,17 +524,17 @@ test('case tools retain their draft, request result and polling through disclosu
 
 test('case tools close invalid confirmation with a visible explanation', async ({ page }) => {
   await page.goto(`${story}&selected=case%3Acase-stale`);
-  await page.getByRole('button', { name: 'Case tools', exact: true }).click();
-  await page.getByRole('button', { name: 'Refresh notification', exact: true }).click();
+  await page.getByRole('button', { name: 'Advanced', exact: true }).click();
+  await page.getByRole('button', { name: 'Update Discord alert', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Reason', { exact: true }).fill('Keep this contextual review');
-  await dialog.getByLabel('Confirm Refresh notification').check();
+  await dialog.getByLabel('I checked the member and case').check();
   await page.getByRole('button', { name: 'Revoke selected eligibility' }).evaluate((element) => {
     if (element instanceof HTMLButtonElement) element.click();
   });
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole('status')).toContainText(
-    'Refresh notification is no longer available'
+    'Update Discord alert is no longer available'
   );
   await expect(page.getByRole('status')).toBeFocused();
   await expect(page.getByTestId('submissions')).toHaveText('0');

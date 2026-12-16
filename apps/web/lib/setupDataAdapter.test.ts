@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocked = vi.hoisted(() => ({
   clientQuery: vi.fn(),
@@ -19,10 +19,38 @@ import { buildSetupSettingsPatch, PostgresSetupDataAdapter } from './setupDataAd
 describe('createSetupDataAdapter', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.stubEnv('DATABASE_URL', 'postgresql://test:test@localhost:5432/test');
     mocked.connect.mockResolvedValue({
       query: mocked.clientQuery,
       release: mocked.release,
     });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('looks up active setup states in a single query only for the requested servers', async () => {
+    const adapter = new PostgresSetupDataAdapter();
+    expect(await adapter.listActiveGuildSetup([])).toEqual(new Map());
+    expect(mocked.query).not.toHaveBeenCalled();
+    mocked.query.mockResolvedValueOnce({
+      rows: [
+        { guild_id: 'a', ready: true },
+        { guild_id: 'b', ready: false },
+      ],
+    });
+    const ids = ['a', 'b', 'c'];
+    expect(await adapter.listActiveGuildSetup(ids)).toEqual(
+      new Map([
+        ['a', 'ready'],
+        ['b', 'needs_setup'],
+      ])
+    );
+    expect(mocked.query).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining('guild_id = any($1::text[])'),
+      [ids]
+    );
   });
 
   it('defaults to the postgres adapter', async () => {
@@ -155,7 +183,6 @@ describe('createSetupDataAdapter', () => {
   });
 
   it('cancels pending CAPTCHA generations in the mode-off settings write', async () => {
-    vi.stubEnv('DATABASE_URL', 'postgresql://test:test@localhost:5432/test');
     const server = {
       guild_id: 'guild-1',
       case_role_id: null,

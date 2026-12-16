@@ -4,7 +4,9 @@ import type { CaseCleanupActions } from '@/components/cases/CaseWorkspaceControl
 import { WorkspaceReadFailure } from '@/components/workspace/WorkspaceReadFailure';
 import { WorkspaceReadError, type WorkspaceReadFailureCode } from '@/lib/workspaceReadFailure';
 import { ParkedRecoveryList } from './ParkedRecoveryList';
+import { IconAction } from '@/components/workspace/IconAction';
 import { WorkspaceIcon } from '@/components/workspace/WorkspaceIcon';
+import { PersonMatch } from '@/components/members/Person';
 import { InboxFilters } from './InboxFilters';
 import { chooseInboxContinuation } from '@/lib/inboxContinuation';
 import {
@@ -468,6 +470,7 @@ function GuildInboxWorkspace({
             controls={location.controls}
             onChange={(controls) => navigate({ ...location, controls })}
           />
+          <PersonMatch guildId={guildId} query={location.controls.searchQuery} />
           <InboxQueue guildId={guildId} items={visible} location={location} onSelect={select} />
           {!visible.length && items.some((item) => item.guildId === guildId) ? (
             <button
@@ -495,15 +498,12 @@ function GuildInboxWorkspace({
                   Open case <WorkspaceIcon name="open" size={14} />
                 </a>
               ) : null}
-              <button
-                type="button"
-                aria-label="Refresh item"
-                title="Refresh item"
+              <IconAction
+                label="Refresh item"
+                icon="refresh"
                 className={styles.refresh}
                 onClick={() => setRefresh((value) => value + 1)}
-              >
-                <WorkspaceIcon name="refresh" size={16} />
-              </button>
+              />
               {visible.some((item) => item.id !== location.selectedItemId) && (
                 <button type="button" onClick={next} className={styles.next}>
                   Next item <WorkspaceIcon name="forward" size={16} />

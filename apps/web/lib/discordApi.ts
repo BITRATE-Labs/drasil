@@ -24,6 +24,7 @@ export interface DiscordUser {
   readonly bot?: boolean;
   readonly global_name?: string | null;
   readonly avatar?: string | null;
+  readonly banner?: string | null;
 }
 
 export interface DiscordOAuthTokenResponse {
@@ -37,6 +38,7 @@ export interface DiscordGuildSummary {
   readonly id: string;
   readonly name: string;
   readonly icon: string | null;
+  readonly banner?: string | null;
   readonly owner: boolean;
   readonly permissions: string;
 }
@@ -66,6 +68,9 @@ export interface DiscordChannel {
 }
 
 export interface DiscordGuildMember {
+  readonly nick?: string | null;
+  readonly avatar?: string | null;
+  readonly banner?: string | null;
   readonly joined_at?: string | null;
   readonly roles: readonly string[];
   readonly user?: DiscordUser;
@@ -163,7 +168,20 @@ export async function fetchDiscordGuilds(accessToken: string): Promise<DiscordGu
     { headers: { authorization: `Bearer ${accessToken}` }, cache: 'no-store' },
     async (response) => {
       const guilds = await readDiscordJson<DiscordGuildSummary[]>(response);
-      if (!Array.isArray(guilds)) throw new ReadDependencyUnavailableError({});
+      if (
+        !Array.isArray(guilds) ||
+        !guilds.every(
+          (guild) =>
+            typeof guild?.id === 'string' &&
+            isDiscordId(guild.id) &&
+            (guild.icon == null || typeof guild.icon === 'string') &&
+            typeof guild.name === 'string' &&
+            guild.name.trim() &&
+            (guild.owner == null || typeof guild.owner === 'boolean') &&
+            (guild.permissions == null || typeof guild.permissions === 'string')
+        )
+      )
+        throw new ReadDependencyUnavailableError({});
       return guilds;
     },
     { operation: 'list_guilds' }
@@ -182,6 +200,11 @@ async function fetchBotJson<T>(path: string): Promise<T> {
     { headers: { authorization: `Bot ${botToken}` }, cache: 'no-store' },
     readDiscordJson<T>
   );
+}
+
+export async function fetchDiscordAccount(userId: string): Promise<DiscordUser> {
+  assertDiscordId(userId);
+  return fetchBotJson<DiscordUser>('/users/' + userId);
 }
 
 export async function fetchDiscordBotUser(): Promise<DiscordUser> {
@@ -264,15 +287,21 @@ export async function fetchBotChannelMessages(
   return messages.reverse();
 }
 
-export async function fetchDiscordGuild(
-  guildId: string
-): Promise<{ readonly id: string; readonly owner_id: string; readonly name?: string }> {
+export async function fetchDiscordGuild(guildId: string): Promise<{
+  readonly id: string;
+  readonly owner_id: string;
+  readonly name?: string;
+  readonly icon?: string | null;
+}> {
+  assertDiscordId(guildId);
   return fetchBotJson(`/guilds/${guildId}`);
 }
 export async function fetchDiscordGuildMember(
   guildId: string,
   userId: string
 ): Promise<DiscordGuildMember> {
+  assertDiscordId(guildId);
+  assertDiscordId(userId);
   return fetchBotJson(`/guilds/${guildId}/members/${userId}`);
 }
 export async function fetchGuildBots(
@@ -321,6 +350,7 @@ export async function fetchDiscordGuildChannels(guildId: string): Promise<Discor
   return fetchBotJson(`/guilds/${guildId}/channels`);
 }
 export async function fetchDiscordGuildRoles(guildId: string): Promise<DiscordRole[]> {
+  assertDiscordId(guildId);
   return fetchBotJson(`/guilds/${guildId}/roles`);
 }
 
@@ -354,8 +384,12 @@ export async function fetchBotMessagePage(
   if (before) params.set('before', before);
   return fetchBotJson(`/channels/${channelId}/messages?${params.toString()}`);
 }
+export function isDiscordId(id: string): boolean {
+  return /^\d{17,20}$/.test(id);
+}
+
 function assertDiscordId(id: string): void {
-  if (!/^\d{17,20}$/.test(id)) throw new Error('Invalid Discord ID.');
+  if (!isDiscordId(id)) throw new Error('Invalid Discord ID.');
 }
 
 /** Exactly one source-centered page. Snapshot callers retain their recent-history API. */

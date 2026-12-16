@@ -189,39 +189,59 @@ it('does not render a receipt for another record or explicit foreign guild', () 
     renderReceipt({ ...request, guildId: 'foreign' } as ModerationActionRequestSummary)
   ).not.toContain('Operation operation-1');
 });
-it('keeps completed maintenance historical, inspectable and disabled', () => {
-  const html = renderToStaticMarkup(
-    createElement(ConfirmedAction, {
-      target: {
-        guildId: 'actual-guild',
-        kind: 'case',
-        recordId: 'case-1',
-        targetUserId: 'member-1',
-        label: 'Member one',
-        loadedAt: '2026-10-26T12:00:00Z',
-      },
-      action: {
-        id: 'refresh_notification',
-        label: 'Refresh notification',
-        description: 'Refresh notification.',
-      },
-      durableRequest: {
-        ...request,
-        actionType: 'refresh_case_notification',
-        requestedAction: 'refresh_notification',
-        verificationEventId: 'case-1',
-        detectionEventId: null,
-        observedBanResult: null,
-        status: 'completed',
-        completedAt: '2026-10-25T12:00:00Z',
-        resultSummary: 'Notification refreshed.',
-      },
-      submit: vi.fn(),
-    })
-  );
-  expect(html).toMatch(/disabled=""[^>]*>Refresh notification/);
-  expect(html).toContain('This request already completed for this case.');
-  expect(html).toContain('historical receipt');
-  expect(html).toContain('Notification refreshed.');
-  expect(html).toContain('dateTime="2026-10-25T12:00:00Z"');
-});
+it.each([
+  [
+    'refresh_notification',
+    'refresh_case_notification',
+    'Update Discord alert',
+    'Discord alert updated for this case.',
+  ],
+  [
+    'repair_thread',
+    'repair_active_case',
+    'Repair case thread',
+    'Thread repair completed for this case.',
+  ],
+] as const)(
+  'explains completed %s before expanding request details',
+  (id, actionType, label, message) => {
+    const html = renderToStaticMarkup(
+      createElement(ConfirmedAction, {
+        target: {
+          guildId: 'actual-guild',
+          kind: 'case',
+          recordId: 'case-1',
+          targetUserId: 'member-1',
+          label: 'Member one',
+          loadedAt: '2026-10-26T12:00:00Z',
+        },
+        action: {
+          id,
+          label,
+          description: label,
+        },
+        durableRequest: {
+          ...request,
+          actionType,
+          requestedAction: id,
+          verificationEventId: 'case-1',
+          detectionEventId: null,
+          observedBanResult: null,
+          status: 'completed',
+          completedAt: '2026-10-25T12:00:00Z',
+          resultSummary: 'Completed by the bot.',
+        },
+        submit: vi.fn(),
+      })
+    );
+    expect(html.replace(/<svg\b[^]*?<\/svg>/g, '')).toMatch(
+      new RegExp('disabled=""[^>]*>' + label)
+    );
+    const visible = html.split('<details')[0];
+    expect(visible).toContain(message);
+    expect(visible).not.toContain('Request completed.');
+    expect(html).toContain('<summary>Request details</summary>');
+    expect(html).toContain('Completed by the bot.');
+    expect(html).toContain('dateTime="2026-10-25T12:00:00Z"');
+  }
+);

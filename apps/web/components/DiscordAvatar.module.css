@@ -1,0 +1,22 @@
+.avatar {
+  display: inline-grid;
+  place-items: center;
+  position: relative;
+  overflow: hidden;
+  flex: none;
+  border-radius: 50%;
+  background: var(--dr-selected, var(--panel-muted));
+  color: var(--dr-text, var(--text));
+  font-weight: 600;
+  user-select: none;
+}
+.avatar > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.avatar > img[aria-hidden='true'] {
+  opacity: 0;
+}

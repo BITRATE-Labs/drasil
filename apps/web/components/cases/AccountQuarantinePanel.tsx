@@ -1,5 +1,6 @@
 'use client';
 
+import { PersonLink } from '@/components/members/Person';
 import { verificationEffect } from '@/lib/caseActionEffects';
 import { parseInboxLocation, serializeInboxLocation } from '@/lib/inboxLocation';
 
@@ -193,8 +194,16 @@ export function AccountQuarantinePanel({
           <h3>Saved preview</h3>
           <p>
             <Timestamp value={preview.previewedAt} /> · Moderator{' '}
-            {saved.actorUserId ?? 'not recorded'} · Request {saved.id}
+            {saved.actorUserId ? (
+              <PersonLink guildId={detail.guildId} userId={saved.actorUserId} />
+            ) : (
+              'not recorded'
+            )}
           </p>
+          <details>
+            <summary>Request details</summary>
+            <code>{saved.id}</code>
+          </details>
           {!fresh ? (
             <p className={styles.warning}>
               This preview cannot be executed. Refresh quarantine preview before another attempt.

@@ -580,33 +580,6 @@ select {
   display: grid;
 }
 
-.server-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 18px;
-  align-items: start;
-  padding: 22px 0 0;
-}
-
-.server-row + .server-row {
-  border-top: 1px solid var(--line);
-  margin-top: 22px;
-}
-
-.server-row-body {
-  display: grid;
-  gap: 14px;
-}
-
-.server-row-body h2,
-.server-row-body p {
-  margin: 0;
-}
-
-.server-row-status {
-  justify-self: end;
-}
-
 .muted {
   color: var(--muted);
 }
@@ -1807,10 +1780,6 @@ select {
     justify-content: flex-start;
   }
 
-  .server-row {
-    grid-template-columns: 1fr;
-  }
-
   .inbox-controls,
   .inbox-workbench,
   .integrity-count-grid,
@@ -1854,10 +1823,6 @@ select {
 
   .inbox-row {
     padding: 18px;
-  }
-
-  .server-row-status {
-    justify-self: start;
   }
 
   .case-card-header,
@@ -1909,4 +1874,38 @@ select {
 }
 .welcome-source-options img {
   border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-theme-fade='page']::view-transition-group(root),
+  :root[data-theme-fade='page']::view-transition-old(root),
+  :root[data-theme-fade='page']::view-transition-new(root) {
+    animation-duration: 320ms;
+    animation-timing-function: ease-in-out;
+  }
+  :root[data-theme-fade='colors']
+    :where(
+      body,
+      main,
+      nav,
+      header,
+      aside,
+      section,
+      article,
+      dialog,
+      button,
+      input,
+      textarea,
+      select,
+      a,
+      p,
+      h1,
+      h2,
+      h3,
+      span
+    ) {
+    transition-property: color, background-color, border-color;
+    transition-duration: 320ms;
+    transition-timing-function: ease-in-out;
+  }
 }

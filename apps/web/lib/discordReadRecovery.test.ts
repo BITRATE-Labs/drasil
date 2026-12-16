@@ -57,7 +57,7 @@ describe('server list reads', () => {
   it('finishes a slow directory once and checks membership afresh on the next visit', async () => {
     const logs = vi.spyOn(console, 'info').mockImplementation(() => undefined);
     const guild = {
-      id: 'test-guild',
+      id: '910000000000000001',
       name: 'Private server',
       permissions: '32',
       owner: false,
@@ -79,7 +79,44 @@ describe('server list reads', () => {
       { operation: 'list_guilds', status: 200, attempt: 1, latencyMs: 4000 },
       { operation: 'list_guilds', status: 200, attempt: 1 },
     ]);
-    expect(JSON.stringify(messages)).not.toMatch(/Private server|test-key|test-guild/);
+    expect(JSON.stringify(messages)).not.toMatch(/Private server|test-key|910000000000000001/);
+  });
+
+  it('lets a normal directory response finish after a one-second rate limit', async () => {
+    const logs = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const { fetchMock, starts } = setup([
+      async () => limited(1),
+      async () => {
+        await new Promise((resolve) => setTimeout(resolve, 3004));
+        return new Response('[]');
+      },
+    ]);
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(runTimers(fetchDiscordGuilds('controlled'))).resolves.toEqual([]);
+    expect(starts).toEqual([0, 1000]);
+    expect(performance.now()).toBe(4004);
+    expect(logs.mock.calls.map(([line]) => JSON.parse(String(line)))).toMatchObject([
+      { attempt: 1, status: 429 },
+      { attempt: 2, status: 200, latencyMs: 3004 },
+    ]);
+  });
+
+  it('keeps the overall directory deadline even after a late rate limit', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const { fetchMock, starts } = setup([
+      async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5500));
+        return limited(1);
+      },
+      () => new Promise<Response>(() => undefined),
+    ]);
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(runTimers(fetchDiscordGuilds('controlled'))).rejects.toBeInstanceOf(
+      ReadDependencyUnavailableError
+    );
+    expect(starts).toEqual([0, 6500]);
+    expect(performance.now()).toBe(9000);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('bounds a stalled directory and keeps recovery within three seconds', async () => {

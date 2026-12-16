@@ -3,6 +3,12 @@
   grid-template-columns: clamp(190px, 16vw, 232px) minmax(0, 1fr);
   min-height: 100dvh;
 }
+/* Focus can land in the menu before it is positioned. Keep its origin in view on long cases. */
+.workspace > :global([data-base-ui-portal]) {
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: 50;
+}
 .sidebar {
   position: sticky;
   align-self: start;
@@ -51,34 +57,11 @@
   background: var(--dr-selected);
   color: var(--dr-text);
 }
-.community {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 9px 10px;
-  min-height: 44px;
-  border: 1px solid var(--dr-line);
-  border-radius: 6px;
-  color: var(--dr-text);
-  font-size: 13px;
-  font-weight: 500;
-  text-decoration: none;
-  overflow-wrap: anywhere;
-}
-.community:hover {
-  background: var(--dr-raised);
-}
-.community svg {
-  color: var(--dr-muted);
-  flex-shrink: 0;
-}
 .workspaceLinks {
   display: grid;
   gap: 3px;
 }
-.workspaceLinks a,
-.mobileSwitch {
+.workspaceLinks a {
   display: flex;
   align-items: center;
   min-height: 44px;
@@ -90,8 +73,7 @@
   color: var(--dr-muted);
   text-decoration: none;
 }
-.workspaceLinks a:hover,
-.mobileSwitch:hover {
+.workspaceLinks a:hover {
   color: var(--dr-text);
   background: var(--dr-raised);
 }
@@ -122,11 +104,6 @@
   border-radius: 5px;
   color: var(--dr-text);
   font-size: 12px;
-}
-.mobileMenu > button span {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  text-align: left;
 }
 .mobileMenu > button svg {
   flex-shrink: 0;
@@ -181,6 +158,7 @@
   display: none;
 }
 .account :global(.account-avatar) {
+  border-radius: 50%;
   height: 30px;
   width: 30px;
   flex: none;
@@ -221,8 +199,7 @@
     flex-direction: column;
     flex: 1;
   }
-  .sidebar .mobileMenu > button,
-  .mobileSwitch {
+  .sidebar .mobileMenu > button {
     display: none;
   }
   .sidebar .mobileMenu > .mobileMenuPanel,
@@ -265,7 +242,7 @@
     align-items: center;
     justify-content: space-between;
     flex-direction: row;
-    gap: 12px;
+    gap: 8px;
     height: auto;
     overflow: visible;
     padding: 10px 16px;
@@ -283,18 +260,19 @@
   .brandRow a {
     font-size: 17px;
   }
-  .community {
-    display: none;
-  }
-  .mobileMenu > button span {
+  .brandRow a span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
     overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
+    clip-path: inset(50%);
+  }
+  .mobileMenu {
+    flex: none;
   }
   .mobileMenu > button {
-    width: 100%;
-    min-width: 0;
-    justify-content: space-between;
+    width: 42px;
+    justify-content: center;
   }
   .account {
     margin: 8px 0 0;

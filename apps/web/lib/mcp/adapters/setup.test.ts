@@ -30,7 +30,7 @@ describe('approved setup executor', () => {
         provider: 'postgres',
         getServer: async () => state,
         listConfiguredGuildIds: async () => new Set(),
-        listCoreConfiguredGuildIds: async () => new Set(),
+        listActiveGuildSetup: async () => new Map(),
         updateGuildSetup,
       },
       authority: {
@@ -74,7 +74,7 @@ it('rechecks supplied channel IDs at execution even when equal to the approved v
       provider: 'postgres',
       getServer: async () => state,
       listConfiguredGuildIds: async () => new Set(),
-      listCoreConfiguredGuildIds: async () => new Set(),
+      listActiveGuildSetup: async () => new Map(),
       updateGuildSetup,
     },
     authority: {

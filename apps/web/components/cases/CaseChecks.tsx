@@ -1,5 +1,6 @@
+import type { CaseWorkspaceData } from '@/lib/moderationWorkspaceTypes';
 import { detectionSignal } from '@/lib/casePresentation';
-import { DetectionReason } from './DetectionReason';
+import { DetectionReason, OriginalDetectionRecord } from './DetectionReason';
 import type { CaseDetail } from '@drasil/contracts';
 import { Timestamp } from '@/components/workspace/Timestamp';
 import { recordLabel } from './caseRecordLabel';
@@ -7,9 +8,11 @@ import styles from './CaseChecks.module.css';
 
 export function CaseChecks({
   detail,
+  opening,
   headingId,
 }: {
   readonly detail: CaseDetail;
+  readonly opening?: CaseWorkspaceData['opening'];
   readonly headingId?: string;
 }) {
   const checks = detail.detectionHistory
@@ -25,15 +28,25 @@ export function CaseChecks({
     <article key={item.id} className={styles.check}>
       <header>
         <h3>{recordLabel(item.detectionType)}</h3>
-        <Timestamp value={item.detectedAt} />
+        {item.detectedAt && <Timestamp value={item.detectedAt} />}
       </header>
-      <ul>
-        {item.reasons.map((reason, index) => (
-          <li key={index}>
-            <DetectionReason type={item.detectionType} reason={reason} />
-          </li>
-        ))}
-      </ul>
+      {opening?.detectionId === item.id &&
+      opening.source === 'moderator' &&
+      opening.openedBy &&
+      opening.reason ? (
+        <>
+          <p>Opened this case</p>
+          <OriginalDetectionRecord reasons={item.reasons} />
+        </>
+      ) : (
+        <ul>
+          {item.reasons.map((reason, index) => (
+            <li key={index}>
+              <DetectionReason guildId={detail.guildId} type={item.detectionType} reason={reason} />
+            </li>
+          ))}
+        </ul>
+      )}
       {detectionSignal(item.detectionType, item.confidence) !== null && (
         <p className={styles.muted}>Check confidence {Math.round(item.confidence * 100)}%</p>
       )}

@@ -4,6 +4,7 @@ import styles from './CaseHistoryView.module.css';
 import { LegacyWorkspacePage } from '@/components/workspace/LegacyWorkspacePage';
 import { useEffect, useMemo, useRef, useState, type Ref } from 'react';
 import type { CaseSummary } from '@drasil/contracts';
+import { PersonMatch } from '@/components/members/Person';
 import { CaseIdentity } from './CaseIdentity';
 import { DiscordExternalLink } from './DiscordExternalLink';
 import {
@@ -29,7 +30,9 @@ interface CaseHistoryViewProps {
   readonly cases: readonly CaseSummary[];
   readonly guildId: string;
   readonly guildName: string;
+  readonly guildIcon?: string | null;
   readonly sessionUsername: string;
+  readonly sessionAvatarUrl?: string | null;
   readonly totalResolvedCaseCount: number;
 }
 
@@ -69,6 +72,7 @@ function ResolvedCaseRow({
   return (
     <article className={styles.row}>
       <CaseIdentity
+        guildId={guildId}
         headingLevel={2}
         href={`/admin/guild/${guildId}/cases/${item.id}`}
         identity={item.userIdentity}
@@ -124,7 +128,7 @@ function CaseHistoryControls({
             autoComplete="off"
             id="history-search"
             onChange={(event) => onSearchChange(event.currentTarget.value)}
-            placeholder="User, action, source, case"
+            placeholder="Name, member ID, mention or case"
             ref={searchInputRef}
             type="search"
             value={searchQuery}
@@ -187,7 +191,9 @@ export function CaseHistoryView({
   cases,
   guildId,
   guildName,
+  guildIcon,
   sessionUsername,
+  sessionAvatarUrl,
   totalResolvedCaseCount,
 }: CaseHistoryViewProps) {
   const [presenceFilter, setPresenceFilter] = useState<CaseHistoryPresenceFilter>('all');
@@ -214,7 +220,9 @@ export function CaseHistoryView({
     <LegacyWorkspacePage
       guildId={guildId}
       guildName={guildName}
+      guildIcon={guildIcon}
       sessionUsername={sessionUsername}
+      sessionAvatarUrl={sessionAvatarUrl}
       currentPage="history"
     >
       <div className={styles.history}>
@@ -224,24 +232,23 @@ export function CaseHistoryView({
             {totalResolvedCaseCount} resolved {totalResolvedCaseCount === 1 ? 'case' : 'cases'}
           </p>
         </header>
+        <CaseHistoryControls
+          exportText={visibleExportText}
+          onPresenceFilterChange={setPresenceFilter}
+          onSearchChange={setSearchQuery}
+          onSortChange={setSortMode}
+          presenceFilter={presenceFilter}
+          searchInputRef={searchInputRef}
+          searchQuery={searchQuery}
+          sortMode={sortMode}
+          visibleCount={shownCount}
+        />
+        <PersonMatch query={searchQuery} guildId={guildId} />
         {cases.length > 0 && (
-          <>
-            <CaseHistoryControls
-              exportText={visibleExportText}
-              onPresenceFilterChange={setPresenceFilter}
-              onSearchChange={setSearchQuery}
-              onSortChange={setSortMode}
-              presenceFilter={presenceFilter}
-              searchInputRef={searchInputRef}
-              searchQuery={searchQuery}
-              sortMode={sortMode}
-              visibleCount={shownCount}
-            />
-            <p className={styles.counts} role="status">
-              <strong>{shownCount} shown</strong> <span>{bannedCount} banned</span>{' '}
-              <span>{retainedCount} still in server</span>
-            </p>
-          </>
+          <p className={styles.counts} role="status">
+            <strong>{shownCount} shown</strong> <span>{bannedCount} banned</span>{' '}
+            <span>{retainedCount} still in server</span>
+          </p>
         )}
 
         {cases.length === 0 ? (

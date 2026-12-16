@@ -1,14 +1,17 @@
+import { MemberId } from '@/components/members/MemberId';
+import { DiscordAvatar } from '@/components/DiscordAvatar';
 import { memberHeading } from '@/lib/casePresentation';
 import type { CaseUserIdentity } from '@drasil/contracts';
 
 interface CaseIdentityProps {
   readonly identity: CaseUserIdentity;
+  readonly guildId: string;
   readonly href?: string;
   readonly headingLevel: 1 | 2;
 }
 
 function identityInitial(identity: CaseUserIdentity): string {
-  return identity.displayLabel.trim()[0]?.toUpperCase() ?? '?';
+  return Array.from(identity.displayLabel.trim())[0]?.toUpperCase() ?? '?';
 }
 
 function uniqueIdentityFacts(identity: CaseUserIdentity): Array<[string, string]> {
@@ -35,26 +38,20 @@ function uniqueIdentityFacts(identity: CaseUserIdentity): Array<[string, string]
   });
 }
 
-export function CaseIdentity({ identity, href, headingLevel }: CaseIdentityProps) {
+export function CaseIdentity({ identity, href, headingLevel, guildId }: CaseIdentityProps) {
   const Heading = headingLevel === 1 ? 'h1' : 'h2';
   const facts = uniqueIdentityFacts(identity);
   const label = memberHeading(identity.displayLabel, identity.id);
 
   return (
     <div className="case-identity">
-      {identity.avatarUrl ? (
-        <img
-          alt=""
-          className="case-avatar"
-          loading="lazy"
-          referrerPolicy="no-referrer"
-          src={identity.avatarUrl}
-        />
-      ) : (
-        <span className="case-avatar case-avatar-placeholder" aria-hidden="true">
-          {label === identity.displayLabel ? identityInitial(identity) : '?'}
-        </span>
-      )}
+      <DiscordAvatar
+        className="case-avatar"
+        guildId={guildId}
+        userId={identity.id}
+        url={identity.avatarUrl}
+        fallback={label === identity.displayLabel ? identityInitial(identity) : '?'}
+      />
       <div className="case-identity-copy">
         <Heading className={headingLevel === 1 ? 'page-title' : undefined}>
           {href ? (
@@ -74,11 +71,15 @@ export function CaseIdentity({ identity, href, headingLevel }: CaseIdentityProps
               </strong>
             </span>
           ))}
-          {label !== identity.id && (
-            <details className="identity-fact">
-              <summary className="muted">Discord ID</summary>
-              <code>{identity.id}</code>
-            </details>
+          {headingLevel === 1 ? (
+            <MemberId userId={identity.id} key={identity.id} />
+          ) : (
+            label !== identity.id && (
+              <details className="identity-fact">
+                <summary className="muted">Discord ID</summary>
+                <code>{identity.id}</code>
+              </details>
+            )
           )}
         </div>
       </div>

@@ -12,6 +12,7 @@ import {
 import { createActiveCaseDataAdapter } from './activeCaseDataAdapter';
 import { discordMessageUrl } from './discordUrls';
 import { resolveReportSummarySource } from './reportSummaryProvenance';
+import { detectionParticipantSql } from './detectionParticipant';
 import { getPostgresPool } from './setupDataAdapter';
 
 export interface MemberProfileDataAdapter {
@@ -19,7 +20,9 @@ export interface MemberProfileDataAdapter {
 }
 
 interface MemberBaseRow {
+  is_participant: boolean;
   discord_id: string | null;
+  member_user_id: string | null;
   username: string | null;
   metadata: unknown;
   join_date: unknown;
@@ -161,7 +164,7 @@ function resolvePresenceState(
   if (row?.verification_status === 'kicked') {
     return 'kicked';
   }
-  if (row?.discord_id || row?.verification_status) {
+  if (row?.member_user_id || row?.verification_status) {
     return 'in_server';
   }
   return 'unknown';
@@ -297,7 +300,13 @@ export class PostgresMemberProfileDataAdapter implements MemberProfileDataAdapte
     const [baseResult, cases, detectionResult, reportResult, outcomeResult] = await Promise.all([
       getPostgresPool().query<MemberBaseRow>(
         `select
+           (sm.user_id is not null
+            or exists (select 1 from admin_actions a where a.server_id = $1 and a.admin_id = $2)
+            or exists (select 1 from report_intakes r where r.server_id = $1 and r.reporter_id = $2)
+            or exists (select 1 from moderation_outcomes o where o.server_id = $1 and o.actor_id = $2)
+           ) as is_participant,
            u.discord_id,
+           sm.user_id as member_user_id,
            u.username,
            u.metadata,
            sm.join_date,
@@ -308,9 +317,7 @@ export class PostgresMemberProfileDataAdapter implements MemberProfileDataAdapte
            sm.discord_member_pending
          from (select $2::text as user_id) target
          left join users u on u.discord_id = target.user_id
-         left join server_members sm on sm.server_id = $1 and sm.user_id = target.user_id
-         where u.discord_id is not null or sm.user_id is not null
-         limit 1`,
+         left join server_members sm on sm.server_id = $1 and sm.user_id = target.user_id`,
         [guildId, userId]
       ),
       activeCaseAdapter.listCasesForMember(guildId, userId),
@@ -360,7 +367,10 @@ export class PostgresMemberProfileDataAdapter implements MemberProfileDataAdapte
            select latest_verification_event_id
            from detection_events
            where server_id = ri.server_id
-             and metadata ->> 'reportIntakeId' = ri.id::text
+             and user_id = ri.confirmed_target_user_id
+             -- Match the predicate and expression of idx_detection_events_report_intake_id.
+             and metadata ? 'reportIntakeId'
+             and metadata #>> '{reportIntakeId}' = ri.id::text
            order by detected_at desc nulls last
            limit 1
          ) de on true
@@ -383,14 +393,25 @@ export class PostgresMemberProfileDataAdapter implements MemberProfileDataAdapte
     ]);
 
     const base = baseResult.rows[0] ?? null;
+    // A saved account alone cannot establish a link to this server. The scoped subject
+    // queries also cover former members whose server_members row no longer exists.
     if (
-      !base &&
+      !base?.is_participant &&
       cases.length === 0 &&
       detectionResult.rows.length === 0 &&
       reportResult.rows.length === 0 &&
       outcomeResult.rows.length === 0
     ) {
-      return null;
+      // Only probe event metadata when the indexed records and subject history had no match.
+      const participant = await getPostgresPool().query(
+        `select 1 from detection_events de
+         where de.server_id = $1
+           and de.detection_type in ('admin_case', 'role_intake', 'user_report')
+           and (${detectionParticipantSql}) = $2
+         limit 1`,
+        [guildId, userId]
+      );
+      if (!participant.rows.length) return null;
     }
 
     return memberProfileSchema.parse({

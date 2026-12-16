@@ -8,6 +8,9 @@ import {
   searchGuildBots,
   fetchBotChannelMessages,
   fetchDiscordGuilds,
+  fetchDiscordGuild,
+  fetchDiscordGuildMember,
+  fetchDiscordGuildRoles,
   fetchDiscordThreadMembers,
   type DiscordGuildSummary,
   type DiscordMessage,
@@ -42,6 +45,17 @@ function message(id: string): DiscordMessage {
 }
 
 describe('Discord API helpers', () => {
+  it('requires Discord IDs before reading a server, its roles or a member', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const id = '910000000000000021';
+    await expect(fetchDiscordGuild('missing')).rejects.toThrow('Invalid Discord ID.');
+    await expect(fetchDiscordGuildRoles('missing')).rejects.toThrow('Invalid Discord ID.');
+    await expect(fetchDiscordGuildMember('missing', id)).rejects.toThrow('Invalid Discord ID.');
+    await expect(fetchDiscordGuildMember(id, 'missing')).rejects.toThrow('Invalid Discord ID.');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
@@ -149,7 +163,9 @@ describe('Discord API helpers', () => {
 
   it('returns the complete 200-server user directory without a second rate-limited request', async () => {
     vi.stubEnv('DISCORD_API_BASE_URL', 'https://discord.test/api/v10');
-    const directory = Array.from({ length: 200 }, (_, index) => guild(String(index + 1)));
+    const directory = Array.from({ length: 200 }, (_, index) =>
+      guild(String(910000000000000001n + BigInt(index)))
+    );
     const fetchMock = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(jsonResponse(directory))
@@ -162,9 +178,19 @@ describe('Discord API helpers', () => {
     expect(String(fetchMock.mock.calls[0]?.[0])).not.toContain('after=');
   });
 
-  it.each([null, { error: 'unexpected' }, 'unexpected'])(
-    'rejects a non-array user directory at the Discord read boundary (%j)',
-    async (payload) => {
+  it.each(
+    [
+      null,
+      { error: 'unexpected' },
+      'unexpected',
+      [null],
+      [{ id: '910000000000000001' }],
+      [guild('bad')],
+      [{ ...guild('910000000000000001'), owner: 'false' }],
+    ].map((body) => ({ body }))
+  )(
+    'rejects a malformed user directory at the Discord read boundary (%j)',
+    async ({ body: payload }) => {
       vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(payload)));
       await expect(fetchDiscordGuilds('access-token')).rejects.toMatchObject({
         name: 'ReadDependencyUnavailableError',

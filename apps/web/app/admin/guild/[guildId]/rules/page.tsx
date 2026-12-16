@@ -67,7 +67,7 @@ export default async function RulesPage({ params, searchParams }: PageProps) {
   );
   if (!data.canUseWorkspace)
     return (
-      <PublicShell actions={<AccountControl username={data.username} />}>
+      <PublicShell actions={<AccountControl username={data.username} avatarUrl={data.avatarUrl} />}>
         <main>{rules}</main>
       </PublicShell>
     );
@@ -75,7 +75,9 @@ export default async function RulesPage({ params, searchParams }: PageProps) {
     <WorkspaceShell
       guildId={guildId}
       guildName={data.guildName}
+      guildIcon={data.guildIcon}
       sessionUsername={data.username}
+      sessionAvatarUrl={data.avatarUrl}
       currentPage="rules"
     >
       {rules}

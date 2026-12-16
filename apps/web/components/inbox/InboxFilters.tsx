@@ -51,7 +51,7 @@ export function InboxFilters({
         <input
           aria-label="Search inbox"
           type="search"
-          placeholder="Search inbox"
+          placeholder="Search, paste a mention or ID"
           value={controls.searchQuery}
           onChange={(event) => onChange({ ...controls, searchQuery: event.target.value })}
         />

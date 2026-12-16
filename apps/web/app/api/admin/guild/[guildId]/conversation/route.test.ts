@@ -10,8 +10,8 @@ vi.mock('@/lib/session', () => ({
   getCurrentAdminSession: mocks.session,
   getCurrentDiscordToken: mocks.token,
 }));
-vi.mock('@/lib/setupDashboardService', () => ({
-  createSetupDashboardService: () => ({ assertCanManageGuild: mocks.guild }),
+vi.mock('@/lib/workspaceAccess', () => ({
+  loadWorkspaceAccess: mocks.guild,
 }));
 vi.mock('@/lib/conversationDataAdapter', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/conversationDataAdapter')>()),
@@ -27,7 +27,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   mocks.session.mockResolvedValue({ userId: '100000000000000004' });
   mocks.token.mockResolvedValue({ accessToken: 'token' });
-  mocks.guild.mockResolvedValue({ id: guildId });
+  mocks.guild.mockResolvedValue({ kind: 'ready', guild: { id: guildId } });
   mocks.read.mockResolvedValue({ kind: 'unavailable', reason: 'missing' });
 });
 it('rejects unauthenticated reads before resolving a source', async () => {
@@ -35,10 +35,21 @@ it('rejects unauthenticated reads before resolving a source', async () => {
   expect((await request()).status).toBe(401);
   expect(mocks.read).not.toHaveBeenCalled();
 });
-it('rejects guild denial before resolving a source', async () => {
+it.each([
+  [{ kind: 'access_denied' }, 403],
+  [{ kind: 'ready', guild: { id: 'another-guild' } }, 403],
+  [{ kind: 'authentication_required' }, 401],
+  [{ kind: 'unavailable' }, 503],
+] as const)('checks selected access %o before resolving a source', async (access, status) => {
+  mocks.guild.mockResolvedValue(access);
+  const response = await request();
+  expect(response.status).toBe(status);
+  expect(mocks.read).not.toHaveBeenCalled();
+});
+it('keeps transient access failures retryable and private', async () => {
   mocks.guild.mockRejectedValue(new Error('PRIVATE'));
   const response = await request();
-  expect(response.status).toBe(403);
+  expect(response.status).toBe(503);
   expect(await response.text()).not.toContain('PRIVATE');
   expect(mocks.read).not.toHaveBeenCalled();
 });

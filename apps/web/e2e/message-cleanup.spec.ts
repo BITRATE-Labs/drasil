@@ -12,13 +12,15 @@ for (const scope of ['source_message', 'last_hour', 'last_day', 'last_7_days'])
     await page.goto(`/admin/guild/${id.guild}/cases/${id.case}`);
     await page.getByRole('button', { name: 'Case tools', exact: true }).click();
     await page.getByRole('combobox', { name: 'Scope', exact: true }).selectOption(scope);
-    await page.getByRole('button', { name: 'Preview messages', exact: true }).click();
+    await page.getByRole('button', { name: 'Find messages to delete', exact: true }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toContainText(id.member);
-    await expect(dialog).toContainText('Preview limit 500; execution limit 100 messages.');
+    await expect(dialog).toContainText('up to 500 matching messages');
+    await expect(dialog).toContainText('No messages will be deleted.');
+    await expect(dialog).toContainText('up to 100 messages afterward.');
     await dialog.getByLabel('Reason', { exact: true }).fill('Review messages for this case.');
     await dialog.getByRole('checkbox').check();
-    await dialog.getByRole('button', { name: 'Confirm Preview messages', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Find messages', exact: true }).click();
     await expect
       .poll(async () =>
         Number(

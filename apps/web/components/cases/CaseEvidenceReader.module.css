@@ -10,6 +10,7 @@
   padding-top: 4px;
 }
 .desk[data-empty='true'] .index {
+  display: none;
   position: static;
   border: 0;
 }
@@ -180,6 +181,9 @@
     gap: 0 4px;
     border-top: 1px solid var(--dr-line);
   }
+  .desk[data-empty='true'] .index:has(.contextJumps a) {
+    display: flex;
+  }
   .desk[data-empty='true'] .contextJumps {
     border-top: 0;
   }
@@ -242,12 +246,9 @@
   line-height: 1.65;
   white-space: pre-wrap;
 }
-.attachment {
-  color: var(--dr-text) !important;
-  text-decoration: none;
-}
-.attachment:hover {
-  outline: 1px solid var(--dr-positive);
+.messageBody > p.outcome {
+  color: var(--dr-text);
+  font-size: 14px;
 }
 .sourceLinks button {
   min-height: 44px;
@@ -299,4 +300,28 @@
 
 .injectedRegion {
   scroll-margin-top: var(--case-command-offset, 88px);
+}
+
+.file {
+  font-size: 13px;
+  color: var(--dr-muted);
+  overflow-wrap: anywhere;
+}
+.file a {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 40px;
+  color: var(--dr-positive);
+}
+.file svg {
+  flex-shrink: 0;
+}
+
+.sourceState {
+  display: block;
+  color: var(--dr-warning);
+  font-size: 12px;
+  margin-bottom: 6px;
 }

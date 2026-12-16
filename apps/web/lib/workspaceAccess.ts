@@ -1,6 +1,9 @@
 import { ReadDependencyUnavailableError, type AuthorityFacts } from '@drasil/application';
-import { loadFreshGuildAuthority } from './application/adapters/authority';
-import { DiscordApiError, fetchDiscordUser } from './discordApi';
+import {
+  BotGuildAccessDeniedError,
+  loadFreshGuildAuthority,
+} from './application/adapters/authority';
+import { DiscordApiError, fetchDiscordUser, isDiscordId } from './discordApi';
 import { canManageGuild } from './discordPermissions';
 import { recordReadDependency } from './readDiagnostics';
 import { withReadRequestContext } from './readRequestContext';
@@ -9,12 +12,16 @@ import type { AdminSession, DiscordTokenSession } from './session';
 export type WorkspaceAccessResult =
   | {
       readonly kind: 'ready';
-      readonly guild: { readonly id: string; readonly name: string };
+      readonly guild: { readonly id: string; readonly name: string; readonly icon?: string | null };
       readonly actor: AuthorityFacts;
     }
   | { readonly kind: 'authentication_required' }
   | { readonly kind: 'access_denied' }
-  | { readonly kind: 'unavailable'; readonly retryAfterSeconds?: number };
+  | {
+      readonly kind: 'unavailable';
+      readonly retryAfterSeconds?: number;
+      readonly botAccessMissing?: true;
+    };
 
 /** Locally valid cookies, live OAuth identity, then fresh selected-server authority. No grants are cached. */
 export async function loadWorkspaceAccess(
@@ -24,6 +31,7 @@ export async function loadWorkspaceAccess(
 ): Promise<WorkspaceAccessResult> {
   if (!session || !token || session.expiresAt <= Date.now() || token.expiresAt <= Date.now())
     return { kind: 'authentication_required' };
+  if (!isDiscordId(guildId)) return { kind: 'access_denied' };
   return withReadRequestContext({ operation: 'selected_workspace_read' }, async () => {
     let source: 'identity' | undefined = 'identity';
     try {
@@ -33,8 +41,11 @@ export async function loadWorkspaceAccess(
       if (identity.id !== session.userId) return { kind: 'access_denied' };
       source = undefined;
       const authority = await loadFreshGuildAuthority(guildId, session.userId);
-      if (authority.kind === 'missing')
-        return { kind: authority.source === 'member' ? 'access_denied' : 'unavailable' };
+      if (authority.kind === 'missing') {
+        if (authority.source === 'member') return { kind: 'access_denied' };
+        if (authority.source === 'guild') return { kind: 'unavailable', botAccessMissing: true };
+        return { kind: 'unavailable' };
+      }
       const { guild, actor } = authority.value;
       if (
         guild.id !== guildId ||
@@ -46,7 +57,7 @@ export async function loadWorkspaceAccess(
         return { kind: 'access_denied' };
       return {
         kind: 'ready',
-        guild: { id: guild.id, name: guild.name || 'Selected server' },
+        guild: { id: guild.id, name: guild.name || 'Selected server', icon: guild.icon },
         actor,
       };
     } catch (error) {
@@ -62,13 +73,13 @@ export async function loadWorkspaceAccess(
         latencyMs: null,
         attempt: 1,
       });
-      if (error instanceof DiscordApiError)
-        return {
-          kind:
-            source === 'identity' && error.status === 401
-              ? 'authentication_required'
-              : 'unavailable',
-        };
+      if (error instanceof DiscordApiError) {
+        if (source === 'identity' && error.status === 401)
+          return { kind: 'authentication_required' };
+        if (error instanceof BotGuildAccessDeniedError)
+          return { kind: 'unavailable', botAccessMissing: true };
+        return { kind: 'unavailable' };
+      }
       if (error instanceof ReadDependencyUnavailableError) {
         const retry = error.retryAfterSeconds;
         return {

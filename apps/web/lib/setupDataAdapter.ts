@@ -22,10 +22,12 @@ export { buildSetupSettingsPatch } from '@drasil/application/setup-settings';
 
 export type SetupDataProvider = 'postgres' | 'convex';
 
+export type ActiveGuildSetup = ReadonlyMap<string, 'needs_setup' | 'ready'>;
+
 export interface SetupDataAdapter {
   readonly provider: SetupDataProvider;
   listConfiguredGuildIds(guildIds: readonly string[]): Promise<Set<string>>;
-  listCoreConfiguredGuildIds(guildIds: readonly string[]): Promise<Set<string>>;
+  listActiveGuildSetup(guildIds: readonly string[]): Promise<ActiveGuildSetup>;
   getServer(guildId: string): Promise<SetupServerRecord | null>;
   updateGuildSetup(
     update: GuildSetupUpdate,
@@ -184,21 +186,21 @@ export class PostgresSetupDataAdapter implements SetupDataAdapter {
     return new Set(result.rows.map((row) => row.guild_id));
   }
 
-  public async listCoreConfiguredGuildIds(guildIds: readonly string[]): Promise<Set<string>> {
-    if (guildIds.length === 0) {
-      return new Set();
-    }
-    const result = await getPostgresPool().query<{ guild_id: string }>(
-      `select guild_id from servers
-       where guild_id = any($1::text[])
-         and coalesce(is_active, true) = true
-         and case_role_id is not null
-         and case_role_id <> guild_id
-         and admin_channel_id is not null
-         and verification_channel_id is not null`,
+  public async listActiveGuildSetup(guildIds: readonly string[]): Promise<ActiveGuildSetup> {
+    if (guildIds.length === 0) return new Map();
+    // A single snapshot distinguishes missing installations from incomplete setup.
+    const result = await getPostgresPool().query<{ guild_id: string; ready: boolean }>(
+      `select guild_id, (
+           case_role_id is not null and case_role_id <> guild_id
+           and admin_channel_id is not null and verification_channel_id is not null
+         ) as ready
+       from servers
+       where guild_id = any($1::text[]) and coalesce(is_active, true) = true`,
       [guildIds]
     );
-    return new Set(result.rows.map((row) => row.guild_id));
+    return new Map(
+      result.rows.map(({ guild_id, ready }) => [guild_id, ready ? 'ready' : 'needs_setup'] as const)
+    );
   }
 
   public async getServer(guildId: string): Promise<SetupServerRecord | null> {
@@ -349,15 +351,18 @@ export class ConvexSetupDataAdapter implements SetupDataAdapter {
     return new Set(result.guildIds);
   }
 
-  public async listCoreConfiguredGuildIds(guildIds: readonly string[]): Promise<Set<string>> {
+  public async listActiveGuildSetup(guildIds: readonly string[]): Promise<ActiveGuildSetup> {
     const activeGuildIds = [...(await this.listConfiguredGuildIds(guildIds))];
     const servers = await mapWithConcurrency(
       activeGuildIds,
       SETUP_SUMMARY_READ_CONCURRENCY,
       async (guildId) => this.getServer(guildId)
     );
-    return new Set(
-      activeGuildIds.filter((_guildId, index) => hasCoreSetupConfiguration(servers[index]))
+    return new Map(
+      activeGuildIds.map(
+        (id, index) =>
+          [id, hasCoreSetupConfiguration(servers[index]) ? 'ready' : 'needs_setup'] as const
+      )
     );
   }
 

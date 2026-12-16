@@ -30,7 +30,7 @@ describe('casePresentation', () => {
     expect(memberHeading('Target not confirmed', null)).toBe('Target not confirmed');
   });
   it('shows event content without elevating a role or a report to a risk score', () => {
-    for (const type of ['user_report', 'honeypot_role'])
+    for (const type of ['user_report', 'honeypot_role', 'admin_case', 'role_intake'])
       expect(detectionSignal(type, 1)).toBeNull();
     expect(detectionSignal('suspicious_content', 0.78)).toBe(0.78);
     expect(

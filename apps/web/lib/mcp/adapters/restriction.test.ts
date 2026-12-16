@@ -12,7 +12,8 @@ const mocks = vi.hoisted(() => ({
   members: vi.fn(),
 }));
 vi.mock('../../setupDataAdapter', () => ({ getPostgresPool: () => ({ query: mocks.query }) }));
-vi.mock('../../discordApi', () => ({
+vi.mock('../../discordApi', async (importOriginal) => ({
+  DiscordApiError: (await importOriginal<typeof import('../../discordApi')>()).DiscordApiError,
   fetchDiscordGuild: mocks.guild,
   fetchDiscordBotUser: mocks.bot,
   fetchDiscordGuildRoles: mocks.roles,

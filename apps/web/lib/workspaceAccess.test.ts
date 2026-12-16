@@ -6,6 +6,7 @@ vi.mock('./discordApi', async (original) => ({
 }));
 vi.mock('./application/adapters/authority', () => ({ loadFreshGuildAuthority: state.authority }));
 import { loadWorkspaceAccess } from './workspaceAccess';
+const guildId = '910000000000000041';
 const session = {
   userId: 'actor',
   username: 'Moderator',
@@ -15,7 +16,7 @@ const session = {
 };
 const token = { accessToken: 'controlled', expiresAt: Date.now() + 60000 };
 const actor = {
-  guildId: 'guild',
+  guildId,
   userId: 'actor',
   present: true,
   owner: false,
@@ -27,29 +28,37 @@ beforeEach(() => {
   state.identity.mockResolvedValue({ id: 'actor' });
   state.authority.mockResolvedValue({
     kind: 'available',
-    value: { guild: { id: 'guild', name: 'Selected server' }, actor },
+    value: { guild: { id: guildId, name: 'Selected server' }, actor },
   });
 });
+it.each(['retired-server', 'guild-1', '123', '910000000000000000000'])(
+  'declines invalid server ID %s before loading Discord identity or authority',
+  async (id) => {
+    expect(await loadWorkspaceAccess(id, session, token)).toEqual({ kind: 'access_denied' });
+    expect(state.identity).not.toHaveBeenCalled();
+    expect(state.authority).not.toHaveBeenCalled();
+  }
+);
 it.each([{ guildId: 'other' }, { userId: 'other' }, { present: false }])(
   'rejects mismatched or absent authority %j',
   async (patch) => {
     state.authority.mockResolvedValue({
       kind: 'available',
-      value: { guild: { id: 'guild' }, actor: { ...actor, ...patch } },
+      value: { guild: { id: guildId }, actor: { ...actor, ...patch } },
     });
-    expect(await loadWorkspaceAccess('guild', session, token)).toEqual({ kind: 'access_denied' });
+    expect(await loadWorkspaceAccess(guildId, session, token)).toEqual({ kind: 'access_denied' });
   }
 );
 it.each([null, {}, { id: '' }])('treats malformed identity %j as unavailable', async (identity) => {
   state.identity.mockResolvedValue(identity);
-  expect(await loadWorkspaceAccess('guild', session, token)).toEqual({ kind: 'unavailable' });
+  expect(await loadWorkspaceAccess(guildId, session, token)).toEqual({ kind: 'unavailable' });
   expect(state.authority).not.toHaveBeenCalled();
 });
 it('retains local expiry requirements', async () => {
-  expect(await loadWorkspaceAccess('guild', { ...session, expiresAt: 1 }, token)).toEqual({
+  expect(await loadWorkspaceAccess(guildId, { ...session, expiresAt: 1 }, token)).toEqual({
     kind: 'authentication_required',
   });
-  expect(await loadWorkspaceAccess('guild', session, { ...token, expiresAt: 1 })).toEqual({
+  expect(await loadWorkspaceAccess(guildId, session, { ...token, expiresAt: 1 })).toEqual({
     kind: 'authentication_required',
   });
   expect(state.identity).not.toHaveBeenCalled();

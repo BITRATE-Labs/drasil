@@ -76,22 +76,16 @@ test('admin guild list visual baseline @visual', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light' });
   await page.goto('/admin');
   await expect(page.getByRole('heading', { name: /choose a server/i })).toBeVisible();
-  const serverRow = page.locator('.server-row').first();
-  await expect(page.locator('.server-row')).toHaveCount(2);
-  const serverRowStatus = serverRow.locator('.server-row-status');
-  await expect(serverRow).toBeVisible();
-  await expect(serverRowStatus).toBeVisible();
+  const entries = page.getByRole('article');
+  await expect(entries).toHaveCount(2);
   await expectInboxLink(page, '/admin/guild/guild-1/inbox');
-  await expectOperationsLink(page, '/admin/guild/guild-1/operations');
-  await expect
-    .poll(async () => {
-      const [rowBox, statusBox] = await Promise.all([
-        serverRow.boundingBox(),
-        serverRowStatus.boundingBox(),
-      ]);
-      return Boolean(rowBox && statusBox && statusBox.x > rowBox.x + rowBox.width * 0.65);
-    })
-    .toBe(true);
+  await expect(entries.first()).toContainText('Fixture Guild');
+  await expect(entries.first().getByRole('link')).toHaveCount(1);
+  await expect(entries.nth(1).getByRole('link', { name: /Install Drasil/ })).toHaveAttribute(
+    'href',
+    '/admin/guild/guild-2/onboarding'
+  );
+  await expect(page.getByRole('link', { name: 'Operations' })).toHaveCount(0);
   await expectVisualSchemes(page, 'admin-guild-list');
 });
 
@@ -99,7 +93,7 @@ test('admin guild list inbox entry visual baseline @visual', async ({ page }) =>
   await page.emulateMedia({ colorScheme: 'light' });
   await page.goto('/admin');
   const fixtureServerRow = page
-    .locator('.server-row')
+    .getByRole('article')
     .filter({ has: page.getByRole('heading', { name: 'Fixture Guild' }) });
   await expect(fixtureServerRow.getByRole('link', { name: 'Inbox' })).toHaveAttribute(
     'href',

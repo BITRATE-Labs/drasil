@@ -61,9 +61,11 @@ it('distinguishes embedded and standalone case navigation and links to future ru
   expect(embedded).toContain('/admin/guild/' + detail.guildId + '/rules?caseId=' + detail.id);
   expect(embedded).toContain('Rules for future cases');
   const header = embedded.split('</header>')[0];
-  expect(header).not.toContain('Member ID');
+  expect(header).toContain('Member ID');
+  expect(header).toContain('aria-label="Copy member ID"');
+  expect(header).toContain(detail.userId);
   expect(embedded).toContain('<summary>Record details</summary>');
-  expect(embedded).toContain('<dt>Member ID</dt><dd>' + detail.userId + '</dd>');
+  expect(embedded).not.toContain('<dt>Member ID</dt>');
   expect(submit).not.toHaveBeenCalled();
 });
 
@@ -107,9 +109,13 @@ it('uses a matching queue name for observed decisions when the detail contains o
   const html = render(queueItem);
   expect(html).toContain('<h1><bdi>Observed User</bdi></h1>');
   expect(html.match(/<strong><bdi>Observed User<\/bdi><\/strong>/g)).toHaveLength(2);
-  expect(html).toMatch(
-    /<details[^>]*><summary>Account details<\/summary><p>Member ID <code>user-500<\/code><\/p><\/details>/
+  const account = /<details([^>]*)><summary>Account details<\/summary>([^]*?)<\/details>/.exec(
+    html
   );
+  expect(account?.[1]).not.toContain('open');
+  expect(account?.[2]).toContain('Member ID');
+  expect(account?.[2]).toMatch(/<code[^>]*>user-500<\/code>/);
+  expect(account?.[2]).toContain('aria-label="Copy member ID"');
   expect(html).toContain('Alert ID <code>det-observed-1</code>');
   expect(html).toMatch(/Kick member<\/h2>[^]*?Reason \(required\)/);
   expect(html).toMatch(/Ban member<\/h2>[^]*?Reason \(optional\)/);
@@ -186,8 +192,9 @@ it('retains a completed maintenance receipt after reload even when the action is
     })
   );
   expect(html).toContain('Request historical-maintenance');
-  expect(html).toContain('This request already completed for this case.');
-  expect(html).toMatch(/disabled=""[^>]*>Refresh notification/);
+  expect(html).toContain('Alert updated');
+  expect(html).toContain('Discord alert updated for this case.');
+  expect(html.replace(/<svg\b[^]*?<\/svg>/g, '')).toMatch(/disabled=""[^>]*>Update Discord alert/);
   expect(submit).not.toHaveBeenCalled();
 });
 

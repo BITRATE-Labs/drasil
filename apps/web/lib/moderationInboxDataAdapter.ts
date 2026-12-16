@@ -358,7 +358,7 @@ export function reportQueueItemToInboxItem(
         member?.displayLabel ??
         (item.targetUserId ? `Target ${item.targetUserId}` : 'Unknown report target'),
       secondaryLabel: `Reporter ${item.reporterId}`,
-      avatarUrl: null,
+      avatarUrl: member?.avatarUrl ?? null,
     },
     title: 'Submitted report',
     summary: item.summary,
