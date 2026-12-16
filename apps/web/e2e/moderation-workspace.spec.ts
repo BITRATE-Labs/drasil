@@ -291,6 +291,11 @@ test('completed generic maintenance stays historical after reload', async ({ pag
     .getByRole('status')
     .filter({ hasText: 'Discord alert updated for this case.' });
   await expect(receipt.getByText('Discord alert updated for this case.')).toBeVisible();
+  await expect(receipt.getByText(/Once per case from the dashboard/)).toBeVisible();
+  await expect(receipt.locator('time:visible')).toHaveAttribute(
+    'datetime',
+    '2026-10-24T12:00:00.000Z'
+  );
   await expect(receipt.locator('details')).not.toHaveAttribute('open', '');
   await receipt.getByText('Request details').click();
   await expect(receipt).toContainText(`Request ${result.rows[0].id}`);

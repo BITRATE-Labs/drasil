@@ -242,6 +242,7 @@ it.each([
     expect(visible).not.toContain('Request completed.');
     expect(html).toContain('<summary>Request details</summary>');
     expect(html).toContain('Completed by the bot.');
-    expect(html).toContain('dateTime="2026-10-25T12:00:00Z"');
+    expect(visible).toContain('dateTime="2026-10-25T12:00:00Z"');
+    expect(visible).toContain('Once per case from the dashboard');
   }
 );

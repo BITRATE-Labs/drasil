@@ -128,6 +128,16 @@ export function ActionReceipt(input: ActionReceiptProps) {
         <WorkspaceIcon name={pending ? 'saving' : completed ? 'check' : 'warn'} size={17} />
         {message}
       </p>
+      {input.historicalCompletion && completed && (
+        <span className="muted">
+          {request?.completedAt && (
+            <>
+              <Timestamp compact value={request.completedAt} /> ·{' '}
+            </>
+          )}
+          Once per case from the dashboard
+        </span>
+      )}
       {!input.submitting && showDetails && (
         <details className={styles.audit}>
           <summary>Request details</summary>
