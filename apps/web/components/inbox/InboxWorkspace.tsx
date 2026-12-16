@@ -10,6 +10,7 @@ import { PersonMatch } from '@/components/members/Person';
 import { InboxFilters } from './InboxFilters';
 import { chooseInboxContinuation } from '@/lib/inboxContinuation';
 import {
+  fullRecordLink,
   parseInboxLocation,
   serializeInboxLocation,
   type InboxLocation,
@@ -27,30 +28,6 @@ import { InboxActionRequestPollingProvider } from './InboxActionRequestPoller';
 import { InboxItemDetail, inboxDetailRequests, matchingInboxRequests } from './InboxItemDetail';
 import { InboxQueue } from './InboxQueue';
 import styles from './InboxWorkspace.module.css';
-
-function fullRecordLink(detail: WorkspaceItemDetail, returnHref: string) {
-  const base = `/admin/guild/${encodeURIComponent(detail.item.guildId)}`;
-  const query = new URLSearchParams({ returnTo: returnHref });
-  switch (detail.kind) {
-    case 'submitted_report':
-    case 'report_attention': {
-      const id = detail.kind === 'submitted_report' ? detail.report.id : detail.intake.id;
-      return { href: `${base}/reports/${encodeURIComponent(id)}?${query}`, label: 'Open report' };
-    }
-    case 'case':
-    case 'support_attention': {
-      const id =
-        detail.kind === 'case'
-          ? detail.data.detail.id
-          : (detail.caseData?.detail.id ?? detail.item.sourceMetadata?.caseId);
-      return id
-        ? { href: `${base}/cases/${encodeURIComponent(id)}?${query}`, label: 'Open case' }
-        : null;
-    }
-    default:
-      return null;
-  }
-}
 
 export interface InboxWorkspaceProps {
   readonly guildId: string;
@@ -447,7 +424,7 @@ function GuildInboxWorkspace({
     ? items.find((item) => item.guildId === guildId && item.id === selected.itemId)
     : undefined;
   const returnHref = `/admin/guild/${encodeURIComponent(guildId)}/inbox?${serializeInboxLocation(location)}`;
-  const recordLink = selected && fullRecordLink(selected.detail, returnHref);
+  const recordLink = selected && fullRecordLink(selected.detail);
   function select(id: string): void {
     ordering.current = visible.map((item) => item.id);
     focusId.current = id;
@@ -517,7 +494,7 @@ function GuildInboxWorkspace({
                 <WorkspaceIcon name="back" size={16} /> Inbox
               </button>
               {recordLink && (
-                <a href={recordLink.href}>
+                <a href={`${recordLink.url}?${new URLSearchParams({ returnTo: returnHref })}`}>
                   {recordLink.label} <WorkspaceIcon name="open" size={14} />
                 </a>
               )}

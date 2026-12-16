@@ -500,6 +500,53 @@ test('a report without an active case keeps the same member in the queue, eviden
   await expect(page).toHaveURL(/kind=submitted_report/);
 });
 
+test('refresh keeps the open conversation when records from one message change order', async ({
+  page,
+}) => {
+  await fixtures.pool.query(
+    `insert into report_intake_evidence(intake_id,kind,content,source_channel_id,source_message_id,created_at)
+     values ($1,'reported_text','Second record',$2,$3,now()+interval '1 minute')`,
+    [id.report, id.channel, id.message]
+  );
+  await page.goto(
+    `/admin/guild/${id.guild}/inbox?kind=submitted_report&selected=report:${id.report}`
+  );
+  const evidence = page.getByRole('region', { name: 'Report evidence' });
+  const open = evidence.getByRole('button', { name: 'View conversation' });
+  await open.click();
+  const conversation = evidence.getByRole('region', { name: 'Channel conversation' });
+  await expect(conversation.getByText(fullSource, { exact: true })).toBeVisible();
+
+  await fixtures.pool.query(
+    `update report_intake_evidence set created_at=now()-interval '1 day', content='Reordered record'
+     where intake_id=$1 and kind='reported_text'`,
+    [id.report]
+  );
+  await page.getByRole('button', { name: 'Refresh item' }).click();
+  await expect(evidence).toContainText('Reordered record');
+  await expect(conversation.getByText(fullSource, { exact: true })).toBeVisible();
+  await conversation.getByRole('button', { name: 'Back to source' }).click();
+  await expect(open).toBeFocused();
+});
+
+test('a report cannot link to a case for a previously confirmed member', async ({ page }) => {
+  await fixtures.pool.query('update report_intakes set confirmed_target_user_id=$2 where id=$1', [
+    id.linkedReport,
+    id.actor,
+  ]);
+  await page.goto(`/admin/guild/${id.guild}/inbox?kind=submitted_report`);
+  const row = page.locator(`[data-inbox-item="report:${id.linkedReport}"]`);
+  await expect(row).toBeVisible();
+  await expect(row).not.toContainText('Linked to a case');
+  await row.click();
+  const selected = page.getByRole('region', { name: 'Selected inbox item' });
+  await expect(selected.locator('h1 a')).toHaveAttribute(
+    'href',
+    `/admin/guild/${id.guild}/members/${id.actor}`
+  );
+  await expect(selected.getByRole('link', { name: /linked case/i })).toHaveCount(0);
+});
+
 test('a linked report opens its existing case and returns to the filtered review', async ({
   page,
 }, testInfo) => {

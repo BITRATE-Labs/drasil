@@ -1,4 +1,5 @@
-import { moderationInboxItemKindSchema } from '@drasil/contracts';
+import { moderationInboxItemKindSchema, type ModerationInboxLink } from '@drasil/contracts';
+import type { WorkspaceItemDetail } from './moderationWorkspaceTypes';
 import {
   isModerationInboxSavedViewActive,
   moderationInboxSavedViews,
@@ -9,6 +10,27 @@ export interface InboxLocation {
   readonly controls: ModerationInboxViewControls;
   readonly selectedItemId: string | null;
   readonly trackedRequestId: string | null;
+}
+
+export function fullRecordLink(detail: WorkspaceItemDetail): ModerationInboxLink | null {
+  const base = `/admin/guild/${encodeURIComponent(detail.item.guildId)}`;
+  switch (detail.kind) {
+    case 'submitted_report':
+    case 'report_attention': {
+      const id = detail.kind === 'submitted_report' ? detail.report.id : detail.intake.id;
+      return { url: `${base}/reports/${encodeURIComponent(id)}`, label: 'Open report' };
+    }
+    case 'case':
+    case 'support_attention': {
+      const id =
+        detail.kind === 'case'
+          ? detail.data.detail.id
+          : (detail.caseData?.detail.id ?? detail.item.sourceMetadata?.caseId);
+      return id ? { url: `${base}/cases/${encodeURIComponent(id)}`, label: 'Open case' } : null;
+    }
+    default:
+      return null;
+  }
 }
 
 export function parseInboxLocation(params: URLSearchParams): InboxLocation {

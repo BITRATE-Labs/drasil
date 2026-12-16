@@ -57,11 +57,12 @@ export function ReportEvidence({
   }
   function renderSource(group: EvidenceSourceGroup) {
     // A Discord link alone doesn't grant access to the conversation.
-    const descriptor = available.find(
-      (source) =>
-        source.url === group.url &&
-        group.records.some((record) => source.sourceKey === `evidence:${record.sourceId}`)
-    );
+    const matches = (source: ConversationSource) =>
+      source.url === group.url &&
+      group.records.some((record) => source.sourceKey === `evidence:${record.sourceId}`);
+    // A refresh can reorder records saved from the same Discord message.
+    const descriptor =
+      selectedSource && matches(selectedSource) ? selectedSource : available.find(matches);
     return (
       <div key={group.id} className={styles.source}>
         <EvidenceSource

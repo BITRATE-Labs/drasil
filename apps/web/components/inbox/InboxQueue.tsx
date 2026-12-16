@@ -150,9 +150,11 @@ export function InboxQueue({ guildId, items, location, onSelect }: InboxQueuePro
                         Stale
                       </span>
                     )}
-                    <span className={date.value || !showUpdate ? styles.rowDate : styles.srOnly}>
-                      <Timestamp compact prefix={date.label} value={date.value} />
-                    </span>
+                    {(date.value || !showUpdate) && (
+                      <span className={styles.rowDate}>
+                        <Timestamp compact prefix={date.label} value={date.value} />
+                      </span>
+                    )}
                     {showUpdate && (
                       <span className={styles.rowDate}>
                         <Timestamp compact prefix="Queue updated" value={item.updatedAt} />

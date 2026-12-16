@@ -8,6 +8,7 @@ import { DetectionReason } from '@/components/cases/DetectionReason';
 import { recordLabel } from '@/components/cases/caseRecordLabel';
 import { Timestamp } from '@/components/workspace/Timestamp';
 import { WorkspaceIcon } from '@/components/workspace/WorkspaceIcon';
+import { fullRecordLink } from '@/lib/inboxLocation';
 import { detectionSignal, memberHeading } from '@/lib/casePresentation';
 import type { ReplyReadState, WorkspaceItemDetail } from '@/lib/moderationWorkspaceTypes';
 import { ReportEvidence } from './ReportEvidence';
@@ -181,6 +182,10 @@ export function InboxReview({
   const linkedCase = existingCase
     ? item.links.find((link) => link.url === `${prefix}cases/${encodeURIComponent(existingCase)}`)
     : null;
+  const supportCase =
+    !embedded && detail.kind === 'support_attention' ? fullRecordLink(detail) : null;
+  const links = item.links.filter((link) => link !== linkedCase && link.url !== supportCase?.url);
+  if (supportCase) links.unshift(supportCase);
   const decisions =
     linkedCase || actions ? (
       <div className={styles.actionBar}>
@@ -235,21 +240,19 @@ export function InboxReview({
             <span>{statusLabel(detail)}</span>
           </span>
         }
-        links={item.links
-          .filter((link) => link !== linkedCase)
-          .map((link) => {
-            const external = link.url.startsWith('https://');
-            return (
-              <a
-                key={link.label + link.url}
-                href={returnLink(link.url)}
-                target={external ? '_blank' : undefined}
-                rel={external ? 'noreferrer' : undefined}
-              >
-                <WorkspaceIcon name={external ? 'open' : 'list'} size={14} /> {link.label}
-              </a>
-            );
-          })}
+        links={links.map((link) => {
+          const external = link.url.startsWith('https://');
+          return (
+            <a
+              key={link.label + link.url}
+              href={returnLink(link.url)}
+              target={external ? '_blank' : undefined}
+              rel={external ? 'noreferrer' : undefined}
+            >
+              <WorkspaceIcon name={external ? 'open' : 'list'} size={14} /> {link.label}
+            </a>
+          );
+        })}
       >
         {summary && (
           <p className={styles.summary}>

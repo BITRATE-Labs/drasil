@@ -161,7 +161,7 @@ export class PostgresReportQueueDataAdapter implements ReportQueueDataAdapter {
          de.id as latest_detection_id,
          de.user_id as latest_detection_user_id,
          coalesce(de.metadata, '{}'::jsonb) ? 'observed_action' as latest_detection_handled,
-         de.latest_verification_event_id as latest_case_id
+         linked_case.id as latest_case_id
        from report_intakes ri
        left join users target on target.discord_id = ri.confirmed_target_user_id
        left join lateral (
@@ -173,6 +173,7 @@ export class PostgresReportQueueDataAdapter implements ReportQueueDataAdapter {
          select id, user_id, metadata, latest_verification_event_id
          from detection_events
          where server_id = ri.server_id
+           and user_id = ri.confirmed_target_user_id
            and metadata ->> 'reportIntakeId' = ri.id::text
          order by detected_at desc nulls last
          limit 1
@@ -181,7 +182,6 @@ export class PostgresReportQueueDataAdapter implements ReportQueueDataAdapter {
          on linked_case.id = de.latest_verification_event_id
          and linked_case.server_id = ri.server_id
          and linked_case.user_id = ri.confirmed_target_user_id
-         and de.user_id = ri.confirmed_target_user_id
        where ri.server_id = $1 and ri.status = 'submitted'
        order by ri.updated_at asc`,
       [guildId]
