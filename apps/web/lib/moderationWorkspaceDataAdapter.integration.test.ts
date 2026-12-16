@@ -151,6 +151,25 @@ it('requires a local participant or activity before exposing a stored account', 
   expect(subject?.reports.map((report) => report.id)).not.toContain(foreignIntakeId);
 });
 
+it('keeps a saved name for a detection-only subject without a membership or case', async () => {
+  const members = createMemberProfileDataAdapter();
+  expect(await members.getMemberProfile(otherGuildId, targetId)).toBeNull();
+  await pool.query(
+    `insert into detection_events (server_id, user_id, detection_type, confidence)
+     values ($1, $2, 'suspicious_content', 0.6)`,
+    [otherGuildId, targetId]
+  );
+  const profile = await members.getMemberProfile(otherGuildId, targetId);
+  expect(profile).toMatchObject({
+    identity: { displayLabel: 'Stored target' },
+    presenceState: 'unknown',
+    cases: [],
+    reports: [],
+    outcomes: [],
+  });
+  expect(profile?.detections).toHaveLength(1);
+});
+
 it('only links profile reports to detections for the confirmed member', async () => {
   await pool.query(
     `insert into detection_events(server_id, user_id, detection_type, confidence, metadata, detected_at)

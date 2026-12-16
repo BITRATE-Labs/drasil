@@ -117,9 +117,12 @@ for (const [label, actionType, reason] of [
     await expect(receipt).toBeVisible();
     await expect(receipt.locator('details')).not.toHaveAttribute('open', '');
     await expect(trigger).toBeHidden();
-    await expect(
-      page.getByRole('region', { name: 'Case decisions' }).getByRole('button')
-    ).toHaveCount(0);
+    const decisions = page.getByRole('region', { name: 'Case decisions' });
+    const otherAction = decisions.getByRole('button', {
+      name: label === 'Ban member' ? 'Kick member' : 'Ban member',
+    });
+    await expect(otherAction).toBeVisible();
+    await expect(otherAction).toBeDisabled();
     expect(await requests()).toEqual([
       {
         action_type: actionType,

@@ -280,6 +280,37 @@ test('only a manual theme change fades and reduced motion switches immediately',
   await expect(root).not.toHaveAttribute('data-theme-fade', /.+/);
 });
 
+test('a failed queued decision releases the other choices without submitting a second request', async ({
+  page,
+}) => {
+  const result = await fixtures.pool.query(
+    `insert into moderation_action_requests
+       (server_id, actor_id, actor_surface, action_type, target_user_id, verification_event_id, idempotency_key, status)
+     values ($1, $2, 'web', 'ban_case_user', $3, $4, 'pending-decision', 'queued') returning id`,
+    [id.guild, id.actor, id.member, id.case]
+  );
+  await page.goto(casePath);
+  const row = page.getByRole('region', { name: 'Case decisions' });
+  const close = row.getByRole('button', { name: 'Close case' });
+  await expect(row.getByText('Ban queued')).toBeVisible();
+  await expect(close).toBeVisible();
+  await expect(close).toBeDisabled();
+  await fixtures.pool.query(
+    "update moderation_action_requests set status='failed', failed_at=now(), updated_at=now(), last_error='Fixture failure' where id=$1",
+    [result.rows[0].id]
+  );
+  await expect(close).toBeEnabled({ timeout: 12000 });
+  await expect(row.getByRole('button', { name: 'Ban member' })).toBeVisible();
+  expect(
+    (
+      await fixtures.pool.query(
+        'select id from moderation_action_requests where verification_event_id=$1',
+        [id.case]
+      )
+    ).rows
+  ).toEqual(result.rows);
+});
+
 test('a case decision gets one compact pending and completed result without losing the audit link', async ({
   page,
 }, testInfo) => {
@@ -291,7 +322,16 @@ test('a case decision gets one compact pending and completed result without losi
   await modal.getByRole('button', { name: 'Ban member' }).click();
   const status = decisions.getByRole('status');
   await expect(status).toContainText('Ban queued');
-  await expect(decisions.getByRole('button')).toHaveCount(0);
+  const verify = decisions.getByRole('button', { name: 'Verify member' });
+  await expect(verify).toBeVisible();
+  await expect(verify).toBeDisabled();
+  await expect(decisions.getByRole('button', { name: 'Close case' })).toBeDisabled();
+  await expect(decisions.getByRole('button', { name: 'Kick member' })).toBeDisabled();
+  await page.reload();
+  await expect(status).toContainText('Ban queued');
+  await expect(verify).toBeVisible();
+  await expect(verify).toBeDisabled();
+  await expect(decisions.getByRole('button', { name: 'Ban member' })).toBeHidden();
   await expect(status.getByText('Request details')).toBeVisible();
   await expect(status.getByRole('link', { name: /Request / })).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('pending.png') });

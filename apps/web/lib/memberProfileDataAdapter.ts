@@ -20,6 +20,7 @@ export interface MemberProfileDataAdapter {
 }
 
 interface MemberBaseRow {
+  is_participant: boolean;
   discord_id: string | null;
   member_user_id: string | null;
   username: string | null;
@@ -299,6 +300,14 @@ export class PostgresMemberProfileDataAdapter implements MemberProfileDataAdapte
     const [baseResult, cases, detectionResult, reportResult, outcomeResult] = await Promise.all([
       getPostgresPool().query<MemberBaseRow>(
         `select
+           (sm.user_id is not null
+            or exists (select 1 from admin_actions a where a.server_id = $1 and a.admin_id = $2)
+            or exists (select 1 from report_intakes r where r.server_id = $1 and r.reporter_id = $2)
+            or exists (select 1 from moderation_outcomes o where o.server_id = $1 and o.actor_id = $2)
+            or exists (select 1 from detection_events de where de.server_id = $1
+                 -- Use the type index before reading the participant from the event JSON.
+                 and de.detection_type in ('admin_case', 'role_intake', 'user_report')
+                 and (${detectionParticipantSql}) = $2)) as is_participant,
            u.discord_id,
            sm.user_id as member_user_id,
            u.username,
@@ -311,16 +320,7 @@ export class PostgresMemberProfileDataAdapter implements MemberProfileDataAdapte
            sm.discord_member_pending
          from (select $2::text as user_id) target
          left join users u on u.discord_id = target.user_id
-         left join server_members sm on sm.server_id = $1 and sm.user_id = target.user_id
-         where sm.user_id is not null
-            or exists (select 1 from admin_actions a where a.server_id = $1 and a.admin_id = $2)
-            or exists (select 1 from report_intakes r where r.server_id = $1 and r.reporter_id = $2)
-            or exists (select 1 from moderation_outcomes o where o.server_id = $1 and o.actor_id = $2)
-            or exists (select 1 from detection_events de where de.server_id = $1
-                 -- Use the type index before reading the participant from the event JSON.
-                 and de.detection_type in ('admin_case', 'role_intake', 'user_report')
-                 and (${detectionParticipantSql}) = $2)
-         limit 1`,
+         left join server_members sm on sm.server_id = $1 and sm.user_id = target.user_id`,
         [guildId, userId]
       ),
       activeCaseAdapter.listCasesForMember(guildId, userId),
@@ -396,8 +396,10 @@ export class PostgresMemberProfileDataAdapter implements MemberProfileDataAdapte
     ]);
 
     const base = baseResult.rows[0] ?? null;
+    // A saved account alone cannot establish a link to this server. The scoped subject
+    // queries also cover former members whose server_members row no longer exists.
     if (
-      !base &&
+      !base?.is_participant &&
       cases.length === 0 &&
       detectionResult.rows.length === 0 &&
       reportResult.rows.length === 0 &&

@@ -3,9 +3,12 @@ import type { AdminSession, DiscordTokenSession } from './session';
 import { createSetupDashboardService, type ManageableGuild } from './setupDashboardService';
 
 const DIRECTORY_TTL_MS = 60_000;
+const REFRESH_COOLDOWN_MS = 5_000;
 const MAX_DIRECTORIES = 128;
 type Directory = readonly ManageableGuild[];
-type Entry = { expiresAt: number } & ({ pending: Promise<Directory> } | { guilds: Directory });
+type Entry = { expiresAt: number } & (
+  { pending: Promise<Directory> } | { guilds: Directory; refreshAfter: number }
+);
 
 // Next can load separate modules for a page and its route handler in one worker.
 // Cold workers always fetch their own copy. No permissions or tokens belong here.
@@ -28,7 +31,8 @@ export async function listServerDestinations(
 
   const current = directories.get(key);
   if (current && 'pending' in current) return current.pending;
-  if (current && !refresh) return current.guilds;
+  // Honor the first explicit refresh, then absorb quick reloads of the same refresh URL.
+  if (current && (!refresh || now < current.refreshAfter)) return current.guilds;
 
   directories.delete(key);
   if (directories.size >= MAX_DIRECTORIES) directories.delete(directories.keys().next().value!);
@@ -41,7 +45,11 @@ export async function listServerDestinations(
     const guilds = await entry.pending;
     // Replace the promise so we don't keep the request context around.
     if (directories.get(key) === entry)
-      directories.set(key, { expiresAt: entry.expiresAt, guilds });
+      directories.set(key, {
+        expiresAt: entry.expiresAt,
+        guilds,
+        refreshAfter: refresh ? Date.now() + REFRESH_COOLDOWN_MS : 0,
+      });
     return guilds;
   } catch (error) {
     if (directories.get(key) === entry) directories.delete(key);

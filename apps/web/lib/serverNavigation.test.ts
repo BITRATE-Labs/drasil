@@ -58,6 +58,18 @@ it('separates moderators, sign-ins and token changes even in the same worker', a
   expect(list).toHaveBeenCalledTimes(4);
 });
 
+it('honors the first explicit refresh, then coalesces reloads of that URL for five seconds', async () => {
+  await listServerDestinations(session, token);
+  list.mockResolvedValueOnce([]);
+  await expect(listServerDestinations(session, token, true)).resolves.toEqual([]);
+  vi.advanceTimersByTime(4_999);
+  await expect(listServerDestinations(session, token, true)).resolves.toEqual([]);
+  expect(list).toHaveBeenCalledTimes(2);
+  vi.advanceTimersByTime(1);
+  await expect(listServerDestinations(session, token, true)).resolves.toEqual([guild]);
+  expect(list).toHaveBeenCalledTimes(3);
+});
+
 it('a failed manual refresh discards the old list and allows an immediate retry', async () => {
   await listServerDestinations(session, token);
   list.mockRejectedValueOnce(new Error('Unavailable')).mockResolvedValueOnce([]);

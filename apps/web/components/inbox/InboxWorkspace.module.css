@@ -591,11 +591,8 @@
   max-width: 100%;
 }
 
-/* Retain action state and polling while the decision takes over the action row. */
-.decisions:has([data-decision-running]) > [data-action] > button:first-child {
-  display: none;
-}
-.decisions:has([data-decision-running]) > [data-action]:not(:has([role='status'], [role='alert'])) {
+/* The receipt replaces only its own trigger. Other decisions stay in place. */
+.decisions > [data-action]:has([data-decision-running]) > button:first-child {
   display: none;
 }
 .decisions > [data-action]:empty {

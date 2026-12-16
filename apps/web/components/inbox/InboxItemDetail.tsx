@@ -37,7 +37,7 @@ import {
   type ModerationInboxItem,
   type ReportEvidenceItem,
 } from '@drasil/contracts';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EvidenceContent } from '../cases/EvidenceContent';
 import { evidenceLabel } from '@/lib/evidenceSources';
 import { ReportIdentityReview } from './ReportIdentityReview';
@@ -497,6 +497,13 @@ function SelectedDetail({
     displayedActions.map((action) => ({ action, detail }))
   );
   const [pendingTrack, setPendingTrack] = useState<string | null>(null);
+  // Each control already reconciles local and durable receipts. Keep competing
+  // decisions visible but unavailable until all pending decisions settle.
+  const [pendingDecisions, setPendingDecisions] = useState(0);
+  const trackDecision = useCallback(() => {
+    setPendingDecisions((count) => count + 1);
+    return () => setPendingDecisions((count) => count - 1);
+  }, []);
   const retainedActions = [
     ...new Set([...offered.map((entry) => entry.action), ...displayedActions]),
   ];
@@ -606,14 +613,14 @@ function SelectedDetail({
     );
     const durable =
       matching.find((request) => request.id === trackedRequestId) ?? matching[0] ?? null;
+    const decision = detail.kind === 'case' && routineCaseActions.includes(action);
+    const waiting = decision && pendingDecisions > 0;
     return (
       <ConfirmedAction
         key={action}
+        onPending={decision ? trackDecision : undefined}
         hideTrigger={
-          detail.kind === 'case' &&
-          detail.data.detail.status !== 'pending' &&
-          routineCaseActions.includes(action) &&
-          !isAllowed(detail, action)
+          decision && detail.data.detail.status !== 'pending' && !isAllowed(detail, action)
         }
         target={actionTarget}
         action={{
@@ -622,10 +629,13 @@ function SelectedDetail({
           tone: actionTone(action),
           label: actionLabel(action, detail),
           description: actionEffect(action, detail),
-          disabledReason: !available
-            ? 'This item is no longer pending in the inbox. Review its recorded result.'
-            : `${actionLabel(action, detail)} is no longer available for this record. Review its current status.`,
+          disabledReason: waiting
+            ? 'Another decision is pending for this case.'
+            : !available
+              ? 'This item is no longer pending in the inbox. Review its recorded result.'
+              : `${actionLabel(action, detail)} is no longer available for this record. Review its current status.`,
           disabled:
+            waiting ||
             !available ||
             !isAllowed(detail, action) ||
             actionTarget.recordId !== currentTarget.recordId ||

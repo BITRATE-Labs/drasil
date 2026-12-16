@@ -204,6 +204,10 @@ test('repeat visits reuse navigation but never grant access, and refresh reads D
   await expect(page.getByRole('link', { name: 'Harbor Studio Inbox' })).toBeVisible();
   await expect(pine).toHaveCount(0);
   expect(directoryCalls()).toBe(2);
+  await page.reload();
+  await expect(page.getByRole('link', { name: 'Harbor Studio Inbox' })).toBeVisible();
+  await expect(pine).toHaveCount(0);
+  expect(directoryCalls()).toBe(2);
 });
 
 test('server switcher opens beside a selected review, reuses one lookup and switches to a clean inbox', async ({

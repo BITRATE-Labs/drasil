@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type ComponentProps } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
 import { useRouter } from 'next/navigation';
 import type { CaseDetail, MessageCleanupJobDetail, ReportDetail } from '@drasil/contracts';
 import type {
@@ -81,6 +81,7 @@ export interface ConfirmedActionProps {
   readonly submit: WorkspaceMutation;
   readonly durableRequest: ModerationActionRequestSummary | null;
   readonly hideTrigger?: boolean;
+  readonly onPending?: () => () => void;
   readonly cleanupJob?: MessageCleanupJobDetail | null;
   readonly record?: CaseDetail | ReportDetail | null;
 }
@@ -140,6 +141,7 @@ function ConfirmedActionIntent({
   submit,
   durableRequest,
   hideTrigger = false,
+  onPending,
   cleanupJob = null,
   record = null,
 }: ConfirmedActionProps) {
@@ -201,6 +203,10 @@ function ConfirmedActionIntent({
   const presentationInput = { localResult, durableRequest: durable, cleanupJob, record };
   const presentation = deriveWorkspaceActionPresentation(presentationInput);
   const active = presentation.kind === 'pending';
+  const busy = active || submission.kind === 'submitting';
+  useLayoutEffect(() => {
+    if (busy) return onPending?.();
+  }, [busy, onPending]);
   const uncertain = submission.kind === 'uncertain' && !durable;
   const blocked = Boolean(
     action.disabled ||
