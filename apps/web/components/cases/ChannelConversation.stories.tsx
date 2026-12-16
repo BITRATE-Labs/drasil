@@ -21,7 +21,8 @@ function message(n: number): CaseDiscordMessage {
   return {
     id: messageId(n),
     channelId,
-    authorLabel: 'Actual author (100000000000000009)',
+    authorId: '100000000000000009',
+    authorLabel: 'Actual author',
     content:
       n === 125 ? 'Current source text' : `Channel message ${n}: complete conversation text.`,
     timestamp: new Date(Date.UTC(2026, 9, 25, 12, n)).toISOString(),

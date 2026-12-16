@@ -226,6 +226,7 @@ function Runnable({
               message: {
                 id: 'reply-1',
                 channelId: 'thread-1',
+                authorId: 'author',
                 authorLabel: 'juniper',
                 content: 'Complete reply with\nnewlines and trailing source text.',
                 timestamp: '2026-10-25T12:00:00Z',

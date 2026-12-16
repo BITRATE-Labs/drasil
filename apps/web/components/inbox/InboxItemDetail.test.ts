@@ -434,7 +434,7 @@ it.each([
   } else expect(html).not.toContain('Request claimed-ban');
 });
 
-it('shows acknowledged review without claiming notification or exposing enforcement', () => {
+function renderIdentityReview(closed: boolean) {
   const report = fixtureReportDetails[0];
   const item = {
     ...reportQueueItemToInboxItem(fixtureReportQueueItems[0]),
@@ -445,7 +445,7 @@ it('shows acknowledged review without claiming notification or exposing enforcem
       secondaryLabel: null,
       avatarUrl: null,
     },
-    statusLabel: 'Needs admin review',
+    statusLabel: closed ? 'Resolved by staff' : 'Needs admin review',
     allowedActions: [],
   };
   const model = workspaceItemDetailSchema.parse({
@@ -462,17 +462,18 @@ it('shows acknowledged review without claiming notification or exposing enforcem
     intake: {
       ...report,
       targetUserId: null,
-      status: 'needs_admin_confirmation',
+      status: closed ? 'closed_by_reporter' : 'needs_admin_confirmation',
+      statusLabel: item.statusLabel,
       allowedActions: [],
       identityReview: {
-        phase: 'acknowledged',
+        phase: closed ? 'resolved' : 'acknowledged',
         delivery: 'unknown',
         receipt: 'sent',
         deliveredAt: null,
         acknowledgedAt: '2026-11-03T00:00:00.000Z',
         acknowledgedBy: 'staff',
-        resolvedAt: null,
-        resolvedBy: null,
+        resolvedAt: closed ? '2026-11-04T00:00:00.000Z' : null,
+        resolvedBy: closed ? 'staff' : null,
         reason: 'no_match',
         evidenceRevision: 2,
         candidateCount: null,
@@ -498,10 +499,22 @@ it('shows acknowledged review without claiming notification or exposing enforcem
       },
     })
   );
+  return html;
+}
+
+it('shows who closed the report even when its identity review is resolved', () => {
+  const html = renderIdentityReview(true);
+  expect(html).toContain('Review resolved');
+  expect(html).toContain('Resolved by staff');
+  expect(html).not.toContain('Identity check');
+});
+
+it('shows acknowledged review without claiming notification or exposing enforcement', () => {
+  const html = renderIdentityReview(false);
   expect(html).toContain('Needs admin review');
   expect(html).toContain('Acknowledged, review remains open');
   expect(html).toContain('Notification delivery unknown');
-  expect(html).not.toMatch(/Ban member|Open case|Report submitted/);
+  expect(html).not.toMatch(/Ban member|Open case|Create case|Report submitted/);
 });
 
 import { ReportIdentityReview } from './ReportIdentityReview';
@@ -528,7 +541,9 @@ it('renders a completed identity handoff as review resolved without claiming sta
       },
     },
   });
-  const html = renderToStaticMarkup(createElement(ReportIdentityReview, { review }));
+  const html = renderToStaticMarkup(
+    createElement(ReportIdentityReview, { review, guildId: 'guild-1' })
+  );
   expect(html).toContain('<h2>Review resolved</h2>');
   expect(html).not.toContain('Resolved by staff');
 });
@@ -683,9 +698,7 @@ it.each([
       })
     );
     if (state === 'failed response')
-      expect(html).toContain(
-        'Open Member history to review existing cases or use Open Case for further moderation.'
-      );
+      expect(html).toContain('Check Member history for an existing case before creating another.');
     else expect(html).toContain('Member kicked. Notification delivery failed.');
     if (state === 'resolved' || state === 'acknowledged') {
       expect(html).toContain('Last review closed by');
@@ -699,6 +712,6 @@ it.each([
     if (state === 'required' || state === 'mixed response' || state === 'failed response')
       expect(html).toContain('Acknowledge response');
     else expect(html).not.toContain('Acknowledge response');
-    expect(html).not.toMatch(/Kick member|Ban member|Open case/);
+    expect(html).not.toMatch(/Kick member|Ban member|Open case|Create case/);
   }
 );

@@ -5,6 +5,7 @@ const messages = (start: number, count: number): CaseDiscordMessage[] =>
   Array.from({ length: count }, (_, i) => ({
     id: String(start + i),
     channelId: 'channel',
+    authorId: 'author',
     authorLabel: 'Author',
     content: String(i),
     timestamp: new Date((start + i) * 1000).toISOString(),

@@ -5,6 +5,8 @@
   width: var(--icon-size);
   height: var(--icon-size);
   flex: none;
+}
+.icon[data-initials] {
   overflow: hidden;
   border-radius: 30%;
   font-size: calc(var(--icon-size) * 0.36);
@@ -35,7 +37,6 @@
 }
 .icon[data-size='tile'] {
   --icon-size: 76px;
-  box-shadow: 0 0 0 3px var(--dr-surface);
 }
 .icon[data-size='row'] {
   --icon-size: 52px;
@@ -43,15 +44,12 @@
 .icon[data-size='current'] {
   --icon-size: 34px;
 }
-.icon:has(picture) {
-  background: var(--dr-raised);
-}
 .icon picture,
 .icon img {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
 }
 @media (max-width: 699px) {
   .icon[data-size='tile'] {

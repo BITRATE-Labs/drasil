@@ -1,5 +1,9 @@
 import type { ReportIdentityReview as Review } from '@drasil/contracts';
 import { Timestamp } from '@/components/workspace/Timestamp';
+import { PersonLink } from '@/components/members/Person';
+import { MemberId } from '@/components/members/MemberId';
+import styles from './InboxReview.module.css';
+
 const reasons: Record<NonNullable<Review['reason']>, string> = {
   submission_recovery: 'The selected report needs submission reconciliation',
   no_match: 'No matching account was found',
@@ -20,81 +24,135 @@ const coverage: Record<NonNullable<Review['coverageKind']>, string> = {
   unavailable: 'Coverage unavailable',
   not_required: 'Validated account reference, name lookup not required',
 };
-export function ReportIdentityReview({ review }: { review: Review | null | undefined }) {
+type Candidate = Review['candidates'][number];
+
+const fieldNames: Record<Candidate['matchedFields'][number], string> = {
+  username: 'username',
+  globalName: 'account display name',
+  nickname: 'server nickname',
+  displayName: 'display name',
+  userId: 'member ID',
+  messageAuthor: 'message author',
+};
+
+function PossibleMember({ candidate, guildId }: { candidate: Candidate; guildId: string }) {
+  if (candidate.serverId !== guildId) return <li>Account details unavailable for this server.</li>;
+  const name =
+    candidate.nickname ?? candidate.globalName ?? candidate.displayName ?? candidate.username;
+  return (
+    <li>
+      <div className={styles.names}>
+        <strong>
+          <PersonLink guildId={guildId} userId={candidate.discordUserId} label={name} />
+        </strong>
+        {candidate.username && candidate.username !== name && <bdi>@{candidate.username}</bdi>}
+        {candidate.globalName &&
+          candidate.globalName !== name &&
+          candidate.globalName !== candidate.username && <bdi>{candidate.globalName}</bdi>}
+      </div>
+      <div className={styles.match}>
+        <span>
+          {candidate.matchedFields.length
+            ? 'Matched on ' + candidate.matchedFields.map((field) => fieldNames[field]).join(', ')
+            : 'Match details unavailable'}
+        </span>
+        <details>
+          <summary>Member ID</summary>
+          <MemberId userId={candidate.discordUserId} />
+        </details>
+      </div>
+    </li>
+  );
+}
+
+export function ReportIdentityReview({
+  review,
+  guildId,
+}: {
+  review: Review | null | undefined;
+  guildId: string;
+}) {
   if (!review) return null;
   return (
     <section aria-label="Identity review">
       <h2>{review.phase === 'resolved' ? 'Review resolved' : 'Needs admin review'}</h2>
-      <p>Evidence saved for moderator review.</p>
-      <p>
-        {review.phase === 'acknowledged'
-          ? 'Acknowledged, review remains open'
-          : review.phase === 'resolved'
-            ? 'Review resolved'
-            : 'Awaiting staff review'}
-      </p>
-      <p>
-        {review.delivery === 'delivered'
-          ? 'Moderator notification delivered'
-          : review.delivery === 'pending'
-            ? 'Moderator notification pending'
-            : 'Notification delivery unknown'}
-      </p>
-      <p>
-        {review.receipt === 'sent'
-          ? 'Reporter receipt sent'
-          : review.receipt === 'pending'
-            ? 'Reporter receipt pending'
-            : 'Reporter receipt unknown'}
-      </p>
-      {review.acknowledgedAt ? (
+      {review.reason && (
         <p>
-          <Timestamp value={review.acknowledgedAt} prefix="Acknowledged" />
-          {review.acknowledgedBy ? ` by ${review.acknowledgedBy}` : ''}
+          <span className={styles.reason}>When review began</span>
+          <span>{reasons[review.reason]}</span>
         </p>
-      ) : null}
-      {review.resolvedAt ? (
-        <p>
-          <Timestamp value={review.resolvedAt} prefix="Resolved" />
-          {review.resolvedBy ? ` by ${review.resolvedBy}` : ''}
-        </p>
-      ) : null}
-      <dl>
-        <dt>Reason review began</dt>
-        <dd>{review.reason ? reasons[review.reason] : 'Unknown'}</dd>
-        <dt>Current lookup coverage</dt>
-        <dd>{review.coverageKind ? coverage[review.coverageKind] : 'Not established'}</dd>
-        <dt>Current candidates</dt>
-        <dd>
-          {review.candidateCount === null
-            ? 'Not established'
-            : `${review.candidateCount}${review.candidateCount > review.candidates.length ? `, showing ${review.candidates.length}` : ''}`}
-        </dd>
-        <dt>Evidence revision</dt>
-        <dd>{review.evidenceRevision ?? 'Unknown'}</dd>
-      </dl>
-      <ul>
-        {review.candidates.map((candidate) => (
-          <li key={candidate.candidateId}>
-            <dl>
-              <dt>Server display name</dt>
-              <dd>
-                {candidate.nickname ?? candidate.globalName ?? candidate.username ?? 'Unknown'}
-              </dd>
-              <dt>Account display name</dt>
-              <dd>{candidate.globalName ?? 'Not recorded'}</dd>
-              <dt>Server nickname</dt>
-              <dd>{candidate.nickname ?? 'Not recorded'}</dd>
-              <dt>Username</dt>
-              <dd>{candidate.username ?? 'Not recorded'}</dd>
-              <dt>User ID</dt>
-              <dd>{candidate.discordUserId}</dd>
-              <dt>Matched fields</dt>
-              <dd>{candidate.matchedFields.join(', ') || 'Not recorded'}</dd>
-            </dl>
-          </li>
-        ))}
-      </ul>
+      )}
+      {review.candidates.length > 0 && (
+        <div className={styles.candidates}>
+          <h3>
+            Current possible matches
+            {review.candidateCount && review.candidateCount > review.candidates.length
+              ? ` · showing ${review.candidates.length} of ${review.candidateCount}`
+              : null}
+          </h3>
+          <ul>
+            {review.candidates.map((candidate) => (
+              <PossibleMember key={candidate.candidateId} candidate={candidate} guildId={guildId} />
+            ))}
+          </ul>
+        </div>
+      )}
+      <div className={styles.reviewStatus}>
+        {review.phase !== 'resolved' && (
+          <span>
+            {review.phase === 'acknowledged'
+              ? 'Acknowledged, review remains open'
+              : 'Awaiting staff review'}
+          </span>
+        )}
+        <span>
+          {review.delivery === 'delivered'
+            ? 'Moderator notification delivered'
+            : review.delivery === 'pending'
+              ? 'Moderator notification pending'
+              : 'Notification delivery unknown'}
+        </span>
+        <span>
+          {review.receipt === 'sent'
+            ? 'Reporter receipt sent'
+            : review.receipt === 'pending'
+              ? 'Reporter receipt pending'
+              : 'Reporter receipt unknown'}
+        </span>
+      </div>
+      <details className={styles.reviewDetails}>
+        <summary>Review details</summary>
+        {review.acknowledgedAt && (
+          <p>
+            <Timestamp value={review.acknowledgedAt} prefix="Acknowledged" />
+            {review.acknowledgedBy && (
+              <>
+                {' '}
+                by <PersonLink guildId={guildId} userId={review.acknowledgedBy} />
+              </>
+            )}
+          </p>
+        )}
+        {review.resolvedAt && (
+          <p>
+            <Timestamp value={review.resolvedAt} prefix="Resolved" />
+            {review.resolvedBy && (
+              <>
+                {' '}
+                by <PersonLink guildId={guildId} userId={review.resolvedBy} />
+              </>
+            )}
+          </p>
+        )}
+        <dl>
+          <dt>Member lookup</dt>
+          <dd>{review.coverageKind ? coverage[review.coverageKind] : 'Not established'}</dd>
+          <dt>Possible matches</dt>
+          <dd>{review.candidateCount ?? 'Not established'}</dd>
+          <dt>Evidence revision</dt>
+          <dd>{review.evidenceRevision ?? 'Unknown'}</dd>
+        </dl>
+      </details>
     </section>
   );
 }

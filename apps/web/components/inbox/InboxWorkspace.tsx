@@ -28,6 +28,30 @@ import { InboxItemDetail, inboxDetailRequests, matchingInboxRequests } from './I
 import { InboxQueue } from './InboxQueue';
 import styles from './InboxWorkspace.module.css';
 
+function fullRecordLink(detail: WorkspaceItemDetail, returnHref: string) {
+  const base = `/admin/guild/${encodeURIComponent(detail.item.guildId)}`;
+  const query = new URLSearchParams({ returnTo: returnHref });
+  switch (detail.kind) {
+    case 'submitted_report':
+    case 'report_attention': {
+      const id = detail.kind === 'submitted_report' ? detail.report.id : detail.intake.id;
+      return { href: `${base}/reports/${encodeURIComponent(id)}?${query}`, label: 'Open report' };
+    }
+    case 'case':
+    case 'support_attention': {
+      const id =
+        detail.kind === 'case'
+          ? detail.data.detail.id
+          : (detail.caseData?.detail.id ?? detail.item.sourceMetadata?.caseId);
+      return id
+        ? { href: `${base}/cases/${encodeURIComponent(id)}?${query}`, label: 'Open case' }
+        : null;
+    }
+    default:
+      return null;
+  }
+}
+
 export interface InboxWorkspaceProps {
   readonly guildId: string;
   readonly guildName?: string;
@@ -423,6 +447,7 @@ function GuildInboxWorkspace({
     ? items.find((item) => item.guildId === guildId && item.id === selected.itemId)
     : undefined;
   const returnHref = `/admin/guild/${encodeURIComponent(guildId)}/inbox?${serializeInboxLocation(location)}`;
+  const recordLink = selected && fullRecordLink(selected.detail, returnHref);
   function select(id: string): void {
     ordering.current = visible.map((item) => item.id);
     focusId.current = id;
@@ -491,13 +516,11 @@ function GuildInboxWorkspace({
               <button type="button" onClick={back} aria-label="Back to inbox">
                 <WorkspaceIcon name="back" size={16} /> Inbox
               </button>
-              {selected?.detail.kind === 'case' ? (
-                <a
-                  href={`/admin/guild/${encodeURIComponent(guildId)}/cases/${encodeURIComponent(selected.detail.data.detail.id)}?${new URLSearchParams({ returnTo: returnHref })}`}
-                >
-                  Open case <WorkspaceIcon name="open" size={14} />
+              {recordLink && (
+                <a href={recordLink.href}>
+                  {recordLink.label} <WorkspaceIcon name="open" size={14} />
                 </a>
-              ) : null}
+              )}
               <IconAction
                 label="Refresh item"
                 icon="refresh"

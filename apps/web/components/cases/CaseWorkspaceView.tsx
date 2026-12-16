@@ -5,19 +5,18 @@ import type { CaseWorkspaceData } from '@/lib/moderationWorkspaceTypes';
 import { memberHeading, formatPresenceState } from '@/lib/casePresentation';
 import { caseReadingOrder } from '@/lib/evidenceSources';
 import { WorkspaceIcon } from '@/components/workspace/WorkspaceIcon';
-import { DiscordAvatar } from '@/components/DiscordAvatar';
-import { PersonLink, DiscordText, DiscordQuote } from '@/components/members/Person';
+import { BackToInbox, ReviewHeader } from './ReviewHeader';
+import { DiscordText, DiscordQuote } from '@/components/members/Person';
 import { MemberId } from '@/components/members/MemberId';
 import { Timestamp } from '@/components/workspace/Timestamp';
 import { CaseEvidenceReader } from './CaseEvidenceReader';
-import type { CaseEvidenceReaderProps } from './CaseEvidenceReader';
+import type { CaseEvidenceReaderProps, ContextJump } from './CaseEvidenceReader';
 import { EvidenceSourceStatus } from './EvidenceContent';
 import { CaseOpening } from './CaseOpening';
 import { CaseChecks } from './CaseChecks';
 import { CaseHistory } from './CaseHistory';
 import { pendingTrapReview } from '@/lib/caseActionEffects';
 import { recordLabel } from './caseRecordLabel';
-import { explicitInboxReturnHref } from '@/lib/inboxLocation';
 import styles from './CaseWorkspaceView.module.css';
 
 export interface CaseWorkspaceViewProps {
@@ -64,7 +63,24 @@ export function CaseWorkspaceView({
   const bar = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLElement>(null);
   const [identityOutside, setIdentityOutside] = useState(false);
-  const [returnSource, setReturnSource] = useState<string | null>(null);
+  const [contextJump, setContextJump] = useState<ContextJump | null>(null);
+  const backToSource = contextJump && (
+    <a
+      className={styles.backToSource}
+      href={`#${contextJump.sourceId}`}
+      onClick={(event) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        const source = document.getElementById(contextJump.sourceId);
+        if (!source) return;
+        event.preventDefault();
+        setContextJump(null);
+        source.focus({ preventScroll: true });
+        source.scrollIntoView({ block: 'start' });
+      }}
+    >
+      <WorkspaceIcon name="back" size={14} /> Back to source
+    </a>
+  );
   const thread = detail.surfaces.find((surface) => surface.kind === 'verification_thread');
   useEffect(() => {
     const element = identity.current;
@@ -108,56 +124,39 @@ export function CaseWorkspaceView({
   const checks = detail.detectionHistory.filter((item) => item.detectionType !== 'user_report');
   return (
     <article ref={root} className={styles.main}>
-      {!embedded && (
-        <div className={styles.location}>
-          <a href={explicitInboxReturnHref(detail.guildId, returnHref)}>
-            <WorkspaceIcon name="back" size={16} /> Back to inbox
-          </a>
-        </div>
-      )}
-      <header className={styles.header}>
-        <div className={styles.person}>
-          <DiscordAvatar
-            className={styles.portrait}
-            guildId={detail.guildId}
-            userId={detail.userId}
-            url={detail.userIdentity.avatarUrl}
-            fallback={
-              heading === detail.userIdentity.displayLabel
-                ? (Array.from(heading.trim())[0]?.toUpperCase() ?? '?')
-                : '?'
-            }
-          />
-          <div className={styles.name}>
-            <div className={styles.identity}>
-              <h1 ref={identity}>
-                <PersonLink guildId={detail.guildId} userId={detail.userId} label={heading} />
-              </h1>
-              <p>
-                Opened <Timestamp value={detail.createdAt} />
-              </p>
-            </div>
-            <MemberId key={detail.userId} userId={detail.userId} />
-          </div>
-        </div>
-        <div className={styles.member}>
-          {presence.toLowerCase() !== status.toLowerCase() && <span>{presence}</span>}
-          <span className={styles.status}>{status}</span>
-          <a href={`/admin/guild/${detail.guildId}/members/${detail.userId}`}>
-            <WorkspaceIcon name="person" size={15} /> Member history
-          </a>
-          {thread ? (
+      {!embedded && <BackToInbox guildId={detail.guildId} returnHref={returnHref} />}
+      <ReviewHeader
+        guildId={detail.guildId}
+        userId={detail.userId}
+        displayLabel={detail.userIdentity.displayLabel}
+        avatarUrl={detail.userIdentity.avatarUrl}
+        headingRef={identity}
+        event={<Timestamp value={detail.createdAt} prefix="Opened" />}
+        facts={<MemberId key={detail.userId} userId={detail.userId} />}
+        status={
+          <>
+            {presence.toLowerCase() !== status.toLowerCase() && <span>{presence}</span>}
+            <span className={styles.status}>{status}</span>
+          </>
+        }
+        links={
+          thread && (
             <a href={thread.url} target="_blank" rel="noreferrer">
               <WorkspaceIcon name="open" size={14} /> Case thread
               <span className={styles.srOnly}> in a new tab</span>
             </a>
-          ) : null}
-        </div>
+          )
+        }
+      >
         {statement && (
           <div className={styles.statement}>
             <strong>Reporter statement</strong>
             <EvidenceSourceStatus source={statement.reportCopy?.source} />
-            <DiscordQuote text={statement.text} guildId={detail.guildId} />
+            <DiscordQuote
+              text={statement.text}
+              guildId={detail.guildId}
+              member={detail.userIdentity}
+            />
             <div>
               {statement.reportCopy && (
                 <Timestamp
@@ -188,7 +187,7 @@ export function CaseWorkspaceView({
             {detail.attentionState === 'parked' ? ' · Parked for recovery' : ''}
           </p>
         ) : null}
-      </header>
+      </ReviewHeader>
       <div ref={bar} className={styles.actionBar}>
         {identityOutside ? (
           <p className={styles.actionIdentity} aria-label="Member for these actions">
@@ -216,7 +215,7 @@ export function CaseWorkspaceView({
             report={reading.report}
             hasStatement={Boolean(statement)}
             onOpenConversation={onOpenConversation}
-            onContextJump={setReturnSource}
+            onContextJump={setContextJump}
             regions={[
               ...(data.opening
                 ? [
@@ -243,11 +242,6 @@ export function CaseWorkspaceView({
           />
         </div>
         <aside className={styles.rail} aria-label="Case context">
-          {returnSource ? (
-            <a className={styles.backToSource} href={`#${returnSource}`}>
-              Back to source
-            </a>
-          ) : null}
           {thread && (
             <nav className={styles.future} aria-label="Future cases">
               <a href={ruleHref}>
@@ -273,8 +267,18 @@ export function CaseWorkspaceView({
               </p>
             </section>
           ) : null}
-          <CaseChecks detail={detail} opening={data.opening} headingId={`${id}-checks`} />
-          <CaseHistory detail={detail} actorUserId={data.actorUserId} headingId={`${id}-history`} />
+          <CaseChecks
+            detail={detail}
+            opening={data.opening}
+            headingId={`${id}-checks`}
+            contextLink={contextJump?.headingId === `${id}-checks` && backToSource}
+          />
+          <CaseHistory
+            detail={detail}
+            actorUserId={data.actorUserId}
+            headingId={`${id}-history`}
+            contextLink={contextJump?.headingId === `${id}-history` && backToSource}
+          />
           {detail.notes !== null ? (
             <details className={styles.record}>
               <summary>Case notes</summary>

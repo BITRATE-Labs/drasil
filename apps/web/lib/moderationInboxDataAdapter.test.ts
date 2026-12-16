@@ -176,6 +176,57 @@ describe('moderationInboxDataAdapter', () => {
     );
   });
 
+  it('uses the saved target when a case has no name and never borrows an unrelated identity', () => {
+    const report = {
+      ...baseReport,
+      targetUserId: baseCase.userId,
+      targetDisplayName: 'Report target',
+    };
+    const unnamed = {
+      ...baseCase,
+      userIdentity: { ...baseCase.userIdentity, displayLabel: baseCase.userId },
+    };
+    expect(reportQueueItemToInboxItem(report, unnamed).subject.displayLabel).toBe('Report target');
+    expect(reportQueueItemToInboxItem(report, baseCase).subject.displayLabel).toBe('Stored User');
+    expect(
+      reportQueueItemToInboxItem(report, { ...baseCase, guildId: 'other' }).subject.displayLabel
+    ).toBe('Report target');
+  });
+
+  it('keeps a follow-up reporter distinct from the confirmed target and filters unrelated avatars', () => {
+    const target = '910000000000000097';
+    const reporter = '910000000000000098';
+    const avatarUrl = `https://cdn.discordapp.com/avatars/${target}/image.webp`;
+    const other = `https://cdn.discordapp.com/avatars/${reporter}/image.webp`;
+    const row = {
+      ...baseQueueRow,
+      item_type: 'report_thread_attention',
+      report_intake_id: 'report-1',
+      user_id: reporter,
+      user_username: 'Reporter',
+      user_metadata: { avatar_url: other },
+      report_target_user_id: target,
+      target_display_name: 'Reported member',
+      target_avatar_url: avatarUrl,
+    };
+    expect(parseModerationQueueRow(row)?.subject).toEqual({
+      userId: target,
+      displayLabel: 'Reported member',
+      secondaryLabel: `Reporter ${reporter}`,
+      avatarUrl,
+    });
+    expect(
+      parseModerationQueueRow({ ...row, target_avatar_url: other })?.subject.avatarUrl
+    ).toBeNull();
+    expect(parseModerationQueueRow({ ...row, report_target_user_id: null })?.subject).toMatchObject(
+      {
+        userId: null,
+        displayLabel: 'Target not confirmed',
+        avatarUrl: null,
+      }
+    );
+  });
+
   it('converts submitted reports into inbox report items', () => {
     const item = reportQueueItemToInboxItem(baseReport);
 

@@ -1,4 +1,4 @@
-import type { CaseUserIdentity } from '@drasil/contracts';
+import type { ReactNode } from 'react';
 import type { EvidenceSourceRecord } from '@/lib/evidenceSources';
 import { Timestamp } from '@/components/workspace/Timestamp';
 import { WorkspaceIcon } from '@/components/workspace/WorkspaceIcon';
@@ -11,16 +11,23 @@ export function CaseEvidenceRecord({
   member,
   guildId,
   showLabel = true,
+  inReport,
+  single,
+  links,
 }: {
   readonly record: EvidenceSourceRecord;
   readonly confirmedTargetId: string | null;
-  readonly member: Pick<CaseUserIdentity, 'id' | 'displayLabel'>;
+  readonly member: { readonly id: string | null; readonly displayLabel: string };
+  readonly inReport?: boolean;
+  readonly single?: boolean;
+  readonly links?: ReactNode;
   readonly guildId: string;
   readonly showLabel?: boolean;
 }) {
+  const Heading = single ? 'h2' : inReport ? 'h3' : 'h4';
   const preview = record.origin === 'member_preview';
   return (
-    <article className={styles.message}>
+    <article className={styles.message} data-inline={single || undefined}>
       <span className={styles.mark} data-kind={preview ? 'message' : 'report'} aria-hidden="true">
         <WorkspaceIcon
           name={
@@ -35,16 +42,18 @@ export function CaseEvidenceRecord({
       </span>
       <div className={styles.messageBody}>
         <header>
-          {showLabel && <h4>{record.label}</h4>}
-          <span>
-            {record.shared
-              ? 'Saved with case and report'
-              : record.origin === 'case_evidence'
-                ? 'Saved with case'
-                : record.origin === 'report_evidence'
-                  ? 'Submitted with report'
-                  : 'Saved member preview'}
-          </span>
+          {showLabel && <Heading>{record.label}</Heading>}
+          {!inReport && (
+            <span>
+              {record.shared
+                ? 'Saved with case and report'
+                : record.origin === 'case_evidence'
+                  ? 'Saved with case'
+                  : record.origin === 'report_evidence'
+                    ? 'Submitted with report'
+                    : 'Saved member preview'}
+            </span>
+          )}
           <Timestamp value={record.createdAt} prefix="Recorded" />
         </header>
         <EvidenceContent
@@ -54,6 +63,7 @@ export function CaseEvidenceRecord({
           confirmedTargetId={confirmedTargetId}
           memberName={member.displayLabel}
         />
+        {links}
       </div>
     </article>
   );

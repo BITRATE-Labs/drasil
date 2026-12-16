@@ -1,4 +1,5 @@
 'use client';
+import { DiscordText, PersonLink } from '@/components/members/Person';
 import { Timestamp } from '@/components/workspace/Timestamp';
 import {
   conversationReadResultSchema,
@@ -61,6 +62,7 @@ function ConversationReader({
   const [extent, setExtent] = useState({
     earlier: false,
     later: false,
+    hasPages: false,
     sourcePresent: true,
     channelLabel: null as string | null,
     fetchedAt: null as string | null,
@@ -123,6 +125,8 @@ function ConversationReader({
         })
       );
       setExtent((current) => ({
+        // Keep the pager mounted after the final page so keyboard focus stays put.
+        hasPages: current.hasPages || result.earlier || result.later,
         earlier: kind === 'after' ? current.earlier : result.earlier,
         later: kind === 'before' ? current.later : result.later,
         sourcePresent: kind === 'around' ? result.sourcePresent : current.sourcePresent,
@@ -170,7 +174,15 @@ function ConversationReader({
           <h2 tabIndex={-1} ref={heading}>
             Conversation{extent.channelLabel ? ` · #${extent.channelLabel}` : ''}
           </h2>
-          <p>Live channel messages</p>
+          <p>
+            Live channel messages
+            {extent.fetchedAt && (
+              <>
+                {' '}
+                · <Timestamp prefix="Fetched" value={extent.fetchedAt} compact />
+              </>
+            )}
+          </p>
         </div>
         <div className={styles.links}>
           <button type="button" onClick={onBackToSource}>
@@ -182,21 +194,19 @@ function ConversationReader({
         </div>
       </header>
       <div className={styles.extent} aria-live="polite">
-        <p>
-          {window.messages.length} messages loaded
-          {window.messages.length ? (
-            <>
-              {' '}
-              · <Timestamp value={window.messages[0].timestamp} /> –{' '}
-              <Timestamp value={window.messages.at(-1)!.timestamp} />
-            </>
-          ) : null}
-        </p>
-        {extent.fetchedAt ? (
+        {extent.fetchedAt && (
           <p>
-            Fetched <Timestamp value={extent.fetchedAt} />
+            {window.messages.length} {window.messages.length === 1 ? 'message' : 'messages'} loaded
+            {window.messages.length > 1 &&
+              window.messages[0].timestamp !== window.messages.at(-1)?.timestamp && (
+                <>
+                  {' '}
+                  · <Timestamp value={window.messages[0].timestamp} /> to{' '}
+                  <Timestamp value={window.messages.at(-1)!.timestamp} />
+                </>
+              )}
           </p>
-        ) : null}
+        )}
         {status === 'loading' ? (
           <p>Loading conversation…</p>
         ) : status !== 'ready' ? (
@@ -207,37 +217,39 @@ function ConversationReader({
           <p>Loading another page would exceed the 200-message limit. Continue in Discord.</p>
         ) : null}
       </div>
-      <nav className={styles.paging} aria-label="Conversation pages">
-        <button
-          type="button"
-          aria-disabled={!extent.earlier || window.atLimit || status !== 'ready'}
-          onClick={() => {
-            if (extent.earlier && !window.atLimit && status === 'ready') void page('before');
-          }}
-        >
-          Load earlier
-        </button>
-        <button
-          type="button"
-          aria-disabled={!extent.later || window.atLimit || status !== 'ready'}
-          onClick={() => {
-            if (extent.later && !window.atLimit && status === 'ready') void page('after');
-          }}
-        >
-          Load later
-        </button>
-        {status === 'upstream' ? (
+      {(extent.hasPages || status === 'upstream') && (
+        <nav className={styles.paging} aria-label="Conversation pages">
           <button
             type="button"
+            aria-disabled={!extent.earlier || window.atLimit || status !== 'ready'}
             onClick={() => {
-              heading.current?.focus({ preventScroll: true });
-              void page('around');
+              if (extent.earlier && !window.atLimit && status === 'ready') void page('before');
             }}
           >
-            Try again
+            Load earlier
           </button>
-        ) : null}
-      </nav>
+          <button
+            type="button"
+            aria-disabled={!extent.later || window.atLimit || status !== 'ready'}
+            onClick={() => {
+              if (extent.later && !window.atLimit && status === 'ready') void page('after');
+            }}
+          >
+            Load later
+          </button>
+          {status === 'upstream' ? (
+            <button
+              type="button"
+              onClick={() => {
+                heading.current?.focus({ preventScroll: true });
+                void page('around');
+              }}
+            >
+              Try again
+            </button>
+          ) : null}
+        </nav>
+      )}
       <div className={styles.messages} ref={list} tabIndex={0} aria-label="Loaded messages">
         {window.messages.map((message) => (
           <article
@@ -246,11 +258,19 @@ function ConversationReader({
             ref={message.id === source.messageId ? sourceMessage : undefined}
           >
             <header>
-              <strong>{message.authorLabel}</strong>
+              <strong>
+                <PersonLink
+                  guildId={source.guildId}
+                  userId={message.authorId}
+                  label={message.authorLabel}
+                />
+              </strong>
               <Timestamp value={message.timestamp} />
               {message.id === source.messageId ? <span>Source message</span> : null}
             </header>
-            <p className={styles.body}>{message.content}</p>
+            <p className={styles.body}>
+              <DiscordText text={message.content} guildId={source.guildId} />
+            </p>
             {message.attachments.map((attachment) =>
               attachment.url && /^https?:\/\//.test(attachment.url) ? (
                 <a key={attachment.id} href={attachment.url} target="_blank" rel="noreferrer">

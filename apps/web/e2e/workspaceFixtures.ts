@@ -353,7 +353,7 @@ export function workspaceFixtures(options: WorkspaceFixtureOptions = {}) {
       [id.reporter, 'Reporter'],
     ])
       await pool.query(
-        'insert into users(discord_id,username) values($1,$2) on conflict(discord_id) do update set username=EXCLUDED.username',
+        "insert into users(discord_id,username) values($1,$2) on conflict(discord_id) do update set username=EXCLUDED.username,metadata='{}'::jsonb",
         [userId, name]
       );
     await pool.query(

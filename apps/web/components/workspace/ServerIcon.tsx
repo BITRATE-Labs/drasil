@@ -19,7 +19,7 @@ export function ServerIcon({ guild, size }: ServerIconProps) {
       className={styles.icon}
       aria-hidden="true"
       data-size={size}
-      data-tint={palette}
+      data-tint={image ? undefined : palette}
       data-initials={image ? undefined : serverInitials(guild.name)}
     >
       {image && (

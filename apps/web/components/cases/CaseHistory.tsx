@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { DiscordText, PersonLink } from '@/components/members/Person';
 import type { CaseDetail } from '@drasil/contracts';
 import { Timestamp } from '@/components/workspace/Timestamp';
@@ -8,10 +9,12 @@ export function CaseHistory({
   detail,
   actorUserId,
   headingId,
+  contextLink,
 }: {
   readonly detail: CaseDetail;
   readonly actorUserId?: string | null;
   readonly headingId?: string;
+  readonly contextLink?: ReactNode;
 }) {
   const outcomes = [...detail.moderationOutcomes].sort(
     (a, b) =>
@@ -28,6 +31,7 @@ export function CaseHistory({
           {outcomes.length} {outcomes.length === 1 ? 'action' : 'actions'}
         </span>
       </header>
+      {contextLink}
       {outcomes.length ? (
         <ol>
           {outcomes.map((outcome) => (

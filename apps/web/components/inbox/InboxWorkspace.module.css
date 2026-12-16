@@ -170,7 +170,7 @@
 .queueList a {
   display: grid;
   align-items: center;
-  grid-template-columns: minmax(170px, 1fr) minmax(0, 1.5fr) minmax(136px, auto) 16px;
+  grid-template-columns: minmax(250px, 1fr) minmax(0, 1.5fr) minmax(136px, 180px) 16px;
   gap: 20px;
   padding: 17px 12px;
   color: var(--dr-text);
@@ -219,6 +219,21 @@
 .initial[data-kind='report_attention'] {
   color: light-dark(#634886, #d1b8f7);
   background: light-dark(#f1ebfa, #383142);
+}
+.linked {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dr-positive);
+  font-size: 12px;
+}
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .rowSummary {
   font-size: 14px;
@@ -297,99 +312,28 @@
   color: var(--dr-positive);
   font-weight: 600;
 }
-.detail:focus {
+/* Keep the focus cue on the heading when the full review is taller than the pane. */
+.readingPane .detail:focus-visible:has(h1) {
   outline: none;
-}
-.detail:focus-visible {
-  outline: 0;
 }
 .detail:focus-visible h1 {
   box-shadow: -3px 0 var(--dr-positive);
-  padding-inline-start: 10px;
-}
-.record > section[aria-label='Moderation actions'] {
-  border-top: 1px solid var(--dr-line);
-  padding-top: 18px;
-  margin: 24px 0 0;
-}
-.record summary {
-  cursor: pointer;
-}
-.record dd {
-  min-width: 0;
-  overflow-wrap: anywhere;
+  padding-inline-start: 7px;
+  margin-inline-start: -7px;
 }
 .detail > :is(p, section) {
   margin: 20px 24px;
-}
-.record {
-  padding: clamp(18px, 2.4vw, 32px);
-}
-.record > header h1 {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  line-height: 1.25;
-  letter-spacing: -0.03em;
-}
-.record > header details {
-  margin: 8px 0;
-}
-.record > header details summary {
-  cursor: pointer;
 }
 .detail {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.record > header {
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--dr-line);
-  margin-bottom: 20px;
-}
-.record h1 {
-  font-size: 26px;
-  margin: 5px 0;
-}
-.record h2 {
-  font-size: 18px;
-  margin: 18px 0 10px;
-}
-.record h3 {
-  font-size: 15px;
-  margin: 14px 0 8px;
-}
-.record dl {
-  display: grid;
-  grid-template-columns: minmax(100px, auto) 1fr;
-  gap: 6px 16px;
-  margin: 16px 0;
-}
-.record dt,
-.muted {
-  color: var(--dr-muted);
-}
-.record p,
-.record blockquote {
-  white-space: pre-wrap;
-}
-.record blockquote {
-  border-left: 2px solid var(--dr-line);
-  padding-left: 16px;
-  margin: 12px 0;
-}
-.links,
 .actions {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
   margin: 16px 0;
   align-items: start;
-}
-.links a,
-.record a {
-  color: var(--dr-text);
-  text-underline-offset: 3px;
 }
 .empty {
   padding: 20px 10px;
@@ -424,9 +368,6 @@
   .queue {
     padding-inline: 16px;
     max-height: none;
-  }
-  .record dl {
-    grid-template-columns: minmax(80px, auto) 1fr;
   }
   .toolbar {
     gap: 3px;
@@ -514,33 +455,39 @@
   .rowStatus {
     font-size: 11px;
   }
-  .rowStatus[data-pending='true'][data-severity='neutral'] {
-    display: none;
-  }
   .queueList a {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 6px;
-    padding: 15px 6px;
+    grid-template-columns: 32px minmax(0, 1fr);
+    gap: 4px 11px;
+    padding: 13px 6px;
+    align-items: start;
+  }
+  .rowIdentity {
+    grid-column: 1 / -1;
+    align-items: flex-start;
+    gap: 11px;
   }
   .rowIdentity strong {
     font-size: 14px;
-  }
-  .rowIdentity > span:last-child {
-    display: flex;
-    gap: 0 10px;
-    flex-wrap: wrap;
-    align-items: baseline;
+    line-height: 1.35;
   }
   .initial {
-    width: 28px;
-    height: 28px;
-    font-size: 12px;
+    width: 32px;
+    height: 32px;
+    font-size: 13px;
+    margin-top: 2px;
+  }
+  .rowSummary,
+  .rowMeta {
+    padding: 0;
+    grid-column: 2;
   }
   .rowSummary {
-    padding: 0;
+    line-height: 1.45;
   }
   .rowKind {
     font-size: 12px;
+    margin-top: 1px;
+    line-height: 1.4;
   }
 }
 @media (min-width: 1000px) {
@@ -548,17 +495,12 @@
     padding-inline: 18px;
   }
   .workspace[data-selected='true'] .queueList a {
-    padding: 16px 18px;
+    padding: 13px 18px;
   }
   .workspace[data-selected='true'] .parkedRecovery {
     padding-inline: 18px;
   }
 }
-.source {
-  padding: 12px 0;
-  border-bottom: 1px solid var(--dr-line);
-}
-
 .tools {
   border-block: 1px solid var(--dr-line);
   padding: 12px 0;

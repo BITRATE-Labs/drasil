@@ -13,6 +13,7 @@ function fixtureDiscordMessage(args: {
   readonly guildId: string;
   readonly channelId: string;
   readonly id: string;
+  readonly authorId: string;
   readonly authorLabel: string;
   readonly content: string;
   readonly timestamp: string;
@@ -32,7 +33,8 @@ function fixtureSnapshot(guildId: string, detail: CaseDetail): CaseDiscordSnapsh
         guildId,
         channelId: source.channelId,
         id: source.messageId,
-        authorLabel: `${detail.userId} (${detail.userId})`,
+        authorId: detail.userId,
+        authorLabel: detail.userIdentity.displayLabel,
         content:
           'free rewards for early members, claim here before it expires: https://short.example/prize',
         timestamp: detail.latestDetectionAt ?? detail.updatedAt,
@@ -56,7 +58,8 @@ function fixtureSnapshot(guildId: string, detail: CaseDetail): CaseDiscordSnapsh
               guildId,
               channelId,
               id: `${channelId}-message-1`,
-              authorLabel: 'Drasil (bot-1)',
+              authorId: 'bot-1',
+              authorLabel: 'Drasil',
               content: `Opened ${surface.label.toLowerCase()} for ${detail.userId}.`,
               timestamp: detail.createdAt,
             }),
@@ -64,7 +67,8 @@ function fixtureSnapshot(guildId: string, detail: CaseDetail): CaseDiscordSnapsh
               guildId,
               channelId,
               id: `${channelId}-message-2`,
-              authorLabel: 'Fixture Admin (fixture-admin)',
+              authorId: 'fixture-admin',
+              authorLabel: 'Fixture Admin',
               content: 'Reviewing the message context and report details before action.',
               timestamp: detail.updatedAt,
             }),

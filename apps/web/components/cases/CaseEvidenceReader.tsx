@@ -1,19 +1,23 @@
 'use client';
 
-import { memberHeading } from '@/lib/casePresentation';
 import { useId, useState, type MouseEvent, type ReactNode } from 'react';
 import type { CaseDetail, ReportDetail } from '@drasil/contracts';
 import { groupEvidenceSources, type EvidenceSourceGroup } from '@/lib/evidenceSources';
 import { Timestamp } from '@/components/workspace/Timestamp';
-import { CaseEvidenceRecord } from './CaseEvidenceRecord';
+import { EvidenceSource, sourceLabel } from './EvidenceSource';
 import styles from './CaseEvidenceReader.module.css';
+
+export interface ContextJump {
+  readonly headingId: string;
+  readonly sourceId: string;
+}
 
 export interface CaseEvidenceReaderProps {
   readonly detail: CaseDetail;
   readonly report: ReportDetail | null;
   readonly hasStatement?: boolean;
   readonly onOpenConversation?: (source: EvidenceSourceGroup) => void;
-  readonly onContextJump?: (sourceTargetId: string) => void;
+  readonly onContextJump?: (jump: ContextJump | null) => void;
   readonly regions?: readonly {
     readonly id: string;
     readonly label: string;
@@ -38,24 +42,25 @@ export function CaseEvidenceReader({
 }: CaseEvidenceReaderProps) {
   const id = useId();
   const [active, setActive] = useState<string | null>(null);
-  const [returnSource, setReturnSource] = useState<string | null>(null);
   const groups = groupEvidenceSources({ detail, report });
   const sources = groups.map((group, index) => ({
     ...group,
     targetId: `${id}-source-${index}`,
-    label:
-      group.kind === 'recent_member_previews'
-        ? `Recent member previews · ${group.channelId ? `Channel ID ${group.channelId}` : 'Channel not recorded'}`
-        : group.records.length === 1
-          ? group.records[0].label
-          : 'Source message',
+    label: sourceLabel(group),
   }));
   const navigate = (event: MouseEvent<HTMLAnchorElement>): void => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const target = document.getElementById(event.currentTarget.hash.slice(1));
     if (!target) return;
     event.preventDefault();
-    setActive(target.id);
+    if (contextLinks.some((link) => link.id === target.id)) {
+      const source = sources.find((entry) => entry.targetId === active) ?? sources[0];
+      onContextJump?.(source ? { headingId: target.id, sourceId: source.targetId } : null);
+      if (source) setActive(source.targetId);
+    } else {
+      onContextJump?.(null);
+      setActive(target.id);
+    }
     target.scrollIntoView({ block: 'start' });
     target.focus({ preventScroll: true });
   };
@@ -82,11 +87,6 @@ export function CaseEvidenceReader({
       aria-label={region.label}
     >
       {region.content}
-      {returnSource ? (
-        <a className={styles.previewLink} href={`#${returnSource}`} onClick={navigate}>
-          Back to source
-        </a>
-      ) : null}
     </section>
   );
   const count = groups.reduce((total, group) => total + group.records.length, 0);
@@ -116,103 +116,32 @@ export function CaseEvidenceReader({
         {sources.length > 0 && afterRegions.map(renderRegionLink)}
         <div className={styles.contextJumps}>
           {contextLinks.map((link) => (
-            <a
-              key={link.id}
-              href={`#${link.id}`}
-              onClick={(event) => {
-                const sourceTarget =
-                  sources.find((source) => source.targetId === active)?.targetId ??
-                  sources[0]?.targetId;
-                setReturnSource(sourceTarget ?? null);
-                if (sourceTarget) onContextJump?.(sourceTarget);
-                navigate(event);
-              }}
-            >
+            <a key={link.id} href={`#${link.id}`} onClick={navigate}>
               <strong>{link.label}</strong>
               <span>{link.count}</span>
             </a>
           ))}
         </div>
-        {returnSource ? (
-          <a href={`#${returnSource}`} onClick={navigate}>
-            Back to source
-          </a>
-        ) : null}
       </nav>
       <div className={styles.reader}>
         {beforeRegions.map(renderRegion)}
         {sources.map((source) => (
-          <section
+          <EvidenceSource
             key={source.id}
-            aria-label={
-              source.kind === 'saved_source' && source.records.length > 1
-                ? 'Records from one source message'
-                : source.label
+            source={source}
+            targetId={source.targetId}
+            member={detail.userIdentity}
+            guildId={detail.guildId}
+            confirmedTargetId={report?.targetUserId ?? null}
+            onOpenConversation={
+              onOpenConversation &&
+              (() => {
+                onContextJump?.(null);
+                setActive(source.targetId);
+                onOpenConversation(source);
+              })
             }
-          >
-            <header className={styles.sourceHeading}>
-              <div>
-                <h3 id={source.targetId} tabIndex={-1}>
-                  {source.label}
-                </h3>
-                {source.records.length > 1 ? <p>{source.records.length} saved records</p> : null}
-              </div>
-              <div className={styles.sourceLinks}>
-                {source.kind === 'saved_source' &&
-                source.messageId &&
-                source.channelId &&
-                onOpenConversation ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setReturnSource(source.targetId);
-                      onContextJump?.(source.targetId);
-                      onOpenConversation(source);
-                    }}
-                  >
-                    View conversation
-                  </button>
-                ) : null}
-                {source.url ? (
-                  <a href={source.url} target="_blank" rel="noreferrer">
-                    View in Discord<span className={styles.srOnly}> in a new tab</span>
-                  </a>
-                ) : null}
-              </div>
-            </header>
-            {source.kind === 'recent_member_previews' ? (
-              <p className={styles.previewLabel}>
-                {memberHeading(detail.userIdentity.displayLabel, detail.userId)} · saved message
-                previews
-              </p>
-            ) : null}
-            {source.records.map((record) => (
-              <div key={record.id}>
-                <CaseEvidenceRecord
-                  record={record}
-                  confirmedTargetId={
-                    record.shared || record.origin === 'report_evidence'
-                      ? (report?.targetUserId ?? null)
-                      : null
-                  }
-                  member={detail.userIdentity}
-                  guildId={detail.guildId}
-                  showLabel={source.label !== record.label || source.records.length > 1}
-                />
-                {source.kind === 'recent_member_previews' && record.url ? (
-                  <a
-                    className={styles.previewLink}
-                    href={record.url}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    View preview source in Discord
-                    <span className={styles.srOnly}> in a new tab</span>
-                  </a>
-                ) : null}
-              </div>
-            ))}
-          </section>
+          />
         ))}
         {afterRegions.map(renderRegion)}
         {!sources.length && !hasStatement && !regions.length ? (

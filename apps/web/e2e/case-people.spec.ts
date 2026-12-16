@@ -400,6 +400,150 @@ test('only a manual theme change fades and reduced motion switches immediately',
   await expect(root).not.toHaveAttribute('data-theme-fade', /.+/);
 });
 
+async function seedMemberReport(reportId: string) {
+  await fixtures.pool.query(
+    "update users set username='Reed Ash', metadata=$2 where discord_id=$1",
+    [id.member, { avatar_url: avatar }]
+  );
+  await fixtures.pool.query("update users set username='Avery Fields' where discord_id=$1", [
+    id.reporter,
+  ]);
+  await fixtures.pool.query(
+    "update report_intakes set created_at=now()-interval '60 days 2 minutes', updated_at=now()-interval '60 days' where id=$1",
+    [reportId]
+  );
+  await fixtures.pool.query(
+    "update report_intake_evidence set created_at=now()-interval '60 days 1 minute' where intake_id=$1",
+    [reportId]
+  );
+  const statement = `<@${id.member}> offered to sell me a custom avatar in a direct message. I asked them to stop, but they contacted me again today.`;
+  await fixtures.pool.query(
+    "update report_intake_evidence set kind='reporter_text', content=$2 where intake_id=$1 and kind in ('reporter_text','reported_text')",
+    [reportId, statement]
+  );
+  await fixtures.pool.query(
+    "insert into report_intake_evidence (intake_id,kind,content,created_at) values ($1,'candidate_confirmation',$2,now()-interval '60 days')",
+    [reportId, id.member]
+  );
+  return statement;
+}
+
+test('a report without an active case keeps the same member in the queue, evidence and full report', async ({
+  page,
+}, testInfo) => {
+  await fakeImages(page);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.setViewportSize({ width: 1520, height: 944 });
+  await fixtures.pool.query(
+    "update verification_events set status='verified', resolved_at=now() where id=$1",
+    [id.case]
+  );
+  const statement = await seedMemberReport(id.report);
+  await page.goto(
+    `/admin/guild/${id.guild}/inbox?kind=submitted_report&selected=report:${id.report}`
+  );
+  const row = page.locator(`[data-inbox-item="report:${id.report}"]`);
+  const selected = page.getByRole('region', { name: 'Selected inbox item' });
+  await expect(selected.getByRole('heading', { name: 'Reed Ash', exact: true })).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  await expect(selected.locator('header img')).toHaveAttribute('src', avatar);
+  await page.screenshot({ path: testInfo.outputPath('report-review.png'), fullPage: true });
+  const create = selected.getByRole('button', { name: 'Create case', exact: true });
+  await expect(selected.getByRole('link', { name: 'Review linked case' })).toHaveCount(0);
+  await create.click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('apply the configured case role');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(create).toBeFocused();
+  await expect(row).toContainText('Reed Ash');
+  await expect(row).not.toContainText('Avery Fields');
+  await expect(row.locator('time')).toHaveCount(1);
+  await expect(row).toContainText('Stale');
+  await expect(row.locator('img')).toHaveAttribute('src', avatar);
+  const evidence = selected.getByRole('region', { name: 'Report evidence' });
+  await expect(evidence.locator('blockquote')).toContainText('Reed Ash offered');
+  await expect(evidence).toContainText('Reed Ash was confirmed as the reported member.');
+  await evidence.getByRole('button', { name: 'Show original text' }).click();
+  await expect(evidence.locator('blockquote')).toHaveText(statement);
+  await evidence.getByRole('button', { name: 'Show member labels' }).click();
+  const open = evidence.getByRole('button', { name: 'View conversation' });
+  await open.click();
+  const conversation = selected.getByRole('region', { name: 'Channel conversation' });
+  await expect(conversation.getByText(fullSource, { exact: true })).toBeVisible();
+  await expect(
+    conversation.getByRole('link', { name: 'Case member', exact: true }).first()
+  ).toHaveAttribute('href', profile);
+  await expect(conversation).not.toContainText(id.member);
+  await expect(conversation.getByText('1 message loaded', { exact: true })).toBeVisible();
+  await expect(conversation.getByRole('navigation', { name: 'Conversation pages' })).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('report-conversation.png'), fullPage: true });
+  await conversation.getByRole('button', { name: 'Back to source' }).click();
+  await expect(open).toBeFocused();
+  await expect(conversation).toHaveCount(0);
+  await page.getByRole('button', { name: 'Toggle light and dark mode' }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(page.locator('html')).not.toHaveAttribute('data-theme-fade', /.+/);
+  const quote = await evidence.locator('blockquote').boundingBox();
+  const bar = await selected.getByRole('region', { name: 'Moderation actions' }).boundingBox();
+  expect(quote!.y + quote!.height).toBeLessThan(bar!.y);
+  await page.screenshot({ path: testInfo.outputPath('report-mobile.png'), fullPage: true });
+  await page.setViewportSize({ width: 320, height: 800 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole('link', { name: 'Open report', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/reports/${id.report}\\?returnTo=`));
+  await expect(page.getByRole('heading', { name: 'Reed Ash', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open report', exact: true })).toHaveCount(0);
+  await expect(page.locator('article > header img')).toHaveAttribute('src', avatar);
+  await page.getByRole('link', { name: /Back to inbox/ }).click();
+  await expect(selected.getByRole('heading', { name: 'Reed Ash', exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/kind=submitted_report/);
+});
+
+test('a linked report opens its existing case and returns to the filtered review', async ({
+  page,
+}, testInfo) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await fakeImages(page);
+  await seedMemberReport(id.linkedReport);
+  const portrait = `https://cdn.discordapp.com/guilds/${id.guild}/users/${id.member}/avatars/member.png`;
+  await fixtures.pool.query('update verification_events set metadata=$1 where id=$2', [
+    { user_snapshot: { avatar_url: portrait, display_name: 'Reed Ash' } },
+    id.case,
+  ]);
+  await page.setViewportSize({ width: 1520, height: 944 });
+  await page.goto(`/admin/guild/${id.guild}/inbox?kind=submitted_report`);
+  const selected = page.getByRole('region', { name: 'Selected inbox item' });
+  const link = page.locator(`[data-inbox-item="report:${id.linkedReport}"]`);
+  await link.click();
+  await expect(link).toHaveAttribute('aria-current', 'true');
+  await expect(selected.locator('h1 a')).toHaveAttribute('href', profile);
+  await expect(selected.locator('blockquote')).toContainText('Reed Ash offered');
+  await expect(link.locator('img')).toHaveAttribute('src', portrait);
+  await expect(selected.locator('header img')).toHaveAttribute('src', portrait);
+  await expect(selected.getByRole('button', { name: /^(Open|Create) case$/ })).toHaveCount(0);
+  const review = selected
+    .getByRole('region', { name: 'Moderation actions' })
+    .getByRole('link', { name: 'Review linked case' });
+  await expect(review).toBeVisible();
+  await expect(selected.getByRole('link', { name: /linked case/i })).toHaveCount(1);
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({ path: testInfo.outputPath('linked-report.png'), fullPage: true });
+  await review.click();
+  await expect(page).toHaveURL(new RegExp(`/cases/${id.case}\\?returnTo=`));
+  await expect(page.getByRole('region', { name: 'Case decisions' })).toBeVisible();
+  await expect(page.locator('article > header h1 a')).toHaveAttribute('href', profile);
+  await expect(page.locator('article > header img')).toHaveAttribute('src', portrait);
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({ path: testInfo.outputPath('linked-case.png'), fullPage: true });
+  await page.getByRole('link', { name: /Back to inbox/ }).click();
+  await expect(link).toHaveAttribute('aria-current', 'true');
+  await expect(page).toHaveURL(/kind=submitted_report/);
+  await expect(selected.locator('blockquote')).toContainText('Reed Ash offered');
+  await page.getByRole('link', { name: 'Open report', exact: true }).click();
+  await expect(page.locator('article > header img')).toHaveAttribute('src', portrait);
+});
+
 test('reporter IDs stay folded and can be copied without opening a profile', async ({
   page,
   context,

@@ -19,7 +19,7 @@ export const inboxKindLabels: Record<ModerationInboxItemKind, string> = {
   support_attention: 'Support reply',
   pending_screening: 'Pending screening',
 };
-function itemLabel(item: ModerationInboxItem): string {
+export function itemLabel(item: ModerationInboxItem): string {
   if (item.kind !== 'support_attention') return inboxKindLabels[item.kind];
   switch (item.sourceMetadata?.subtype) {
     case 'quarantine_breach':
@@ -70,10 +70,27 @@ export function InboxQueue({ guildId, items, location, onSelect }: InboxQueuePro
             const name = item.subject.displayLabel;
             const userId = item.subject.userId;
             const label = memberHeading(name, userId);
+            const linked =
+              item.kind === 'submitted_report' &&
+              item.links.some((link) => link.label === 'Linked case');
+            const breach = item.sourceMetadata?.subtype === 'quarantine_breach';
+            const status = recordLabel(item.statusLabel);
+            const repeated =
+              status.toLowerCase() === itemLabel(item).toLowerCase() ||
+              (item.kind === 'case' && item.statusLabel === 'pending') ||
+              (item.kind === 'submitted_report' && item.statusLabel === 'submitted');
+            // Reply and alert times can be missing or far older than their queue update.
+            const showUpdate =
+              item.updatedAt &&
+              (!date.value ||
+                (item.kind !== 'submitted_report' &&
+                  item.kind !== 'case' &&
+                  Math.abs(Date.parse(item.updatedAt) - Date.parse(date.value)) >= 60_000));
             return (
               <li key={item.id}>
                 <a
                   data-inbox-item={item.id}
+                  data-kind={item.kind}
                   aria-current={item.id === location.selectedItemId ? 'true' : undefined}
                   href={`/admin/guild/${encodeURIComponent(guildId)}/inbox?${serializeInboxLocation({ ...location, selectedItemId: item.id, trackedRequestId: null })}`}
                   onClick={(event) => {
@@ -108,37 +125,39 @@ export function InboxQueue({ guildId, items, location, onSelect }: InboxQueuePro
                   </span>
                   <span className={styles.rowSummary}>
                     {item.summary ? (
-                      <DiscordText text={item.summary} inlineOnly />
-                    ) : item.kind === 'submitted_report' &&
-                      item.links.some((link) => link.label === 'Linked case') ? (
-                      'Linked to a case'
+                      <DiscordText
+                        text={item.summary}
+                        member={userId ? { id: userId, displayLabel: label } : undefined}
+                        inlineOnly
+                      />
+                    ) : linked ? (
+                      <span className={styles.linked}>
+                        <WorkspaceIcon name="list" size={13} /> Linked to a case
+                      </span>
                     ) : null}
                   </span>
                   <span className={styles.rowMeta}>
-                    <span
-                      className={styles.rowStatus}
-                      data-pending={item.statusLabel === 'pending'}
-                      data-severity={
-                        item.sourceMetadata?.subtype === 'quarantine_breach'
-                          ? 'danger'
-                          : item.stale
-                            ? 'warning'
-                            : 'neutral'
-                      }
-                    >
-                      {item.stale ? 'Stale' : recordLabel(item.statusLabel)}
-                    </span>
-                    <span className={styles.rowDate}>
+                    {!repeated && (
+                      <span
+                        className={styles.rowStatus}
+                        data-severity={breach ? 'danger' : undefined}
+                      >
+                        {status}
+                      </span>
+                    )}
+                    {item.stale && (
+                      <span className={styles.rowStatus} data-severity="warning">
+                        Stale
+                      </span>
+                    )}
+                    <span className={date.value || !showUpdate ? styles.rowDate : styles.srOnly}>
                       <Timestamp compact prefix={date.label} value={date.value} />
                     </span>
-                    {item.updatedAt &&
-                    item.updatedAt !== date.value &&
-                    (!date.value ||
-                      Math.abs(Date.parse(item.updatedAt) - Date.parse(date.value)) >= 60_000) ? (
+                    {showUpdate && (
                       <span className={styles.rowDate}>
                         <Timestamp compact prefix="Queue updated" value={item.updatedAt} />
                       </span>
-                    ) : null}
+                    )}
                   </span>
                   <span className={styles.rowArrow}>
                     <WorkspaceIcon name="chevron" size={16} />

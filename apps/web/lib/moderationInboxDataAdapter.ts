@@ -1,3 +1,4 @@
+import { reportTargetColumns, savedReportTarget, type ReportTargetRow } from './reportTarget';
 import { reportIntakeStatusLabel } from '@drasil/contracts';
 import {
   getAttentionCleanupSource,
@@ -32,10 +33,9 @@ export interface ModerationInboxDataAdapter {
   listInboxItems(guildId: string): Promise<ModerationInboxItem[]>;
 }
 
-export interface ModerationQueueRow {
+export interface ModerationQueueRow extends ReportTargetRow {
   attention_cleanup_pending?: boolean;
   id: string;
-  server_id: string;
   user_id: string;
   item_type: string;
   verification_event_id: string | null;
@@ -355,10 +355,11 @@ export function reportQueueItemToInboxItem(
     subject: {
       userId: item.targetUserId,
       displayLabel:
-        member?.displayLabel ??
+        (member?.displayLabel !== item.targetUserId ? member?.displayLabel : null) ??
+        (item.targetUserId ? item.targetDisplayName : null) ??
         (item.targetUserId ? `Target ${item.targetUserId}` : 'Unknown report target'),
       secondaryLabel: `Reporter ${item.reporterId}`,
-      avatarUrl: member?.avatarUrl ?? null,
+      avatarUrl: member?.avatarUrl ?? (item.targetUserId ? item.targetAvatarUrl : null) ?? null,
     },
     title: 'Submitted report',
     summary: item.summary,
@@ -459,6 +460,7 @@ export function parseModerationQueueRow(
         ? row.verification_event_id
         : (row.report_intake_id ?? row.verification_event_id ?? row.source_thread_id ?? row.id);
   if (!sourceId) return null;
+  const target = savedReportTarget(row, row.report_target_user_id ?? null, row.report_metadata);
   const recoverySummary =
     metadata.reporter_delivery_failure === 'history_ambiguous'
       ? 'Report card recovery blocked: more than one message matches. Review the report thread.'
@@ -523,10 +525,10 @@ export function parseModerationQueueRow(
         ? {
             userId: row.report_target_user_id ?? null,
             displayLabel: row.report_target_user_id
-              ? `Target ${row.report_target_user_id}`
+              ? (target.targetDisplayName ?? `Target ${row.report_target_user_id}`)
               : 'Target not confirmed',
             secondaryLabel: `Reporter ${row.user_id}`,
-            avatarUrl: null,
+            avatarUrl: target.targetAvatarUrl,
           }
         : subjectFromQueueRow(row),
     title: response ? 'Automatic response needs review' : queueTitle(kind, row.item_type),
@@ -609,6 +611,7 @@ export class PostgresModerationInboxDataAdapter implements ModerationInboxDataAd
            sm.discord_member_pending_since,
            sm.discord_member_pending_last_checked_at,
            ri.confirmed_target_user_id as report_target_user_id,
+           ${reportTargetColumns},
            ri.status as report_status,
            ri.summary as report_summary,
            ri.metadata as report_metadata,
@@ -620,6 +623,7 @@ export class PostgresModerationInboxDataAdapter implements ModerationInboxDataAd
          left join report_intakes ri on ri.id = mqi.report_intake_id and ri.server_id = mqi.server_id
          left join server_members sm on sm.server_id = mqi.server_id and sm.user_id = mqi.user_id
          left join users u on u.discord_id = mqi.user_id
+         left join users target on target.discord_id = ri.confirmed_target_user_id
          left join servers s on s.guild_id = mqi.server_id
          where mqi.server_id = $1
          order by mqi.updated_at asc nulls last`,

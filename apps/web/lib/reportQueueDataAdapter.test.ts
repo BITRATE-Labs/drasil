@@ -82,6 +82,59 @@ describe('reportQueueDataAdapter', () => {
     );
   });
 
+  it('keeps the confirmed target on old reports without an active case', () => {
+    const member = '910000000000000098';
+    const avatarUrl = `https://cdn.discordapp.com/avatars/${member}/picture.png`;
+    const row = {
+      ...baseRow,
+      confirmed_target_user_id: member,
+      target_display_name: 'Reed Ash',
+      target_avatar_url: avatarUrl,
+    };
+    expect(reportQueueItemToInboxItem(parseReportQueueRow(row)).subject).toMatchObject({
+      userId: member,
+      displayLabel: 'Reed Ash',
+      avatarUrl,
+    });
+    expect(
+      parseReportQueueRow({ ...row, target_avatar_url: 'not a URL' }).targetAvatarUrl
+    ).toBeNull();
+    expect(
+      parseReportQueueRow({
+        ...row,
+        target_avatar_url: `https://cdn.discordapp.com/guilds/910000000000000077/users/${member}/avatars/member.png`,
+      }).targetAvatarUrl
+    ).toBeNull();
+    expect(parseReportQueueRow({ ...row, confirmed_target_user_id: null })).toMatchObject({
+      targetDisplayName: null,
+      targetAvatarUrl: null,
+    });
+  });
+
+  it('uses a saved portrait only for a confirmed candidate from this server', () => {
+    const member = '910000000000000098';
+    const avatarUrl = `https://cdn.discordapp.com/avatars/${member}/photo.png`;
+    const saved = { serverId: baseRow.server_id, discordUserId: member, avatarUrl };
+    const row = {
+      ...baseRow,
+      confirmed_target_user_id: member,
+      metadata: { candidate_suggestions: [null, saved] },
+    };
+    expect(parseReportQueueRow(row).targetAvatarUrl).toBe(avatarUrl);
+    expect(parseReportDetailRows({ ...row, closed_at: null }, []).targetAvatarUrl).toBe(avatarUrl);
+    expect(
+      parseReportQueueRow({ ...row, confirmed_target_user_id: null }).targetAvatarUrl
+    ).toBeNull();
+    for (const rejected of [
+      { ...saved, discordUserId: baseRow.reporter_id },
+      { ...saved, serverId: 'other-server' },
+      { ...saved, avatarUrl: 'https://example.org/photo.png' },
+    ]) {
+      const metadata = { candidate_suggestions: [rejected] };
+      expect(parseReportQueueRow({ ...row, metadata }).targetAvatarUrl).toBeNull();
+    }
+  });
+
   it('omits open-case when a submitted report already has a linked case', () => {
     const report = parseReportQueueRow(
       { ...baseRow, latest_case_id: 'case-1' },

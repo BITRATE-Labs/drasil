@@ -123,8 +123,8 @@ export function groupEvidenceSources({
   detail,
   report,
 }: {
-  readonly detail: CaseDetail;
-  readonly report: ReportDetail | null;
+  readonly detail?: CaseDetail;
+  readonly report: { readonly evidence: readonly ReportDetail['evidence'][number][] } | null;
 }): readonly EvidenceSourceGroup[] {
   const groups = new Map<string, EvidenceSourceGroup>();
   const add = (
@@ -150,7 +150,7 @@ export function groupEvidenceSources({
       records: [...(existing?.records ?? []), record],
     });
   };
-  for (const item of detail.messageContext.filter((item) => item.isSource)) {
+  for (const item of detail?.messageContext.filter((item) => item.isSource) ?? []) {
     add(
       {
         id: `preview:${item.id}`,
@@ -170,7 +170,7 @@ export function groupEvidenceSources({
     );
   }
   const reportItems = new Map(report?.evidence.map((item) => [item.id, item]));
-  for (const item of detail.evidenceItems) {
+  for (const item of detail?.evidenceItems ?? []) {
     const counterpart = reportItems.get(item.id);
     const shared = !!counterpart && sameEvidence(item, counterpart);
     if (shared) reportItems.delete(item.id);
@@ -210,7 +210,7 @@ export function groupEvidenceSources({
       messageIdentity(item.sourceMessageUrl)
     );
   }
-  for (const item of detail.messageContext.filter((item) => !item.isSource)) {
+  for (const item of detail?.messageContext.filter((item) => !item.isSource) ?? []) {
     add(
       {
         id: `preview:${item.id}`,
