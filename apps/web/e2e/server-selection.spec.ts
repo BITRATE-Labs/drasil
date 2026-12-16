@@ -222,6 +222,34 @@ test('only ready server tiles request banners and a missing image leaves the Inb
   expect(directoryCalls()).toBe(1);
 });
 
+test('an invalid server bookmark returns to server selection without a Discord lookup', async ({
+  page,
+}) => {
+  const server = '/admin/guild/retired-server';
+  const paths = [
+    'history',
+    'setup',
+    'operations',
+    'inbox',
+    `members/${id.member}`,
+    `cases/${id.case}/message-cleanup/${id.case}`,
+  ];
+  for (const path of paths) {
+    const response = await page.goto(`${server}/${path}`);
+    expect(response?.status()).toBeLessThan(500);
+    await expect(page.getByRole('heading', { name: 'Server access required' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Choose a server' })).toHaveAttribute(
+      'href',
+      '/admin'
+    );
+    await expect(page.getByRole('navigation', { name: 'Workspace' })).toHaveCount(0);
+  }
+  const profile = await page.request.get(`/api${server}/members/${id.member}`);
+  expect(profile.status()).toBe(403);
+  expect(await profile.json()).toEqual({ code: 'access_denied' });
+  expect(fixtures.calls).toEqual([]);
+});
+
 test('repeat visits reuse navigation but never grant access, and refresh reads Discord again', async ({
   page,
 }) => {

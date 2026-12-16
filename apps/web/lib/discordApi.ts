@@ -371,8 +371,12 @@ export async function fetchBotMessagePage(
   if (before) params.set('before', before);
   return fetchBotJson(`/channels/${channelId}/messages?${params.toString()}`);
 }
+export function isDiscordId(id: string): boolean {
+  return /^\d{17,20}$/.test(id);
+}
+
 function assertDiscordId(id: string): void {
-  if (!/^\d{17,20}$/.test(id)) throw new Error('Invalid Discord ID.');
+  if (!isDiscordId(id)) throw new Error('Invalid Discord ID.');
 }
 
 /** Exactly one source-centered page. Snapshot callers retain their recent-history API. */

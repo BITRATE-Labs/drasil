@@ -1,11 +1,17 @@
 // Explicit legacy test-build boundary. Never imported by the release build.
 import { fixtureGuildResources, fixtureGuilds } from '@/lib/e2eFixtures';
 import {
+  isDiscordId as isRealDiscordId,
   type DiscordGuildResources,
   type DiscordGuildSummary,
   type DiscordUser,
 } from '../../lib/discordApi';
 export * from '../../lib/discordApi';
+
+// Only the legacy browser build accepts these named server fixtures.
+export function isDiscordId(id: string): boolean {
+  return isRealDiscordId(id) || fixtureGuilds().some((server) => server.id === id);
+}
 
 export async function fetchDiscordGuilds(_accessToken: string): Promise<DiscordGuildSummary[]> {
   return fixtureGuilds();

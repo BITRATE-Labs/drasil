@@ -3,7 +3,7 @@ import {
   BotGuildAccessDeniedError,
   loadFreshGuildAuthority,
 } from './application/adapters/authority';
-import { DiscordApiError, fetchDiscordUser } from './discordApi';
+import { DiscordApiError, fetchDiscordUser, isDiscordId } from './discordApi';
 import { canManageGuild } from './discordPermissions';
 import { recordReadDependency } from './readDiagnostics';
 import { withReadRequestContext } from './readRequestContext';
@@ -31,6 +31,7 @@ export async function loadWorkspaceAccess(
 ): Promise<WorkspaceAccessResult> {
   if (!session || !token || session.expiresAt <= Date.now() || token.expiresAt <= Date.now())
     return { kind: 'authentication_required' };
+  if (!isDiscordId(guildId)) return { kind: 'access_denied' };
   return withReadRequestContext({ operation: 'selected_workspace_read' }, async () => {
     let source: 'identity' | undefined = 'identity';
     try {

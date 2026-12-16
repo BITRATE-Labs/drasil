@@ -32,7 +32,8 @@ function Notice({
   );
 }
 
-async function DirectoryResult<T>({ returnTo, load, children }: DirectoryProps<T>) {
+// Routes that must resolve notFound() before streaming can use this boundary directly.
+export async function DirectoryResult<T>({ returnTo, load, children }: DirectoryProps<T>) {
   let result: T;
   try {
     result = await load();

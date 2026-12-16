@@ -749,7 +749,6 @@ export class SetupDashboardService {
     session: AdminSession,
     token: DiscordTokenSession
   ): Promise<DiscordGuildSummary> {
-    if (!/^[A-Za-z0-9_-]+$/.test(guildId)) throw new GuildAccessDeniedError();
     const access = await loadWorkspaceAccess(guildId, session, token);
     if (access.kind === 'authentication_required')
       throw new DiscordApiError(401, 'Sign in again to check access.');

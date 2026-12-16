@@ -2,6 +2,7 @@ import type { CaseUserIdentity, MemberProfile } from '@drasil/contracts';
 import {
   fetchDiscordAccount,
   fetchDiscordGuildMember,
+  isDiscordId,
   discordAvatarUrl,
   DiscordApiError,
   type DiscordGuildMember,
@@ -124,7 +125,7 @@ export type PersonResult =
   | { kind: 'not_found' | 'unavailable' };
 
 export async function loadDiscordPerson(guildId: string, userId: string): Promise<PersonResult> {
-  if (![guildId, userId].every((value) => /^\d{17,20}$/.test(value))) return { kind: 'not_found' };
+  if (![guildId, userId].every(isDiscordId)) return { kind: 'not_found' };
   const history = await createMemberProfileDataAdapter().getMemberProfile(guildId, userId);
   if (
     history &&

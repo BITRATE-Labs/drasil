@@ -29,9 +29,10 @@ vi.mock('@/lib/moderationWorkspaceDataAdapter', () => ({
 }));
 import { DiscordApiError } from '@/lib/discordApi';
 import { GET } from './route';
+const guildId = '910000000000000043';
 const request = () =>
-  GET(new NextRequest('https://drasil.example/api/admin/guild/guild-1/inbox/case:case-1'), {
-    params: Promise.resolve({ guildId: 'guild-1', itemId: 'case:case-1' }),
+  GET(new NextRequest(`https://drasil.example/api/admin/guild/${guildId}/inbox/case:case-1`), {
+    params: Promise.resolve({ guildId, itemId: 'case:case-1' }),
   });
 beforeEach(() => {
   vi.resetAllMocks();
@@ -40,10 +41,10 @@ beforeEach(() => {
   state.token.mockResolvedValue({ accessToken: 'token', expiresAt: Date.now() + 60000 });
   state.identity.mockResolvedValue({ id: 'admin', username: 'Admin' });
   state.directory.mockRejectedValue(new ReadDependencyUnavailableError({}));
-  state.guild.mockResolvedValue({ id: 'guild-1', name: 'Selected server', owner_id: 'other' });
+  state.guild.mockResolvedValue({ id: guildId, name: 'Selected server', owner_id: 'other' });
   state.member.mockResolvedValue({ user: { id: 'admin' }, roles: ['staff'] });
   state.roles.mockResolvedValue([
-    { id: 'guild-1', permissions: '32' },
+    { id: guildId, permissions: '32' },
     { id: 'staff', permissions: '0' },
   ]);
   state.adapter.mockReturnValue({ getInboxItemDetail: state.detail });
@@ -73,7 +74,7 @@ it('uses live identity and selected authority even when guild enumeration fails'
   expect(state.directory).not.toHaveBeenCalled();
   expect(state.adapter).toHaveBeenCalledWith(
     expect.objectContaining({
-      guildId: 'guild-1',
+      guildId,
       userId: 'admin',
       permissions: '32',
       roleIds: ['staff'],
@@ -98,17 +99,17 @@ it.each([
   ['moderate members only', '1099511627776', false, 403],
 ] as const)('uses fresh %s admission', async (_label, permissions, owner, status) => {
   state.guild.mockResolvedValue({
-    id: 'guild-1',
+    id: guildId,
     name: 'Selected server',
     owner_id: owner ? 'admin' : 'other',
   });
-  state.roles.mockResolvedValue([{ id: 'guild-1', permissions }]);
+  state.roles.mockResolvedValue([{ id: guildId, permissions }]);
   expect((await request()).status).toBe(status);
   if (status === 403) expect(state.adapter).not.toHaveBeenCalled();
 });
 it('refreshes permissions each request and denies removed grants', async () => {
   expect((await request()).status).toBe(404);
-  state.roles.mockResolvedValue([{ id: 'guild-1', permissions: '0' }]);
+  state.roles.mockResolvedValue([{ id: guildId, permissions: '0' }]);
   expect((await request()).status).toBe(403);
   expect(state.identity).toHaveBeenCalledTimes(2);
   expect(state.guild).toHaveBeenCalledTimes(2);
@@ -155,7 +156,7 @@ it('returns real404 only after successful authority and sets no-store', async ()
   expect(await response.json()).toMatchObject({ code: 'not_found' });
   expect(response.headers.get('Cache-Control')).toBe('private, no-store');
   expect(state.detail).toHaveBeenCalledExactlyOnceWith({
-    guildId: 'guild-1',
+    guildId,
     itemId: 'case:case-1',
   });
 });
