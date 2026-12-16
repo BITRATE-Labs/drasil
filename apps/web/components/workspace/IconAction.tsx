@@ -1,7 +1,7 @@
 'use client';
 
-import { Button } from '@bitrate-labs/design-system/ui/button';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@bitrate-labs/design-system/ui/tooltip';
+import { IconButton } from '@/components/ui/button';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { WorkspaceIcon, type WorkspaceIconName } from './WorkspaceIcon';
 import styles from './IconAction.module.css';
 
@@ -22,22 +22,20 @@ export function IconAction({
   // A portaled tooltip lives below a native modal and consumes its first Escape.
   if (inDialog)
     return (
-      <Button
+      <IconButton
         type="button"
-        variant="ghost"
-        size="icon-sm"
         title={label}
         aria-label={label}
         className={classes}
         onClick={onClick}
       >
         <WorkspaceIcon name={icon} size={16} />
-      </Button>
+      </IconButton>
     );
   return (
     <Tooltip>
       <TooltipTrigger
-        render={<Button type="button" variant="ghost" size="icon-sm" />}
+        render={<IconButton type="button" />}
         className={classes}
         aria-label={label}
         onClick={onClick}

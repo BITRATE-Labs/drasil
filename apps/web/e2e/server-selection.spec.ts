@@ -368,6 +368,21 @@ test('opening the switcher above a long case keeps the entire menu in view', asy
   await expect(action).toBeVisible();
 });
 
+test('a malformed server list leaves the inbox open and supports retry', async ({ page }) => {
+  await prepare(page);
+  await page.route(
+    '**/api/admin/servers',
+    (route) => route.fulfill({ json: [{ id: id.foreignGuild }] }),
+    { times: 1 }
+  );
+  await page.goto(inbox);
+  await trigger(page).click();
+  await expect(popup(page).getByRole('alert')).toContainText('Couldn’t load servers');
+  await popup(page).getByRole('button', { name: 'Try again' }).click();
+  await expect(popup(page).getByRole('link', { name: alternate })).toBeVisible();
+  await expect(page).toHaveURL(inbox);
+});
+
 test('mobile switcher fits in the viewport, keeps the inbox on failure and can retry', async ({
   page,
 }, testInfo) => {

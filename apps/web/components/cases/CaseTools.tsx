@@ -6,7 +6,7 @@ import {
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
-} from '@bitrate-labs/design-system/ui/accordion';
+} from '@/components/ui/accordion';
 import { WorkspaceIcon } from '@/components/workspace/WorkspaceIcon';
 import type { CaseWorkspaceData } from '@/lib/moderationWorkspaceTypes';
 import type { WorkspaceActions, WorkspaceMutation } from '@/lib/workspaceActionTypes';

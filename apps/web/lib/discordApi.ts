@@ -168,7 +168,20 @@ export async function fetchDiscordGuilds(accessToken: string): Promise<DiscordGu
     { headers: { authorization: `Bearer ${accessToken}` }, cache: 'no-store' },
     async (response) => {
       const guilds = await readDiscordJson<DiscordGuildSummary[]>(response);
-      if (!Array.isArray(guilds)) throw new ReadDependencyUnavailableError({});
+      if (
+        !Array.isArray(guilds) ||
+        !guilds.every(
+          (guild) =>
+            typeof guild?.id === 'string' &&
+            isDiscordId(guild.id) &&
+            (guild.icon == null || typeof guild.icon === 'string') &&
+            typeof guild.name === 'string' &&
+            guild.name.trim() &&
+            (guild.owner == null || typeof guild.owner === 'boolean') &&
+            (guild.permissions == null || typeof guild.permissions === 'string')
+        )
+      )
+        throw new ReadDependencyUnavailableError({});
       return guilds;
     },
     { operation: 'list_guilds' }

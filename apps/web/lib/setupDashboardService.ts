@@ -748,7 +748,7 @@ export class SetupDashboardService {
     guildId: string,
     session: AdminSession,
     token: DiscordTokenSession
-  ): Promise<DiscordGuildSummary> {
+  ): Promise<DiscordGuildSummary & { readonly botAccessMissing?: true }> {
     const access = await loadWorkspaceAccess(guildId, session, token);
     if (access.kind === 'authentication_required')
       throw new DiscordApiError(401, 'Sign in again to check access.');
@@ -756,7 +756,10 @@ export class SetupDashboardService {
     if (access.kind === 'unavailable') {
       // Without an installed bot, these pages previously relied on the live OAuth list.
       // Never use the navigation cache, or retry a member denial through a second path.
-      if (access.botAccessMissing) return this.assertCanManageGuild(guildId, token.accessToken);
+      if (access.botAccessMissing) {
+        const guild = await this.assertCanManageGuild(guildId, token.accessToken);
+        return { ...guild, botAccessMissing: true };
+      }
       throw new ReadDependencyUnavailableError({ retryAfterSeconds: access.retryAfterSeconds });
     }
     return {

@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { notFound } from 'next/navigation';
+import { DirectoryResult, directorySignIn } from '@/app/admin/ServerDirectory';
+import { notFound, redirect } from 'next/navigation';
 import { MemberProfileView } from '@/components/members/MemberProfileView';
 import { PersonContents } from '@/components/members/Person';
 import { WorkspaceShell } from '@/components/workspace/WorkspaceShell';
 import { WorkspaceAccessFailure } from '@/components/workspace/WorkspaceReadFailure';
-import { loadWorkspaceRoute } from '@/lib/workspaceRouteData';
+import { getCurrentAdminSession, getCurrentDiscordToken } from '@/lib/session';
+import { createSetupDashboardService } from '@/lib/setupDashboardService';
 import { memberPath } from '@/lib/memberCard';
 import { loadDiscordPerson } from '@/lib/memberDirectory';
 import {
@@ -20,46 +22,55 @@ type PageProps = {
 
 export default async function MemberProfilePage({ params }: PageProps) {
   const { guildId, userId } = await params;
-  const access = await loadWorkspaceRoute(guildId, memberPath(guildId, userId));
-  if (access.kind !== 'ready') return <WorkspaceAccessFailure code={access.kind} />;
-  const { session, guild } = access;
-  const person = await loadDiscordPerson(guildId, userId);
-  if (person.kind === 'not_found') notFound();
-  if (person.kind !== 'ready') return <WorkspaceAccessFailure code="unavailable" />;
-  if (!person.history)
-    return (
-      <WorkspaceShell
-        guildId={guildId}
-        guildName={guild.name}
-        currentPage="history"
-        guildIcon={guild.icon}
-        sessionUsername={session.username}
-        sessionAvatarUrl={session.avatarUrl}
-      >
-        <PersonContents person={person.card} />
-      </WorkspaceShell>
-    );
-  const profile = {
-    ...person.history,
-    identity: person.card.identity,
-  };
-
+  const path = memberPath(guildId, userId);
+  const [session, token] = await Promise.all([getCurrentAdminSession(), getCurrentDiscordToken()]);
+  if (!session || !token) redirect(directorySignIn(path));
   return (
-    <MemberProfileView
-      guildId={guildId}
-      guildName={guild.name}
-      manualFlagRequestId={randomUUID()}
-      openCaseRequestId={randomUUID()}
-      profile={profile}
-      currentPresence={person.card.presenceState}
-      bannerUrl={person.card.bannerUrl}
-      queueDetectionAccountingAction={queueDetectionAccountingAction}
-      queueMemberManualFlagAction={queueMemberManualFlagAction}
-      queueMemberOpenCaseAction={queueMemberOpenCaseAction}
-      queueObservedDetectionUndoAction={queueObservedDetectionUndoAction}
-      guildIcon={guild.icon}
-      sessionUsername={session.username}
-      sessionAvatarUrl={session.avatarUrl}
-    />
+    <DirectoryResult
+      returnTo={path}
+      load={() => createSetupDashboardService().getPageGuild(guildId, session, token)}
+    >
+      {async (guild) => {
+        const person = await loadDiscordPerson(
+          guildId,
+          userId,
+          guild.botAccessMissing ? 'history' : 'live'
+        );
+        if (person.kind === 'not_found') notFound();
+        if (person.kind !== 'ready') return <WorkspaceAccessFailure code="unavailable" />;
+        const workspace = {
+          guildId,
+          guildName: guild.name,
+          guildIcon: guild.icon,
+          sessionUsername: session.username,
+          sessionAvatarUrl: session.avatarUrl,
+        };
+        if (!person.history)
+          return (
+            <WorkspaceShell {...workspace} currentPage="history">
+              <PersonContents person={person.card} />
+            </WorkspaceShell>
+          );
+        const actions = guild.botAccessMissing
+          ? {}
+          : {
+              manualFlagRequestId: randomUUID(),
+              openCaseRequestId: randomUUID(),
+              queueDetectionAccountingAction,
+              queueMemberManualFlagAction,
+              queueMemberOpenCaseAction,
+              queueObservedDetectionUndoAction,
+            };
+        return (
+          <MemberProfileView
+            {...workspace}
+            {...actions}
+            profile={{ ...person.history, identity: person.card.identity }}
+            currentPresence={person.card.presenceState}
+            bannerUrl={person.card.bannerUrl}
+          />
+        );
+      }}
+    </DirectoryResult>
   );
 }

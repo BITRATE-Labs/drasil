@@ -291,6 +291,23 @@ test('exact mentions work with no cases, while access and unknown people stay sc
   expect((await page.request.get('/api' + profile)).status()).toBe(401);
 });
 
+test('saved member history stays read-only without the bot and requires current access', async ({
+  page,
+}) => {
+  await recordBan();
+  fixtures.setProviderFailure('guild', 404);
+  await page.goto(profile);
+  await expect(page.getByText('Ban recorded · Current membership unavailable')).toBeVisible();
+  await expect(
+    page.locator('form[action]').filter({ hasText: /Flag User|Open Case|False positive|Undo/i })
+  ).toHaveCount(0);
+  expect(fixtures.calls.some((call) => call.endsWith('/' + id.member))).toBe(false);
+  fixtures.setServers([]);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Server access required' })).toBeVisible();
+  await expect(page.getByText(/Ban recorded/)).toHaveCount(0);
+});
+
 test('a saved ban remains visible while only live membership enables member actions', async ({
   page,
 }) => {

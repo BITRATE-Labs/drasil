@@ -195,6 +195,8 @@ export function PersonMatch({ query, guildId }: { query: string; guildId: string
   ) : null;
 }
 
+const profileUnavailable = 'Could not load this profile.';
+
 function PersonPanel({
   guildId,
   userId,
@@ -228,7 +230,7 @@ function PersonPanel({
               ? 'No member or activity found for this account on this server.'
               : result.status === 401 || result.status === 403
                 ? 'You no longer have access to this server.'
-                : 'Could not load this profile.'
+                : profileUnavailable
           );
           return;
         }
@@ -237,7 +239,7 @@ function PersonPanel({
           throw new Error('Profile mismatch');
         if (!controller.signal.aborted) setPerson(card);
       } catch {
-        if (!controller.signal.aborted) setError('Could not load this profile.');
+        if (!controller.signal.aborted) setError(profileUnavailable);
       }
     }
     void read();
@@ -266,6 +268,11 @@ function PersonPanel({
       ) : error ? (
         <div className={styles.notice}>
           <p role="alert">{error}</p>
+          {error === profileUnavailable && (
+            <a className={styles.all} href={memberPath(guildId, userId)}>
+              Check saved history
+            </a>
+          )}
           <button
             type="button"
             onClick={() => {

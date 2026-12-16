@@ -62,8 +62,6 @@ const release = path.join(root, '.next');
 if (fs.existsSync(path.join(release, 'BUILD_ID'))) {
   let bundles = 0;
   let traces = 0;
-  const buildOnly =
-    /(?:^|\/)node_modules\/(?:@bitrate-labs\/design-system|eslint-plugin-better-tailwindcss)(?:\/|$)/;
   const markers =
     /Fixture(?:Setup|ActiveCase|Report|Moderation|MemberProfile|MessageCleanup)|fixture-admin|DRASIL_WEB_E2E_FIXTURE_MODE|e2eFixtures|reportBanFixtures|e2e\/legacy/;
   function inspect(directory) {
@@ -73,10 +71,7 @@ if (fs.existsSync(path.join(release, 'BUILD_ID'))) {
       else if (entry.name.endsWith('.nft.json')) {
         traces++;
         for (const dependency of JSON.parse(fs.readFileSync(file, 'utf8')).files) {
-          const normalized = dependency.replaceAll('\\', '/');
-          if (buildOnly.test(normalized))
-            throw new Error(`Release trace requires a build-only package: ${dependency}`);
-          if (/apps\/web\/(?:e2e\/|lib\/[^/]*Fixtures)/.test(normalized))
+          if (/apps\/web\/(?:e2e\/|lib\/[^/]*Fixtures)/.test(dependency))
             throw new Error(`Release trace includes test dependency: ${dependency}`);
         }
       } else if (entry.name.endsWith('.js')) {

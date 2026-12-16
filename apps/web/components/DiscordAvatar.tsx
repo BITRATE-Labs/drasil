@@ -1,6 +1,6 @@
 'use client';
 
-import { Avatar, AvatarFallback, AvatarImage } from '@bitrate-labs/design-system/ui/avatar';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import styles from './DiscordAvatar.module.css';
 
 interface DiscordAvatarProps {

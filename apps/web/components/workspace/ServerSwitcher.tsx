@@ -1,13 +1,10 @@
 'use client';
 
-import {
-  Popover,
-  PopoverContent,
-  PopoverTitle,
-  PopoverTrigger,
-} from '@bitrate-labs/design-system/ui/popover';
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover';
 import { Popover as BasePopover } from '@base-ui/react/popover';
 import { useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { z } from 'zod';
+import { setupReadinessStatusSchema } from '@drasil/contracts';
 import type { ManageableGuild } from '@/lib/setupDashboardService';
 import { useServerControlsReady } from './useServerControlsReady';
 import { ServerIcon } from './ServerIcon';
@@ -26,13 +23,22 @@ type Directory =
 
 const DIRECTORY_FRESH_MS = 60_000;
 
+const destinations = z.array(
+  z.object({
+    id: z.string().regex(/^\d{17,20}$/),
+    name: z.string().trim().min(1),
+    icon: z.string().nullable().default(null),
+    readiness: setupReadinessStatusSchema,
+  })
+);
+
 async function requestDirectory(): Promise<Directory> {
   try {
     const response = await fetch('/api/admin/servers', { cache: 'no-store' });
     if (response.status === 401) return { state: 'auth' };
     if (response.ok) {
-      const guilds: ManageableGuild[] = await response.json();
-      if (Array.isArray(guilds)) return { state: 'ready', guilds, loadedAt: Date.now() };
+      const guilds = destinations.parse(await response.json());
+      return { state: 'ready', guilds, loadedAt: Date.now() };
     }
   } catch {
     // A failed lookup never replaces the workspace that the moderator is using.

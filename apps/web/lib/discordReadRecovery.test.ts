@@ -57,7 +57,7 @@ describe('server list reads', () => {
   it('finishes a slow directory once and checks membership afresh on the next visit', async () => {
     const logs = vi.spyOn(console, 'info').mockImplementation(() => undefined);
     const guild = {
-      id: 'test-guild',
+      id: '910000000000000001',
       name: 'Private server',
       permissions: '32',
       owner: false,
@@ -79,7 +79,7 @@ describe('server list reads', () => {
       { operation: 'list_guilds', status: 200, attempt: 1, latencyMs: 4000 },
       { operation: 'list_guilds', status: 200, attempt: 1 },
     ]);
-    expect(JSON.stringify(messages)).not.toMatch(/Private server|test-key|test-guild/);
+    expect(JSON.stringify(messages)).not.toMatch(/Private server|test-key|910000000000000001/);
   });
 
   it('lets a normal directory response finish after a one-second rate limit', async () => {

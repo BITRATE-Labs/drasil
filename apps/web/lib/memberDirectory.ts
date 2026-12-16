@@ -124,7 +124,11 @@ export type PersonResult =
   | { kind: 'ready'; card: MemberCard; history: MemberProfile | null }
   | { kind: 'not_found' | 'unavailable' };
 
-export async function loadDiscordPerson(guildId: string, userId: string): Promise<PersonResult> {
+export async function loadDiscordPerson(
+  guildId: string,
+  userId: string,
+  mode: 'live' | 'history' = 'live'
+): Promise<PersonResult> {
   if (![guildId, userId].every(isDiscordId)) return { kind: 'not_found' };
   const history = await createMemberProfileDataAdapter().getMemberProfile(guildId, userId);
   if (
@@ -132,7 +136,11 @@ export async function loadDiscordPerson(guildId: string, userId: string): Promis
     (history.guildId !== guildId || history.userId !== userId || history.identity.id !== userId)
   )
     return { kind: 'not_found' };
-  const { profile, presence } = await readIdentity(guildId, userId, Boolean(history));
+  if (mode === 'history' && !history) return { kind: 'not_found' };
+  const { profile, presence } =
+    mode === 'history'
+      ? { profile: null, presence: 'unknown' as const }
+      : await readIdentity(guildId, userId, Boolean(history));
   const identity = profile?.identity ?? history?.identity;
   if (!identity) return { kind: presence === 'left_or_removed' ? 'not_found' : 'unavailable' };
   const card = memberCard(guildId, userId, identity, profile?.bannerUrl ?? null, history, presence);
