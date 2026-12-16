@@ -241,6 +241,29 @@ test('a stale screenshot link keeps the saved filename and a path to the exact s
   );
 });
 
+test('older evidence without file IDs keeps filenames and links only to recognized Discord uploads', async ({
+  page,
+}) => {
+  const url = 'https://cdn.discordapp.com/ephemeral-attachments/1/2/temporary.png?ex=ffffffff';
+  await fixtures.pool.query(
+    `insert into report_intake_evidence(intake_id, kind, metadata)
+     values ($1,'reported_text',$2), ($1,'reported_text',$3)`,
+    [
+      id.linkedReport,
+      { name: 'archive.png', url: 'https://example.invalid/archive.png' },
+      { name: 'temporary.png', proxyUrl: url },
+    ]
+  );
+  await page.goto(casePath);
+  await expect(page.getByText('archive.png', { exact: true })).toBeVisible();
+  await expect(page.getByText('Attachment link unavailable.', { exact: false })).toBeVisible();
+  await expect(page.locator('a[href*="archive.png"]')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: /Open attachment.*temporary\.png/ })).toHaveAttribute(
+    'href',
+    url
+  );
+});
+
 test('exact mentions work with no cases, while access and unknown people stay scoped', async ({
   page,
   context,

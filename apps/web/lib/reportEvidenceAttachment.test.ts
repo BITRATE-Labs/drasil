@@ -22,6 +22,25 @@ it('preserves screenshot metadata without a caption and falls back to the Discor
   expect(parseAttachment({ kind: 'reporter_text', attachment_id: null, metadata: {} })).toBeNull();
 });
 
+it('keeps file details when the only saved link cannot be opened', () => {
+  const metadata = { name: 'upload.png', proxyUrl: 'https://example.org/upload.png', size: 52 };
+  const file = parseAttachment({ kind: 'reported_text', attachment_id: null, metadata });
+  expect(file).toMatchObject({ name: 'upload.png', size: 52, url: null });
+  expect(file?.linkExpired).toBeUndefined();
+  expect(
+    parseAttachment({ kind: 'reported_text', attachment_id: null, metadata: { url: ' ' } })
+  ).toBeNull();
+});
+
+it('recognizes temporary Discord uploads and checks expiry even without an attachment ID', () => {
+  const upload = 'https://cdn.discordapp.com/ephemeral-attachments/1/2/detail.png';
+  const read = (url: string) =>
+    parseAttachment({ kind: 'reported_text', attachment_id: null, metadata: { url } });
+  expect(read(upload)?.url).toBe(upload);
+  expect(read(upload + '?ex=5a000000')).toMatchObject({ url: null, linkExpired: true });
+  expect(read(upload.replace('cdn.discordapp.com', 'example.org'))).toMatchObject({ url: null });
+});
+
 it('distinguishes expired attachments from missing metadata and prefers a usable alternative', () => {
   const saved = {
     kind: 'screenshot',

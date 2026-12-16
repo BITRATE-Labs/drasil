@@ -421,7 +421,7 @@ test('an expired session in the switcher does not redirect or reveal another ser
   page,
 }) => {
   await prepare(page);
-  await page.goto(inbox);
+  await page.goto(selected);
   fixtures.setProviderFailure('directory', 401);
   const response = page.waitForResponse((r) => r.url().endsWith('/api/admin/servers'));
   await trigger(page).click();
@@ -432,7 +432,7 @@ test('an expired session in the switcher does not redirect or reveal another ser
     'href',
     `/api/auth/discord?returnTo=${encodeURIComponent(inbox)}`
   );
-  await expect(page).toHaveURL(inbox);
+  await expect(page).toHaveURL(selected);
   await expect(popup(page).getByText(alternate)).toHaveCount(0);
 });
 

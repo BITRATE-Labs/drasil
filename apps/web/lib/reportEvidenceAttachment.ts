@@ -12,7 +12,7 @@ export function discordAttachmentUrl(value: unknown): string | null {
       !['https://cdn.discordapp.com', 'https://media.discordapp.net'].includes(url.origin) ||
       url.username ||
       url.password ||
-      !url.pathname.startsWith('/attachments/')
+      !/^\/(?:ephemeral-)?attachments\//.test(url.pathname)
     )
       return null;
     return url.href;
@@ -41,11 +41,11 @@ export function parseAttachment(row: {
     row.metadata && typeof row.metadata === 'object'
       ? (row.metadata as Record<string, unknown>)
       : {};
-  const links = [metadata.url, metadata.proxyUrl]
-    .map(discordAttachmentUrl)
-    .filter((link): link is string => link !== null);
+  // A stored file can outlive its usable Discord link, even without an attachment ID.
+  const saved = [metadata.url, metadata.proxyUrl];
+  if (!row.attachment_id && row.kind !== 'screenshot' && !saved.some(readString)) return null;
+  const links = saved.map(discordAttachmentUrl).filter((link): link is string => link !== null);
   const url = links.find((link) => !expired(link)) ?? null;
-  if (!row.attachment_id && !links.length && row.kind !== 'screenshot') return null;
   const size = metadata.size;
   return {
     id: row.attachment_id ?? readString(metadata.id),

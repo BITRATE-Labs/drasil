@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ownedTestDatabase } from '../../../scripts/owned-test-database.js';
 import { getPostgresPool } from './setupDataAdapter';
+import { detectionParticipantSql } from './detectionParticipant';
 import { createModerationAttentionDataAdapter } from './moderationAttentionDataAdapter';
 import { createModerationWorkspaceDataAdapter } from './moderationWorkspaceDataAdapter';
 import { PostgresModerationInboxDataAdapter } from './moderationInboxDataAdapter';
@@ -149,6 +150,22 @@ it('requires a local participant or activity before exposing a stored account', 
     expect.objectContaining({ id: reportId, latestCaseId: caseId })
   );
   expect(subject?.reports.map((report) => report.id)).not.toContain(foreignIntakeId);
+});
+
+it('reads participant metadata only when indexed records and subject history have no match', async () => {
+  const directory = createMemberProfileDataAdapter();
+  const queries = vi.spyOn(pool, 'query');
+  const probes = () =>
+    queries.mock.calls.filter(([sql]) => String(sql).includes(detectionParticipantSql));
+  try {
+    expect(await directory.getMemberProfile(guildId, reporterId)).not.toBeNull();
+    expect(await directory.getMemberProfile(guildId, targetId)).not.toBeNull();
+    expect(probes()).toHaveLength(0);
+    expect(await directory.getMemberProfile(otherGuildId, targetId)).toBeNull();
+    expect(probes()).toHaveLength(1);
+  } finally {
+    queries.mockRestore();
+  }
 });
 
 it('keeps a saved name for a detection-only subject without a membership or case', async () => {

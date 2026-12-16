@@ -168,7 +168,7 @@ export function ServerSwitcher({
             {directory?.state === 'auth' && (
               <p className={styles.notice} role="alert">
                 <a
-                  href={`/api/auth/discord?${new URLSearchParams({ returnTo: window.location.pathname + window.location.search })}`}
+                  href={`/api/auth/discord?${new URLSearchParams({ returnTo: serverHref(guild, 'inbox') })}`}
                 >
                   Sign in with Discord
                 </a>{' '}

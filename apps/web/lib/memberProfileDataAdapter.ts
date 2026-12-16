@@ -304,10 +304,7 @@ export class PostgresMemberProfileDataAdapter implements MemberProfileDataAdapte
             or exists (select 1 from admin_actions a where a.server_id = $1 and a.admin_id = $2)
             or exists (select 1 from report_intakes r where r.server_id = $1 and r.reporter_id = $2)
             or exists (select 1 from moderation_outcomes o where o.server_id = $1 and o.actor_id = $2)
-            or exists (select 1 from detection_events de where de.server_id = $1
-                 -- Use the type index before reading the participant from the event JSON.
-                 and de.detection_type in ('admin_case', 'role_intake', 'user_report')
-                 and (${detectionParticipantSql}) = $2)) as is_participant,
+           ) as is_participant,
            u.discord_id,
            sm.user_id as member_user_id,
            u.username,
@@ -405,7 +402,16 @@ export class PostgresMemberProfileDataAdapter implements MemberProfileDataAdapte
       reportResult.rows.length === 0 &&
       outcomeResult.rows.length === 0
     ) {
-      return null;
+      // Only probe event metadata when the indexed records and subject history had no match.
+      const participant = await getPostgresPool().query(
+        `select 1 from detection_events de
+         where de.server_id = $1
+           and de.detection_type in ('admin_case', 'role_intake', 'user_report')
+           and (${detectionParticipantSql}) = $2
+         limit 1`,
+        [guildId, userId]
+      );
+      if (!participant.rows.length) return null;
     }
 
     return memberProfileSchema.parse({
