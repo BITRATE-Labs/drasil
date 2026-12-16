@@ -8,6 +8,9 @@ import {
   searchGuildBots,
   fetchBotChannelMessages,
   fetchDiscordGuilds,
+  fetchDiscordGuild,
+  fetchDiscordGuildMember,
+  fetchDiscordGuildRoles,
   fetchDiscordThreadMembers,
   type DiscordGuildSummary,
   type DiscordMessage,
@@ -42,6 +45,17 @@ function message(id: string): DiscordMessage {
 }
 
 describe('Discord API helpers', () => {
+  it('requires Discord IDs before reading a server, its roles or a member', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const id = '910000000000000021';
+    await expect(fetchDiscordGuild('missing')).rejects.toThrow('Invalid Discord ID.');
+    await expect(fetchDiscordGuildRoles('missing')).rejects.toThrow('Invalid Discord ID.');
+    await expect(fetchDiscordGuildMember('missing', id)).rejects.toThrow('Invalid Discord ID.');
+    await expect(fetchDiscordGuildMember(id, 'missing')).rejects.toThrow('Invalid Discord ID.');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MemberProfile } from '@drasil/contracts';
 import { DiscordApiError, fetchDiscordAccount, fetchDiscordGuildMember } from './discordApi';
 import { loadDiscordPerson } from './memberDirectory';
-import { parseMemberId } from './memberCard';
+import { memberPresenceText, parseMemberId } from './memberCard';
 import { fixtureMemberProfile } from './memberProfileFixtures';
 
 const readProfile = vi.hoisted(() =>
@@ -173,6 +173,29 @@ describe('member profiles', () => {
     expect(account).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['banned', 'Ban recorded'],
+    ['kicked', 'Kick recorded'],
+  ] as const)(
+    'distinguishes a saved %s outcome from current membership',
+    async (outcome, label) => {
+      readProfile.mockResolvedValue({ ...history(), presenceState: outcome });
+      member
+        .mockRejectedValueOnce(new DiscordApiError(404, 'Unknown member'))
+        .mockRejectedValueOnce(new DiscordApiError(503, 'Offline'))
+        .mockResolvedValue({ user: { id, username: 'fern' }, roles: [] });
+      account.mockRejectedValue(new Error('No live profile'));
+      for (const current of ['Not in server', 'Current membership unavailable', 'In server']) {
+        const result = await loadDiscordPerson(guild, id);
+        if (result.kind !== 'ready') throw Error('Profile missing');
+        expect(result.card.recordedOutcome).toBe(outcome);
+        expect(memberPresenceText(result.card.presenceState, result.card.recordedOutcome)).toBe(
+          label + ' · ' + current
+        );
+      }
+    }
+  );
+
   it('rechecks departures, unavailable membership and rejoins despite saved activity and cached artwork', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     readProfile.mockResolvedValue({ ...history(), presenceState: 'in_server' });
@@ -182,7 +205,9 @@ describe('member profiles', () => {
       .mockResolvedValue({ user: { id, username: 'moss' }, nick: 'Moss', roles: [] });
     account.mockResolvedValue({ id, username: 'moss', banner: 'sunset' });
     const read = () => loadDiscordPerson(guild, id);
-    expect(await read()).toMatchObject({ card: { presenceState: 'left_or_removed' } });
+    expect(await read()).toMatchObject({
+      card: { presenceState: 'left_or_removed', recordedOutcome: null },
+    });
     expect(await read()).toMatchObject({ card: { presenceState: 'unknown' } });
     expect(await read()).toMatchObject({
       card: { presenceState: 'in_server', identity: { displayLabel: 'Moss' } },

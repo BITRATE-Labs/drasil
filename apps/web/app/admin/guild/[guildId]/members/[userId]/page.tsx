@@ -42,7 +42,6 @@ export default async function MemberProfilePage({ params }: PageProps) {
   const profile = {
     ...person.history,
     identity: person.card.identity,
-    presenceState: person.card.presenceState,
   };
 
   return (
@@ -52,6 +51,7 @@ export default async function MemberProfilePage({ params }: PageProps) {
       manualFlagRequestId={randomUUID()}
       openCaseRequestId={randomUUID()}
       profile={profile}
+      currentPresence={person.card.presenceState}
       bannerUrl={person.card.bannerUrl}
       queueDetectionAccountingAction={queueDetectionAccountingAction}
       queueMemberManualFlagAction={queueMemberManualFlagAction}

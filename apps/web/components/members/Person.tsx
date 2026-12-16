@@ -1,7 +1,13 @@
 'use client';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { memberCardSchema, memberPath, parseMemberId, type MemberCard } from '@/lib/memberCard';
-import { formatDetectionType, formatPresenceState, memberHeading } from '@/lib/casePresentation';
+import {
+  memberCardSchema,
+  memberPath,
+  memberPresenceText,
+  parseMemberId,
+  type MemberCard,
+} from '@/lib/memberCard';
+import { formatDetectionType, memberHeading } from '@/lib/casePresentation';
 import { DiscordAvatar } from '@/components/DiscordAvatar';
 import { IconAction } from '@/components/workspace/IconAction';
 import { Timestamp } from '@/components/workspace/Timestamp';
@@ -315,11 +321,7 @@ export function PersonContents({
           </div>
         </div>
         <MemberId userId={userId} inDialog={inDialog} />
-        <p>
-          {person.presenceState === 'unknown'
-            ? 'Current membership unavailable'
-            : formatPresenceState(person.presenceState)}
-        </p>
+        <p>{memberPresenceText(person.presenceState, person.recordedOutcome)}</p>
         {person.recorded && (
           <a className={styles.all} href={memberPath(guildId, userId)}>
             Full member history <WorkspaceIcon name="forward" size={16} />

@@ -280,12 +280,15 @@ export async function fetchDiscordGuild(guildId: string): Promise<{
   readonly name?: string;
   readonly icon?: string | null;
 }> {
+  assertDiscordId(guildId);
   return fetchBotJson(`/guilds/${guildId}`);
 }
 export async function fetchDiscordGuildMember(
   guildId: string,
   userId: string
 ): Promise<DiscordGuildMember> {
+  assertDiscordId(guildId);
+  assertDiscordId(userId);
   return fetchBotJson(`/guilds/${guildId}/members/${userId}`);
 }
 export async function fetchGuildBots(
@@ -334,6 +337,7 @@ export async function fetchDiscordGuildChannels(guildId: string): Promise<Discor
   return fetchBotJson(`/guilds/${guildId}/channels`);
 }
 export async function fetchDiscordGuildRoles(guildId: string): Promise<DiscordRole[]> {
+  assertDiscordId(guildId);
   return fetchBotJson(`/guilds/${guildId}/roles`);
 }
 

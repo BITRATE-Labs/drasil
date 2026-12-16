@@ -105,7 +105,9 @@ export function workspaceFixtures(options: WorkspaceFixtureOptions = {}) {
                 ? 'roles'
                 : url.pathname === `/guilds/${id.guild}/members/${id.actor}`
                   ? 'member'
-                  : '';
+                  : url.pathname === `/guilds/${id.guild}/members/${id.member}`
+                    ? 'profile'
+                    : '';
       if (malformedResponses.has(source)) {
         response.writeHead(200);
         response.end('{"controlledMalformedResponse":');
@@ -508,7 +510,7 @@ export function workspaceFixtures(options: WorkspaceFixtureOptions = {}) {
       else malformedResponses.delete(source);
     },
     setProviderFailure: (
-      source: 'identity' | 'directory' | 'guild' | 'member' | 'roles',
+      source: 'identity' | 'directory' | 'guild' | 'member' | 'roles' | 'profile',
       status?: number
     ) => {
       if (status === undefined) failures.delete(source);

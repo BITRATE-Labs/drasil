@@ -1,5 +1,6 @@
 import { DiscordText, PersonLink, ProfileBanner } from './Person';
 import styles from './MemberProfileView.module.css';
+import { memberPresenceText, recordedMemberOutcome } from '@/lib/memberCard';
 import { LegacyWorkspacePage } from '@/components/workspace/LegacyWorkspacePage';
 import type {
   CaseSummary,
@@ -31,6 +32,7 @@ interface MemberProfileViewProps {
   readonly manualFlagRequestId?: string;
   readonly openCaseRequestId?: string;
   readonly profile: MemberProfile;
+  readonly currentPresence: MemberProfile['presenceState'];
   readonly queueDetectionAccountingAction?: QueueDetectionAccountingAction;
   readonly queueMemberManualFlagAction?: QueueMemberManualFlagAction;
   readonly queueMemberOpenCaseAction?: QueueMemberOpenCaseAction;
@@ -82,6 +84,7 @@ function Metric({
 }
 
 function MemberSummary({
+  currentPresence,
   guildId,
   manualFlagRequestId,
   openCaseRequestId,
@@ -93,18 +96,20 @@ function MemberSummary({
   readonly manualFlagRequestId?: string;
   readonly openCaseRequestId?: string;
   readonly profile: MemberProfile;
+  readonly currentPresence: MemberProfile['presenceState'];
   readonly queueMemberManualFlagAction?: QueueMemberManualFlagAction;
   readonly queueMemberOpenCaseAction?: QueueMemberOpenCaseAction;
 }) {
-  const canFlagUser = profile.presenceState === 'in_server' && queueMemberManualFlagAction;
-  const canOpenCase = profile.presenceState === 'in_server' && queueMemberOpenCaseAction;
+  const outcome = recordedMemberOutcome(profile);
+  const canFlagUser = currentPresence === 'in_server' && queueMemberManualFlagAction;
+  const canOpenCase = currentPresence === 'in_server' && queueMemberOpenCaseAction;
 
   return (
     <section className="panel stack">
       <div className="case-card-header">
         <CaseIdentity guildId={guildId} headingLevel={1} identity={profile.identity} />
-        <span className={presenceStatusClass(profile.presenceState)}>
-          {formatPresenceState(profile.presenceState)}
+        <span className={presenceStatusClass(outcome ?? currentPresence)}>
+          {memberPresenceText(currentPresence, outcome)}
         </span>
       </div>
       <div className={styles.facts}>
@@ -631,6 +636,7 @@ export function MemberProfileView({
   manualFlagRequestId,
   openCaseRequestId,
   profile,
+  currentPresence,
   queueDetectionAccountingAction,
   queueMemberManualFlagAction,
   queueMemberOpenCaseAction,
@@ -651,6 +657,7 @@ export function MemberProfileView({
       <div className={styles.profile}>
         <ProfileBanner src={bannerUrl ?? null} guildId={guildId} userId={profile.userId} />
         <MemberSummary
+          currentPresence={currentPresence}
           guildId={guildId}
           manualFlagRequestId={manualFlagRequestId}
           openCaseRequestId={openCaseRequestId}
@@ -662,7 +669,7 @@ export function MemberProfileView({
         <ReportRows guildId={guildId} reports={profile.reports} />
         <DetectionRows
           canOpenCaseFromSource={
-            profile.presenceState === 'in_server' && Boolean(queueMemberOpenCaseAction)
+            currentPresence === 'in_server' && Boolean(queueMemberOpenCaseAction)
           }
           detections={profile.detections}
           guildId={guildId}

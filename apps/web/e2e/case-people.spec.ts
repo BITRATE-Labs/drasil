@@ -6,6 +6,13 @@ const casePath = `/admin/guild/${id.guild}/cases/${id.case}`;
 const profile = `/admin/guild/${id.guild}/members/${id.member}`;
 const avatar = `https://cdn.discordapp.com/avatars/${id.member}/fixture.png?size=128`;
 
+async function recordBan() {
+  await fixtures.pool.query(
+    "insert into moderation_outcomes(server_id,user_id,verification_event_id,detection_event_id,outcome_type,source,actor_id) values ($1,$2,$3,$4,'banned','drasil',$5)",
+    [id.guild, id.member, id.case, id.detection, id.actor]
+  );
+}
+
 async function fakeImages(page: Page) {
   await page.route('https://cdn.discordapp.com/**', (route) =>
     route.fulfill({
@@ -243,6 +250,37 @@ test('exact mentions work with no cases, while access and unknown people stay sc
   expect((await page.request.get('/api' + profile)).status()).toBe(401);
 });
 
+test('a saved ban remains visible while only live membership enables member actions', async ({
+  page,
+}) => {
+  await fakeImages(page);
+  await recordBan();
+  fixtures.setProviderFailure('profile', 404);
+  await page.goto(casePath);
+  await page.getByRole('heading', { name: 'Case member', exact: true }).getByRole('link').click();
+  const panel = page.getByRole('dialog', { name: 'Member profile' });
+  await expect(panel.getByText('Ban recorded · Not in server')).toBeVisible();
+  await panel.getByRole('link', { name: 'Full member history' }).click();
+  await expect(page).toHaveURL(profile);
+  await expect(page.getByText('Ban recorded · Not in server')).toBeVisible();
+  const flag = page.locator('summary').filter({ hasText: /^Flag User$/ });
+  const openCase = page.locator('summary').filter({ hasText: /^Open Case$/ });
+  await expect(flag).toHaveCount(0);
+  await expect(openCase).toHaveCount(0);
+
+  fixtures.setProviderFailure('profile', 503);
+  await page.reload();
+  await expect(page.getByText('Ban recorded · Current membership unavailable')).toBeVisible();
+  await expect(flag).toHaveCount(0);
+  await expect(openCase).toHaveCount(0);
+
+  fixtures.setProviderFailure('profile');
+  await page.reload();
+  await expect(page.getByText('Ban recorded · In server')).toBeVisible();
+  await expect(flag).toBeVisible();
+  await expect(openCase).toBeVisible();
+});
+
 test('only a manual theme change fades and reduced motion switches immediately', async ({
   page,
 }, testInfo) => {
@@ -285,8 +323,8 @@ test('a failed queued decision releases the other choices without submitting a s
 }) => {
   const result = await fixtures.pool.query(
     `insert into moderation_action_requests
-       (server_id, actor_id, actor_surface, action_type, target_user_id, verification_event_id, idempotency_key, status)
-     values ($1, $2, 'web', 'ban_case_user', $3, $4, 'pending-decision', 'queued') returning id`,
+       (server_id, actor_id, actor_surface, action_type, target_user_id, verification_event_id, idempotency_key, status, requested_at)
+     values ($1, $2, 'web', 'ban_case_user', $3, $4, 'pending-decision', 'queued', now() - interval '2 hours') returning id`,
     [id.guild, id.actor, id.member, id.case]
   );
   await page.goto(casePath);
@@ -295,6 +333,12 @@ test('a failed queued decision releases the other choices without submitting a s
   await expect(row.getByText('Ban queued')).toBeVisible();
   await expect(close).toBeVisible();
   await expect(close).toBeDisabled();
+  await row.getByText('Request details').click();
+  const requestId = result.rows[0].id;
+  await expect(row.getByRole('link', { name: 'Request ' + requestId })).toHaveAttribute(
+    'href',
+    `/admin/guild/${id.guild}/operations?request=${requestId}#request-${requestId}`
+  );
   await fixtures.pool.query(
     "update moderation_action_requests set status='failed', failed_at=now(), updated_at=now(), last_error='Fixture failure' where id=$1",
     [result.rows[0].id]
@@ -335,10 +379,7 @@ test('a case decision gets one compact pending and completed result without losi
   await expect(status.getByText('Request details')).toBeVisible();
   await expect(status.getByRole('link', { name: /Request / })).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('pending.png') });
-  await fixtures.pool.query(
-    "insert into moderation_outcomes(server_id,user_id,verification_event_id,detection_event_id,outcome_type,source,actor_id) values ($1,$2,$3,$4,'banned','drasil',$5)",
-    [id.guild, id.member, id.case, id.detection, id.actor]
-  );
+  await recordBan();
   const requestId = await fixtures.finishCase('banned');
   await expect(status).toContainText('Member banned.', { timeout: 12000 });
   await expect(page.getByText('Banned', { exact: true })).toHaveCount(1);

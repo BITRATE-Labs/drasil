@@ -11,6 +11,7 @@ const meta = {
     guildId: 'guild-1',
     guildName: 'Fixture Guild',
     profile: profile!,
+    currentPresence: profile!.presenceState,
     sessionUsername: 'Fixture Admin',
   },
 } satisfies Meta<typeof MemberProfileView>;

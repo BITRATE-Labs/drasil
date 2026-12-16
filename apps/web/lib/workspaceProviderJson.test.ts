@@ -22,9 +22,12 @@ vi.mock('next/navigation', () => ({
 import { loadWorkspaceRoute } from './workspaceRouteData';
 import { GET } from '../app/api/admin/guild/[guildId]/inbox/[itemId]/route';
 
+const guildId = '910000000000000015';
+const actorId = '910000000000000018';
+const inboxPath = `/admin/guild/${guildId}/inbox`;
 const request = () =>
-  GET(new NextRequest('https://drasil.example/api/admin/guild/guild/inbox/case:case'), {
-    params: Promise.resolve({ guildId: 'guild', itemId: 'case:case' }),
+  GET(new NextRequest(`https://drasil.example/api${inboxPath}/case:case`), {
+    params: Promise.resolve({ guildId, itemId: 'case:case' }),
   });
 beforeEach(() => {
   vi.resetAllMocks();
@@ -32,7 +35,7 @@ beforeEach(() => {
   vi.stubEnv('DISCORD_API_BASE_URL', 'https://discord.test');
   vi.stubEnv('DRASIL_WEB_BOT_TOKEN', 'controlled-bot-token');
   state.session.mockResolvedValue({
-    userId: 'actor',
+    userId: actorId,
     username: 'Moderator',
     avatarUrl: null,
     issuedAt: 0,
@@ -61,23 +64,26 @@ it.each(['identity', 'roles'] as const)(
       vi.fn<typeof fetch>(async (input) => {
         const path = new URL(String(input)).pathname;
         calls.push(path);
-        if (malformed && path === (source === 'identity' ? '/users/@me' : '/guilds/guild/roles'))
+        if (
+          malformed &&
+          path === (source === 'identity' ? '/users/@me' : `/guilds/${guildId}/roles`)
+        )
           return new Response('{"PRIVATE_PROVIDER_SENTINEL":', {
             status: 200,
             headers: { 'content-type': 'application/json' },
           });
-        if (path === '/users/@me') return Response.json({ id: 'actor', username: 'Moderator' });
-        if (path === '/guilds/guild')
-          return Response.json({ id: 'guild', name: 'Selected server', owner_id: 'owner' });
-        if (path === '/guilds/guild/members/actor')
-          return Response.json({ user: { id: 'actor' }, roles: [] });
-        if (path === '/guilds/guild/roles')
-          return Response.json([{ id: 'guild', permissions: '32' }]);
+        if (path === '/users/@me') return Response.json({ id: actorId, username: 'Moderator' });
+        if (path === `/guilds/${guildId}`)
+          return Response.json({ id: guildId, name: 'Selected server', owner_id: 'owner' });
+        if (path === `/guilds/${guildId}/members/${actorId}`)
+          return Response.json({ user: { id: actorId }, roles: [] });
+        if (path === `/guilds/${guildId}/roles`)
+          return Response.json([{ id: guildId, permissions: '32' }]);
         throw new Error('Unexpected provider path');
       })
     );
 
-    await expect(loadWorkspaceRoute('guild', '/admin/guild/guild/inbox')).resolves.toEqual({
+    await expect(loadWorkspaceRoute(guildId, inboxPath)).resolves.toEqual({
       kind: 'unavailable',
     });
     const failure = await request();
@@ -94,14 +100,14 @@ it.each(['identity', 'roles'] as const)(
     );
 
     malformed = false;
-    await expect(loadWorkspaceRoute('guild', '/admin/guild/guild/inbox')).resolves.toMatchObject({
+    await expect(loadWorkspaceRoute(guildId, inboxPath)).resolves.toMatchObject({
       kind: 'ready',
     });
     const recovered = await request();
     expect(recovered.status).toBe(404);
     expect(await recovered.json()).toEqual({ code: 'not_found' });
     expect(state.adapter).toHaveBeenCalledTimes(2);
-    expect(state.detail).toHaveBeenCalledExactlyOnceWith({ guildId: 'guild', itemId: 'case:case' });
+    expect(state.detail).toHaveBeenCalledExactlyOnceWith({ guildId, itemId: 'case:case' });
   }
 );
 
@@ -110,7 +116,7 @@ it('keeps a SyntaxError outside provider JSON decoding as a sanitized unexpected
     'fetch',
     vi.fn<typeof fetch>().mockRejectedValue(new SyntaxError('PRIVATE_PROGRAMMING_BUG'))
   );
-  await expect(loadWorkspaceRoute('guild', '/admin/guild/guild/inbox')).rejects.toThrow(
+  await expect(loadWorkspaceRoute(guildId, inboxPath)).rejects.toThrow(
     'Unable to verify workspace access.'
   );
   const response = await request();

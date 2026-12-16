@@ -1,5 +1,6 @@
 import type { CaseUserIdentity, MemberProfile } from '@drasil/contracts';
 import { z } from 'zod';
+import { formatPresenceState } from './casePresentation';
 import {
   caseUserIdentitySchema,
   caseStatusSchema,
@@ -12,6 +13,7 @@ export const memberCardSchema = z.object({
   identity: caseUserIdentitySchema,
   bannerUrl: z.string().nullable(),
   presenceState: casePresenceStateSchema,
+  recordedOutcome: z.enum(['banned', 'kicked']).nullable(),
   recentCases: z.array(
     z.object({
       id: z.string(),
@@ -32,6 +34,31 @@ export const memberCardSchema = z.object({
   ),
 });
 export type MemberCard = z.infer<typeof memberCardSchema>;
+
+export function recordedMemberOutcome(
+  history: MemberProfile | null
+): MemberCard['recordedOutcome'] {
+  for (const state of [history?.presenceState, history?.membership.verificationStatus]) {
+    if (state === 'banned' || state === 'kicked') return state;
+  }
+  return null;
+}
+
+// A missing Discord member does not establish a ban. A saved ban does not establish current membership.
+export function memberPresenceText(
+  presence: MemberCard['presenceState'],
+  outcome: MemberCard['recordedOutcome']
+): string {
+  const current =
+    presence === 'unknown'
+      ? 'Current membership unavailable'
+      : presence === 'left_or_removed'
+        ? 'Not in server'
+        : formatPresenceState(presence);
+  if (!outcome || presence === outcome) return current;
+  const recorded = outcome === 'banned' ? 'Ban recorded' : 'Kick recorded';
+  return recorded + ' · ' + current;
+}
 
 export function parseMemberId(query: string): string | null {
   const value = query.trim();
@@ -57,6 +84,7 @@ export function memberCard(
     identity,
     presenceState,
     recorded: Boolean(history),
+    recordedOutcome: recordedMemberOutcome(history),
     bannerUrl,
     recentCases: history?.cases.slice(0, 3) ?? [],
     recentReports: history?.reports.slice(0, 3) ?? [],
