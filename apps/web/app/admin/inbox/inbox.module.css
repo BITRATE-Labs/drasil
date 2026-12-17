@@ -4,6 +4,7 @@
 }
 .page .back,
 .heading a,
+.pages,
 .controls,
 .tabs,
 .actions,
@@ -44,6 +45,15 @@
 .heading a:hover,
 .rows a:hover {
   background: var(--dr-raised);
+}
+.pages {
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin-bottom: 16px;
+  color: var(--dr-muted);
+}
+.pages span {
+  margin-right: auto;
 }
 .controls {
   justify-content: space-between;

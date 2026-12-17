@@ -134,6 +134,29 @@ describe('all servers inbox', () => {
     );
   });
 
+  it('carries the server page through actionable and waiting review links', () => {
+    const servers = [
+      {
+        guild: { id: 'a', name: 'First' },
+        data: {
+          items: [item('a', 'now'), item('a', 'later')],
+          cases: [
+            { id: 'now', dueAt: earlier },
+            { id: 'later', dueAt: later },
+          ],
+        },
+      },
+    ];
+    const { actionable, waiting } = rankInboxes(servers, now, 12);
+    expect(actionable[0].href).toBe(
+      '/admin/guild/a/inbox?selected=case%3Anow&from=unified&start=12'
+    );
+    expect(waiting[0].href).toBe(
+      '/admin/guild/a/inbox?selected=case%3Alater&from=unified&start=12'
+    );
+    expect(rankInboxes(servers, now, 200).waiting[0].href).not.toContain('start=');
+  });
+
   it('isolates the same ID on two servers, ignores stale mirrors and omits private fields', () => {
     const queue = rankInboxes(
       [

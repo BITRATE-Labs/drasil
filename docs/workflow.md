@@ -227,6 +227,11 @@ From **Choose a server**, open **All servers inbox** (`/admin/inbox`). Drasil ch
 access to each installed server before showing any of its work. Servers you can no longer
 manage disappear. If a server is unavailable, the inbox reports the gap and lets you retry.
 
+The inbox ranks work within groups of up to 12 installed servers. Checks share an eight-second
+deadline, including identity and directory reads. Use **Next servers** to continue from the
+first unchecked server and **First servers** to start over. Opening a row and returning keeps
+your place in the directory. If your server list changes, refresh from the first group.
+
 **All servers inbox** → **Review next** → **Server inbox** → **All servers inbox**
 
 - **Needs review** puts failed protection or delivery and quarantine breaches first, then

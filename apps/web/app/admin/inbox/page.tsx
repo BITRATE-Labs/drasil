@@ -4,6 +4,7 @@ import { AccountControl } from '@/components/AccountControl';
 import { PublicShell } from '@/components/workspace/PublicShell';
 import { WorkspaceIcon } from '@/components/workspace/WorkspaceIcon';
 import { loadAuthorizedInboxes } from '@/lib/authorizedInboxes';
+import { parseInboxStart, unifiedInboxHref } from '@/lib/inboxLocation';
 import { loadInboxCaseFacts } from '@/lib/inboxCaseReviews';
 import { createModerationInboxDataAdapter } from '@/lib/moderationInboxDataAdapter';
 import {
@@ -17,18 +18,30 @@ import { directorySignIn } from '../ServerDirectory';
 import { ReviewQueue } from './ReviewQueue';
 import styles from './inbox.module.css';
 
-const path = '/admin/inbox';
-
-async function Inboxes({ session, token }: { session: AdminSession; token: DiscordTokenSession }) {
+async function Inboxes({
+  session,
+  token,
+  start,
+}: {
+  session: AdminSession;
+  token: DiscordTokenSession;
+  start: number;
+}) {
+  const path = unifiedInboxHref(start);
   const adapter = createModerationInboxDataAdapter();
   const now = Date.now();
-  const result = await loadAuthorizedInboxes(session, token, async (guildId) => {
-    const [items, cases] = await Promise.all([
-      adapter.listInboxItems(guildId),
-      loadInboxCaseFacts(guildId, now),
-    ]);
-    return { items, cases };
-  });
+  const result = await loadAuthorizedInboxes(
+    session,
+    token,
+    async (guildId) => {
+      const [items, cases] = await Promise.all([
+        adapter.listInboxItems(guildId),
+        loadInboxCaseFacts(guildId, now),
+      ]);
+      return { items, cases };
+    },
+    start
+  );
   if (result.kind !== 'ready') {
     const retry = result.kind === 'unavailable';
     return (
@@ -45,12 +58,20 @@ async function Inboxes({ session, token }: { session: AdminSession; token: Disco
     <ReviewQueue
       servers={servers.map(({ guild }) => guild)}
       unavailable={unavailable}
-      {...rankInboxes(servers, now)}
+      start={start}
+      nextStart={result.nextStart}
+      {...rankInboxes(servers, now, start)}
     />
   );
 }
 
-export default async function UnifiedInboxPage() {
+export default async function UnifiedInboxPage({
+  searchParams,
+}: {
+  readonly searchParams: Promise<{ readonly start?: string | string[] }>;
+}) {
+  const start = parseInboxStart((await searchParams).start);
+  const path = unifiedInboxHref(start);
   const [session, token] = await Promise.all([getCurrentAdminSession(), getCurrentDiscordToken()]);
   if (!session || !token) redirect(directorySignIn(path));
   return (
@@ -75,7 +96,7 @@ export default async function UnifiedInboxPage() {
             </p>
           }
         >
-          <Inboxes session={session} token={token} />
+          <Inboxes session={session} token={token} start={start} />
         </Suspense>
       </main>
     </PublicShell>

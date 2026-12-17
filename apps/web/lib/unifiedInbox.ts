@@ -5,6 +5,7 @@ import {
   type CaseReviewReason,
 } from '@drasil/application';
 import type { ModerationInboxItem, ModerationInboxItemKind } from '@drasil/contracts';
+import { unifiedReviewHref } from './inboxLocation';
 
 interface Guild {
   readonly id: string;
@@ -107,12 +108,14 @@ interface Candidate extends CaseReviewFacts {
   readonly item: ModerationInboxItem;
 }
 
-function project({ item: candidate, reason, dueAt }: CaseReview<Candidate>): ReviewRow {
+function project(
+  { item: candidate, reason, dueAt }: CaseReview<Candidate>,
+  start: number
+): ReviewRow {
   const { guild, item } = candidate;
-  const params = new URLSearchParams({ selected: item.id, from: 'unified' });
   return {
     guild,
-    href: `/admin/guild/${encodeURIComponent(guild.id)}/inbox?${params}`,
+    href: unifiedReviewHref(guild.id, item.id, start),
     subject: item.subject.displayLabel,
     kind: itemKinds[item.kind],
     reason: item.kind === 'case' ? caseReasons[reason] : attentionReason(item),
@@ -126,7 +129,7 @@ function project({ item: candidate, reason, dueAt }: CaseReview<Candidate>): Rev
   };
 }
 
-export function rankInboxes(servers: readonly ServerInbox[], now: number) {
+export function rankInboxes(servers: readonly ServerInbox[], now: number, start = 0) {
   const candidates: Candidate[] = [];
   for (const { guild, data } of servers) {
     const cases = new Map(data.cases.map((facts) => [facts.id, facts]));
@@ -139,5 +142,6 @@ export function rankInboxes(servers: readonly ServerInbox[], now: number) {
     }
   }
   const { actionable, waiting } = selectCaseReviews(candidates, now);
-  return { actionable: actionable.map(project), waiting: waiting.map(project) };
+  const row = (review: CaseReview<Candidate>) => project(review, start);
+  return { actionable: actionable.map(row), waiting: waiting.map(row) };
 }

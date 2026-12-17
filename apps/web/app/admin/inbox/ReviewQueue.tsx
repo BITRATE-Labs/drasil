@@ -5,12 +5,15 @@ import { ServerIcon } from '@/components/workspace/ServerIcon';
 import type { ServerIdentity } from '@/components/workspace/serverDirectory';
 import { Timestamp, TimestampClock, useTimestampNow } from '@/components/workspace/Timestamp';
 import { WorkspaceIcon } from '@/components/workspace/WorkspaceIcon';
+import { unifiedInboxHref } from '@/lib/inboxLocation';
 import type { ReviewRow } from '@/lib/unifiedInbox';
 import styles from './inbox.module.css';
 
 interface ReviewQueueProps {
   readonly servers: readonly ServerIdentity[];
   readonly unavailable: number;
+  readonly start: number;
+  readonly nextStart?: number;
   readonly actionable: readonly ReviewRow[];
   readonly waiting: readonly ReviewRow[];
 }
@@ -42,17 +45,26 @@ function Item({ row }: { readonly row: ReviewRow }) {
   );
 }
 
-function DueNotice({ deadline }: { readonly deadline: string }) {
+function DueNotice({ deadline, href }: { readonly deadline: string; readonly href: string }) {
   const now = useTimestampNow();
   if (now === null || now < Date.parse(deadline)) return null;
   return (
     <p className={styles.notice} role="status">
-      A waiting review is due. <a href="/admin/inbox">Refresh inbox</a>
+      A waiting review is due. <a href={href}>Refresh inbox</a>
     </p>
   );
 }
 
-export function ReviewQueue({ servers, actionable, waiting, unavailable }: ReviewQueueProps) {
+export function ReviewQueue({
+  servers,
+  actionable,
+  waiting,
+  unavailable,
+  start,
+  nextStart,
+}: ReviewQueueProps) {
+  const href = unifiedInboxHref(start);
+  const paged = start > 0 || nextStart !== undefined;
   const [guild, setGuild] = useState('');
   const [showWaiting, setShowWaiting] = useState(false);
   const [skipped, setSkipped] = useState(0);
@@ -73,17 +85,28 @@ export function ReviewQueue({ servers, actionable, waiting, unavailable }: Revie
   const next = !showWaiting && rows[0];
   return (
     <TimestampClock>
-      {later[0]?.timestamp && <DueNotice deadline={later[0].timestamp} />}
+      {paged && (
+        <nav className={styles.pages} aria-label="Server groups">
+          <span>Reviews are ranked within this group of servers.</span>
+          {start > 0 && <a href="/admin/inbox">First servers</a>}
+          {nextStart !== undefined && <a href={unifiedInboxHref(nextStart)}>Next servers</a>}
+        </nav>
+      )}
+      {later[0]?.timestamp && <DueNotice deadline={later[0].timestamp} href={href} />}
       {unavailable > 0 && (
         <p role="alert" className={styles.notice}>
           {unavailable} {unavailable === 1 ? 'server is' : 'servers are'} unavailable.{' '}
           {servers.length > 0 && 'Only checked servers are shown. '}
-          <a href="/admin/inbox">Try again</a>
+          <a href={href}>Try again</a>
         </p>
       )}
       {servers.length === 0 ? (
         unavailable === 0 && (
-          <p className={styles.notice}>No installed servers available for review.</p>
+          <p className={styles.notice}>
+            {paged
+              ? 'No available servers in this group.'
+              : 'No installed servers available for review.'}
+          </p>
         )
       ) : (
         <>
@@ -108,7 +131,9 @@ export function ReviewQueue({ servers, actionable, waiting, unavailable }: Revie
                 setSkipped(0);
               }}
             >
-              <option value="">All servers ({servers.length})</option>
+              <option value="">
+                {paged ? 'This group' : 'All servers'} ({servers.length})
+              </option>
               {servers.map((server) => (
                 <option key={server.id} value={server.id}>
                   {server.name}

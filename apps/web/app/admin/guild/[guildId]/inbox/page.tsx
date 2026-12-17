@@ -2,7 +2,7 @@ import { WorkspaceAccessFailure } from '@/components/workspace/WorkspaceReadFail
 import { createActiveCaseDataAdapter } from '@/lib/activeCaseDataAdapter';
 import { ModerationInboxRoute } from '@/components/workspace/ModerationWorkspaceRoute';
 import { WorkspaceShell } from '@/components/workspace/WorkspaceShell';
-import { parseInboxLocation } from '@/lib/inboxLocation';
+import { parseInboxLocation, unifiedReviewHref } from '@/lib/inboxLocation';
 import { createModerationInboxDataAdapter } from '@/lib/moderationInboxDataAdapter';
 import { loadWorkspaceRoute } from '@/lib/workspaceRouteData';
 
@@ -20,12 +20,10 @@ export default async function ModerationInboxPage({
   const location = parseInboxLocation(query);
   const selected = location.selectedItemId;
   const path = `/admin/guild/${encodeURIComponent(guildId)}/inbox`;
+  const reviewId =
+    selected && /^(?:case|report|queue|detection):[\da-f-]{36}$/i.test(selected) ? selected : null;
   const resume =
-    location.from === 'unified' &&
-    selected &&
-    /^(?:case|report|queue|detection):[\da-f-]{36}$/i.test(selected)
-      ? `${path}?${new URLSearchParams({ selected, from: 'unified' })}`
-      : path;
+    location.from === 'unified' ? unifiedReviewHref(guildId, reviewId, location.start) : path;
   const access = await loadWorkspaceRoute(guildId, resume);
   if (access.kind !== 'ready') return <WorkspaceAccessFailure code={access.kind} />;
   const { guild, session } = access;

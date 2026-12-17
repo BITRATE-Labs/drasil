@@ -145,6 +145,44 @@ test('skipping a breach only changes this view and filtering starts with the sel
   expect(await moderationRequests()).toEqual([]);
 });
 
+test('a large directory can continue to the last server and return from its case', async ({
+  page,
+}) => {
+  const extra = Array.from({ length: 11 }, (_, index) =>
+    String(910000000000000701n + BigInt(index))
+  );
+  const servers = [id.guild, ...extra, id.foreignGuild];
+  fixtures.setServers(
+    servers.map((guildId, index) => ({
+      id: guildId,
+      name: `Server ${index + 1}`,
+      icon: null,
+      owner: true,
+      permissions: '8',
+    }))
+  );
+  await fixtures.pool.query(
+    "insert into servers(guild_id,is_active,settings) select unnest($1::text[]),true,'{}'",
+    [extra]
+  );
+  try {
+    await page.goto(inbox);
+    await expect(page.locator(`a[href*="${harborCase}"]`)).toHaveCount(0);
+    await page.getByRole('link', { name: 'Next servers' }).click();
+    await expect(page).toHaveURL(inbox + '?start=12');
+    await expect(next(page)).toHaveAttribute('href', new RegExp(harborCase));
+    await next(page).click();
+    await allServers(page).click();
+    await expect(page).toHaveURL(inbox + '?start=12');
+    await expect(next(page)).toHaveAttribute('href', new RegExp(harborCase));
+    await page.getByRole('link', { name: 'First servers' }).click();
+    await expect(page).toHaveURL(inbox);
+    await expect(next(page)).toHaveAttribute('href', new RegExp(id.breach));
+  } finally {
+    await fixtures.pool.query('delete from servers where guild_id=any($1::text[])', [extra]);
+  }
+});
+
 test('an unavailable server leaves other work visible and recovers on retry', async ({ page }) => {
   fixtures.setProviderFailure('member', 503);
   await page.goto(inbox);

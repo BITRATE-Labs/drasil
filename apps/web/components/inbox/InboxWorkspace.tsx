@@ -13,6 +13,7 @@ import {
   fullRecordLink,
   parseInboxLocation,
   serializeInboxLocation,
+  unifiedInboxHref,
   type InboxLocation,
 } from '@/lib/inboxLocation';
 import {
@@ -147,6 +148,7 @@ function matchesDetailIdentity(
 }
 const locationKeys = [
   'from',
+  'start',
   'view',
   'kind',
   'freshness',
@@ -436,7 +438,9 @@ function GuildInboxWorkspace({
   const returnHref = `/admin/guild/${encodeURIComponent(guildId)}/inbox?${serializeInboxLocation(location)}`;
   const recordLink = selected && fullRecordLink(selected.detail);
   const allServersLink =
-    location.from === 'unified' ? <a href="/admin/inbox">All servers inbox</a> : null;
+    location.from === 'unified' ? (
+      <a href={unifiedInboxHref(location.start ?? 0)}>All servers inbox</a>
+    ) : null;
   function select(id: string): void {
     ordering.current = visible.map((item) => item.id);
     focusId.current = id;

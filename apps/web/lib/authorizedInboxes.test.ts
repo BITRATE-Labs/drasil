@@ -71,7 +71,7 @@ it('checks identity once and reads each installed server once, including incompl
     unavailable: 0,
   });
   expect(state.identity.mock.calls).toEqual([[token.accessToken]]);
-  expect(state.directory.mock.calls).toEqual([[token.accessToken]]);
+  expect(state.directory.mock.calls).toEqual([[token.accessToken, expect.any(AbortSignal)]]);
   expect(state.authority.mock.calls).toEqual([
     [first, session.userId],
     [second, session.userId],
@@ -152,7 +152,8 @@ it('keeps completed servers and stops starting work when the shared deadline exp
     expect(await pending).toMatchObject({
       kind: 'ready',
       servers: [{ data: first }],
-      unavailable: 4,
+      unavailable: 3,
+      nextStart: 4,
     });
     expect(signals).toHaveLength(4);
     expect(signals.every((signal) => signal.aborted)).toBe(true);
@@ -203,6 +204,46 @@ it('keeps server reads bounded while preserving directory order', async () => {
   expect(result.kind === 'ready' && result.servers.map(({ data }) => data)).toEqual(ids);
 });
 
+it('limits large directories and reaches the remaining servers with fresh permission checks', async () => {
+  const ids = Array.from({ length: 14 }, (_, i) => String(910000000000000050n + BigInt(i)));
+  state.directory.mockResolvedValue(ids.map((id) => candidate(id)));
+  const read = vi.fn(async (id: string) => id);
+  const firstPage = await loadAuthorizedInboxes(session, token, read);
+  expect(firstPage).toMatchObject({ kind: 'ready', nextStart: 12, unavailable: 0 });
+  expect(state.authority).toHaveBeenCalledTimes(12);
+  expect(read).toHaveBeenCalledTimes(12);
+  state.authority.mockResolvedValueOnce(authority(ids[12], '0'));
+  const lastPage = await loadAuthorizedInboxes(session, token, read, 12);
+  expect(lastPage).toMatchObject({ kind: 'ready', servers: [{ data: ids[13] }], unavailable: 0 });
+  expect(lastPage).not.toHaveProperty('nextStart');
+  expect(read).not.toHaveBeenCalledWith(ids[12]);
+  expect(state.identity).toHaveBeenCalledTimes(2);
+});
+
+it('bounds identity and directory together, even when the directory ignores cancellation', async () => {
+  vi.useFakeTimers();
+  const read = vi.fn();
+  state.identity.mockImplementationOnce(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    return { id: session.userId };
+  });
+  state.directory.mockImplementationOnce(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 6_000));
+    return [candidate(first)];
+  });
+  try {
+    const pending = loadAuthorizedInboxes(session, token, read);
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(await pending).toEqual({ kind: 'unavailable' });
+    expect(state.directory.mock.calls[0][1].aborted).toBe(true);
+    await vi.runAllTimersAsync();
+    expect(state.authority).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('allows the full server list to arrive after the shorter individual read deadline', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
   const fetchList = vi.fn(async () => {
@@ -210,8 +251,8 @@ it('allows the full server list to arrive after the shorter individual read dead
     return Response.json([{ id: first, name: 'Server', permissions: '32' }]);
   });
   vi.stubGlobal('fetch', fetchList);
-  state.directory.mockImplementationOnce(async (token: string) =>
-    (await fetchDiscordGuilds(token)).map((guild) => candidate(guild.id))
+  state.directory.mockImplementationOnce(async (token: string, signal: AbortSignal) =>
+    (await fetchDiscordGuilds(token, signal)).map((guild) => candidate(guild.id))
   );
   try {
     const pending = loadAuthorizedInboxes(session, token, async () => []);

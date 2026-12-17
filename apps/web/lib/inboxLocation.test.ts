@@ -2,10 +2,49 @@ import { describe, expect, it } from 'vitest';
 import {
   explicitInboxReturnHref,
   parseInboxLocation,
+  parseInboxStart,
   serializeInboxLocation,
+  unifiedInboxHref,
+  unifiedReviewHref,
 } from './inboxLocation';
 
 describe('inbox location', () => {
+  it('accepts only one to three decimal digits within the server directory', () => {
+    expect(parseInboxStart('1')).toBe(1);
+    expect(parseInboxStart('012')).toBe(12);
+    expect(parseInboxStart('199')).toBe(199);
+    for (const value of [
+      null,
+      undefined,
+      '',
+      ['12'],
+      '0',
+      '-1',
+      '200',
+      '0012',
+      '1e2',
+      '12.5',
+      ' 12',
+      '12&from=other',
+    ])
+      expect(parseInboxStart(value)).toBe(0);
+    expect(unifiedInboxHref(12)).toBe('/admin/inbox?start=12');
+    for (const value of [0, -1, 200, 0.5, NaN, Infinity])
+      expect(unifiedInboxHref(value)).toBe('/admin/inbox');
+  });
+  it('discards unrelated, ambiguous or invalid offsets on navigation', () => {
+    for (const query of [
+      'start=12',
+      'from=other&start=12',
+      'from=unified&from=other&start=12',
+      'from=unified&start=12&start=24',
+      'from=unified&start=200',
+      'from=unified&start=12%26other',
+    ]) {
+      const location = parseInboxLocation(new URLSearchParams(query));
+      expect(serializeInboxLocation(location).has('start')).toBe(false);
+    }
+  });
   it('marks only a same-guild explicit return and keeps ordinary deep links unchanged', () => {
     const href = '/admin/guild/guild%2Fone/inbox?kind=case&sort=oldest&selected=case%3AB';
     const result = new URL(explicitInboxReturnHref('guild/one', href), 'https://internal.invalid');
@@ -26,16 +65,23 @@ describe('inbox location', () => {
     ).toBe(false);
   });
   it('keeps the unified inbox origin through a record return without accepting a custom destination', () => {
-    const location = parseInboxLocation(new URLSearchParams('selected=case%3AB&from=unified'));
+    const location = parseInboxLocation(
+      new URLSearchParams('selected=case%3AB&from=unified&start=12')
+    );
     const query = serializeInboxLocation({ ...location, trackedRequestId: 'request-1' });
     const href = explicitInboxReturnHref('one', '/admin/guild/one/inbox?' + query);
     const params = new URL(href, 'https://internal.invalid').searchParams;
     expect(params.get('resume')).toBe('case:B');
     expect(parseInboxLocation(params)).toMatchObject({
       from: 'unified',
+      start: 12,
       selectedItemId: 'case:B',
       trackedRequestId: 'request-1',
     });
+    expect(unifiedReviewHref('one', location.selectedItemId, location.start)).toBe(
+      '/admin/guild/one/inbox?selected=case%3AB&from=unified&start=12'
+    );
+    expect(serializeInboxLocation({ ...location, selectedItemId: null }).get('start')).toBe('12');
     const other = parseInboxLocation(new URLSearchParams('from=https://outside.invalid'));
     expect(serializeInboxLocation(other).has('from')).toBe(false);
   });
