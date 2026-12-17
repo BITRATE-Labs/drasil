@@ -55,7 +55,24 @@ export function threadMaintenanceMocks() {
   };
 }
 
-export function userModerationThreadMocks(): jest.Mocked<IThreadManager> {
+export function userModerationManagers() {
+  return {
+    roleManager: {
+      getCaseRoleId: jest.fn().mockResolvedValue('case-role'),
+      assertSafeCaseRole: jest.fn().mockResolvedValue(undefined),
+      assignCaseRole: jest.fn().mockResolvedValue(true),
+      removeCaseRole: jest.fn().mockResolvedValue(true),
+    },
+    notificationManager: {
+      upsertSuspiciousUserNotification: jest.fn().mockResolvedValue({}),
+      ...caseNotificationMocks(),
+      upsertObservedDetectionNotification: jest.fn().mockResolvedValue({}),
+    },
+    threadManager: userModerationThreadMocks(),
+  };
+}
+
+function userModerationThreadMocks(): jest.Mocked<IThreadManager> {
   return {
     ...threadMaintenanceMocks(),
     ...captchaDeliveryMocks(),

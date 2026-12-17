@@ -15,7 +15,7 @@ import { INotificationManager } from '../../services/NotificationManager';
 import { IRoleManager } from '../../services/RoleManager';
 import { IThreadManager } from '../../services/ThreadManager';
 import { expectCaseResolution } from '../fakes/moderationAssertions';
-import { caseNotificationMocks, userModerationThreadMocks } from '../fakes/moderationMocks';
+import { userModerationManagers } from '../fakes/moderationMocks';
 
 const buildMember = (guildId: string, userId: string): GuildMember =>
   ({
@@ -61,18 +61,7 @@ describeIntegration('UserModerationService (integration)', () => {
       userRepository,
       serverRepository
     );
-    roleManager = {
-      getCaseRoleId: jest.fn().mockResolvedValue('case-role'),
-      assertSafeCaseRole: jest.fn().mockResolvedValue(undefined),
-      assignCaseRole: jest.fn().mockResolvedValue(true),
-      removeCaseRole: jest.fn().mockResolvedValue(true),
-    };
-    notificationManager = {
-      upsertSuspiciousUserNotification: jest.fn().mockResolvedValue({} as any),
-      ...caseNotificationMocks(),
-      upsertObservedDetectionNotification: jest.fn().mockResolvedValue({} as any),
-    };
-    threadManager = userModerationThreadMocks();
+    ({ roleManager, notificationManager, threadManager } = userModerationManagers());
   });
 
   async function pendingModerationCase(guildId: string, userId: string) {

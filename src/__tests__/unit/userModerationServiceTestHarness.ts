@@ -30,11 +30,7 @@ import type { IModerationQueueService } from '../../services/ModerationQueueServ
 import type { IRoleQuarantineService } from '../../services/RoleQuarantineService';
 import type { ICaptchaChallengeRepository } from '../../repositories/CaptchaChallengeRepository';
 import { initialSuspiciousDetection } from '../fakes/detectionEvents';
-import {
-  caseNotificationMocks,
-  userModerationThreadMocks,
-  memberIdentity,
-} from '../fakes/moderationMocks';
+import { userModerationManagers, memberIdentity } from '../fakes/moderationMocks';
 
 export const buildMember = (guildId: string, userId: string): GuildMember =>
   ({
@@ -275,19 +271,8 @@ export function setupUserModeration() {
       serverRepository,
       userRepository
     );
-    roleManager = {
-      assertSafeCaseRole: jest.fn().mockResolvedValue(undefined),
-      getCaseRoleId: jest.fn().mockResolvedValue('case-role'),
-      assignCaseRole: jest.fn().mockResolvedValue(true),
-      removeCaseRole: jest.fn().mockResolvedValue(true),
-    };
-    notificationManager = {
-      upsertSuspiciousUserNotification: jest.fn().mockResolvedValue({} as any),
-      ...caseNotificationMocks(),
-      upsertObservedDetectionNotification: jest.fn().mockResolvedValue({} as any),
-      updateCaptchaChallengePresentation: jest.fn().mockResolvedValue(true),
-    };
-    threadManager = userModerationThreadMocks();
+    ({ roleManager, notificationManager, threadManager } = userModerationManagers());
+    notificationManager.updateCaptchaChallengePresentation = jest.fn().mockResolvedValue(true);
   });
 
   function abandonedQuarantine() {
