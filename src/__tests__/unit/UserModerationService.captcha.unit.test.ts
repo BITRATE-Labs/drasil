@@ -10,11 +10,18 @@ import {
   buildMember,
   setupUserModeration,
   initialCaptchaResolution,
+  captchaResolution,
 } from './userModerationServiceTestHarness';
 
 describe('UserModerationService (unit)', () => {
-  const { getContext, buildService, createPendingCase, registerSubject, restoredQuarantine } =
-    setupUserModeration();
+  const {
+    getContext,
+    buildService,
+    createPendingCase,
+    registerSubject,
+    restoredQuarantine,
+    pendingMember,
+  } = setupUserModeration();
 
   it('resolves only the exact CAPTCHA-bound case with the system actor', async () => {
     const {
@@ -85,15 +92,8 @@ describe('UserModerationService (unit)', () => {
 
     const guildId = 'guild-captcha-idempotent';
     const userId = 'user-captcha-idempotent';
-    const member = buildMember(guildId, userId);
-    await registerSubject(guildId, userId);
-    const verificationEvent = await createPendingCase(guildId, userId);
-    const input = {
-      verificationEventId: verificationEvent.id,
-      challengeId: 'challenge-idempotent',
-      generation: 1,
-      expectedCaseRevision: verificationEvent.case_revision,
-    };
+    const { member, verificationEvent } = await pendingMember(guildId, userId);
+    const input = captchaResolution(verificationEvent, 'challenge-idempotent');
     const service = buildService();
 
     await expect(service.resolveCaptchaCase(member, input)).resolves.toEqual({
@@ -141,12 +141,7 @@ describe('UserModerationService (unit)', () => {
     await userRepository.getOrCreateUser(trap.userId, 'example');
     const original = await createPendingCase(trap.serverId, trap.userId);
     const resolvedAt = new Date('2026-02-01T00:01:00Z');
-    const input = {
-      verificationEventId: original.id,
-      challengeId: 'original-trap',
-      generation: 1,
-      expectedCaseRevision: original.case_revision,
-    };
+    const input = captchaResolution(original, 'original-trap');
     await verificationEventRepository.completeCaptchaVerification({
       id: original.id,
       serverId: trap.serverId,
@@ -220,15 +215,8 @@ describe('UserModerationService (unit)', () => {
 
     const guildId = 'guild-captcha-resume';
     const userId = 'user-captcha-resume';
-    const member = buildMember(guildId, userId);
-    await registerSubject(guildId, userId);
-    const verificationEvent = await createPendingCase(guildId, userId);
-    const input = {
-      verificationEventId: verificationEvent.id,
-      challengeId: 'challenge-resume',
-      generation: 1,
-      expectedCaseRevision: verificationEvent.case_revision,
-    };
+    const { member, verificationEvent } = await pendingMember(guildId, userId);
+    const input = captchaResolution(verificationEvent, 'challenge-resume');
     const service = buildService();
     threadManager.resolveVerificationThread.mockRejectedValueOnce(new Error('Discord unavailable'));
 
@@ -263,15 +251,8 @@ describe('UserModerationService (unit)', () => {
 
     const guildId = 'guild-captcha-release-resume';
     const userId = 'user-captcha-release-resume';
-    const member = buildMember(guildId, userId);
-    await registerSubject(guildId, userId);
-    const verificationEvent = await createPendingCase(guildId, userId);
-    const input = {
-      verificationEventId: verificationEvent.id,
-      challengeId: 'challenge-release-resume',
-      generation: 2,
-      expectedCaseRevision: verificationEvent.case_revision,
-    };
+    const { member, verificationEvent } = await pendingMember(guildId, userId);
+    const input = captchaResolution(verificationEvent, 'challenge-release-resume', 2);
     const releaseCaptchaFinalization = verificationEventRepository.releaseCaptchaFinalization.bind(
       verificationEventRepository
     );
@@ -319,9 +300,7 @@ describe('UserModerationService (unit)', () => {
 
     const guildId = 'guild-captcha-concurrent-reopen';
     const userId = 'user-captcha-concurrent-reopen';
-    const member = buildMember(guildId, userId);
-    await registerSubject(guildId, userId);
-    const verificationEvent = await createPendingCase(guildId, userId);
+    const { member, verificationEvent } = await pendingMember(guildId, userId);
     const originalFindById = verificationEventRepository.findById.bind(verificationEventRepository);
     let readCount = 0;
     jest.spyOn(verificationEventRepository, 'findById').mockImplementation(async (id) => {
@@ -335,12 +314,10 @@ describe('UserModerationService (unit)', () => {
     const service = buildService();
 
     await expect(
-      service.resolveCaptchaCase(member, {
-        challengeId: 'challenge-concurrent-reopen',
-        expectedCaseRevision: verificationEvent.case_revision,
-        generation: 1,
-        verificationEventId: verificationEvent.id,
-      })
+      service.resolveCaptchaCase(
+        member,
+        captchaResolution(verificationEvent, 'challenge-concurrent-reopen')
+      )
     ).resolves.toEqual({ status: 'held', reason: 'case_changed' });
 
     await expect(originalFindById(verificationEvent.id)).resolves.toEqual(
@@ -364,9 +341,7 @@ describe('UserModerationService (unit)', () => {
 
     const guildId = 'guild-captcha-finalization-lease';
     const userId = 'user-captcha-finalization-lease';
-    const member = buildMember(guildId, userId);
-    await registerSubject(guildId, userId);
-    const verificationEvent = await createPendingCase(guildId, userId);
+    const { member, verificationEvent } = await pendingMember(guildId, userId);
     let reopenDuringFinalization: VerificationEvent | null | undefined;
     jest
       .spyOn(adminActionService, 'getActionsForVerificationEvent')
@@ -377,12 +352,10 @@ describe('UserModerationService (unit)', () => {
     const service = buildService();
 
     await expect(
-      service.resolveCaptchaCase(member, {
-        challengeId: 'challenge-finalization-lease',
-        expectedCaseRevision: verificationEvent.case_revision,
-        generation: 1,
-        verificationEventId: verificationEvent.id,
-      })
+      service.resolveCaptchaCase(
+        member,
+        captchaResolution(verificationEvent, 'challenge-finalization-lease')
+      )
     ).resolves.toEqual({ status: 'resolved' });
 
     expect(reopenDuringFinalization).toBeNull();

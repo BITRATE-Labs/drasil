@@ -58,6 +58,21 @@ test('persisted pass rows decode without minting a system actor from source', ()
   });
 });
 
+function persistedCaptchaRequest(
+  input: ReturnType<typeof encodeQueuedAction>
+): Parameters<typeof decodeQueuedAction>[0] {
+  return {
+    id: 'request',
+    server_id: input.serverId,
+    actor_id: input.actorId,
+    actor_surface: input.actorSurface,
+    action_type: input.actionType,
+    target_user_id: input.targetUserId,
+    verification_event_id: input.verificationEventId,
+    metadata: input.metadata,
+  };
+}
+
 const commands: CaptchaCommand[] = [
   { kind: 'request_captcha_challenge', caseId: 'case', targetUserId: 'target' },
   {
@@ -103,18 +118,7 @@ test.each(commands)('round trips the shipped $kind request', (command) => {
     { ...context, source: actor.kind === 'system' ? 'captcha' : 'web', actor },
     command
   );
-  expect(
-    decodeQueuedAction({
-      id: 'request',
-      server_id: input.serverId,
-      actor_id: input.actorId,
-      actor_surface: input.actorSurface,
-      action_type: input.actionType,
-      target_user_id: input.targetUserId,
-      verification_event_id: input.verificationEventId,
-      metadata: input.metadata,
-    }).command
-  ).toEqual(command);
+  expect(decodeQueuedAction(persistedCaptchaRequest(input)).command).toEqual(command);
   expect(input.metadata).not.toHaveProperty('actor');
 });
 
@@ -136,16 +140,5 @@ test.each([
 ] as const)('round trips captured issuance configuration on $kind', (command) => {
   const input = encodeQueuedAction(context, command);
   expect(input.metadata).toMatchObject({ expected_configuration: command.expectedConfiguration });
-  expect(
-    decodeQueuedAction({
-      id: 'request',
-      server_id: input.serverId,
-      actor_id: input.actorId,
-      actor_surface: input.actorSurface,
-      action_type: input.actionType,
-      target_user_id: input.targetUserId,
-      verification_event_id: input.verificationEventId,
-      metadata: input.metadata,
-    }).command
-  ).toEqual(command);
+  expect(decodeQueuedAction(persistedCaptchaRequest(input)).command).toEqual(command);
 });

@@ -2,6 +2,8 @@ import { ChannelType, MessageFlags } from 'discord.js';
 import { buildHandler, commandReplies } from './commandHandlerTestHarness';
 import { setupDiagnostics } from '../fakes/setupDiagnostics';
 import {
+  expectedChannelSync,
+  expectedSetupWrite,
   verificationOptions,
   verificationCommand,
   createdVerificationChannel,
@@ -25,16 +27,17 @@ describe('CommandHandler setup commands (unit)', () => {
 
     await handler.handleSlashCommand(interaction);
 
-    expect(configService.updateSetupConfiguration).toHaveBeenCalledWith('guild-1', {
-      caseRoleId: 'role-1',
-      adminChannelId: 'channel-1',
-      verificationChannelId: 'channel-2',
-      settingsPatch: {
-        detection_response_mode: 'notify_only',
-        join_detection_response_mode: null,
-        message_detection_response_mode: null,
-      },
-    });
+    expect(configService.updateSetupConfiguration).toHaveBeenCalledWith(
+      'guild-1',
+      expectedSetupWrite(
+        {
+          caseRoleId: 'role-1',
+          adminChannelId: 'channel-1',
+          verificationChannelId: 'channel-2',
+        },
+        'notify_only'
+      )
+    );
     expect(notificationManager.setupVerificationChannel).toHaveBeenCalledWith(
       guild,
       'role-1',
@@ -75,16 +78,17 @@ describe('CommandHandler setup commands (unit)', () => {
       false,
       expect.any(Function)
     );
-    expect(configService.updateSetupConfiguration).toHaveBeenCalledWith('guild-1', {
-      caseRoleId: 'role-1',
-      adminChannelId: 'channel-1',
-      verificationChannelId: 'created-channel-1',
-      settingsPatch: {
-        detection_response_mode: 'notify_only',
-        join_detection_response_mode: null,
-        message_detection_response_mode: null,
-      },
-    });
+    expect(configService.updateSetupConfiguration).toHaveBeenCalledWith(
+      'guild-1',
+      expectedSetupWrite(
+        {
+          caseRoleId: 'role-1',
+          adminChannelId: 'channel-1',
+          verificationChannelId: 'created-channel-1',
+        },
+        'notify_only'
+      )
+    );
     expect(interaction.editReply).toHaveBeenCalledWith({
       content:
         'Setup complete.\nCase role: <@&role-1>\nAdmin channel: <#channel-1>\nCreated verification channel: <#created-channel-1>',
@@ -107,15 +111,10 @@ describe('CommandHandler setup commands (unit)', () => {
 
     await handler.handleSlashCommand(interaction);
 
-    expect(setupDiagnosticsService.validateSetupCandidate).toHaveBeenCalledWith(guild, {
-      caseRoleId: 'role-1',
-      willCreateCaseRole: false,
-      adminChannelId: 'channel-1',
-      verificationChannelId: 'configured-channel-1',
-      willCreateVerificationChannel: false,
-      willSyncVerificationChannelPermissions: true,
-      reportInstructionsChannelId: null,
-    });
+    expect(setupDiagnosticsService.validateSetupCandidate).toHaveBeenCalledWith(
+      guild,
+      expectedChannelSync('channel-1', 'configured-channel-1')
+    );
     expectConfiguredChannelSync(setupVerificationChannel, guild, interaction);
   });
 
@@ -193,16 +192,17 @@ describe('CommandHandler setup commands (unit)', () => {
 
     await handler.handleSlashCommand(interaction);
 
-    expect(configService.updateSetupConfiguration).toHaveBeenCalledWith('guild-1', {
-      caseRoleId: 'role-1',
-      adminChannelId: 'channel-1',
-      verificationChannelId: 'created-channel-1',
-      settingsPatch: {
-        detection_response_mode: 'notify_only',
-        join_detection_response_mode: null,
-        message_detection_response_mode: null,
-      },
-    });
+    expect(configService.updateSetupConfiguration).toHaveBeenCalledWith(
+      'guild-1',
+      expectedSetupWrite(
+        {
+          caseRoleId: 'role-1',
+          adminChannelId: 'channel-1',
+          verificationChannelId: 'created-channel-1',
+        },
+        'notify_only'
+      )
+    );
     expect(createdChannel.delete).toHaveBeenCalledWith(
       'Rolling back Drasil setup after config save failed'
     );

@@ -21,11 +21,11 @@ interface Fixture {
     attention_state: string;
   };
   readonly actions: ReturnType<typeof createCaseActions>;
-  revoke(): void;
+  setPermissions(bits: string): void;
   count(): number;
   source(): unknown;
 }
-function arrange(): Fixture {
+function arrange(permissions = (1n << 40n).toString(), roleIds: readonly string[] = []): Fixture {
   const state = {
     id: 'case-1',
     server_id: 'guild-1',
@@ -34,7 +34,6 @@ function arrange(): Fixture {
     case_kind: 'standard',
     attention_state: 'review_required',
   };
-  let permissions = (1n << 40n).toString();
   let verificationCount = 0;
   let storedSource: unknown;
   const deps: CaseDependencies = {
@@ -46,7 +45,7 @@ function arrange(): Fixture {
         present: true,
         owner: false,
         permissions,
-        roleIds: [],
+        roleIds: [...roleIds],
       }),
     },
     repository: {
@@ -100,8 +99,8 @@ function arrange(): Fixture {
     deps,
     state,
     actions: createCaseActions(deps),
-    revoke: (): void => {
-      permissions = '0';
+    setPermissions: (bits): void => {
+      permissions = bits;
     },
     count: (): number => verificationCount,
     source: (): unknown => storedSource,
@@ -121,7 +120,7 @@ test('verify_rechecks_actor_at_execution', async () => {
   const fixture = arrange();
   expect((await fixture.actions.execute(context, verify)).kind).toBe('outcome');
   fixture.state.status = 'pending';
-  fixture.revoke();
+  fixture.setPermissions('0');
   expect(await fixture.actions.execute(context, verify)).toEqual({
     kind: 'denied',
     code: 'permission_denied',
@@ -176,17 +175,7 @@ test('confirmation_is_bound_to_the_case_and_operation', async () => {
   expect(fixture.count()).toBe(0);
 });
 test('queued_source_and_responder_roles_do_not_grant_case_authority', async () => {
-  const fixture = arrange();
-  fixture.deps.authority.loadFresh = async (): ReturnType<
-    CaseDependencies['authority']['loadFresh']
-  > => ({
-    guildId: 'guild-1',
-    userId: 'actor-1',
-    owner: false,
-    present: true,
-    permissions: '0',
-    roleIds: ['responder-role'],
-  });
+  const fixture = arrange('0', ['responder-role']);
   expect(await fixture.actions.execute({ ...context, source: 'administrator' }, verify)).toEqual({
     kind: 'denied',
     code: 'permission_denied',
@@ -195,7 +184,7 @@ test('queued_source_and_responder_roles_do_not_grant_case_authority', async () =
 test.each(['ban_case_user', 'ban_case_user_by_id', 'kick_case_user'] as const)(
   '%s checks the approved revision against both the bound case and active case',
   async (kind) => {
-    const { deps, state, actions } = arrange();
+    const { deps, state, actions } = arrange('8');
     const command = {
       kind,
       caseId: state.id,
@@ -206,14 +195,6 @@ test.each(['ban_case_user', 'ban_case_user_by_id', 'kick_case_user'] as const)(
     const expectedCase = { caseId: state.id, revision: 2 };
     const direct = { ...context, source: 'discord_interaction' };
     const denial = { kind: 'denied', code: 'stale_state' };
-    jest.spyOn(deps.authority, 'loadFresh').mockResolvedValue({
-      guildId: context.guildId,
-      userId: 'actor-1',
-      owner: false,
-      present: true,
-      permissions: '8',
-      roleIds: [],
-    });
     const approved = { ...state, case_revision: 2 };
     const reopened = { ...state, case_revision: 3 };
     const stored = jest.spyOn(deps.repository, 'findById').mockResolvedValue(reopened);
@@ -235,17 +216,7 @@ test.each(['ban_case_user', 'ban_case_user_by_id', 'kick_case_user'] as const)(
 );
 
 test('mutable_policy_denial_precedes_new_moderation_effects', async () => {
-  const fixture = arrange();
-  fixture.deps.authority.loadFresh = async (): ReturnType<
-    CaseDependencies['authority']['loadFresh']
-  > => ({
-    guildId: 'guild-1',
-    userId: 'actor-1',
-    owner: false,
-    present: true,
-    permissions: '4',
-    roleIds: [],
-  });
+  const fixture = arrange('4');
   fixture.deps.settings.loadFresh = async (): ReturnType<
     CaseDependencies['settings']['loadFresh']
   > => ({
@@ -314,18 +285,7 @@ test('selected_message_binding_is_checked_by_the_shared_operation', async () => 
 test.each(['administrator_repair', 'refresh'] as const)(
   'rechecks %s administrator authority after revocation',
   async (intent) => {
-    const fixture = arrange();
-    let permissions = '8';
-    fixture.deps.authority.loadFresh = async (): ReturnType<
-      CaseDependencies['authority']['loadFresh']
-    > => ({
-      guildId: 'guild-1',
-      userId: 'actor-1',
-      owner: false,
-      present: true,
-      permissions,
-      roleIds: [],
-    });
+    const fixture = arrange('8');
     const command =
       intent === 'refresh'
         ? ({
@@ -341,7 +301,7 @@ test.each(['administrator_repair', 'refresh'] as const)(
             intent,
           } as const);
     expect((await fixture.actions.execute(context, command)).kind).toBe('outcome');
-    permissions = (1n << 40n).toString();
+    fixture.setPermissions((1n << 40n).toString());
     expect(await fixture.actions.execute(context, command)).toEqual({
       kind: 'denied',
       code: 'permission_denied',
@@ -357,17 +317,7 @@ test.each([
 ] as const)(
   'opening intent %s uses permissions %s independently of source %s',
   async (intent, bits, source, allowed) => {
-    const fixture = arrange();
-    fixture.deps.authority.loadFresh = async (): ReturnType<
-      CaseDependencies['authority']['loadFresh']
-    > => ({
-      guildId: 'guild-1',
-      userId: 'actor-1',
-      owner: false,
-      present: true,
-      permissions: bits.toString(),
-      roleIds: [],
-    });
+    const fixture = arrange(bits.toString());
     const result = await fixture.actions.execute(
       { ...context, source },
       {

@@ -35,31 +35,46 @@ it('keeps an unknown submitted report target unknown', async () => {
   });
 });
 
-it('reads a detection by guild and ID with complete reasons and original event time', async () => {
+function mockDetection(row: {
+  id: string;
+  detected_at: string | null;
+  reasons: string[];
+  metadata: Record<string, unknown>;
+  channel_id?: string;
+  message_id?: string;
+}) {
   state.query.mockImplementation(async (sql: string) => ({
     rows: sql.includes('from detection_events de')
       ? [
           {
-            id: 'det-1',
             server_id: 'guild-1',
             user_id: 'user-1',
             detection_type: 'suspicious_content',
             confidence: 0.8,
-            detected_at: '2026-10-21T14:40:00.000Z',
-            reasons: ['one', 'two', 'three'],
-            metadata: {},
             latest_verification_event_id: null,
             admin_action: null,
             admin_action_at: null,
             admin_action_by: null,
-            channel_id: 'channel',
-            message_id: 'message',
+            channel_id: null,
+            message_id: null,
             latest_accounting_action_type: null,
             latest_accounting_action_at: null,
+            ...row,
           },
         ]
       : [],
   }));
+}
+
+it('reads a detection by guild and ID with complete reasons and original event time', async () => {
+  mockDetection({
+    id: 'det-1',
+    detected_at: '2026-10-21T14:40:00.000Z',
+    reasons: ['one', 'two', 'three'],
+    metadata: {},
+    channel_id: 'channel',
+    message_id: 'message',
+  });
   const result = await createModerationWorkspaceDataAdapter(actor).getInboxItemDetail({
     guildId: 'guild-1',
     itemId: 'detection:det-1',
@@ -228,78 +243,40 @@ it('uses actual reporter and target labels when they are recorded', async () => 
   });
 });
 
-it('preserves an unknown detection event time without substituting epoch or queue dates', async () => {
-  state.query.mockImplementation(async (sql: string) => ({
-    rows: sql.includes('from detection_events de')
-      ? [
-          {
-            id: 'det-unknown',
-            server_id: 'guild-1',
-            user_id: 'user-1',
-            detection_type: 'suspicious_content',
-            confidence: 0.8,
-            detected_at: null,
-            reasons: [],
-            metadata: {},
-            latest_verification_event_id: null,
-            admin_action: null,
-            admin_action_at: null,
-            admin_action_by: null,
-            channel_id: null,
-            message_id: null,
-            latest_accounting_action_type: null,
-            latest_accounting_action_at: null,
-          },
-        ]
-      : [],
-  }));
-  expect(
-    await createModerationWorkspaceDataAdapter(actor).getInboxItemDetail({
+const detectionCases = [
+  {
+    name: 'preserves an unknown detection event time without substituting epoch or queue dates',
+    row: { id: 'det-unknown', detected_at: null, reasons: [], metadata: {} },
+    expected: {
+      kind: 'observed_alert',
+      detection: { detectedAt: null },
+      item: { createdAt: null, updatedAt: null, stale: false },
+    },
+  },
+  {
+    name: 'keeps a handled detection readable without offering its previous mutations',
+    row: {
+      id: 'det-banned',
+      detected_at: '2026-10-21T14:40:00.000Z',
+      reasons: ['Original reason'],
+      metadata: { observed_action: 'ban' },
+    },
+    expected: {
+      kind: 'observed_alert',
+      item: { statusLabel: 'ban', allowedActions: ['view_history', 'open_discord'] },
+    },
+  },
+];
+for (const { name, row, expected } of detectionCases) {
+  it(name, async () => {
+    mockDetection(row);
+    const result = await createModerationWorkspaceDataAdapter(actor).getInboxItemDetail({
       guildId: 'guild-1',
-      itemId: 'detection:det-unknown',
-    })
-  ).toMatchObject({
-    kind: 'observed_alert',
-    detection: { detectedAt: null },
-    item: { createdAt: null, updatedAt: null, stale: false },
+      itemId: `detection:${row.id}`,
+    });
+    expect(result).toMatchObject(expected);
   });
-});
-
-it('keeps a handled detection readable without offering its previous mutations', async () => {
-  state.query.mockImplementation(async (sql: string) => ({
-    rows: sql.includes('from detection_events de')
-      ? [
-          {
-            id: 'det-banned',
-            server_id: 'guild-1',
-            user_id: 'user-1',
-            detection_type: 'suspicious_content',
-            confidence: 0.8,
-            detected_at: '2026-10-21T14:40:00.000Z',
-            reasons: ['Original reason'],
-            metadata: { observed_action: 'ban' },
-            latest_verification_event_id: null,
-            admin_action: null,
-            admin_action_at: null,
-            admin_action_by: null,
-            channel_id: null,
-            message_id: null,
-            latest_accounting_action_type: null,
-            latest_accounting_action_at: null,
-          },
-        ]
-      : [],
-  }));
-  expect(
-    await createModerationWorkspaceDataAdapter(actor).getInboxItemDetail({
-      guildId: 'guild-1',
-      itemId: 'detection:det-banned',
-    })
-  ).toMatchObject({
-    kind: 'observed_alert',
-    item: { statusLabel: 'ban', allowedActions: ['view_history', 'open_discord'] },
-  });
-});
+}
 
 it('attaches only cleanup jobs matching the selected guild, case and member', async () => {
   state.detail.mockResolvedValue(fixtureCaseDetails[0]);

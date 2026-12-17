@@ -1,3 +1,4 @@
+import { resolvedIdentityReviewAnalysis } from '@/lib/reportIdentityFixtures';
 import { fixtureReportDetails, fixtureReportQueueItems } from '@/lib/reportFixtures';
 import { reportQueueItemToInboxItem } from '@/lib/moderationInboxDataAdapter';
 import { fixtureCaseDetails } from '@/lib/caseFixtures';
@@ -446,22 +447,7 @@ it('renders a completed identity handoff as review resolved without claiming sta
   const review = projectReportIdentityReview({
     status: 'submitted',
     metadata: {
-      analysis: {
-        schemaVersion: 1,
-        sources: {},
-        requestReservations: [],
-        outcome: null,
-        coverage: null,
-        handoff: {
-          state: 'resolved',
-          reason: 'no_match',
-          receipt: 'sent',
-          attempts: 1,
-          nextDueAt: null,
-          resolvedBy: 'staff',
-          resolvedAt: '2026-11-03T00:00:00.000Z',
-        },
-      },
+      analysis: resolvedIdentityReviewAnalysis(),
     },
   });
   const html = renderToStaticMarkup(

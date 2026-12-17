@@ -1,4 +1,4 @@
-import { baseRow, persistence } from './activeCaseFixture';
+import { baseRow, manualChallengeRow, persistence } from './activeCaseFixture';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { QueueCaseActionInput } from './activeCaseDataAdapter';
 import { PostgresActiveCaseDataAdapter, parseCaseSummaryRow } from './activeCaseDataAdapter';
@@ -173,18 +173,9 @@ describe('activeCaseDataAdapter CAPTCHA recovery actions', () => {
   it('offers retry after a cancelled challenge is reopened with the case', () => {
     const summary = parseCaseSummaryRow(
       {
-        ...baseRow,
-        server_settings: { captcha_mode: 'manual' },
+        ...manualChallengeRow(),
         captcha_status: 'cancelled',
-        captcha_request_source: 'moderator',
-        captcha_pass_effect: 'evidence_only',
-        captcha_generation: 1,
         captcha_submission_count: 0,
-        captcha_expires_at: new Date('2026-06-04T00:00:00.000Z'),
-        captcha_requested_at: new Date('2026-06-03T00:00:00.000Z'),
-        captcha_delivery_error_code: null,
-        captcha_bypassed_by: null,
-        captcha_bypass_reason: null,
       },
       new Date('2026-06-03T01:00:00.000Z')
     );
@@ -203,19 +194,10 @@ describe('activeCaseDataAdapter CAPTCHA recovery actions', () => {
     );
     const failed = parseCaseSummaryRow(
       {
-        ...baseRow,
+        ...manualChallengeRow(),
         member_user_id: null,
-        server_settings: { captcha_mode: 'manual' },
         captcha_status: 'failed',
-        captcha_request_source: 'moderator',
-        captcha_pass_effect: 'evidence_only',
-        captcha_generation: 1,
         captcha_submission_count: 5,
-        captcha_expires_at: new Date('2026-06-04T00:00:00.000Z'),
-        captcha_requested_at: new Date('2026-06-03T00:00:00.000Z'),
-        captcha_delivery_error_code: null,
-        captcha_bypassed_by: null,
-        captcha_bypass_reason: null,
       },
       new Date('2026-06-03T01:00:00.000Z')
     );

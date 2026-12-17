@@ -48,6 +48,42 @@ describe('ThreadManager (unit)', () => {
     );
   }
 
+  type Thread = ReturnType<typeof getContext>['thread'];
+  type Member = ReturnType<typeof buildMember>;
+
+  function expectVerificationPrompt(
+    thread: Thread,
+    member: Member,
+    content = renderVerificationPromptTemplate(DEFAULT_VERIFICATION_PROMPT_TEMPLATE, {
+      userMention: `<@${member.id}>`,
+      serverName: member.guild.name,
+    })
+  ) {
+    expect(thread.send).toHaveBeenCalledWith({
+      content,
+      allowedMentions: {
+        parse: [],
+        users: [member.id],
+        roles: [],
+        repliedUser: false,
+      },
+      components: expect.any(Array),
+    });
+  }
+
+  function expectDefaultPromptWithMenu(thread: Thread, member: Member) {
+    expectVerificationPrompt(thread, member);
+    const prompt = thread.send.mock.calls[0][0] as { components: unknown[] };
+    const customIds = extractComponentCustomIds(prompt.components);
+    expect(customIds).toHaveLength(1);
+    expect(parseAdminActionCustomId(customIds[0])).toEqual({
+      surface: 'case',
+      action: 'menu',
+      userId: member.id,
+      verificationEventId: 'ver-1',
+    });
+  }
+
   it('creates a verification thread and stores thread_id', async () => {
     const { verificationEventRepository, channel, thread } = getContext();
 
@@ -69,28 +105,7 @@ describe('ThreadManager (unit)', () => {
       [VERIFICATION_THREAD_TYPE_METADATA_KEY]: VERIFICATION_THREAD_TYPE,
     });
     expect(thread.members.add).toHaveBeenCalledWith(member.id);
-    expect(thread.send).toHaveBeenCalledWith({
-      content: renderVerificationPromptTemplate(DEFAULT_VERIFICATION_PROMPT_TEMPLATE, {
-        userMention: `<@${member.id}>`,
-        serverName: member.guild.name,
-      }),
-      allowedMentions: {
-        parse: [],
-        users: [member.id],
-        roles: [],
-        repliedUser: false,
-      },
-      components: expect.any(Array),
-    });
-    const prompt = thread.send.mock.calls[0][0] as { components: unknown[] };
-    const customIds = extractComponentCustomIds(prompt.components);
-    expect(customIds).toHaveLength(1);
-    expect(parseAdminActionCustomId(customIds[0])).toEqual({
-      surface: 'case',
-      action: 'menu',
-      userId: member.id,
-      verificationEventId: 'ver-1',
-    });
+    expectDefaultPromptWithMenu(thread, member);
   });
 
   it('does not create a verification thread while the member is pending screening', async () => {
@@ -258,28 +273,7 @@ describe('ThreadManager (unit)', () => {
     expect(channel.threads.fetch).toHaveBeenCalledWith('thread-1');
     expect(thread.members.add).toHaveBeenCalledWith(member.id);
     expect(thread.messages.fetch).toHaveBeenCalledWith({ limit: 100 });
-    expect(thread.send).toHaveBeenCalledWith({
-      content: renderVerificationPromptTemplate(DEFAULT_VERIFICATION_PROMPT_TEMPLATE, {
-        userMention: `<@${member.id}>`,
-        serverName: member.guild.name,
-      }),
-      allowedMentions: {
-        parse: [],
-        users: [member.id],
-        roles: [],
-        repliedUser: false,
-      },
-      components: expect.any(Array),
-    });
-    const prompt = thread.send.mock.calls[0][0] as { components: unknown[] };
-    const customIds = extractComponentCustomIds(prompt.components);
-    expect(customIds).toHaveLength(1);
-    expect(parseAdminActionCustomId(customIds[0])).toEqual({
-      surface: 'case',
-      action: 'menu',
-      userId: member.id,
-      verificationEventId: 'ver-1',
-    });
+    expectDefaultPromptWithMenu(thread, member);
     expect(result).toEqual({
       threadId: 'thread-1',
       threadCreated: false,
@@ -363,16 +357,11 @@ describe('ThreadManager (unit)', () => {
 
     await manager.createVerificationThread(member, event);
 
-    expect(thread.send).toHaveBeenCalledWith({
-      content: 'Welcome <@user-1> to My @\u200beveryone Server.\nTell us about yourself.',
-      allowedMentions: {
-        parse: [],
-        users: [member.id],
-        roles: [],
-        repliedUser: false,
-      },
-      components: expect.any(Array),
-    });
+    expectVerificationPrompt(
+      thread,
+      member,
+      'Welcome <@user-1> to My @\u200beveryone Server.\nTell us about yourself.'
+    );
   });
 
   it('falls back to default template and logs warning when config load fails', async () => {
@@ -386,19 +375,7 @@ describe('ThreadManager (unit)', () => {
 
       await manager.createVerificationThread(member, event);
 
-      expect(thread.send).toHaveBeenCalledWith({
-        content: renderVerificationPromptTemplate(DEFAULT_VERIFICATION_PROMPT_TEMPLATE, {
-          userMention: `<@${member.id}>`,
-          serverName: member.guild.name,
-        }),
-        allowedMentions: {
-          parse: [],
-          users: [member.id],
-          roles: [],
-          repliedUser: false,
-        },
-        components: expect.any(Array),
-      });
+      expectVerificationPrompt(thread, member);
       expect(warnSpy).toHaveBeenCalled();
     } finally {
       warnSpy.mockRestore();

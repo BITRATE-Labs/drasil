@@ -1,9 +1,4 @@
-import {
-  buildHandler,
-  configurationResponseMocks,
-  configurationCommand,
-  adminGuild,
-} from './commandHandlerTestHarness';
+import { adminGuild, buildHandler, configurationCommand } from './commandHandlerTestHarness';
 
 describe('CommandHandler detection config commands (unit)', () => {
   it('handles /config detection set-mode', async () => {
@@ -14,9 +9,7 @@ describe('CommandHandler detection config commands (unit)', () => {
     });
     const { handler, configService } = buildHandler({ updateServerSettings });
 
-    const guild = adminGuild() as any;
-
-    const interaction = configurationCommand(guild, 'detection', 'set-mode', {
+    const interaction = configurationCommand(adminGuild(), 'detection', 'set-mode', {
       getString: jest.fn().mockReturnValue('notify_only'),
     });
 
@@ -40,9 +33,7 @@ describe('CommandHandler detection config commands (unit)', () => {
     });
     const { handler, configService } = buildHandler({ updateServerSettings });
 
-    const guild = adminGuild() as any;
-
-    const interaction = configurationCommand(guild, 'detection', 'set-event-mode', {
+    const interaction = configurationCommand(adminGuild(), 'detection', 'set-event-mode', {
       getString: jest.fn((name: string) => (name === 'event' ? 'message' : 'restrict')),
     });
 
@@ -66,9 +57,7 @@ describe('CommandHandler detection config commands (unit)', () => {
     });
     const { handler, configService } = buildHandler({ updateServerSettings });
 
-    const guild = adminGuild() as any;
-
-    const interaction = configurationCommand(guild, 'detection', 'clear-event-mode', {
+    const interaction = configurationCommand(adminGuild(), 'detection', 'clear-event-mode', {
       getString: jest.fn().mockReturnValue('join'),
     });
 
@@ -121,9 +110,7 @@ describe('CommandHandler detection config commands (unit)', () => {
     });
     const { handler, configService } = buildHandler({ updateServerSettings });
 
-    const guild = adminGuild() as any;
-
-    const interaction = configurationCommand(guild, 'detection', command);
+    const interaction = configurationCommand(adminGuild(), 'detection', command);
 
     await handler.handleSlashCommand(interaction);
 
@@ -243,25 +230,9 @@ describe('CommandHandler detection config commands (unit)', () => {
     });
     const { handler, configService } = buildHandler({ updateServerSettings });
 
-    const interaction = {
-      commandName: 'config',
-      user: { id: 'admin-1' },
-      guild: {
-        id: 'guild-1',
-        members: {
-          fetch: jest.fn().mockResolvedValue({
-            permissions: { has: jest.fn().mockReturnValue(true) },
-          }),
-        },
-      },
-      options: {
-        getSubcommandGroup: jest.fn().mockReturnValue('detection'),
-        getSubcommand: jest.fn().mockReturnValue(subcommand),
-        getString: jest.fn().mockReturnValue(source),
-      },
-      reply: jest.fn().mockResolvedValue(undefined),
-      ...configurationResponseMocks(),
-    } as any;
+    const interaction = configurationCommand(adminGuild(), 'detection', subcommand, {
+      getString: jest.fn().mockReturnValue(source),
+    });
 
     await handler.handleSlashCommand(interaction);
 
@@ -285,24 +256,7 @@ describe('CommandHandler detection config commands (unit)', () => {
     });
     const { handler, configService } = buildHandler({ updateServerSettings });
 
-    const interaction = {
-      commandName: 'config',
-      user: { id: 'admin-1' },
-      guild: {
-        id: 'guild-1',
-        members: {
-          fetch: jest.fn().mockResolvedValue({
-            permissions: { has: jest.fn().mockReturnValue(true) },
-          }),
-        },
-      },
-      options: {
-        getSubcommandGroup: jest.fn().mockReturnValue('detection'),
-        getSubcommand: jest.fn().mockReturnValue(subcommand),
-      },
-      reply: jest.fn().mockResolvedValue(undefined),
-      ...configurationResponseMocks(),
-    } as any;
+    const interaction = configurationCommand(adminGuild(), 'detection', subcommand);
 
     await handler.handleSlashCommand(interaction);
 
@@ -323,25 +277,9 @@ describe('CommandHandler detection config commands (unit)', () => {
     });
     const { handler, configService } = buildHandler({ updateServerSettings });
 
-    const interaction = {
-      commandName: 'config',
-      user: { id: 'admin-1' },
-      guild: {
-        id: 'guild-1',
-        members: {
-          fetch: jest.fn().mockResolvedValue({
-            permissions: { has: jest.fn().mockReturnValue(true) },
-          }),
-        },
-      },
-      options: {
-        getSubcommandGroup: jest.fn().mockReturnValue('detection'),
-        getSubcommand: jest.fn().mockReturnValue('set-auto-kick-threshold'),
-        getInteger: jest.fn().mockReturnValue(98),
-      },
-      reply: jest.fn().mockResolvedValue(undefined),
-      ...configurationResponseMocks(),
-    } as any;
+    const interaction = configurationCommand(adminGuild(), 'detection', 'set-auto-kick-threshold', {
+      getInteger: jest.fn().mockReturnValue(98),
+    });
 
     await handler.handleSlashCommand(interaction);
 

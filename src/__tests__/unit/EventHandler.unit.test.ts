@@ -6,6 +6,42 @@ import { ReportMemberDirectory } from '../../services/ReportMemberDirectory';
 import { Client, Partials, Status, WebSocketShard, Events, Guild, MessageFlags } from 'discord.js';
 import { buildHandler } from './eventHandlerTestHarness';
 
+async function failedButton(client: { on: jest.Mock; user: { id: string } }, error: Error) {
+  const interactionHandler = {
+    handleButtonInteraction: jest.fn().mockRejectedValue(error),
+    handleStringSelectMenuInteraction: jest.fn(),
+    handleModalSubmit: jest.fn(),
+  };
+  const consoleWarn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+  const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  const handler = buildHandler({ client, interactionHandler });
+  await handler.setupEventHandlers();
+  const interactionCreateHandler = client.on.mock.calls.find(
+    ([event]) => event === Events.InteractionCreate
+  )?.[1];
+  const interaction = {
+    isChatInputCommand: jest.fn().mockReturnValue(false),
+    isUserContextMenuCommand: jest.fn().mockReturnValue(false),
+    isMessageContextMenuCommand: jest.fn().mockReturnValue(false),
+    isButton: jest.fn().mockReturnValue(true),
+    isStringSelectMenu: jest.fn().mockReturnValue(false),
+    isModalSubmit: jest.fn().mockReturnValue(false),
+    isRepliable: jest.fn().mockReturnValue(true),
+    replied: false,
+    deferred: false,
+    reply: jest.fn(),
+  };
+  return { interactionCreateHandler, interaction, consoleWarn, consoleError };
+}
+
+function listedMember(id: string, username: string, nick: string) {
+  return {
+    user: { id, username, discriminator: '0', avatar: null, global_name: null, public_flags: 0 },
+    roles: [],
+    nick,
+  };
+}
+
 describe('EventHandler (unit)', () => {
   it.each(['GUILD_MEMBER_UPDATE', 'GUILD_MEMBER_REMOVE'])(
     'invalidates complete and loading directory generations for uncached SDK %s dispatches',
@@ -24,30 +60,8 @@ describe('EventHandler (unit)', () => {
         name: 'Test',
         unavailable: false,
       });
-      const first = {
-        user: {
-          id: '111111111111111111',
-          username: 'first',
-          discriminator: '0',
-          avatar: null,
-          global_name: null,
-          public_flags: 0,
-        },
-        roles: [],
-        nick: 'Target',
-      };
-      const second = {
-        user: {
-          id: '222222222222222222',
-          username: 'second',
-          discriminator: '0',
-          avatar: null,
-          global_name: null,
-          public_flags: 0,
-        },
-        roles: [],
-        nick: 'Other',
-      };
+      const first = listedMember('111111111111111111', 'first', 'Target');
+      const second = listedMember('222222222222222222', 'second', 'Other');
       let listed = [first, second];
       const rest = jest
         .spyOn(client.rest, 'get')
@@ -278,30 +292,10 @@ describe('EventHandler (unit)', () => {
     const unknownInteractionError = Object.assign(new Error('Unknown interaction'), {
       code: 10062,
     });
-    const interactionHandler = {
-      handleButtonInteraction: jest.fn().mockRejectedValue(unknownInteractionError),
-      handleStringSelectMenuInteraction: jest.fn(),
-      handleModalSubmit: jest.fn(),
-    };
-    const consoleWarn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-    const handler = buildHandler({ client, interactionHandler });
-    await handler.setupEventHandlers();
-    const interactionCreateHandler = client.on.mock.calls.find(
-      ([event]) => event === Events.InteractionCreate
-    )?.[1];
-    const interaction = {
-      isChatInputCommand: jest.fn().mockReturnValue(false),
-      isUserContextMenuCommand: jest.fn().mockReturnValue(false),
-      isMessageContextMenuCommand: jest.fn().mockReturnValue(false),
-      isButton: jest.fn().mockReturnValue(true),
-      isStringSelectMenu: jest.fn().mockReturnValue(false),
-      isModalSubmit: jest.fn().mockReturnValue(false),
-      isRepliable: jest.fn().mockReturnValue(true),
-      replied: false,
-      deferred: false,
-      reply: jest.fn(),
-    };
+    const { interactionCreateHandler, interaction, consoleWarn, consoleError } = await failedButton(
+      client,
+      unknownInteractionError
+    );
 
     await expect(interactionCreateHandler?.(interaction as any)).resolves.toBeUndefined();
 
@@ -317,32 +311,13 @@ describe('EventHandler (unit)', () => {
 
   it('does not reject when the fallback interaction response has expired', async () => {
     const client = { on: jest.fn(), user: { id: 'bot-1' } };
-    const interactionHandler = {
-      handleButtonInteraction: jest.fn().mockRejectedValue(new Error('button failed')),
-      handleStringSelectMenuInteraction: jest.fn(),
-      handleModalSubmit: jest.fn(),
-    };
-    const consoleWarn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-    const handler = buildHandler({ client, interactionHandler });
-    await handler.setupEventHandlers();
-    const interactionCreateHandler = client.on.mock.calls.find(
-      ([event]) => event === Events.InteractionCreate
-    )?.[1];
-    const interaction = {
-      isChatInputCommand: jest.fn().mockReturnValue(false),
-      isUserContextMenuCommand: jest.fn().mockReturnValue(false),
-      isMessageContextMenuCommand: jest.fn().mockReturnValue(false),
-      isButton: jest.fn().mockReturnValue(true),
-      isStringSelectMenu: jest.fn().mockReturnValue(false),
-      isModalSubmit: jest.fn().mockReturnValue(false),
-      isRepliable: jest.fn().mockReturnValue(true),
-      replied: false,
-      deferred: false,
-      reply: jest
-        .fn()
-        .mockRejectedValue(Object.assign(new Error('Unknown interaction'), { code: 10062 })),
-    };
+    const { interactionCreateHandler, interaction, consoleWarn, consoleError } = await failedButton(
+      client,
+      new Error('button failed')
+    );
+    interaction.reply.mockRejectedValue(
+      Object.assign(new Error('Unknown interaction'), { code: 10062 })
+    );
 
     await expect(interactionCreateHandler?.(interaction as any)).resolves.toBeUndefined();
 

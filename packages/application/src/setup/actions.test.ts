@@ -1,3 +1,4 @@
+import { unconfiguredGuildRecord } from '../../testing/guildSetupFixture';
 import { userActionContext } from '../../testing/userActionContext';
 import type { SetupCommand } from './commands';
 import { materializeSetupStoredChange } from './persistence';
@@ -25,19 +26,9 @@ function arrange(): {
   let confirmed = true;
   let panelCreateCount = 0;
   let server: SetupServerRecord = {
-    guild_id: 'guild',
-    case_role_id: null,
-    admin_channel_id: null,
-    verification_channel_id: null,
-    admin_notification_role_id: null,
-    heuristic_message_threshold: 5,
+    ...unconfiguredGuildRecord(),
     heuristic_message_timeframe_seconds: 10,
-    heuristic_suspicious_keywords: [],
-    created_at: null,
-    updated_at: null,
-    updated_by: null,
     settings: { unrelated_setting: 'preserved' },
-    is_active: true,
   };
   const panels = new Map<string, { action: 'reposted'; messageId: string }>();
   const deps: SetupDependencies = {

@@ -4,9 +4,101 @@ import {
   UserContextMenuCommandInteraction,
   InteractionContextType,
   MessageFlags,
+  type MessageContextMenuCommandInteraction,
 } from 'discord.js';
 import { USER_REPORT_REASON_REQUIRED_SETTING_KEY } from '../../utils/userReportSettings';
-import { buildHandler, restoreUserInstallReportingEnvAfterEach } from './commandHandlerTestHarness';
+import {
+  buildHandler,
+  commandReplies,
+  guildWithTarget,
+  restoreUserInstallReportingEnvAfterEach,
+} from './commandHandlerTestHarness';
+
+function directReport(
+  route: string,
+  targetUser: { id: string; username: string },
+  fetch: jest.Mock
+) {
+  return {
+    commandName: route === 'slash' ? 'report' : 'Report User',
+    user: { id: 'reporter-1' },
+    targetUser,
+    guild: { id: 'guild-1', members: { fetch } },
+    options: {
+      getUser: jest.fn().mockReturnValue(targetUser),
+      getString: jest.fn().mockReturnValue('reported'),
+    },
+    ...commandReplies(),
+  };
+}
+
+async function submitDirectReport(
+  { client, handler }: ReturnType<typeof buildHandler>,
+  interaction: ReturnType<typeof directReport>
+) {
+  prepareReportClient(client, interaction);
+  if (interaction.commandName === 'report')
+    await handler.handleSlashCommand(interaction as unknown as ChatInputCommandInteraction);
+  else
+    await handler.handleUserContextMenuCommand(
+      interaction as unknown as UserContextMenuCommandInteraction
+    );
+}
+
+function reportCommand(guild: unknown, targetUser: { id: string; tag: string }, reason: string) {
+  return {
+    commandName: 'report',
+    user: { id: 'reporter-1' },
+    guild,
+    options: {
+      getUser: jest.fn().mockReturnValue(targetUser),
+      getString: jest.fn().mockReturnValue(reason),
+    },
+    ...commandReplies(),
+  } as unknown as ChatInputCommandInteraction;
+}
+
+function reportWithoutMemberLookup() {
+  return {
+    id: 'guild-1',
+    members: { fetch: jest.fn().mockResolvedValue({ find: () => undefined }) },
+  };
+}
+
+function reasonRequired() {
+  return jest
+    .fn()
+    .mockResolvedValue({ settings: { [USER_REPORT_REASON_REQUIRED_SETTING_KEY]: true } });
+}
+
+function reportHandlerRequiringReason() {
+  const handleUserReport = jest.fn().mockResolvedValue(true);
+  const getServerConfig = reasonRequired();
+  return buildHandler({ handleUserReport, getServerConfig });
+}
+
+function expectReportReceipt(
+  interaction: ChatInputCommandInteraction | UserContextMenuCommandInteraction
+) {
+  expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+  expect(interaction.editReply).toHaveBeenCalledWith({
+    content: 'Report submitted for user `user-2`.',
+    allowedMentions: { parse: [] },
+  });
+}
+
+function reportMessage(guildId: string | null, context: InteractionContextType, content: string) {
+  return {
+    commandName: 'Report Message',
+    user: { id: 'reporter-1' },
+    targetMessage: { id: 'message-1', author: { id: 'user-2', username: 'target' }, content },
+    channelId: 'channel-1',
+    guildId,
+    context,
+    ...commandReplies(),
+    showModal: jest.fn().mockResolvedValue(undefined),
+  } as unknown as MessageContextMenuCommandInteraction;
+}
 
 describe('CommandHandler report commands (unit)', () => {
   restoreUserInstallReportingEnvAfterEach();
@@ -21,30 +113,16 @@ describe('CommandHandler report commands (unit)', () => {
       saved.push('detection');
       if (failure === 'routing') throw new Error('delivery failed after saving detection');
     });
-    const { client, handler } = buildHandler({ handleUserReport });
+    const commands = buildHandler({ handleUserReport });
     const targetUser = { id: 'user-2', username: 'target' };
-    const interaction = {
-      commandName: route === 'slash' ? 'report' : 'Report User',
-      user: { id: 'reporter-1' },
+    const interaction = directReport(
+      route,
       targetUser,
-      guild: { id: 'guild-1', members: { fetch: jest.fn().mockResolvedValue({ id: 'user-2' }) } },
-      options: {
-        getUser: jest.fn().mockReturnValue(targetUser),
-        getString: jest.fn().mockReturnValue('reported'),
-      },
-      deferReply: jest.fn().mockResolvedValue(undefined),
-      editReply: jest.fn().mockResolvedValue(undefined),
-      reply: jest.fn().mockResolvedValue(undefined),
-    };
+      jest.fn().mockResolvedValue({ id: 'user-2' })
+    );
     if (failure === 'receipt')
       interaction.editReply.mockRejectedValueOnce(new Error('receipt failed'));
-    prepareReportClient(client, interaction);
-    if (route === 'slash')
-      await handler.handleSlashCommand(interaction as unknown as ChatInputCommandInteraction);
-    else
-      await handler.handleUserContextMenuCommand(
-        interaction as unknown as UserContextMenuCommandInteraction
-      );
+    await submitDirectReport(commands, interaction);
     expect(handleUserReport).toHaveBeenCalledTimes(1);
     expect(saved).toEqual(['detection']);
     if (failure === 'routing')
@@ -62,37 +140,19 @@ describe('CommandHandler report commands (unit)', () => {
 
   it.each(
     ['slash', 'user context'].flatMap((route) =>
-      [true, false].map((hasUsername) => [route, hasUsername])
+      [true, false].map((hasUsername) => [route, hasUsername] as const)
     )
   )(
     'direct %s receipt uses the resolved username when available: %s',
     async (route, hasUsername) => {
-      const { client, handler } = buildHandler({
+      const commands = buildHandler({
         handleUserReport: jest.fn().mockResolvedValue(true),
       });
       const targetUser = { id: 'user-2', username: 'picker-label' };
       const targetMember = { id: 'user-2', user: { username: hasUsername ? 'tar`get' : '' } };
       const fetch = jest.fn().mockResolvedValue(targetMember);
-      const interaction = {
-        commandName: route === 'slash' ? 'report' : 'Report User',
-        user: { id: 'reporter-1' },
-        targetUser,
-        guild: { id: 'guild-1', members: { fetch } },
-        options: {
-          getUser: jest.fn().mockReturnValue(targetUser),
-          getString: jest.fn().mockReturnValue('reported'),
-        },
-        deferReply: jest.fn().mockResolvedValue(undefined),
-        editReply: jest.fn().mockResolvedValue(undefined),
-        reply: jest.fn().mockResolvedValue(undefined),
-      };
-      prepareReportClient(client, interaction);
-      if (route === 'slash')
-        await handler.handleSlashCommand(interaction as unknown as ChatInputCommandInteraction);
-      else
-        await handler.handleUserContextMenuCommand(
-          interaction as unknown as UserContextMenuCommandInteraction
-        );
+      const interaction = directReport(route, targetUser, fetch);
+      await submitDirectReport(commands, interaction);
       expect(interaction.editReply).toHaveBeenCalledWith({
         content: hasUsername
           ? "Report submitted for @`tar'get`."
@@ -107,27 +167,9 @@ describe('CommandHandler report commands (unit)', () => {
     const handleUserReport = jest.fn().mockResolvedValue(true);
     const { client, handler, securityActionService } = buildHandler({ handleUserReport });
 
-    const targetUser = { id: 'user-2', tag: 'target#0001' } as any;
-    const targetMember = { id: targetUser.id } as any;
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue(targetMember),
-      },
-    } as any;
-
-    const interaction = {
-      commandName: 'report',
-      user: { id: 'reporter-1' },
-      guild,
-      options: {
-        getUser: jest.fn().mockReturnValue(targetUser),
-        getString: jest.fn().mockReturnValue('reported reason'),
-      },
-      deferReply: jest.fn().mockResolvedValue(undefined),
-      editReply: jest.fn().mockResolvedValue(undefined),
-      reply: jest.fn().mockResolvedValue(undefined),
-    } as any;
+    const targetUser = { id: 'user-2', tag: 'target#0001' };
+    const targetMember = { id: targetUser.id };
+    const interaction = reportCommand(guildWithTarget(targetMember), targetUser, 'reported reason');
 
     prepareReportClient(client, interaction);
 
@@ -138,11 +180,7 @@ describe('CommandHandler report commands (unit)', () => {
       interaction.user,
       'reported reason'
     );
-    expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
-    expect(interaction.editReply).toHaveBeenCalledWith({
-      content: 'Report submitted for user `user-2`.',
-      allowedMentions: { parse: [] },
-    });
+    expectReportReceipt(interaction);
   });
 
   it('fails closed when current report settings cannot be loaded', async () => {
@@ -154,27 +192,8 @@ describe('CommandHandler report commands (unit)', () => {
       getServerConfig,
     });
 
-    const targetUser = { id: 'user-2', tag: 'target#0001' } as any;
-    const targetMember = { id: targetUser.id } as any;
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue(targetMember),
-      },
-    } as any;
-
-    const interaction = {
-      commandName: 'report',
-      user: { id: 'reporter-1' },
-      guild,
-      options: {
-        getUser: jest.fn().mockReturnValue(targetUser),
-        getString: jest.fn().mockReturnValue('   '),
-      },
-      deferReply: jest.fn().mockResolvedValue(undefined),
-      editReply: jest.fn().mockResolvedValue(undefined),
-      reply: jest.fn().mockResolvedValue(undefined),
-    } as any;
+    const targetUser = { id: 'user-2', tag: 'target#0001' };
+    const interaction = reportCommand(guildWithTarget({ id: targetUser.id }), targetUser, '   ');
 
     prepareReportClient(client, interaction);
 
@@ -189,36 +208,10 @@ describe('CommandHandler report commands (unit)', () => {
   });
 
   it('requires /report reason when configured', async () => {
-    const handleUserReport = jest.fn().mockResolvedValue(true);
-    const getServerConfig = jest.fn().mockResolvedValue({
-      settings: {
-        [USER_REPORT_REASON_REQUIRED_SETTING_KEY]: true,
-      },
-    });
-    const { client, handler, securityActionService } = buildHandler({
-      handleUserReport,
-      getServerConfig,
-    });
+    const { client, handler, securityActionService } = reportHandlerRequiringReason();
 
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue({ find: () => undefined }),
-      },
-    } as any;
-
-    const interaction = {
-      commandName: 'report',
-      user: { id: 'reporter-1' },
-      guild,
-      options: {
-        getUser: jest.fn().mockReturnValue({ id: 'user-2', tag: 'target#0001' }),
-        getString: jest.fn().mockReturnValue('   '),
-      },
-      deferReply: jest.fn().mockResolvedValue(undefined),
-      editReply: jest.fn().mockResolvedValue(undefined),
-      reply: jest.fn().mockResolvedValue(undefined),
-    } as any;
+    const guild = reportWithoutMemberLookup();
+    const interaction = reportCommand(guild, { id: 'user-2', tag: 'target#0001' }, '   ');
 
     prepareReportClient(client, interaction);
 
@@ -239,25 +232,12 @@ describe('CommandHandler report commands (unit)', () => {
       getServerConfig,
     });
 
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue({ find: () => undefined }),
-      },
-    } as any;
-
-    const interaction = {
-      commandName: 'report',
-      user: { id: 'reporter-1' },
+    const guild = reportWithoutMemberLookup();
+    const interaction = reportCommand(
       guild,
-      options: {
-        getUser: jest.fn().mockReturnValue({ id: 'reporter-1', tag: 'reporter#0001' }),
-        getString: jest.fn().mockReturnValue('self report'),
-      },
-      deferReply: jest.fn().mockResolvedValue(undefined),
-      editReply: jest.fn().mockResolvedValue(undefined),
-      reply: jest.fn().mockResolvedValue(undefined),
-    } as any;
+      { id: 'reporter-1', tag: 'reporter#0001' },
+      'self report'
+    );
 
     prepareReportClient(client, interaction);
 
@@ -281,21 +261,14 @@ describe('CommandHandler report commands (unit)', () => {
       globalName: 'Target User',
     } as any;
     const targetMember = { id: targetUser.id } as any;
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue(targetMember),
-      },
-    } as any;
+    const guild = guildWithTarget(targetMember);
 
     const interaction = {
       commandName: 'Report User',
       user: { id: 'reporter-1' },
       targetUser,
       guild,
-      deferReply: jest.fn().mockResolvedValue(undefined),
-      editReply: jest.fn().mockResolvedValue(undefined),
-      reply: jest.fn().mockResolvedValue(undefined),
+      ...commandReplies(),
     } as any;
 
     prepareReportClient(client, interaction);
@@ -306,40 +279,20 @@ describe('CommandHandler report commands (unit)', () => {
       targetMember,
       interaction.user
     );
-    expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
-    expect(interaction.editReply).toHaveBeenCalledWith({
-      content: 'Report submitted for user `user-2`.',
-      allowedMentions: { parse: [] },
-    });
+    expectReportReceipt(interaction);
   });
 
   it('rejects Report User context command when a report reason is required', async () => {
-    const handleUserReport = jest.fn().mockResolvedValue(true);
-    const getServerConfig = jest.fn().mockResolvedValue({
-      settings: {
-        [USER_REPORT_REASON_REQUIRED_SETTING_KEY]: true,
-      },
-    });
-    const { client, handler, securityActionService } = buildHandler({
-      handleUserReport,
-      getServerConfig,
-    });
+    const { client, handler, securityActionService } = reportHandlerRequiringReason();
 
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue({ find: () => undefined }),
-      },
-    } as any;
+    const guild = reportWithoutMemberLookup();
 
     const interaction = {
       commandName: 'Report User',
       user: { id: 'reporter-1' },
       targetUser: { id: 'user-2', username: 'target' },
       guild,
-      deferReply: jest.fn().mockResolvedValue(undefined),
-      editReply: jest.fn().mockResolvedValue(undefined),
-      reply: jest.fn().mockResolvedValue(undefined),
+      ...commandReplies(),
     } as any;
 
     prepareReportClient(client, interaction);
@@ -358,23 +311,7 @@ describe('CommandHandler report commands (unit)', () => {
     const handleMessageReport = jest.fn().mockResolvedValue(true);
     const { client, handler, securityActionService } = buildHandler({ handleMessageReport });
 
-    const targetUser = { id: 'user-2', username: 'target' } as any;
-    const interaction = {
-      commandName: 'Report Message',
-      user: { id: 'reporter-1' },
-      targetMessage: {
-        id: 'message-1',
-        author: targetUser,
-        content: 'suspicious DM',
-      },
-      channelId: 'channel-1',
-      guildId: null,
-      context: InteractionContextType.PrivateChannel,
-      deferReply: jest.fn().mockResolvedValue(undefined),
-      editReply: jest.fn().mockResolvedValue(undefined),
-      reply: jest.fn().mockResolvedValue(undefined),
-      showModal: jest.fn().mockResolvedValue(undefined),
-    } as any;
+    const interaction = reportMessage(null, InteractionContextType.PrivateChannel, 'suspicious DM');
 
     prepareReportClient(client, interaction);
 
@@ -394,32 +331,17 @@ describe('CommandHandler report commands (unit)', () => {
   it('requires the modal reason for guild Report Message when report reasons are required', async () => {
     process.env.DRASIL_USER_INSTALL_REPORTING_ENABLED = 'true';
     const handleMessageReport = jest.fn().mockResolvedValue(true);
-    const getServerConfig = jest.fn().mockResolvedValue({
-      settings: {
-        [USER_REPORT_REASON_REQUIRED_SETTING_KEY]: true,
-      },
-    });
+    const getServerConfig = reasonRequired();
     const { client, handler, securityActionService } = buildHandler({
       getServerConfig,
       handleMessageReport,
     });
 
-    const interaction = {
-      commandName: 'Report Message',
-      user: { id: 'reporter-1' },
-      targetMessage: {
-        id: 'message-1',
-        author: { id: 'user-2', username: 'target' },
-        content: 'suspicious server message',
-      },
-      channelId: 'channel-1',
-      guildId: 'guild-1',
-      context: InteractionContextType.Guild,
-      deferReply: jest.fn().mockResolvedValue(undefined),
-      editReply: jest.fn().mockResolvedValue(undefined),
-      reply: jest.fn().mockResolvedValue(undefined),
-      showModal: jest.fn().mockResolvedValue(undefined),
-    } as any;
+    const interaction = reportMessage(
+      'guild-1',
+      InteractionContextType.Guild,
+      'suspicious server message'
+    );
 
     prepareReportClient(client, interaction);
 

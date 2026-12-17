@@ -1,3 +1,4 @@
+import { resolvedIdentityReviewAnalysis } from './reportIdentityFixtures';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ReportEvidence } from '../components/inbox/foundation/ReportEvidence';
@@ -250,22 +251,7 @@ it.each([
         ...baseReportRow,
         status,
         metadata: {
-          analysis: {
-            schemaVersion: 1,
-            sources: {},
-            requestReservations: [],
-            outcome: null,
-            coverage: null,
-            handoff: {
-              state: 'resolved',
-              reason: 'no_match',
-              receipt: 'sent',
-              attempts: 1,
-              nextDueAt: null,
-              resolvedBy: 'staff',
-              resolvedAt: '2026-11-03T00:00:00.000Z',
-            },
-          },
+          analysis: resolvedIdentityReviewAnalysis(),
           submitted_by: 'staff',
         },
       },

@@ -12,14 +12,14 @@ function configuredServer(settings: Record<string, unknown> = {}) {
     }),
   } as unknown as ConstructorParameters<typeof SetupDiagnosticsService>[0];
 }
-function newSetupCandidate() {
+function newSetupCandidate(reportInstructionsChannelId: string | null = null) {
   return {
     caseRoleId: null,
     willCreateCaseRole: true,
     adminChannelId: 'admin-channel-1',
     verificationChannelId: null,
     willCreateVerificationChannel: true,
-    reportInstructionsChannelId: null,
+    reportInstructionsChannelId,
   };
 }
 describe('SetupDiagnosticsService (unit)', () => {
@@ -78,17 +78,43 @@ describe('SetupDiagnosticsService (unit)', () => {
   };
 
   function validateNewCandidate(
-    guild: Parameters<SetupDiagnosticsService['validateSetupCandidate']>[0]
+    guild: Parameters<SetupDiagnosticsService['validateSetupCandidate']>[0],
+    reportChannelId: string | null = null
   ) {
     const config = { getServerConfig: jest.fn() } as unknown as ConstructorParameters<
       typeof SetupDiagnosticsService
     >[0];
-    return new SetupDiagnosticsService(config).validateSetupCandidate(guild, newSetupCandidate());
+    return new SetupDiagnosticsService(config).validateSetupCandidate(
+      guild,
+      newSetupCandidate(reportChannelId)
+    );
   }
 
   function validateWithMissingPermission(denied: bigint) {
     const { guild } = buildConfiguredGuild({ channelHas: (permission) => permission !== denied });
     return new SetupDiagnosticsService(configuredServer()).validateGuildSetup(guild);
+  }
+
+  function caseRoleOverwrite(id: string, bitfield: bigint) {
+    return [
+      id,
+      { id, permissionOverwrites: { cache: new Map([['role-1', { allow: { bitfield } }]]) } },
+    ] as const;
+  }
+
+  function viewOverwrite(id: string, type: 0 | 1 = 0) {
+    return [id, { id, type, allow: { bitfield: PermissionFlagsBits.ViewChannel } }] as const;
+  }
+
+  function validateReportChannel(
+    { guild, channel }: ReturnType<typeof buildConfiguredGuild>,
+    permissionsFor: typeof channel.permissionsFor
+  ) {
+    const reportChannel = { ...channel, id: 'report-channel-1', permissionsFor };
+    guild.channels.fetch.mockImplementation((channelId: string) =>
+      Promise.resolve(channelId === 'report-channel-1' ? reportChannel : channel)
+    );
+    return validateNewCandidate(guild, reportChannel.id);
   }
 
   it('passes when configured role, channels, hierarchy, and permissions are valid', async () => {
@@ -172,24 +198,8 @@ describe('SetupDiagnosticsService (unit)', () => {
   it('rejects a case role with allow overwrites outside the verification channel', async () => {
     const { guild } = buildConfiguredGuild();
     guild.channels.cache = new Map([
-      [
-        'verification-channel-1',
-        {
-          id: 'verification-channel-1',
-          permissionOverwrites: {
-            cache: new Map([['role-1', { allow: { bitfield: PermissionFlagsBits.ViewChannel } }]]),
-          },
-        },
-      ],
-      [
-        'staff-channel-1',
-        {
-          id: 'staff-channel-1',
-          permissionOverwrites: {
-            cache: new Map([['role-1', { allow: { bitfield: PermissionFlagsBits.ViewChannel } }]]),
-          },
-        },
-      ],
+      caseRoleOverwrite('verification-channel-1', PermissionFlagsBits.ViewChannel),
+      caseRoleOverwrite('staff-channel-1', PermissionFlagsBits.ViewChannel),
     ]);
     const configService = configuredServer();
     const service = new SetupDiagnosticsService(configService);
@@ -207,24 +217,10 @@ describe('SetupDiagnosticsService (unit)', () => {
   it('rejects unmanaged case-role allows in the selected verification channel', async () => {
     const { guild } = buildConfiguredGuild();
     guild.channels.cache = new Map([
-      [
+      caseRoleOverwrite(
         'verification-channel-1',
-        {
-          id: 'verification-channel-1',
-          permissionOverwrites: {
-            cache: new Map([
-              [
-                'role-1',
-                {
-                  allow: {
-                    bitfield: PermissionFlagsBits.ViewChannel | PermissionFlagsBits.ManageChannels,
-                  },
-                },
-              ],
-            ]),
-          },
-        },
-      ],
+        PermissionFlagsBits.ViewChannel | PermissionFlagsBits.ManageChannels
+      ),
     ]);
     const configService = configuredServer();
 
@@ -274,16 +270,7 @@ describe('SetupDiagnosticsService (unit)', () => {
 
   it('warns specifically when an admin channel is visible to a non-moderator role', async () => {
     const { guild, channel } = buildConfiguredGuild();
-    channel.permissionOverwrites.cache = new Map([
-      [
-        'ordinary-role',
-        {
-          id: 'ordinary-role',
-          type: 0,
-          allow: { bitfield: PermissionFlagsBits.ViewChannel },
-        },
-      ],
-    ]);
+    channel.permissionOverwrites.cache = new Map([viewOverwrite('ordinary-role')]);
     guild.roles.fetch.mockImplementation((roleId: string) =>
       Promise.resolve(
         roleId === 'ordinary-role'
@@ -308,16 +295,7 @@ describe('SetupDiagnosticsService (unit)', () => {
 
   it('warns for a non-moderator role shared with the bot', async () => {
     const { guild, channel } = buildConfiguredGuild();
-    channel.permissionOverwrites.cache = new Map([
-      [
-        'bot-role',
-        {
-          id: 'bot-role',
-          type: 0,
-          allow: { bitfield: PermissionFlagsBits.ViewChannel },
-        },
-      ],
-    ]);
+    channel.permissionOverwrites.cache = new Map([viewOverwrite('bot-role')]);
     guild.roles.fetch.mockResolvedValue({
       id: 'bot-role',
       managed: false,
@@ -337,30 +315,9 @@ describe('SetupDiagnosticsService (unit)', () => {
   it('warns specifically for direct member access and reports every broad visibility grant', async () => {
     const { guild, channel } = buildConfiguredGuild();
     channel.permissionOverwrites.cache = new Map([
-      [
-        'member-1',
-        {
-          id: 'member-1',
-          type: 1,
-          allow: { bitfield: PermissionFlagsBits.ViewChannel },
-        },
-      ],
-      [
-        'ordinary-role-1',
-        {
-          id: 'ordinary-role-1',
-          type: 0,
-          allow: { bitfield: PermissionFlagsBits.ViewChannel },
-        },
-      ],
-      [
-        'ordinary-role-2',
-        {
-          id: 'ordinary-role-2',
-          type: 0,
-          allow: { bitfield: PermissionFlagsBits.ViewChannel },
-        },
-      ],
+      viewOverwrite('member-1', 1),
+      viewOverwrite('ordinary-role-1'),
+      viewOverwrite('ordinary-role-2'),
     ]);
     guild.roles.fetch.mockImplementation((roleId: string) =>
       Promise.resolve({ id: roleId, managed: false, permissions: { has: jest.fn(() => false) } })
@@ -391,16 +348,7 @@ describe('SetupDiagnosticsService (unit)', () => {
 
   it('allows an admin channel overwrite for the bot managed role', async () => {
     const { guild, channel } = buildConfiguredGuild();
-    channel.permissionOverwrites.cache = new Map([
-      [
-        'bot-role',
-        {
-          id: 'bot-role',
-          type: 0,
-          allow: { bitfield: PermissionFlagsBits.ViewChannel },
-        },
-      ],
-    ]);
+    channel.permissionOverwrites.cache = new Map([viewOverwrite('bot-role')]);
     guild.roles.fetch.mockResolvedValue({
       id: 'bot-role',
       managed: true,
@@ -576,27 +524,13 @@ describe('SetupDiagnosticsService (unit)', () => {
   });
 
   it('does not block a setup candidate on optional report channel permissions', async () => {
-    const { guild, channel } = buildConfiguredGuild();
-    const reportChannel = {
-      ...channel,
-      id: 'report-channel-1',
-      permissionsFor: jest.fn().mockReturnValue({
+    const configured = buildConfiguredGuild();
+    const report = await validateReportChannel(
+      configured,
+      jest.fn().mockReturnValue({
         has: jest.fn((permission: bigint) => permission !== PermissionFlagsBits.SendMessages),
-      }),
-    };
-    guild.channels.fetch.mockImplementation((channelId: string) =>
-      Promise.resolve(channelId === 'report-channel-1' ? reportChannel : channel)
+      })
     );
-    const service = new SetupDiagnosticsService({ getServerConfig: jest.fn() } as any);
-
-    const report = await service.validateSetupCandidate(guild, {
-      caseRoleId: null,
-      willCreateCaseRole: true,
-      adminChannelId: 'admin-channel-1',
-      verificationChannelId: null,
-      willCreateVerificationChannel: true,
-      reportInstructionsChannelId: 'report-channel-1',
-    });
 
     expect(report.errorCount).toBe(0);
     expect(
@@ -605,30 +539,16 @@ describe('SetupDiagnosticsService (unit)', () => {
   });
 
   it('rejects a report instructions channel that members cannot view', async () => {
-    const { guild, channel, botMember } = buildConfiguredGuild();
-    const reportChannel = {
-      ...channel,
-      id: 'report-channel-1',
-      permissionsFor: jest.fn((memberOrRole: unknown) => ({
+    const configured = buildConfiguredGuild();
+    const report = await validateReportChannel(
+      configured,
+      jest.fn((memberOrRole: unknown) => ({
         has: jest.fn(
           (permission: bigint) =>
-            memberOrRole === botMember || permission !== PermissionFlagsBits.ViewChannel
+            memberOrRole === configured.botMember || permission !== PermissionFlagsBits.ViewChannel
         ),
-      })),
-    };
-    guild.channels.fetch.mockImplementation((channelId: string) =>
-      Promise.resolve(channelId === 'report-channel-1' ? reportChannel : channel)
+      }))
     );
-    const service = new SetupDiagnosticsService({ getServerConfig: jest.fn() } as any);
-
-    const report = await service.validateSetupCandidate(guild, {
-      caseRoleId: null,
-      willCreateCaseRole: true,
-      adminChannelId: 'admin-channel-1',
-      verificationChannelId: null,
-      willCreateVerificationChannel: true,
-      reportInstructionsChannelId: 'report-channel-1',
-    });
 
     expect(
       report.issues.find((issue) => issue.code === 'report-instructions-channel-public-view')

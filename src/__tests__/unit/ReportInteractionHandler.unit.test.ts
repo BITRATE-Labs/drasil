@@ -12,13 +12,26 @@ import {
 } from './reportInteractionHandlerTestHarness';
 import { expectDeferredBeforeGuildFetch } from '../fakes/interactionReplies';
 
-function typedReportModal() {
+function typedReportModal(
+  targetUser = '123456789012345678',
+  reason = 'reported',
+  reporterId = 'reporter-1'
+) {
   return buildModalInteraction(
     REPORT_USER_TYPED_MODAL_ID,
     'guild-1',
-    { id: 'reporter-1' } as User,
-    (id) => (id === 'report_target_user_input' ? '123456789012345678' : 'reported')
+    { id: reporterId } as User,
+    (id) => (id === 'report_target_user_input' ? targetUser : reason)
   );
+}
+
+function modernMember(id: string, username: string, displayName: string): GuildMember {
+  return {
+    ...buildMember('guild-1', id),
+    displayName,
+    nickname: null,
+    user: { id, username, globalName: displayName, discriminator: '0', tag: username },
+  } as unknown as GuildMember;
 }
 
 describe('ReportInteractionHandler (unit)', () => {
@@ -189,21 +202,32 @@ describe('ReportInteractionHandler (unit)', () => {
     }
   );
 
-  it('handles report modal submission with a modern username', async () => {
+  it.each([
+    {
+      name: 'handles report modal submission with a modern username',
+      input: 'basic_bit',
+      query: 'basic_bit',
+      createMember: () => modernMember('123456789012345678', 'basic_bit', 'Basic Bit'),
+    },
+    {
+      name: 'handles report modal submission with an at-prefixed legacy username tag',
+      input: '@legacyuser#1234',
+      query: 'legacyuser',
+      createMember: () =>
+        ({
+          ...buildMember('guild-1', '123456789012345678'),
+          user: {
+            id: '123456789012345678',
+            username: 'LegacyUser',
+            globalName: null,
+            discriminator: '1234',
+            tag: 'LegacyUser#1234',
+          },
+        }) as unknown as GuildMember,
+    },
+  ])('$name', async ({ input, query, createMember }) => {
     const { client, securityActionService } = getContext();
-
-    const member = {
-      ...buildMember('guild-1', '123456789012345678'),
-      displayName: 'Basic Bit',
-      nickname: null,
-      user: {
-        id: '123456789012345678',
-        username: 'basic_bit',
-        globalName: 'Basic Bit',
-        discriminator: '0',
-        tag: 'basic_bit',
-      },
-    } as unknown as GuildMember;
+    const member = createMember();
     const memberCollection = {
       values: jest.fn(() => [member][Symbol.iterator]()),
     };
@@ -221,67 +245,13 @@ describe('ReportInteractionHandler (unit)', () => {
       },
     });
     const handler = createHandler();
-    const interaction = buildModalInteraction(
-      REPORT_USER_TYPED_MODAL_ID,
-      'guild-1',
-      { id: 'reporter-1' } as User,
-      (id) => (id === 'report_target_user_input' ? 'basic_bit' : 'reported')
-    );
+    const interaction = typedReportModal(input);
 
     prepareReportClient(client, interaction);
 
     await handler.handleReportUserModalSubmit(interaction);
 
-    expect(membersSearch).toHaveBeenCalledWith({ query: 'basic_bit', limit: 100 });
-    expect(securityActionService.handleUserReport).toHaveBeenCalledWith(
-      member,
-      interaction.user,
-      'reported'
-    );
-  });
-
-  it('handles report modal submission with an at-prefixed legacy username tag', async () => {
-    const { client, securityActionService } = getContext();
-
-    const member = {
-      ...buildMember('guild-1', '123456789012345678'),
-      user: {
-        id: '123456789012345678',
-        username: 'LegacyUser',
-        globalName: null,
-        discriminator: '1234',
-        tag: 'LegacyUser#1234',
-      },
-    } as unknown as GuildMember;
-    const memberCollection = {
-      values: jest.fn(() => [member][Symbol.iterator]()),
-    };
-    const membersFetch = jest.fn().mockImplementation(async (id?: string) => {
-      if (id === member.id) {
-        return member;
-      }
-      return null;
-    });
-    const membersSearch = jest.fn().mockResolvedValue(memberCollection);
-    (client.guilds.fetch as jest.Mock).mockResolvedValue({
-      members: {
-        fetch: membersFetch,
-        search: membersSearch,
-      },
-    });
-    const handler = createHandler();
-    const interaction = buildModalInteraction(
-      REPORT_USER_TYPED_MODAL_ID,
-      'guild-1',
-      { id: 'reporter-1' } as User,
-      (id) => (id === 'report_target_user_input' ? '@legacyuser#1234' : 'reported')
-    );
-
-    prepareReportClient(client, interaction);
-
-    await handler.handleReportUserModalSubmit(interaction);
-
-    expect(membersSearch).toHaveBeenCalledWith({ query: 'legacyuser', limit: 100 });
+    expect(membersSearch).toHaveBeenCalledWith({ query, limit: 100 });
     expect(securityActionService.handleUserReport).toHaveBeenCalledWith(
       member,
       interaction.user,
@@ -292,30 +262,8 @@ describe('ReportInteractionHandler (unit)', () => {
   it('rejects ambiguous report modal name matches', async () => {
     const { client, securityActionService } = getContext();
 
-    const firstMember = {
-      ...buildMember('guild-1', '123456789012345678'),
-      displayName: 'Same Name',
-      nickname: null,
-      user: {
-        id: '123456789012345678',
-        username: 'first_user',
-        globalName: 'Same Name',
-        discriminator: '0',
-        tag: 'first_user',
-      },
-    } as unknown as GuildMember;
-    const secondMember = {
-      ...buildMember('guild-1', '223456789012345678'),
-      displayName: 'Same Name',
-      nickname: null,
-      user: {
-        id: '223456789012345678',
-        username: 'second_user',
-        globalName: 'Same Name',
-        discriminator: '0',
-        tag: 'second_user',
-      },
-    } as unknown as GuildMember;
+    const firstMember = modernMember('123456789012345678', 'first_user', 'Same Name');
+    const secondMember = modernMember('223456789012345678', 'second_user', 'Same Name');
     const memberCollection = {
       values: jest.fn(() => [firstMember, secondMember][Symbol.iterator]()),
     };
@@ -326,12 +274,7 @@ describe('ReportInteractionHandler (unit)', () => {
       },
     });
     const handler = createHandler();
-    const interaction = buildModalInteraction(
-      REPORT_USER_TYPED_MODAL_ID,
-      'guild-1',
-      { id: 'reporter-1' } as User,
-      (id) => (id === 'report_target_user_input' ? 'Same Name' : 'reported')
-    );
+    const interaction = typedReportModal('Same Name');
 
     prepareReportClient(client, interaction);
 
@@ -352,12 +295,7 @@ describe('ReportInteractionHandler (unit)', () => {
       },
     } as any);
     const handler = createHandler();
-    const interaction = buildModalInteraction(
-      REPORT_USER_TYPED_MODAL_ID,
-      'guild-1',
-      { id: 'reporter-1' } as User,
-      (id) => (id === 'report_target_user_input' ? '123456789012345678' : '   ')
-    );
+    const interaction = typedReportModal('123456789012345678', '   ');
 
     prepareReportClient(client, interaction);
 
@@ -374,12 +312,7 @@ describe('ReportInteractionHandler (unit)', () => {
 
     mockReportedMember();
     const handler = createHandler();
-    const interaction = buildModalInteraction(
-      REPORT_USER_TYPED_MODAL_ID,
-      'guild-1',
-      { id: '123456789012345678' } as User,
-      (id) => (id === 'report_target_user_input' ? '123456789012345678' : 'reported')
-    );
+    const interaction = typedReportModal('123456789012345678', 'reported', '123456789012345678');
 
     prepareReportClient(client, interaction);
 

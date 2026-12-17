@@ -6,9 +6,8 @@ import {
   buildMember,
   setupSecurityActions,
   clientWithMember,
-  enableDetectionTestMode,
 } from './securityActionServiceTestHarness';
-import { initialSuspiciousDetection } from '../fakes/detectionEvents';
+import { initialSuspiciousDetection, enableDetectionTestMode } from '../fakes/detectionEvents';
 
 function localReportedMessage(guildId: string) {
   return {

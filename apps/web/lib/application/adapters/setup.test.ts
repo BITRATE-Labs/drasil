@@ -1,3 +1,4 @@
+import { unconfiguredGuildRecord } from '../../../../../packages/application/testing/guildSetupFixture';
 import { userActionContext } from '../../../../../packages/application/testing/userActionContext';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SetupDataAdapter } from '../../setupDataAdapter';
@@ -25,19 +26,9 @@ import { createWebSetupActions } from './setup';
 const context = userActionContext({ userId: 'admin', source: 'web', requestId: 'submission' });
 function fixture() {
   let server: SetupServerRecord = {
-    guild_id: 'guild',
-    case_role_id: null,
-    admin_channel_id: null,
-    verification_channel_id: null,
-    admin_notification_role_id: null,
-    heuristic_message_threshold: 5,
+    ...unconfiguredGuildRecord(),
     heuristic_message_timeframe_seconds: 10,
-    heuristic_suspicious_keywords: [],
-    created_at: null,
-    updated_at: null,
-    updated_by: null,
     settings: { analytics_consent_level: 'anonymous', unrelated: 'kept' },
-    is_active: true,
   };
   const saved: unknown[] = [];
   const adapter: SetupDataAdapter = {

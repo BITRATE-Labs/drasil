@@ -1,6 +1,19 @@
 import { createBotAuthority } from '../../application/adapters/authority';
-import { MessageFlags, PermissionFlagsBits, type Client } from 'discord.js';
-import { buildHandler, mockRoleIntakeDryRun } from './commandHandlerTestHarness';
+import {
+  MessageFlags,
+  PermissionFlagsBits,
+  type Client,
+  type ChatInputCommandInteraction,
+} from 'discord.js';
+import {
+  adminGuild,
+  buildHandler,
+  commandReplies,
+  guildWithTarget,
+  mockRefreshedCase,
+  mockRepairedCase,
+  mockRoleIntakeDryRun,
+} from './commandHandlerTestHarness';
 import { handleSlashCommandConfirmationButton } from '../../utils/slashCommandConfirmations';
 import { OPEN_CASE_CONTEXT_COMMAND_NAME } from '../../controllers/commandDefinitions';
 import {
@@ -8,6 +21,65 @@ import {
   buildOpenCaseContextModalCustomId,
   buildOpenCaseMessageContextModalCustomId,
 } from '../../controllers/CaseCommandHandler';
+
+function caseTarget() {
+  const invoker = { id: 'admin-1' };
+  const targetUser = { id: 'user-2', tag: 'target#0001' };
+  const targetMember = { id: targetUser.id };
+  return { invoker, targetUser, targetMember };
+}
+
+function caseCommandWithMemberLookup(
+  command: 'open' | 'repair',
+  readers: Record<string, jest.Mock> = {}
+) {
+  const { invoker, targetUser, targetMember } = caseTarget();
+  const guild = {
+    id: 'guild-1',
+    members: {
+      fetch: jest
+        .fn()
+        .mockImplementation(async (id: string) =>
+          id === invoker.id
+            ? { permissions: { has: jest.fn().mockReturnValue(true) } }
+            : targetMember
+        ),
+    },
+  };
+  const interaction = {
+    commandName: 'case',
+    user: invoker,
+    guild,
+    options: {
+      getSubcommand: jest.fn().mockReturnValue(command),
+      getUser: jest.fn().mockReturnValue(targetUser),
+      ...readers,
+    },
+    ...commandReplies(),
+  } as unknown as ChatInputCommandInteraction;
+  return { invoker, targetMember, interaction };
+}
+
+function refreshCommand(caseId?: string) {
+  const targetUser = { id: 'user-2', tag: 'target#0001' };
+  const interaction = {
+    commandName: 'case',
+    user: { id: 'admin-1' },
+    guild: adminGuild(),
+    memberPermissions: { has: jest.fn().mockReturnValue(true) },
+    options: {
+      getSubcommand: jest.fn().mockReturnValue('refresh'),
+      getUser: jest.fn().mockReturnValue(targetUser),
+      getString: jest.fn().mockReturnValue(caseId),
+    },
+    ...commandReplies(),
+  } as unknown as ChatInputCommandInteraction;
+  return { targetUser, interaction };
+}
+
+function mockOpenedCase(caseRoleActive: boolean) {
+  return jest.fn().mockResolvedValue({ opened: true, caseRoleAttempted: true, caseRoleActive });
+}
 
 function intakeRoleCommand(
   intakeRoleMembers: jest.Mock,
@@ -42,9 +114,7 @@ function intakeRoleCommand(
       getInteger: jest.fn().mockReturnValue(options.limit),
       getString: jest.fn((name: string) => (name === 'action' ? options.action : options.reason)),
     },
-    deferReply: jest.fn().mockResolvedValue(undefined),
-    editReply: jest.fn().mockResolvedValue(undefined),
-    reply: jest.fn().mockResolvedValue(undefined),
+    ...commandReplies(),
   } as any;
   return { handler, securityActionService, invoker, role, interaction };
 }
@@ -129,15 +199,8 @@ describe('CommandHandler case commands (unit)', () => {
 
   it('shows a reason modal from the Open Case user context command', async () => {
     const { handler, securityActionService } = buildHandler();
-    const invoker = { id: 'admin-1' } as any;
-    const targetUser = { id: 'user-2', tag: 'target#0001' } as any;
-    const targetMember = { id: targetUser.id } as any;
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue(targetMember),
-      },
-    } as any;
+    const { invoker, targetUser, targetMember } = caseTarget();
+    const guild = guildWithTarget(targetMember);
     const interaction = {
       commandName: OPEN_CASE_CONTEXT_COMMAND_NAME,
       user: invoker,
@@ -166,20 +229,13 @@ describe('CommandHandler case commands (unit)', () => {
 
   it('shows a reason modal from the Open Case message context command', async () => {
     const { handler, securityActionService } = buildHandler();
-    const invoker = { id: 'admin-1' } as any;
-    const targetUser = { id: 'user-2', tag: 'target#0001' } as any;
-    const targetMember = { id: targetUser.id } as any;
+    const { invoker, targetUser, targetMember } = caseTarget();
     const targetMessage = {
       id: 'message-1',
       channelId: 'channel-1',
       author: targetUser,
     } as any;
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue(targetMember),
-      },
-    } as any;
+    const guild = guildWithTarget(targetMember);
     const interaction = {
       commandName: OPEN_CASE_CONTEXT_COMMAND_NAME,
       user: invoker,
@@ -240,15 +296,9 @@ describe('CommandHandler case commands (unit)', () => {
   });
 
   it('opens an admin case and applies the case role via /case open', async () => {
-    const openAdminCase = jest.fn().mockResolvedValue({
-      opened: true,
-      caseRoleAttempted: true,
-      caseRoleActive: true,
-    });
+    const openAdminCase = mockOpenedCase(true);
     const { handler, securityActionService } = buildHandler({ openAdminCase });
-    const invoker = { id: 'admin-1' } as any;
-    const targetUser = { id: 'user-2', tag: 'target#0001' } as any;
-    const targetMember = { id: targetUser.id } as any;
+    const { invoker, targetUser, targetMember } = caseTarget();
     const guild = {
       id: 'guild-1',
       members: {
@@ -269,9 +319,7 @@ describe('CommandHandler case commands (unit)', () => {
         getBoolean: jest.fn().mockReturnValue(undefined),
         getString: jest.fn().mockReturnValue('manual review'),
       },
-      deferReply: jest.fn().mockResolvedValue(undefined),
-      editReply: jest.fn().mockResolvedValue(undefined),
-      reply: jest.fn().mockResolvedValue(undefined),
+      ...commandReplies(),
     } as any;
 
     await handler.handleSlashCommand(interaction);
@@ -298,11 +346,7 @@ describe('CommandHandler case commands (unit)', () => {
   });
 
   it('rejects /case open without a reason when case reasons are required', async () => {
-    const openAdminCase = jest.fn().mockResolvedValue({
-      opened: true,
-      caseRoleAttempted: true,
-      caseRoleActive: true,
-    });
+    const openAdminCase = mockOpenedCase(true);
     const getServerConfig = jest.fn().mockResolvedValue({
       settings: { admin_case_open_requires_reason: true },
     });
@@ -338,41 +382,12 @@ describe('CommandHandler case commands (unit)', () => {
   });
 
   it('surfaces case role failure via /case open', async () => {
-    const openAdminCase = jest.fn().mockResolvedValue({
-      opened: true,
-      caseRoleAttempted: true,
-      caseRoleActive: false,
-    });
+    const openAdminCase = mockOpenedCase(false);
     const { handler, securityActionService } = buildHandler({ openAdminCase });
-    const invoker = { id: 'admin-1' } as any;
-    const targetUser = { id: 'user-2', tag: 'target#0001' } as any;
-    const targetMember = { id: targetUser.id } as any;
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest
-          .fn()
-          .mockImplementation(async (id: string) =>
-            id === invoker.id
-              ? { permissions: { has: jest.fn().mockReturnValue(true) } }
-              : targetMember
-          ),
-      },
-    } as any;
-    const interaction = {
-      commandName: 'case',
-      user: invoker,
-      guild,
-      options: {
-        getSubcommand: jest.fn().mockReturnValue('open'),
-        getUser: jest.fn().mockReturnValue(targetUser),
-        getBoolean: jest.fn().mockReturnValue(false),
-        getString: jest.fn().mockReturnValue('manual review'),
-      },
-      deferReply: jest.fn().mockResolvedValue(undefined),
-      editReply: jest.fn().mockResolvedValue(undefined),
-      reply: jest.fn().mockResolvedValue(undefined),
-    } as any;
+    const { invoker, targetMember, interaction } = caseCommandWithMemberLookup('open', {
+      getBoolean: jest.fn().mockReturnValue(false),
+      getString: jest.fn().mockReturnValue('manual review'),
+    });
 
     await handler.handleSlashCommand(interaction);
 
@@ -391,41 +406,12 @@ describe('CommandHandler case commands (unit)', () => {
   });
 
   it('surfaces partial restriction failure via default /case open', async () => {
-    const openAdminCase = jest.fn().mockResolvedValue({
-      opened: true,
-      caseRoleAttempted: true,
-      caseRoleActive: false,
-    });
+    const openAdminCase = mockOpenedCase(false);
     const { handler } = buildHandler({ openAdminCase });
-    const invoker = { id: 'admin-1' } as any;
-    const targetUser = { id: 'user-2', tag: 'target#0001' } as any;
-    const targetMember = { id: targetUser.id } as any;
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest
-          .fn()
-          .mockImplementation(async (id: string) =>
-            id === invoker.id
-              ? { permissions: { has: jest.fn().mockReturnValue(true) } }
-              : targetMember
-          ),
-      },
-    } as any;
-    const interaction = {
-      commandName: 'case',
-      user: invoker,
-      guild,
-      options: {
-        getSubcommand: jest.fn().mockReturnValue('open'),
-        getUser: jest.fn().mockReturnValue(targetUser),
-        getBoolean: jest.fn().mockReturnValue(undefined),
-        getString: jest.fn().mockReturnValue('restricted review'),
-      },
-      deferReply: jest.fn().mockResolvedValue(undefined),
-      editReply: jest.fn().mockResolvedValue(undefined),
-      reply: jest.fn().mockResolvedValue(undefined),
-    } as any;
+    const { interaction } = caseCommandWithMemberLookup('open', {
+      getBoolean: jest.fn().mockReturnValue(undefined),
+      getString: jest.fn().mockReturnValue('restricted review'),
+    });
 
     await handler.handleSlashCommand(interaction);
 
@@ -439,44 +425,9 @@ describe('CommandHandler case commands (unit)', () => {
   });
 
   it('repairs an active verification case via /case repair', async () => {
-    const repairActiveCase = jest.fn().mockResolvedValue({
-      repaired: true,
-      message: 'Repaired active verification case for target#0001.',
-      verificationEventId: 'ver-1',
-      threadId: 'thread-1',
-      threadCreated: false,
-      userAdded: true,
-      promptSent: true,
-      promptAlreadyPresent: false,
-    });
+    const repairActiveCase = mockRepairedCase('target#0001');
     const { handler, securityActionService } = buildHandler({ repairActiveCase });
-    const invoker = { id: 'admin-1' } as any;
-    const targetUser = { id: 'user-2', tag: 'target#0001' } as any;
-    const targetMember = { id: targetUser.id } as any;
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest
-          .fn()
-          .mockImplementation(async (id: string) =>
-            id === invoker.id
-              ? { permissions: { has: jest.fn().mockReturnValue(true) } }
-              : targetMember
-          ),
-      },
-    } as any;
-    const interaction = {
-      commandName: 'case',
-      user: invoker,
-      guild,
-      options: {
-        getSubcommand: jest.fn().mockReturnValue('repair'),
-        getUser: jest.fn().mockReturnValue(targetUser),
-      },
-      deferReply: jest.fn().mockResolvedValue(undefined),
-      editReply: jest.fn().mockResolvedValue(undefined),
-      reply: jest.fn().mockResolvedValue(undefined),
-    } as any;
+    const { targetMember, interaction } = caseCommandWithMemberLookup('repair');
 
     await handler.handleSlashCommand(interaction);
 
@@ -486,45 +437,15 @@ describe('CommandHandler case commands (unit)', () => {
       content: expect.stringContaining('Prompt sent: `yes`'),
       allowedMentions: { parse: [] },
     });
-    expect(interaction.editReply.mock.calls[0][0].content).toContain(
+    expect((interaction.editReply as jest.Mock).mock.calls[0][0].content).toContain(
       'https://discord.com/channels/guild-1/thread-1'
     );
   });
 
   it('refreshes the latest case notification via /case refresh', async () => {
-    const refreshCaseNotification = jest.fn().mockResolvedValue({
-      refreshed: true,
-      message: 'Refreshed verified case notification for target#0001.',
-      verificationEventId: 'ver-1',
-      status: 'verified',
-      notificationChannelId: 'channel-1',
-      notificationMessageId: 'message-1',
-    });
+    const refreshCaseNotification = mockRefreshedCase('verified', 'target#0001');
     const { handler, securityActionService } = buildHandler({ refreshCaseNotification });
-    const invoker = { id: 'admin-1' } as any;
-    const targetUser = { id: 'user-2', tag: 'target#0001' } as any;
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest
-          .fn()
-          .mockResolvedValue({ permissions: { has: jest.fn().mockReturnValue(true) } }),
-      },
-    } as any;
-    const interaction = {
-      commandName: 'case',
-      user: invoker,
-      guild,
-      memberPermissions: { has: jest.fn().mockReturnValue(true) },
-      options: {
-        getSubcommand: jest.fn().mockReturnValue('refresh'),
-        getUser: jest.fn().mockReturnValue(targetUser),
-        getString: jest.fn().mockReturnValue(undefined),
-      },
-      deferReply: jest.fn().mockResolvedValue(undefined),
-      editReply: jest.fn().mockResolvedValue(undefined),
-      reply: jest.fn().mockResolvedValue(undefined),
-    } as any;
+    const { targetUser, interaction } = refreshCommand();
 
     await handler.handleSlashCommand(interaction);
 
@@ -538,7 +459,7 @@ describe('CommandHandler case commands (unit)', () => {
       content: expect.stringContaining('Refreshed verified case notification'),
       allowedMentions: { parse: [] },
     });
-    expect(interaction.editReply.mock.calls[0][0].content).toContain(
+    expect((interaction.editReply as jest.Mock).mock.calls[0][0].content).toContain(
       'https://discord.com/channels/guild-1/channel-1/message-1'
     );
   });
@@ -553,29 +474,7 @@ describe('CommandHandler case commands (unit)', () => {
       notificationMessageId: null,
     });
     const { handler, securityActionService } = buildHandler({ refreshCaseNotification });
-    const targetUser = { id: 'user-2', tag: 'target#0001' } as any;
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest
-          .fn()
-          .mockResolvedValue({ permissions: { has: jest.fn().mockReturnValue(true) } }),
-      },
-    } as any;
-    const interaction = {
-      commandName: 'case',
-      user: { id: 'admin-1' } as any,
-      guild,
-      memberPermissions: { has: jest.fn().mockReturnValue(true) },
-      options: {
-        getSubcommand: jest.fn().mockReturnValue('refresh'),
-        getUser: jest.fn().mockReturnValue(targetUser),
-        getString: jest.fn().mockReturnValue('ver-older'),
-      },
-      deferReply: jest.fn().mockResolvedValue(undefined),
-      editReply: jest.fn().mockResolvedValue(undefined),
-      reply: jest.fn().mockResolvedValue(undefined),
-    } as any;
+    const { targetUser, interaction } = refreshCommand('ver-older');
 
     await handler.handleSlashCommand(interaction);
 
@@ -584,8 +483,10 @@ describe('CommandHandler case commands (unit)', () => {
       targetUser,
       'ver-older'
     );
-    expect(interaction.editReply.mock.calls[0][0].content).toContain('Case: `ver-older`');
-    expect(interaction.editReply.mock.calls[0][0].content).not.toContain(
+    expect((interaction.editReply as jest.Mock).mock.calls[0][0].content).toContain(
+      'Case: `ver-older`'
+    );
+    expect((interaction.editReply as jest.Mock).mock.calls[0][0].content).not.toContain(
       'https://discord.com/channels/'
     );
   });
@@ -596,29 +497,7 @@ describe('CommandHandler case commands (unit)', () => {
       .mockRejectedValue(new Error('notification channel fetch failed'));
     const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
     const { handler } = buildHandler({ refreshCaseNotification });
-    const targetUser = { id: 'user-2', tag: 'target#0001' } as any;
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest
-          .fn()
-          .mockResolvedValue({ permissions: { has: jest.fn().mockReturnValue(true) } }),
-      },
-    } as any;
-    const interaction = {
-      commandName: 'case',
-      user: { id: 'admin-1' } as any,
-      guild,
-      memberPermissions: { has: jest.fn().mockReturnValue(true) },
-      options: {
-        getSubcommand: jest.fn().mockReturnValue('refresh'),
-        getUser: jest.fn().mockReturnValue(targetUser),
-        getString: jest.fn().mockReturnValue('ver-1'),
-      },
-      deferReply: jest.fn().mockResolvedValue(undefined),
-      editReply: jest.fn().mockResolvedValue(undefined),
-      reply: jest.fn().mockResolvedValue(undefined),
-    } as any;
+    const { interaction } = refreshCommand('ver-1');
 
     await handler.handleSlashCommand(interaction);
 

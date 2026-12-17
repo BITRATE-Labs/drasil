@@ -2,26 +2,23 @@ import { createTracingRecorder } from '../fakes/recordingTracing';
 import { Client, User, type GuildMember } from 'discord.js';
 
 import { DetectionType, type ServerSettings } from '../../repositories/types';
-import {
-  buildMember,
-  setupSecurityActions,
-  enableDetectionTestMode,
-  testModeExclusion,
-} from './securityActionServiceTestHarness';
+import { buildMember, setupSecurityActions } from './securityActionServiceTestHarness';
+import { enableDetectionTestMode, testModeExclusion } from '../fakes/detectionEvents';
 
-function openCaseRecommendation(input: {
-  confidence: number;
-  summary: string;
-  reason: string;
-  concern: string;
-}) {
+function openCaseRecommendation(
+  reason: 'harassment' | 'scam',
+  confidence: number,
+  summary: string
+) {
   return {
     result: 'likely_abusive',
-    confidence: input.confidence,
-    summary: input.summary,
-    reasonCodes: [input.reason],
+    confidence,
+    summary,
+    reasonCodes: [reason],
     evidenceCategories: ['report_text'],
-    concerns: [input.concern],
+    concerns: [
+      reason === 'harassment' ? 'Likely targeted abuse' : 'Likely compromised account scam',
+    ],
     recommendedAction: 'open_case',
     analyzedImageCount: 0,
     model: 'gpt-4o-mini',
@@ -157,12 +154,7 @@ describe('SecurityActionService (unit)', () => {
       },
     });
     gptService.analyzeReportEvidence.mockResolvedValue(
-      openCaseRecommendation({
-        confidence: 0.96,
-        summary: 'Report text indicates targeted abuse.',
-        reason: 'harassment',
-        concern: 'Likely targeted abuse',
-      })
+      openCaseRecommendation('harassment', 0.96, 'Report text indicates targeted abuse.')
     );
 
     await buildService().handleUserReport(member, { id: reporterId } as User, 'targeted abuse');
@@ -215,12 +207,7 @@ describe('SecurityActionService (unit)', () => {
       },
     });
     gptService.analyzeReportEvidence.mockResolvedValue(
-      openCaseRecommendation({
-        confidence: 0.9,
-        summary: 'Report text indicates targeted abuse.',
-        reason: 'harassment',
-        concern: 'Likely targeted abuse',
-      })
+      openCaseRecommendation('harassment', 0.9, 'Report text indicates targeted abuse.')
     );
 
     await buildService().handleUserReport(member, { id: 'reporter-threshold' } as User, 'abuse');
@@ -279,12 +266,7 @@ describe('SecurityActionService (unit)', () => {
       settings: openCaseIntakeSettings(),
     });
     gptService.analyzeReportEvidence.mockResolvedValueOnce(
-      openCaseRecommendation({
-        confidence: 0.9,
-        summary: 'Report evidence needs moderator case review.',
-        reason: 'harassment',
-        concern: 'Likely targeted abuse',
-      })
+      openCaseRecommendation('harassment', 0.9, 'Report evidence needs moderator case review.')
     );
 
     await buildService().handleConfirmedReportIntake(member, { id: reporterId } as User, {
@@ -311,21 +293,14 @@ describe('SecurityActionService (unit)', () => {
     const userId = 'user-intake-max-action-hints';
     const member = buildMember(guildId, userId);
     await serverRepository.upsertByGuildId(guildId, {
-      settings: {
-        report_intake_confirmed_response_mode: 'open_case',
-        report_ai_triage_enabled: true,
-        report_ai_analyze_text: true,
-        report_ai_max_action: 'hints',
-        report_ai_open_case_threshold: 0.85,
-      },
+      settings: { ...openCaseIntakeSettings(), report_ai_max_action: 'hints' },
     });
     gptService.analyzeReportEvidence.mockResolvedValueOnce(
-      openCaseRecommendation({
-        confidence: 0.9,
-        summary: 'Report evidence would otherwise meet case threshold.',
-        reason: 'harassment',
-        concern: 'Likely targeted abuse',
-      })
+      openCaseRecommendation(
+        'harassment',
+        0.9,
+        'Report evidence would otherwise meet case threshold.'
+      )
     );
     await expectIntakeFallbackWarning(member, 'intake-max-action-hints');
 
@@ -349,12 +324,11 @@ describe('SecurityActionService (unit)', () => {
       settings: openCaseIntakeSettings(),
     });
     gptService.analyzeReportEvidence.mockResolvedValueOnce(
-      openCaseRecommendation({
-        confidence: 0.96,
-        summary: 'Report evidence meets configured open-case threshold.',
-        reason: 'harassment',
-        concern: 'Likely targeted abuse',
-      })
+      openCaseRecommendation(
+        'harassment',
+        0.96,
+        'Report evidence meets configured open-case threshold.'
+      )
     );
 
     await buildService().handleConfirmedReportIntake(member, { id: 'reporter-intake' } as User, {
@@ -393,12 +367,11 @@ describe('SecurityActionService (unit)', () => {
       },
     });
     gptService.analyzeReportEvidence.mockResolvedValueOnce(
-      openCaseRecommendation({
-        confidence: 0.96,
-        summary: 'Report evidence shows a high-confidence compromise scam.',
-        reason: 'scam',
-        concern: 'Likely compromised account scam',
-      })
+      openCaseRecommendation(
+        'scam',
+        0.96,
+        'Report evidence shows a high-confidence compromise scam.'
+      )
     );
 
     await buildService({ user: botUser } as Client).handleConfirmedReportIntake(
@@ -434,12 +407,7 @@ describe('SecurityActionService (unit)', () => {
       },
     });
     gptService.analyzeReportEvidence.mockResolvedValueOnce(
-      openCaseRecommendation({
-        confidence: 0.99,
-        summary: 'Report evidence would otherwise meet kick threshold.',
-        reason: 'scam',
-        concern: 'Likely compromised account scam',
-      })
+      openCaseRecommendation('scam', 0.99, 'Report evidence would otherwise meet kick threshold.')
     );
     await expectIntakeFallbackWarning(member, 'intake-kick-disabled');
 
@@ -458,43 +426,17 @@ describe('SecurityActionService (unit)', () => {
       submissionToken: 'receipt-token',
       reason: 'Synthetic evidence',
     };
+    const hasReceipt = (token = report.submissionToken, guildId = member.guild.id) =>
+      service.hasConfirmedReportIntakeReceipt(report.intakeId, member.id, token, guildId);
     await expect(
       service.handleConfirmedReportIntake(member, { id: 'reporter' } as User, report)
     ).rejects.toThrow();
     expect(await detectionEventsRepository.findByReportIntakeId(report.intakeId)).not.toBeNull();
-    expect(
-      await service.hasConfirmedReportIntakeReceipt(
-        report.intakeId,
-        member.id,
-        report.submissionToken,
-        member.guild.id
-      )
-    ).toBe(false);
+    expect(await hasReceipt()).toBe(false);
     await service.handleConfirmedReportIntake(member, { id: 'reporter' } as User, report);
-    expect(
-      await service.hasConfirmedReportIntakeReceipt(
-        report.intakeId,
-        member.id,
-        report.submissionToken,
-        member.guild.id
-      )
-    ).toBe(true);
-    expect(
-      await service.hasConfirmedReportIntakeReceipt(
-        report.intakeId,
-        member.id,
-        'other-token',
-        member.guild.id
-      )
-    ).toBe(false);
-    expect(
-      await service.hasConfirmedReportIntakeReceipt(
-        report.intakeId,
-        member.id,
-        report.submissionToken,
-        'other-guild'
-      )
-    ).toBe(false);
+    expect(await hasReceipt()).toBe(true);
+    expect(await hasReceipt('other-token')).toBe(false);
+    expect(await hasReceipt(report.submissionToken, 'other-guild')).toBe(false);
   });
 
   it('does not create duplicate detection events when confirmed report intake submission is retried', async () => {

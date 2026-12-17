@@ -1,4 +1,4 @@
-import { baseRow, persistence } from './activeCaseFixture';
+import { baseRow, persistence, manualChallengeRow } from './activeCaseFixture';
 import { describe, expect, it } from 'vitest';
 import { FixtureActiveCaseDataAdapter } from '../e2e/legacy/activeCaseDataAdapter';
 import {
@@ -213,21 +213,13 @@ describe('activeCaseDataAdapter', () => {
   it('offers immediate retry when a pending challenge was not delivered', () => {
     const summary = parseCaseSummaryRow(
       {
-        ...baseRow,
-        server_settings: { captcha_mode: 'manual' },
+        ...manualChallengeRow(),
         captcha_status: 'pending',
-        captcha_request_source: 'moderator',
-        captcha_pass_effect: 'evidence_only',
-        captcha_generation: 1,
         captcha_submission_count: 0,
-        captcha_expires_at: new Date('2026-06-04T00:00:00.000Z'),
-        captcha_requested_at: new Date('2026-06-03T00:00:00.000Z'),
         captcha_delivered_at: null,
         captcha_delivery_error_code: 'discord_delivery_failed',
         captcha_passed_at: null,
         captcha_bypassed_at: null,
-        captcha_bypassed_by: null,
-        captcha_bypass_reason: null,
       },
       new Date('2026-06-03T01:00:00.000Z')
     );
@@ -239,21 +231,12 @@ describe('activeCaseDataAdapter', () => {
   it('never offers another challenge after a pass', () => {
     const summary = parseCaseSummaryRow(
       {
-        ...baseRow,
-        server_settings: { captcha_mode: 'manual' },
+        ...manualChallengeRow(),
         captcha_status: 'passed',
-        captcha_request_source: 'moderator',
-        captcha_pass_effect: 'evidence_only',
-        captcha_generation: 1,
-        captcha_submission_count: 1,
-        captcha_expires_at: new Date('2026-06-04T00:00:00.000Z'),
-        captcha_requested_at: new Date('2026-06-03T00:00:00.000Z'),
         captcha_delivered_at: new Date('2026-06-03T00:01:00.000Z'),
-        captcha_delivery_error_code: null,
-        captcha_passed_at: new Date('2026-06-03T00:02:00.000Z'),
         captcha_bypassed_at: null,
-        captcha_bypassed_by: null,
-        captcha_bypass_reason: null,
+        captcha_submission_count: 1,
+        captcha_passed_at: new Date('2026-06-03T00:02:00.000Z'),
       },
       new Date('2026-06-03T01:00:00.000Z')
     );
@@ -268,21 +251,12 @@ describe('activeCaseDataAdapter', () => {
     (captchaStatus) => {
       const summary = parseCaseSummaryRow(
         {
-          ...baseRow,
-          server_settings: { captcha_mode: 'manual' },
+          ...manualChallengeRow(),
           captcha_status: captchaStatus,
-          captcha_request_source: 'moderator',
-          captcha_pass_effect: 'evidence_only',
-          captcha_generation: 1,
-          captcha_submission_count: 5,
-          captcha_expires_at: new Date('2026-06-04T00:00:00.000Z'),
-          captcha_requested_at: new Date('2026-06-03T00:00:00.000Z'),
           captcha_delivered_at: new Date('2026-06-03T00:01:00.000Z'),
-          captcha_delivery_error_code: null,
           captcha_passed_at: null,
           captcha_bypassed_at: null,
-          captcha_bypassed_by: null,
-          captcha_bypass_reason: null,
+          captcha_submission_count: 5,
         },
         new Date('2026-06-03T01:00:00.000Z')
       );

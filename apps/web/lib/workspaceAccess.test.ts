@@ -1,3 +1,4 @@
+import { moderatorSession } from './workspaceAccessFixtures';
 import { beforeEach, expect, it, vi } from 'vitest';
 const state = vi.hoisted(() => ({ identity: vi.fn(), authority: vi.fn() }));
 vi.mock('./discordApi', async (original) => ({
@@ -7,13 +8,7 @@ vi.mock('./discordApi', async (original) => ({
 vi.mock('./application/adapters/authority', () => ({ loadFreshGuildAuthority: state.authority }));
 import { loadWorkspaceAccess } from './workspaceAccess';
 const guildId = '910000000000000041';
-const session = {
-  userId: 'actor',
-  username: 'Moderator',
-  avatarUrl: null,
-  issuedAt: 0,
-  expiresAt: Date.now() + 60000,
-};
+const session = moderatorSession(Date.now() + 60000);
 const token = { accessToken: 'controlled', expiresAt: Date.now() + 60000 };
 const actor = {
   guildId,

@@ -1,5 +1,5 @@
 import { MessageFlags } from 'discord.js';
-import { buildHandler, configurationResponseMocks } from './commandHandlerTestHarness';
+import { adminGuild, buildHandler, configurationCommand } from './commandHandlerTestHarness';
 
 describe('CommandHandler heuristic config commands (unit)', () => {
   it('handles /config heuristic set-threshold', async () => {
@@ -10,29 +10,9 @@ describe('CommandHandler heuristic config commands (unit)', () => {
     });
     const { handler, configService } = buildHandler({ updateHeuristicSettings });
 
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue({
-          permissions: {
-            has: jest.fn().mockReturnValue(true),
-          },
-        }),
-      },
-    } as any;
-
-    const interaction = {
-      commandName: 'config',
-      user: { id: 'admin-1' },
-      guild,
-      options: {
-        getSubcommandGroup: jest.fn().mockReturnValue('heuristic'),
-        getSubcommand: jest.fn().mockReturnValue('set-threshold'),
-        getInteger: jest.fn().mockReturnValue(8),
-      },
-      reply: jest.fn().mockResolvedValue(undefined),
-      ...configurationResponseMocks(),
-    } as any;
+    const interaction = configurationCommand(adminGuild(), 'heuristic', 'set-threshold', {
+      getInteger: jest.fn().mockReturnValue(8),
+    });
 
     await handler.handleSlashCommand(interaction);
 
@@ -52,29 +32,9 @@ describe('CommandHandler heuristic config commands (unit)', () => {
     });
     const { handler, configService } = buildHandler({ getHeuristicSettings });
 
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue({
-          permissions: {
-            has: jest.fn().mockReturnValue(true),
-          },
-        }),
-      },
-    } as any;
-
-    const interaction = {
-      commandName: 'config',
-      user: { id: 'admin-1' },
-      guild,
-      options: {
-        getSubcommandGroup: jest.fn().mockReturnValue('heuristic'),
-        getSubcommand: jest.fn().mockReturnValue('keywords-remove'),
-        getString: jest.fn().mockReturnValue('unknown keyword'),
-      },
-      reply: jest.fn().mockResolvedValue(undefined),
-      ...configurationResponseMocks(),
-    } as any;
+    const interaction = configurationCommand(adminGuild(), 'heuristic', 'keywords-remove', {
+      getString: jest.fn().mockReturnValue('unknown keyword'),
+    });
 
     await handler.handleSlashCommand(interaction);
 
@@ -88,29 +48,9 @@ describe('CommandHandler heuristic config commands (unit)', () => {
   it('rejects empty keyword input for /config heuristic keywords-remove', async () => {
     const { handler, configService } = buildHandler();
 
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue({
-          permissions: {
-            has: jest.fn().mockReturnValue(true),
-          },
-        }),
-      },
-    } as any;
-
-    const interaction = {
-      commandName: 'config',
-      user: { id: 'admin-1' },
-      guild,
-      options: {
-        getSubcommandGroup: jest.fn().mockReturnValue('heuristic'),
-        getSubcommand: jest.fn().mockReturnValue('keywords-remove'),
-        getString: jest.fn().mockReturnValue('   '),
-      },
-      reply: jest.fn().mockResolvedValue(undefined),
-      ...configurationResponseMocks(),
-    } as any;
+    const interaction = configurationCommand(adminGuild(), 'heuristic', 'keywords-remove', {
+      getString: jest.fn().mockReturnValue('   '),
+    });
 
     await handler.handleSlashCommand(interaction);
 

@@ -550,14 +550,7 @@ it.each(['resolved', 'acknowledged'])(
       ...baseQueueRow,
       server_settings: { observed_action_kick_enabled: true },
       metadata: {
-        automatic_moderation_response: {
-          action: 'kick',
-          outcome: 'kicked',
-          attention,
-          caseId: null,
-          updatedAt: '2026-11-11T00:00:00.000Z',
-          failures: [{ step: 'notification', code: 'notification_delivery_failed' }],
-        },
+        automatic_moderation_response: { ...kickWithFailedNotification('kicked'), attention },
       },
     })!;
     expect(item.allowedActions).not.toContain('kick_user');

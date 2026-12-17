@@ -98,6 +98,32 @@ export function configuredVerification() {
   return { handler, setupDiagnosticsService, setupVerificationChannel };
 }
 
+export function expectedSetupWrite(
+  resources: { caseRoleId: string; adminChannelId: string; verificationChannelId: string },
+  mode: 'notify_only' | 'restrict'
+) {
+  return {
+    ...resources,
+    settingsPatch: {
+      detection_response_mode: mode,
+      join_detection_response_mode: null,
+      message_detection_response_mode: null,
+    },
+  };
+}
+
+export function expectedChannelSync(adminChannelId: string, verificationChannelId: string) {
+  return {
+    caseRoleId: 'role-1',
+    willCreateCaseRole: false,
+    adminChannelId,
+    verificationChannelId,
+    willCreateVerificationChannel: false,
+    willSyncVerificationChannelPermissions: true,
+    reportInstructionsChannelId: null,
+  };
+}
+
 export function expectConfiguredChannelSync(
   setupVerificationChannel: jest.Mock,
   guild: unknown,

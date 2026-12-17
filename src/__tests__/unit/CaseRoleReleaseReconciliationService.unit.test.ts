@@ -18,21 +18,59 @@ import {
 } from '../../repositories/types';
 import { InMemoryVerificationEventRepository } from '../fakes/inMemoryRepositories';
 
-const readyLockdown = {
-  enabled: true,
-  issues: [],
-  plannedActions: [],
-  unsyncedAllowedChannels: [],
-  errorCount: 0,
-  warningCount: 0,
-};
-const readyMemberAudit = {
-  memberId: 'user-1',
-  bypasses: [],
-  retainedPrivilegedRoleIds: [],
-  retainedAdministratorRoleIds: [],
-  unremovablePrivilegeReasons: [],
-};
+function readyLockdown() {
+  return {
+    enabled: true,
+    issues: [],
+    plannedActions: [],
+    unsyncedAllowedChannels: [],
+    errorCount: 0,
+    warningCount: 0,
+  };
+}
+
+function readyMemberAudit() {
+  return {
+    memberId: 'user-1',
+    bypasses: [],
+    retainedPrivilegedRoleIds: [],
+    retainedAdministratorRoleIds: [],
+    unremovablePrivilegeReasons: [],
+  };
+}
+
+function clientForMember(member: { id: string }) {
+  const guild = { id: 'guild-1', members: { fetch: jest.fn().mockResolvedValue(member) } };
+  return { guilds: { cache: new Map([['guild-1', guild]]), fetch: jest.fn() } };
+}
+
+function attentionDelivery() {
+  const notifications = {
+    notifyAccountQuarantineAttention: jest.fn().mockResolvedValue(true),
+  };
+  const queue = { upsertCaseMirror: jest.fn().mockResolvedValue(undefined) };
+  return { notifications, queue };
+}
+
+function expectIncompleteReview(
+  updated: unknown,
+  notifications: ReturnType<typeof attentionDelivery>['notifications'],
+  queue: ReturnType<typeof attentionDelivery>['queue'],
+  extra: Record<string, unknown> = {}
+) {
+  expect(updated).toEqual(
+    expect.objectContaining({
+      attention_state: CaseAttentionState.REVIEW_REQUIRED,
+      containment_status: CaseContainmentStatus.INCOMPLETE,
+      ...extra,
+    })
+  );
+  expect(notifications.notifyAccountQuarantineAttention).toHaveBeenCalledWith(
+    updated,
+    'containment_incomplete'
+  );
+  expect(queue.upsertCaseMirror).toHaveBeenCalledWith(updated);
+}
 
 function buildService(options: {
   client: any;
@@ -68,8 +106,8 @@ function buildService(options: {
     options.snapshots ?? { findActiveCompletedForRestoration: jest.fn().mockResolvedValue([]) },
     options.roleQuarantine ?? { restoreMemberRoles: jest.fn() },
     options.lockdown ?? {
-      auditGuild: jest.fn().mockResolvedValue(readyLockdown),
-      auditMemberBypasses: jest.fn().mockResolvedValue(readyMemberAudit),
+      auditGuild: jest.fn().mockResolvedValue(readyLockdown()),
+      auditMemberBypasses: jest.fn().mockResolvedValue(readyMemberAudit()),
     },
     options.config ?? {
       getServerConfig: jest.fn().mockResolvedValue({ case_role_id: 'case-role-1' }),
@@ -180,13 +218,44 @@ function activeRestorationSnapshot(
 }
 
 function expiredClaimService(verificationEvents: InMemoryVerificationEventRepository) {
-  const notifications = {
-    notifyAccountQuarantineAttention: jest.fn().mockResolvedValue(true),
-  };
-  const queue = { upsertCaseMirror: jest.fn().mockResolvedValue(undefined) };
+  const { notifications, queue } = attentionDelivery();
   const service = buildService({
     client: { guilds: { cache: new Map(), fetch: jest.fn() } },
     verificationEvents,
+    notifications,
+    queue,
+  });
+  return { service, notifications, queue };
+}
+
+function driftService(
+  verificationEvents: InMemoryVerificationEventRepository,
+  auditGuild: jest.Mock
+) {
+  const member = {
+    id: 'user-1',
+    roles: { cache: new Map([['case-role-1', { id: 'case-role-1' }]]) },
+  };
+  const client = clientForMember(member);
+  const { notifications, queue } = attentionDelivery();
+  const service = buildService({
+    client,
+    verificationEvents,
+    lockdown: {
+      auditGuild,
+      auditMemberBypasses: jest.fn().mockResolvedValue({
+        ...readyMemberAudit(),
+        bypasses: [
+          {
+            channelId: 'channel-1',
+            channelName: 'general',
+            subjectType: 'member',
+            subjectId: 'user-1',
+            permissions: ['Send Messages'],
+          },
+        ],
+      }),
+    },
     notifications,
     queue,
   });
@@ -199,20 +268,14 @@ describe('CaseRoleReleaseReconciliationService (unit)', () => {
     const verificationEvents = new InMemoryVerificationEventRepository();
     const verificationEvent = await createPendingCase(verificationEvents);
     await verificationEvents.update(verificationEvent.id, {
-      case_kind: CaseKind.COMPROMISED_ACCOUNT,
-      attention_state: CaseAttentionState.PARKED,
-      containment_status: CaseContainmentStatus.CONTAINED,
+      ...parkedRecoveryThread(),
       parked_at: new Date('2026-08-18T10:00:00.000Z'),
       parked_by: 'moderator-1',
-      thread_id: 'thread-1',
     });
     await expireReleaseClaim(verificationEvents, verificationEvent.id, staleBefore);
 
     const member = { id: 'user-1', roles: { cache: new Map() } };
-    const guild = { id: 'guild-1', members: { fetch: jest.fn().mockResolvedValue(member) } };
-    const client = {
-      guilds: { cache: new Map([['guild-1', guild]]), fetch: jest.fn() },
-    };
+    const client = clientForMember(member);
     let reconciliationAttemptId: string | null = null;
     const roleManager = {
       assertSafeCaseRole: jest.fn().mockResolvedValue(undefined),
@@ -256,14 +319,14 @@ describe('CaseRoleReleaseReconciliationService (unit)', () => {
     });
     await expireReleaseClaim(verificationEvents, verificationEvent.id, staleBefore);
     const member = { id: 'user-1', roles: { cache: new Map() } };
-    const guild = { id: 'guild-1', members: { fetch: jest.fn().mockResolvedValue(member) } };
+    const client = clientForMember(member);
     const roleManager = {
       assertSafeCaseRole: jest.fn().mockResolvedValue(undefined),
       assignCaseRole: jest.fn().mockResolvedValue(true),
       removeCaseRole: jest.fn(),
     };
     const service = buildService({
-      client: { guilds: { cache: new Map([['guild-1', guild]]), fetch: jest.fn() } },
+      client,
       verificationEvents,
       roleManager,
     });
@@ -289,13 +352,10 @@ describe('CaseRoleReleaseReconciliationService (unit)', () => {
     await verificationEvents.update(verificationEvent.id, parkedRecoveryThread());
     await expireReleaseClaim(verificationEvents, verificationEvent.id, staleBefore);
     const member = { id: 'user-1', roles: { cache: new Map() } };
-    const guild = { id: 'guild-1', members: { fetch: jest.fn().mockResolvedValue(member) } };
-    const notifications = {
-      notifyAccountQuarantineAttention: jest.fn().mockResolvedValue(true),
-    };
-    const queue = { upsertCaseMirror: jest.fn().mockResolvedValue(undefined) };
+    const client = clientForMember(member);
+    const { notifications, queue } = attentionDelivery();
     const service = buildService({
-      client: { guilds: { cache: new Map([['guild-1', guild]]), fetch: jest.fn() } },
+      client,
       verificationEvents,
       roleManager: {
         assertSafeCaseRole: jest.fn().mockResolvedValue(undefined),
@@ -309,17 +369,7 @@ describe('CaseRoleReleaseReconciliationService (unit)', () => {
     await service.runOnce(now);
 
     const updated = await verificationEvents.findById(verificationEvent.id);
-    expect(updated).toEqual(
-      expect.objectContaining({
-        attention_state: CaseAttentionState.REVIEW_REQUIRED,
-        containment_status: CaseContainmentStatus.INCOMPLETE,
-      })
-    );
-    expect(notifications.notifyAccountQuarantineAttention).toHaveBeenCalledWith(
-      updated,
-      'containment_incomplete'
-    );
-    expect(queue.upsertCaseMirror).toHaveBeenCalledWith(updated);
+    expectIncompleteReview(updated, notifications, queue);
   });
 
   it('returns an expired quarantine-entry attempt to review automatically', async () => {
@@ -405,18 +455,15 @@ describe('CaseRoleReleaseReconciliationService (unit)', () => {
     const verificationEvents = new InMemoryVerificationEventRepository();
     const verificationEvent = await createPendingCase(verificationEvents);
     await verificationEvents.update(verificationEvent.id, {
-      attention_state: CaseAttentionState.PARKED,
-      case_kind: CaseKind.COMPROMISED_ACCOUNT,
-      containment_status: CaseContainmentStatus.CONTAINED,
+      ...parkedRecoveryThread(),
       parked_at: new Date('2026-08-18T10:00:00.000Z'),
       parked_by: 'moderator-1',
-      thread_id: 'thread-1',
     });
     const member = {
       id: 'user-1',
       roles: { cache: new Map([['case-role-1', { id: 'case-role-1' }]]) },
     };
-    const guild = { id: 'guild-1', members: { fetch: jest.fn().mockResolvedValue(member) } };
+    const client = clientForMember(member);
     const thread = {
       archived: true,
       isThread: jest.fn().mockReturnValue(true),
@@ -427,7 +474,7 @@ describe('CaseRoleReleaseReconciliationService (unit)', () => {
     const service = buildService({
       client: {
         channels: { fetch: jest.fn().mockResolvedValue(thread) },
-        guilds: { cache: new Map([['guild-1', guild]]), fetch: jest.fn() },
+        ...client,
       },
       verificationEvents,
     });
@@ -451,21 +498,18 @@ describe('CaseRoleReleaseReconciliationService (unit)', () => {
     const verificationEvents = new InMemoryVerificationEventRepository();
     const verificationEvent = await createPendingCase(verificationEvents);
     await verificationEvents.update(verificationEvent.id, {
-      case_kind: CaseKind.COMPROMISED_ACCOUNT,
-      attention_state: CaseAttentionState.PARKED,
-      containment_status: CaseContainmentStatus.CONTAINED,
+      ...parkedRecoveryThread(),
       quarantine_case_role_id: 'original-case-role',
       parked_at: new Date('2026-08-18T10:00:00.000Z'),
       parked_by: 'moderator-1',
-      thread_id: 'thread-1',
     });
     const member = {
       id: 'user-1',
       roles: { cache: new Map([['original-case-role', { id: 'original-case-role' }]]) },
     };
-    const guild = { id: 'guild-1', members: { fetch: jest.fn().mockResolvedValue(member) } };
+    const client = clientForMember(member);
     const service = buildService({
-      client: { guilds: { cache: new Map([['guild-1', guild]]), fetch: jest.fn() } },
+      client,
       verificationEvents,
       config: {
         getServerConfig: jest.fn().mockResolvedValue({ case_role_id: 'replacement-case-role' }),
@@ -486,51 +530,15 @@ describe('CaseRoleReleaseReconciliationService (unit)', () => {
     const verificationEvents = new InMemoryVerificationEventRepository();
     const verificationEvent = await createPendingCase(verificationEvents);
     await verificationEvents.update(verificationEvent.id, parkedRecoveryThread());
-    const member = {
-      id: 'user-1',
-      roles: { cache: new Map([['case-role-1', { id: 'case-role-1' }]]) },
-    };
-    const guild = { id: 'guild-1', members: { fetch: jest.fn().mockResolvedValue(member) } };
-    const notifications = {
-      notifyAccountQuarantineAttention: jest.fn().mockResolvedValue(true),
-    };
-    const queue = { upsertCaseMirror: jest.fn().mockResolvedValue(undefined) };
-    const service = buildService({
-      client: { guilds: { cache: new Map([['guild-1', guild]]), fetch: jest.fn() } },
+    const { service, notifications, queue } = driftService(
       verificationEvents,
-      lockdown: {
-        auditGuild: jest.fn().mockResolvedValue(readyLockdown),
-        auditMemberBypasses: jest.fn().mockResolvedValue({
-          ...readyMemberAudit,
-          bypasses: [
-            {
-              channelId: 'channel-1',
-              channelName: 'general',
-              subjectType: 'member',
-              subjectId: 'user-1',
-              permissions: ['Send Messages'],
-            },
-          ],
-        }),
-      },
-      notifications,
-      queue,
-    });
+      jest.fn().mockResolvedValue(readyLockdown())
+    );
 
     await service.runOnce(new Date('2026-08-18T12:00:00.000Z'));
 
     const updated = await verificationEvents.findById(verificationEvent.id);
-    expect(updated).toEqual(
-      expect.objectContaining({
-        attention_state: CaseAttentionState.REVIEW_REQUIRED,
-        containment_status: CaseContainmentStatus.INCOMPLETE,
-      })
-    );
-    expect(notifications.notifyAccountQuarantineAttention).toHaveBeenCalledWith(
-      updated,
-      'containment_incomplete'
-    );
-    expect(queue.upsertCaseMirror).toHaveBeenCalledWith(updated);
+    expectIncompleteReview(updated, notifications, queue);
   });
 
   it('preserves evidence collected during a parked containment audit that finds drift', async () => {
@@ -540,62 +548,27 @@ describe('CaseRoleReleaseReconciliationService (unit)', () => {
       ...parkedRecoveryThread(),
       metadata: { support_thread_reminder: { reminderCount: 1 } },
     });
-    const member = {
-      id: 'user-1',
-      roles: { cache: new Map([['case-role-1', { id: 'case-role-1' }]]) },
-    };
-    const guild = { id: 'guild-1', members: { fetch: jest.fn().mockResolvedValue(member) } };
-    const notifications = {
-      notifyAccountQuarantineAttention: jest.fn().mockResolvedValue(true),
-    };
-    const queue = { upsertCaseMirror: jest.fn().mockResolvedValue(undefined) };
-    const service = buildService({
-      client: { guilds: { cache: new Map([['guild-1', guild]]), fetch: jest.fn() } },
+    const { service, notifications, queue } = driftService(
       verificationEvents,
-      lockdown: {
-        auditGuild: jest.fn().mockImplementation(async () => {
-          await verificationEvents.patchMetadata(verificationEvent.id, {
-            support_thread_reminder: { reminderCount: 2 },
-            evidence_bundle: { detection_history_count: 3 },
-          });
-          return readyLockdown;
-        }),
-        auditMemberBypasses: jest.fn().mockResolvedValue({
-          ...readyMemberAudit,
-          bypasses: [
-            {
-              channelId: 'channel-1',
-              channelName: 'general',
-              subjectType: 'member',
-              subjectId: 'user-1',
-              permissions: ['Send Messages'],
-            },
-          ],
-        }),
-      },
-      notifications,
-      queue,
-    });
+      jest.fn().mockImplementation(async () => {
+        await verificationEvents.patchMetadata(verificationEvent.id, {
+          support_thread_reminder: { reminderCount: 2 },
+          evidence_bundle: { detection_history_count: 3 },
+        });
+        return readyLockdown();
+      })
+    );
 
     await service.runOnce(new Date('2026-08-18T12:00:00.000Z'));
 
     const updated = await verificationEvents.findById(verificationEvent.id);
-    expect(updated).toEqual(
-      expect.objectContaining({
-        attention_state: CaseAttentionState.REVIEW_REQUIRED,
-        containment_status: CaseContainmentStatus.INCOMPLETE,
-        metadata: {
-          support_thread_reminder: { reminderCount: 2 },
-          evidence_bundle: { detection_history_count: 3 },
-          account_quarantine_reconciliation: expect.objectContaining({ result: 'incomplete' }),
-        },
-      })
-    );
-    expect(notifications.notifyAccountQuarantineAttention).toHaveBeenCalledWith(
-      updated,
-      'containment_incomplete'
-    );
-    expect(queue.upsertCaseMirror).toHaveBeenCalledWith(updated);
+    expectIncompleteReview(updated, notifications, queue, {
+      metadata: {
+        support_thread_reminder: { reminderCount: 2 },
+        evidence_bundle: { detection_history_count: 3 },
+        account_quarantine_reconciliation: expect.objectContaining({ result: 'incomplete' }),
+      },
+    });
   });
 
   it('resumes role restoration for a verified standard case with an active snapshot', async () => {
@@ -607,12 +580,12 @@ describe('CaseRoleReleaseReconciliationService (unit)', () => {
       RoleQuarantineSnapshotPurpose.STANDARD_CASE
     );
     const member = { id: 'user-1' };
-    const guild = { id: 'guild-1', members: { fetch: jest.fn().mockResolvedValue(member) } };
+    const client = clientForMember(member);
     const roleQuarantine = {
       restoreMemberRoles: jest.fn().mockResolvedValue({ status: 'restored' }),
     };
     const service = buildService({
-      client: { guilds: { cache: new Map([['guild-1', guild]]), fetch: jest.fn() } },
+      client,
       verificationEvents,
       snapshots: {
         findActiveCompletedForRestoration: jest.fn().mockResolvedValue([snapshot]),
@@ -659,14 +632,7 @@ describe('CaseRoleReleaseReconciliationService (unit)', () => {
       notifyAccountQuarantineAttention: jest.fn().mockResolvedValue(true),
     };
     const service = buildService({
-      client: {
-        guilds: {
-          cache: new Map([
-            ['guild-1', { id: 'guild-1', members: { fetch: jest.fn().mockResolvedValue(member) } }],
-          ]),
-          fetch: jest.fn(),
-        },
-      },
+      client: clientForMember(member),
       verificationEvents,
       snapshots: { findActiveCompletedForRestoration: jest.fn().mockResolvedValue([snapshot]) },
       roleQuarantine,
@@ -728,13 +694,13 @@ describe('CaseRoleReleaseReconciliationService (unit)', () => {
       new Date('2026-08-18T10:00:00.000Z')
     );
     const member = { id: 'user-1', joinedAt: new Date('2026-08-18T11:00:00.000Z') };
-    const guild = { id: 'guild-1', members: { fetch: jest.fn().mockResolvedValue(member) } };
+    const client = clientForMember(member);
     const roleQuarantine = {
       restoreMemberRoles: jest.fn(),
       abandonActiveSnapshot: jest.fn().mockResolvedValue({ status: 'abandoned' }),
     };
     const service = buildService({
-      client: { guilds: { cache: new Map([['guild-1', guild]]), fetch: jest.fn() } },
+      client,
       verificationEvents,
       snapshots: { findActiveCompletedForRestoration: jest.fn().mockResolvedValue([snapshot]) },
       roleQuarantine,
@@ -763,12 +729,12 @@ describe('CaseRoleReleaseReconciliationService (unit)', () => {
       new Date('2026-08-18T10:00:00.000Z')
     );
     const member = { id: 'user-1', joinedAt: new Date('2026-08-18T09:00:00.000Z') };
-    const guild = { id: 'guild-1', members: { fetch: jest.fn().mockResolvedValue(member) } };
+    const client = clientForMember(member);
     const notifications = {
       notifyAccountQuarantineAttention: jest.fn().mockResolvedValue(false),
     };
     const service = buildService({
-      client: { guilds: { cache: new Map([['guild-1', guild]]), fetch: jest.fn() } },
+      client,
       verificationEvents,
       snapshots: { findActiveCompletedForRestoration: jest.fn().mockResolvedValue([snapshot]) },
       roleQuarantine: {

@@ -10,6 +10,16 @@ import {
   mockReportModerator,
 } from './reportInteractionHandlerTestHarness';
 
+function expectedConfirmation(confirmedById: string, confirmedByStaff: boolean) {
+  return {
+    intakeId: 'intake-1',
+    targetUserId: 'user-1',
+    promptMessageId: 'prompt-1',
+    confirmedById,
+    confirmedByStaff,
+  };
+}
+
 describe('ReportInteractionHandler (unit)', () => {
   const { getContext, createHandler } = setupReportInteractions();
 
@@ -300,13 +310,9 @@ describe('ReportInteractionHandler (unit)', () => {
 
     await handler.handleReportIntakeConfirm(interaction, interaction.customId);
 
-    expect(reportIntakeService.confirmCandidate).toHaveBeenCalledWith({
-      intakeId: 'intake-1',
-      targetUserId: 'user-1',
-      promptMessageId: 'prompt-1',
-      confirmedById: 'reporter-1',
-      confirmedByStaff: false,
-    });
+    expect(reportIntakeService.confirmCandidate).toHaveBeenCalledWith(
+      expectedConfirmation('reporter-1', false)
+    );
     expect(securityActionService.handleConfirmedReportIntake).toHaveBeenCalledWith(
       targetMember,
       interaction.user,
@@ -381,13 +387,9 @@ describe('ReportInteractionHandler (unit)', () => {
 
     await handler.handleReportIntakeConfirm(interaction, interaction.customId);
 
-    expect(reportIntakeService.confirmCandidate).toHaveBeenCalledWith({
-      intakeId: 'intake-1',
-      targetUserId: 'user-1',
-      promptMessageId: 'prompt-1',
-      confirmedById: 'staff-1',
-      confirmedByStaff: true,
-    });
+    expect(reportIntakeService.confirmCandidate).toHaveBeenCalledWith(
+      expectedConfirmation('staff-1', true)
+    );
     expect(securityActionService.handleConfirmedReportIntake).toHaveBeenCalledWith(
       targetMember,
       reporter,
@@ -432,13 +434,9 @@ describe('ReportInteractionHandler (unit)', () => {
       consoleError.mockRestore();
     }
 
-    expect(reportIntakeService.confirmCandidate).toHaveBeenCalledWith({
-      intakeId: 'intake-1',
-      targetUserId: 'user-1',
-      promptMessageId: 'prompt-1',
-      confirmedById: 'reporter-1',
-      confirmedByStaff: false,
-    });
+    expect(reportIntakeService.confirmCandidate).toHaveBeenCalledWith(
+      expectedConfirmation('reporter-1', false)
+    );
     expect(reportIntakeService.markSubmitted).not.toHaveBeenCalled();
     expect(interaction.editReply).toHaveBeenCalledWith({
       content:

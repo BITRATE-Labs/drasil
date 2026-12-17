@@ -284,6 +284,17 @@ describe('shared CAPTCHA completion store', () => {
       query.mock.calls.some(([sql]) => sql.includes('insert into moderation_action_requests'))
     ).toBe(false);
   });
+  function expectSubmissionLimitNotification(query: jest.Mock): void {
+    expect(
+      query.mock.calls.find(([sql]) => sql.includes('insert into moderation_action_requests'))?.[1]
+    ).toEqual(
+      expect.arrayContaining([
+        'notify_captcha_attention',
+        `captcha:attention:${row.id}:1:submission-limit`,
+      ])
+    );
+  }
+
   describe.each(['turnstile', 'discord_image'] as const)(
     'lowered %s submission cap',
     (provider) => {
@@ -314,16 +325,7 @@ describe('shared CAPTCHA completion store', () => {
         expect(
           query.mock.calls.some(([sql]) => sql.includes('insert into captcha_challenge_attempts'))
         ).toBe(false);
-        expect(
-          query.mock.calls.find(([sql]) =>
-            sql.includes('insert into moderation_action_requests')
-          )?.[1]
-        ).toEqual(
-          expect.arrayContaining([
-            'notify_captcha_attention',
-            `captcha:attention:${row.id}:1:submission-limit`,
-          ])
-        );
+        expectSubmissionLimitNotification(query);
       });
       it('fails a valid completion without accepting its proof or charging a submission', async () => {
         const { store, query } = harness({ challenge: cappedChallenge, imageAvailable: true });
@@ -333,16 +335,7 @@ describe('shared CAPTCHA completion store', () => {
         ).toBe(true);
         expect(query.mock.calls.some(([sql]) => sql.includes('provider_success ='))).toBe(false);
         expect(query.mock.calls.some(([sql]) => sql.includes("set status = 'failed'"))).toBe(true);
-        expect(
-          query.mock.calls.find(([sql]) =>
-            sql.includes('insert into moderation_action_requests')
-          )?.[1]
-        ).toEqual(
-          expect.arrayContaining([
-            'notify_captcha_attention',
-            `captcha:attention:${row.id}:1:submission-limit`,
-          ])
-        );
+        expectSubmissionLimitNotification(query);
       });
       it('preserves the stored outcome for duplicate completions', async () => {
         const { store, query } = harness({

@@ -1,3 +1,4 @@
+import { reporterConfirmationIntake } from '../../testing/reportIntakeFixture';
 import { userActionContext } from '../../testing/userActionContext';
 import type { ReportCommand } from './commands';
 
@@ -32,21 +33,7 @@ function fixture(): {
   actions: ReportActions;
   submissionCount: () => number;
 } {
-  const intake: ReportIntakeState = {
-    id: 'intake',
-    guildId: 'guild',
-    reporterId: 'reporter',
-    threadId: 'thread',
-    status: 'needs_reporter_confirmation',
-    confirmedTargetUserId: null,
-    promptMessageId: 'current',
-    promptToken: 'token',
-    candidateIds: ['target'],
-    claimed: false,
-    evidenceRevision: 0,
-    presentationRevision: null,
-    staged: false,
-  };
+  const intake = reporterConfirmationIntake('reporter', 'current');
   let submissions = 0;
   const deps: ReportDependencies = {
     authority: {
@@ -323,15 +310,20 @@ it('a changed persisted target prevents submission of the command target', async
   expect(f.submissionCount()).toBe(0);
 });
 
-it('allows current staff to explicitly confirm a current member from the admin review artifact', async () => {
+function adminReviewFixture(candidateIds: string[]): ReturnType<typeof fixture> {
   const f = fixture();
   Object.assign(f.intake, {
     status: 'needs_admin_confirmation',
     evidenceRevision: 3,
     presentationRevision: 3,
     staged: true,
-    candidateIds: [],
+    candidateIds,
   });
+  return f;
+}
+
+it('allows current staff to explicitly confirm a current member from the admin review artifact', async () => {
+  const f = adminReviewFixture([]);
   f.deps.authority.loadFresh = async (guildId, userId): Promise<AuthorityFacts> => ({
     guildId,
     userId,
@@ -392,14 +384,7 @@ it.each([
   'superseded artifact',
   'reporter target',
 ])('rejects staff selection with %s', async (failure) => {
-  const f = fixture();
-  Object.assign(f.intake, {
-    status: 'needs_admin_confirmation',
-    evidenceRevision: 3,
-    presentationRevision: 3,
-    staged: true,
-    candidateIds: [],
-  });
+  const f = adminReviewFixture([]);
   f.deps.authority.loadFresh = async (guildId, userId): Promise<AuthorityFacts> => ({
     guildId,
     userId,
@@ -426,13 +411,7 @@ it.each([
 it.each(['not staff', 'missing reason', 'missing revision', 'missing artifact', 'stale revision'])(
   'denies review resolution with %s',
   async (failure) => {
-    const f = fixture();
-    Object.assign(f.intake, {
-      status: 'needs_admin_confirmation',
-      evidenceRevision: 3,
-      presentationRevision: 3,
-      staged: true,
-    });
+    const f = adminReviewFixture(['target']);
     f.deps.authority.loadFresh = async (guildId, userId): Promise<AuthorityFacts> => ({
       guildId,
       userId,
@@ -463,13 +442,7 @@ it.each(['not staff', 'missing reason', 'missing revision', 'missing artifact', 
 );
 
 it('rejects staff whose refreshed membership no longer has the required role', async () => {
-  const f = fixture();
-  Object.assign(f.intake, {
-    status: 'needs_admin_confirmation',
-    evidenceRevision: 3,
-    presentationRevision: 3,
-    staged: true,
-  });
+  const f = adminReviewFixture(['target']);
   let reads = 0;
   f.deps.authority.loadFresh = async (guildId, userId): Promise<AuthorityFacts> => ({
     guildId,

@@ -20,15 +20,41 @@ import {
   FakeDiscordMessage,
 } from './moderationQueueServiceFixtures';
 
+function storeCaseMirror(
+  repository: FakeModerationQueueRepository,
+  {
+    userId,
+    verificationEventId,
+    queueChannelId = 'queue-channel',
+    queueMessageId,
+  }: {
+    userId: string;
+    verificationEventId: string;
+    queueChannelId?: string;
+    queueMessageId: string;
+  }
+) {
+  return repository.upsert({
+    serverId: 'guild-1',
+    userId,
+    itemType: ModerationQueueItemType.CASE_MIRROR,
+    verificationEventId,
+    queueChannelId,
+    queueMessageId,
+  });
+}
+
+function buttonRows(payload: MessageCreateOptions) {
+  return (payload.components! as ActionRowBuilder<ButtonBuilder>[]).map((row) => row.toJSON());
+}
+
 describe('ModerationQueueService', () => {
   it('prioritizes case navigation and retains moderation controls below it', async () => {
     const { service, channel } = buildService();
     await service.upsertCaseMirror(buildVerificationEvent());
     const payload = channel.sentMessages[0].payload as unknown as MessageCreateOptions;
     const embed = (payload.embeds![0] as EmbedBuilder).toJSON();
-    const rows = (payload.components! as ActionRowBuilder<ButtonBuilder>[]).map((row) =>
-      row.toJSON()
-    );
+    const rows = buttonRows(payload);
     expect(embed.url).toBe('https://discord.com/channels/guild-1/admin-channel/admin-message');
     expect(embed.fields?.map((field) => field.name)).toEqual(['Created']);
     expect(JSON.stringify(embed)).not.toContain('case-1');
@@ -63,9 +89,7 @@ describe('ModerationQueueService', () => {
         metadata: { membership_state: 'left_or_removed' },
       });
       const payload = channel.sentMessages[0].payload as unknown as MessageCreateOptions;
-      const rows = (payload.components! as ActionRowBuilder<ButtonBuilder>[]).map((row) =>
-        row.toJSON()
-      );
+      const rows = buttonRows(payload);
       expect(rows[0].components).toEqual([expect.objectContaining({ label: 'View case' })]);
       expect(rows[1].components).toEqual(
         expect.arrayContaining([expect.objectContaining({ label: 'Web Case' })])
@@ -95,9 +119,7 @@ describe('ModerationQueueService', () => {
     });
     const payload = channel.sentMessages[0].payload as unknown as MessageCreateOptions;
     const embed = (payload.embeds![0] as EmbedBuilder).toJSON();
-    const rows = (payload.components! as ActionRowBuilder<ButtonBuilder>[]).map((row) =>
-      row.toJSON()
-    );
+    const rows = buttonRows(payload);
     expect(embed.url).toBeUndefined();
     expect(rows).toHaveLength(1);
     expect(rows[0].components).toEqual(
@@ -107,12 +129,10 @@ describe('ModerationQueueService', () => {
 
   it('syncs pending cases and un-actioned observed alerts, then removes stale mirrors', async () => {
     const queueRepository = new FakeModerationQueueRepository();
-    const stale = await queueRepository.upsert({
-      serverId: 'guild-1',
+    const stale = await storeCaseMirror(queueRepository, {
       userId: 'stale-user',
-      itemType: ModerationQueueItemType.CASE_MIRROR,
       verificationEventId: 'stale-case',
-      queueChannelId: 'queue-channel',
+
       queueMessageId: 'queue-msg-stale',
     });
     const channel = new FakeDiscordChannel('queue-channel');
@@ -140,20 +160,16 @@ describe('ModerationQueueService', () => {
 
   it('retains a rejected stale cleanup receipt and continues cleaning later items', async () => {
     const { service, queueRepository, channel } = buildService();
-    const first = await queueRepository.upsert({
-      serverId: 'guild-1',
+    const first = await storeCaseMirror(queueRepository, {
       userId: 'first-user',
-      itemType: ModerationQueueItemType.CASE_MIRROR,
       verificationEventId: 'first-case',
-      queueChannelId: 'queue-channel',
+
       queueMessageId: 'first-message',
     });
-    await queueRepository.upsert({
-      serverId: 'guild-1',
+    await storeCaseMirror(queueRepository, {
       userId: 'next-user',
-      itemType: ModerationQueueItemType.CASE_MIRROR,
       verificationEventId: 'next-case',
-      queueChannelId: 'queue-channel',
+
       queueMessageId: 'next-message',
     });
     const firstMessage = new FakeDiscordMessage('first-message', 'queue-channel', {});
@@ -367,10 +383,8 @@ describe('ModerationQueueService', () => {
 
   it('clears a case queue pointer when its Discord channel no longer exists', async () => {
     const queueRepository = new FakeModerationQueueRepository();
-    await queueRepository.upsert({
-      serverId: 'guild-1',
+    await storeCaseMirror(queueRepository, {
       userId: 'user-1',
-      itemType: ModerationQueueItemType.CASE_MIRROR,
       verificationEventId: 'case-1',
       queueChannelId: 'deleted-channel',
       queueMessageId: 'deleted-message',
@@ -388,12 +402,10 @@ describe('ModerationQueueService', () => {
   it('retains a case queue pointer when the Discord channel fetch fails transiently', async () => {
     const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     const queueRepository = new FakeModerationQueueRepository();
-    await queueRepository.upsert({
-      serverId: 'guild-1',
+    await storeCaseMirror(queueRepository, {
       userId: 'user-1',
-      itemType: ModerationQueueItemType.CASE_MIRROR,
       verificationEventId: 'case-1',
-      queueChannelId: 'queue-channel',
+
       queueMessageId: 'queue-message',
     });
     const { service } = buildService({

@@ -201,23 +201,8 @@ it.each(['web_report', 'discord_interaction'])(
     });
   }
 );
-it('decodes the shipped observed open-case wrapper without changing its intent', () => {
-  expect(
-    decodeQueuedAction({
-      id: 'operation',
-      server_id: 'guild-1',
-      action_type: 'open_case_from_observed_detection',
-      actor_id: 'moderator-1',
-      actor_surface: 'web',
-      target_user_id: 'user-1',
-      detection_event_id: 'det-1',
-      metadata: { inbox_action: 'open_case', reason: null, requested_surface: 'web' },
-    }).command
-  ).toEqual({ ...command, reportId: null, origin: { kind: 'observed_alert', reason: null } });
-});
-
-it('preserves the distinct observed-alert codec origin, key and exact metadata', () => {
-  const decoded = decodeQueuedAction({
+function observedCaseRow(): Parameters<typeof decodeQueuedAction>[0] {
+  return {
     id: 'operation',
     server_id: 'guild-1',
     action_type: 'open_case_from_observed_detection',
@@ -226,7 +211,19 @@ it('preserves the distinct observed-alert codec origin, key and exact metadata',
     target_user_id: 'user-1',
     detection_event_id: 'det-1',
     metadata: { inbox_action: 'open_case', reason: null, requested_surface: 'web' },
+  };
+}
+
+it('decodes the shipped observed open-case wrapper without changing its intent', () => {
+  expect(decodeQueuedAction(observedCaseRow()).command).toEqual({
+    ...command,
+    reportId: null,
+    origin: { kind: 'observed_alert', reason: null },
   });
+});
+
+it('preserves the distinct observed-alert codec origin, key and exact metadata', () => {
+  const decoded = decodeQueuedAction(observedCaseRow());
   expect(encodeQueuedAction(decoded.context, decoded.command)).toEqual({
     actionType: 'open_case_from_observed_detection',
     actorId: 'moderator-1',
@@ -238,6 +235,23 @@ it('preserves the distinct observed-alert codec origin, key and exact metadata',
     metadata: { inbox_action: 'open_case', reason: null, requested_surface: 'web' },
   });
 });
+
+function roundTripCommand(
+  command: import('./commands').QueuedCommand
+): import('./commands').QueuedCommand {
+  const encoded = encodeQueuedAction(context, command);
+  return decodeQueuedAction({
+    id: context.requestId,
+    server_id: encoded.serverId,
+    actor_id: encoded.actorId,
+    actor_surface: encoded.actorSurface,
+    action_type: encoded.actionType,
+    target_user_id: encoded.targetUserId,
+    verification_event_id: encoded.verificationEventId,
+    detection_event_id: encoded.detectionEventId,
+    metadata: encoded.metadata,
+  }).command;
+}
 
 it.each([
   {
@@ -272,20 +286,7 @@ it.each([
   },
 ])('preserves new native semantic delivery $kind $intent', (input) => {
   const command = queuedCommandSchema.parse(input);
-  const encoded = encodeQueuedAction(context, command);
-  expect(
-    decodeQueuedAction({
-      id: context.requestId,
-      server_id: encoded.serverId,
-      actor_id: encoded.actorId,
-      actor_surface: encoded.actorSurface,
-      action_type: encoded.actionType,
-      target_user_id: encoded.targetUserId,
-      verification_event_id: encoded.verificationEventId,
-      detection_event_id: encoded.detectionEventId,
-      metadata: encoded.metadata,
-    }).command
-  ).toEqual(command);
+  expect(roundTripCommand(command)).toEqual(command);
 });
 it('rejects numeric selected-message snowflakes', () => {
   expect(
@@ -306,18 +307,5 @@ it('retains an explicit empty optional case reason across delegated command dige
     detectionEventId: null,
     reason: '',
   });
-  const encoded = encodeQueuedAction(context, command);
-  expect(
-    decodeQueuedAction({
-      id: context.requestId,
-      server_id: encoded.serverId,
-      actor_id: encoded.actorId,
-      actor_surface: encoded.actorSurface,
-      action_type: encoded.actionType,
-      target_user_id: encoded.targetUserId,
-      verification_event_id: encoded.verificationEventId,
-      detection_event_id: encoded.detectionEventId,
-      metadata: encoded.metadata,
-    }).command
-  ).toEqual(command);
+  expect(roundTripCommand(command)).toEqual(command);
 });

@@ -1,3 +1,4 @@
+import { createMcpQueries, type McpQueryDependencies } from './queries';
 import {
   createDelegatedAccess,
   type DelegatedPrincipal,
@@ -56,4 +57,18 @@ export function accessFixture(guildIds: readonly string[] = [guildId]) {
     },
   });
   return { access, state, grant, excludedGuilds, authority };
+}
+
+export function repositoryQueries(
+  access: McpQueryDependencies['access'],
+  repository: McpQueryDependencies['repository'],
+  cursorSecret = 'test-cursor-secret-at-least-32-characters'
+) {
+  return createMcpQueries({
+    access,
+    repository,
+    cursorSecret,
+    authorizeDiscordContent: async () => ({ kind: 'denied', reason: 'permission_denied' }),
+    messages: async () => [],
+  });
 }

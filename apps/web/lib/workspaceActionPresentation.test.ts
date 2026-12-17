@@ -1,25 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { deriveWorkspaceActionPresentation } from './workspaceActionPresentation';
 import type { WorkspaceMutationResult } from './workspaceActionTypes';
-import type { ModerationActionRequestSummary } from './moderationActionRequestDataAdapter';
-const request: ModerationActionRequestSummary = {
-  id: 'request-1',
-  actionType: 'ban_observed_detection',
-  actorSurface: 'web',
-  completedAt: null,
-  detectionEventId: 'detection-1',
-  failedAt: null,
-  lastError: null,
-  messageDeletionJobId: null,
-  requestedAt: '2026-10-25T00:00:00Z',
-  reportIntakeId: null,
-  requestedAction: 'ban_user',
-  resultSummary: null,
-  status: 'processing',
-  targetUserId: 'member-1',
-  updatedAt: '2026-10-25T00:00:00Z',
-  verificationEventId: null,
-};
+import { processingObservedBan } from './workspaceActionFixtures';
+
+const request = processingObservedBan('2026-10-25T00:00:00Z');
 const input = { localResult: null, durableRequest: null, cleanupJob: null, record: null };
 describe('workspace action presentation', () => {
   it('makes no execution-stage claim for an ordinary failed response', () => {

@@ -7,10 +7,12 @@ import {
   buildMessage,
   buildDetection,
   setupSecurityActions,
+} from './securityActionServiceTestHarness';
+import {
+  initialSuspiciousDetection,
   enableDetectionTestMode,
   testModeExclusion,
-} from './securityActionServiceTestHarness';
-import { initialSuspiciousDetection } from '../fakes/detectionEvents';
+} from '../fakes/detectionEvents';
 
 function initialReport(guildId: string, userId: string) {
   return {

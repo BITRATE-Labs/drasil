@@ -35,9 +35,29 @@ function unavailableRoleGate() {
   } as unknown as jest.Mocked<IRoleGateService>;
 }
 
-function expectCaseClosedReply(interaction: ReturnType<typeof closeCaseButton>) {
+function openCaseModal(customId: string, reason: string) {
+  const interaction = {
+    customId,
+    guildId: 'guild-1',
+    user: { id: 'admin-1' },
+    memberPermissions: { has: jest.fn().mockReturnValue(true) },
+    fields: {
+      getTextInputValue: jest.fn(() => reason),
+    },
+    deferred: false,
+    replied: false,
+    deferReply: jest.fn().mockImplementation(async () => {
+      interaction.deferred = true;
+    }),
+    editReply: jest.fn().mockResolvedValue(undefined),
+    reply: jest.fn().mockResolvedValue(undefined),
+  } as unknown as ModalSubmitInteraction;
+  return interaction;
+}
+
+function expectModerationReply(interaction: ReturnType<typeof closeCaseButton>, content: string) {
   expect(interaction.followUp).toHaveBeenCalledWith({
-    content: 'Closed 1 pending verification case for <@user-1> with no action.',
+    content,
     components: [expect.any(ActionRowBuilder)],
     allowedMentions: { parse: [] },
     flags: MessageFlags.Ephemeral,
@@ -50,6 +70,34 @@ describe('InteractionHandler (unit)', () => {
   async function submitCloseCase(handler: ReturnType<typeof createHandler>) {
     const interaction = closeCaseButton();
     grantInteractionPermissions(interaction);
+    await handler.handleButtonInteraction(interaction);
+    return interaction;
+  }
+
+  async function submitVerify(handler: ReturnType<typeof createHandler>) {
+    const interaction = buildInteraction('admin_actions:confirm_verify:case:user-1', 'guild-1', {
+      id: 'admin-1',
+    } as User);
+    grantInteractionPermissions(interaction);
+
+    await handler.handleButtonInteraction(interaction);
+    return interaction;
+  }
+
+  async function submitLegacyAction(
+    verificationEventRepository: ReturnType<typeof getContext>['verificationEventRepository'],
+    caseId: string,
+    customId: string
+  ) {
+    const activeCase = buildVerificationEvent(caseId, 'user-1');
+    verificationEventRepository.findActiveByUserAndServer.mockResolvedValue(activeCase);
+    verificationEventRepository.findById.mockResolvedValue(activeCase);
+    verificationEventRepository.findByUserAndServer.mockResolvedValue([activeCase]);
+    const handler = createHandler();
+    const interaction = buildInteraction(customId, 'guild-1', { id: 'admin-1' } as User);
+    Object.assign(interaction, { message: { id: activeCase.notification_message_id } });
+    grantInteractionPermissions(interaction);
+
     await handler.handleButtonInteraction(interaction);
     return interaction;
   }
@@ -75,22 +123,7 @@ describe('InteractionHandler (unit)', () => {
       caseRoleActive: true,
     });
     const handler = createHandler();
-    const interaction = {
-      customId: buildOpenCaseContextModalCustomId('user-2'),
-      guildId: 'guild-1',
-      user: { id: 'admin-1' },
-      memberPermissions: { has: jest.fn().mockReturnValue(true) },
-      fields: {
-        getTextInputValue: jest.fn(() => 'manual review'),
-      },
-      deferred: false,
-      replied: false,
-      deferReply: jest.fn().mockImplementation(async () => {
-        interaction.deferred = true;
-      }),
-      editReply: jest.fn().mockResolvedValue(undefined),
-      reply: jest.fn().mockResolvedValue(undefined),
-    } as unknown as ModalSubmitInteraction;
+    const interaction = openCaseModal(buildOpenCaseContextModalCustomId('user-2'), 'manual review');
 
     await handler.handleModalSubmit(interaction);
 
@@ -138,22 +171,10 @@ describe('InteractionHandler (unit)', () => {
       },
     });
     const handler = createHandler();
-    const interaction = {
-      customId: buildOpenCaseMessageContextModalCustomId('user-2', 'channel-1', 'message-1'),
-      guildId: 'guild-1',
-      user: { id: 'admin-1' },
-      memberPermissions: { has: jest.fn().mockReturnValue(true) },
-      fields: {
-        getTextInputValue: jest.fn(() => 'message review'),
-      },
-      deferred: false,
-      replied: false,
-      deferReply: jest.fn().mockImplementation(async () => {
-        interaction.deferred = true;
-      }),
-      editReply: jest.fn().mockResolvedValue(undefined),
-      reply: jest.fn().mockResolvedValue(undefined),
-    } as unknown as ModalSubmitInteraction;
+    const interaction = openCaseModal(
+      buildOpenCaseMessageContextModalCustomId('user-2', 'channel-1', 'message-1'),
+      'message review'
+    );
 
     await handler.handleModalSubmit(interaction);
 
@@ -267,20 +288,13 @@ describe('InteractionHandler (unit)', () => {
     const { userModerationService } = getContext();
 
     const handler = createHandler();
-    const interaction = buildInteraction('admin_actions:confirm_verify:case:user-1', 'guild-1', {
-      id: 'admin-1',
-    } as User);
-    grantInteractionPermissions(interaction);
-
-    await handler.handleButtonInteraction(interaction);
+    const interaction = await submitVerify(handler);
 
     expect(userModerationService.verifyUser).toHaveBeenCalledTimes(1);
-    expect(interaction.followUp).toHaveBeenCalledWith({
-      content: 'User <@user-1> has been verified and can now access the server.',
-      components: [expect.any(ActionRowBuilder)],
-      allowedMentions: { parse: [] },
-      flags: MessageFlags.Ephemeral,
-    });
+    expectModerationReply(
+      interaction,
+      'User <@user-1> has been verified and can now access the server.'
+    );
   });
 
   it('verifies the user when role gate preview fails', async () => {
@@ -288,44 +302,28 @@ describe('InteractionHandler (unit)', () => {
 
     const roleGateService = unavailableRoleGate();
     const handler = createHandler({ roleGateService });
-    const interaction = buildInteraction('admin_actions:confirm_verify:case:user-1', 'guild-1', {
-      id: 'admin-1',
-    } as User);
-    grantInteractionPermissions(interaction);
-
-    await handler.handleButtonInteraction(interaction);
+    const interaction = await submitVerify(handler);
 
     expect(roleGateService.previewResolution).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'user-1' })
     );
     expect(userModerationService.verifyUser).toHaveBeenCalledTimes(1);
     expect(roleGateService.applyResolution).not.toHaveBeenCalled();
-    expect(interaction.followUp).toHaveBeenCalledWith({
-      content: 'User <@user-1> has been verified and can now access the server.',
-      components: [expect.any(ActionRowBuilder)],
-      allowedMentions: { parse: [] },
-      flags: MessageFlags.Ephemeral,
-    });
+    expectModerationReply(
+      interaction,
+      'User <@user-1> has been verified and can now access the server.'
+    );
   });
 
   it('maps legacy restrict-user case action to repair', async () => {
     const { verificationEventRepository, securityActionService, notificationManager } =
       getContext();
 
-    const activeCase = buildVerificationEvent('ver-restrict', 'user-1');
-    verificationEventRepository.findActiveByUserAndServer.mockResolvedValue(activeCase);
-    verificationEventRepository.findById.mockResolvedValue(activeCase);
-    verificationEventRepository.findByUserAndServer.mockResolvedValue([activeCase]);
-    const handler = createHandler();
-    const interaction = buildInteraction(
-      'admin_actions:confirm_restrict_user:case:user-1',
-      'guild-1',
-      { id: 'admin-1' } as User
+    const interaction = await submitLegacyAction(
+      verificationEventRepository,
+      'ver-restrict',
+      'admin_actions:confirm_restrict_user:case:user-1'
     );
-    Object.assign(interaction, { message: { id: activeCase.notification_message_id } });
-    grantInteractionPermissions(interaction);
-
-    await handler.handleButtonInteraction(interaction);
 
     expect(securityActionService.repairActiveCase).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'user-1' })
@@ -364,25 +362,19 @@ describe('InteractionHandler (unit)', () => {
       notificationManager,
     } = getContext();
 
-    const activeCase = buildVerificationEvent('ver-lift', 'user-1');
-    verificationEventRepository.findActiveByUserAndServer.mockResolvedValue(activeCase);
-    verificationEventRepository.findById.mockResolvedValue(activeCase);
-    verificationEventRepository.findByUserAndServer.mockResolvedValue([activeCase]);
-    const handler = createHandler();
-    const interaction = buildInteraction(
-      'admin_actions:confirm_lift_restriction:case:user-1',
-      'guild-1',
-      { id: 'admin-1' } as User
+    const interaction = await submitLegacyAction(
+      verificationEventRepository,
+      'ver-lift',
+      'admin_actions:confirm_lift_restriction:case:user-1'
     );
-    Object.assign(interaction, { message: { id: activeCase.notification_message_id } });
-    grantInteractionPermissions(interaction);
-
-    await handler.handleButtonInteraction(interaction);
 
     expectModeratorClose(userModerationService, interaction.user);
     expect(securityActionService.repairActiveCase).not.toHaveBeenCalled();
     expect(notificationManager.updateNotificationButtons).not.toHaveBeenCalled();
-    expectCaseClosedReply(interaction);
+    expectModerationReply(
+      interaction,
+      'Closed 1 pending verification case for <@user-1> with no action.'
+    );
   });
 
   it('handles close-no-action button by calling UserModerationService', async () => {
@@ -392,7 +384,10 @@ describe('InteractionHandler (unit)', () => {
     const interaction = await submitCloseCase(handler);
 
     expectModeratorClose(userModerationService, interaction.user);
-    expectCaseClosedReply(interaction);
+    expectModerationReply(
+      interaction,
+      'Closed 1 pending verification case for <@user-1> with no action.'
+    );
   });
 
   it('rejects a stale close-no-action confirmation for an account quarantine', async () => {
@@ -427,7 +422,10 @@ describe('InteractionHandler (unit)', () => {
     );
     expectModeratorClose(userModerationService, interaction.user);
     expect(roleGateService.applyResolution).not.toHaveBeenCalled();
-    expectCaseClosedReply(interaction);
+    expectModerationReply(
+      interaction,
+      'Closed 1 pending verification case for <@user-1> with no action.'
+    );
   });
 
   it('does not apply role gate cleanup when close-no-action finds no pending case', async () => {
@@ -446,12 +444,7 @@ describe('InteractionHandler (unit)', () => {
       expect.objectContaining({ id: 'user-1' })
     );
     expect(roleGateService.applyResolution).not.toHaveBeenCalled();
-    expect(interaction.followUp).toHaveBeenCalledWith({
-      content: 'No pending verification cases remain for <@user-1>.',
-      components: [expect.any(ActionRowBuilder)],
-      allowedMentions: { parse: [] },
-      flags: MessageFlags.Ephemeral,
-    });
+    expectModerationReply(interaction, 'No pending verification cases remain for <@user-1>.');
   });
 
   it('opens the confirmation modal when role gate preview fails', async () => {

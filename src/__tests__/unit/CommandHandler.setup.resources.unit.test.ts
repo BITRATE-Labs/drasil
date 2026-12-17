@@ -2,6 +2,8 @@ import { ChannelType, MessageFlags } from 'discord.js';
 import { buildHandler, adminChannelPrivacyWarnings, adminGuild } from './commandHandlerTestHarness';
 import { setupDiagnostics } from '../fakes/setupDiagnostics';
 import {
+  expectedChannelSync,
+  expectedSetupWrite,
   setupCommand,
   configuredVerification,
   expectConfiguredChannelSync,
@@ -11,6 +13,38 @@ import {
   setupGuild,
   guildCreatingRole,
 } from './setupCommandFixtures';
+
+function setupWithConfiguredRole(caseRoleId: string) {
+  const setupVerificationChannel = jest.fn().mockResolvedValue('created-channel-1');
+  const validateSetupCandidate = jest.fn().mockResolvedValue(setupDiagnostics());
+  const updateServerConfig = jest.fn().mockResolvedValue({});
+  const getServerConfig = jest.fn().mockResolvedValue({
+    case_role_id: caseRoleId,
+    verification_channel_id: null,
+    settings: {},
+  });
+  return buildHandler({
+    setupVerificationChannel,
+    validateSetupCandidate,
+    updateServerConfig,
+    getServerConfig,
+  });
+}
+
+function guildWithRoles(
+  configuredRole: { id: string; name: string } | null,
+  roles: { id: string; name: string }[]
+) {
+  return {
+    ...adminGuild(),
+    roles: {
+      fetch: jest.fn().mockResolvedValue(configuredRole),
+      cache: new Map(roles.map((role) => [role.id, role])),
+      create: jest.fn(),
+    },
+    channels: { cache: new Map() },
+  };
+}
 
 describe('CommandHandler setup commands (unit)', () => {
   it('handles /config setup with existing resources and paginates every warning', async () => {
@@ -43,15 +77,10 @@ describe('CommandHandler setup commands (unit)', () => {
     await handler.handleSlashCommand(interaction);
 
     expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
-    expect(setupDiagnosticsService.validateSetupCandidate).toHaveBeenCalledWith(guild, {
-      caseRoleId: 'role-1',
-      willCreateCaseRole: false,
-      adminChannelId: 'admin-channel-1',
-      verificationChannelId: 'verification-channel-1',
-      willCreateVerificationChannel: false,
-      willSyncVerificationChannelPermissions: true,
-      reportInstructionsChannelId: null,
-    });
+    expect(setupDiagnosticsService.validateSetupCandidate).toHaveBeenCalledWith(
+      guild,
+      expectedChannelSync('admin-channel-1', 'verification-channel-1')
+    );
     expect(guild.roles.create).not.toHaveBeenCalled();
     expect(notificationManager.setupVerificationChannel).toHaveBeenCalledWith(
       guild,
@@ -60,16 +89,17 @@ describe('CommandHandler setup commands (unit)', () => {
       expect.any(Function),
       'verification-channel-1'
     );
-    expect(configService.updateSetupConfiguration).toHaveBeenCalledWith('guild-1', {
-      caseRoleId: 'role-1',
-      adminChannelId: 'admin-channel-1',
-      verificationChannelId: 'verification-channel-1',
-      settingsPatch: {
-        detection_response_mode: 'restrict',
-        join_detection_response_mode: null,
-        message_detection_response_mode: null,
-      },
-    });
+    expect(configService.updateSetupConfiguration).toHaveBeenCalledWith(
+      'guild-1',
+      expectedSetupWrite(
+        {
+          caseRoleId: 'role-1',
+          adminChannelId: 'admin-channel-1',
+          verificationChannelId: 'verification-channel-1',
+        },
+        'restrict'
+      )
+    );
     expect(interaction.editReply).toHaveBeenCalledWith({
       content: expect.stringContaining('Setup complete.'),
       allowedMentions: { parse: [] },
@@ -103,15 +133,10 @@ describe('CommandHandler setup commands (unit)', () => {
 
     await handler.handleSlashCommand(interaction);
 
-    expect(setupDiagnosticsService.validateSetupCandidate).toHaveBeenCalledWith(guild, {
-      caseRoleId: 'role-1',
-      willCreateCaseRole: false,
-      adminChannelId: 'admin-channel-1',
-      verificationChannelId: 'configured-channel-1',
-      willCreateVerificationChannel: false,
-      willSyncVerificationChannelPermissions: true,
-      reportInstructionsChannelId: null,
-    });
+    expect(setupDiagnosticsService.validateSetupCandidate).toHaveBeenCalledWith(
+      guild,
+      expectedChannelSync('admin-channel-1', 'configured-channel-1')
+    );
     expectConfiguredChannelSync(setupVerificationChannel, guild, interaction);
   });
 
@@ -142,16 +167,17 @@ describe('CommandHandler setup commands (unit)', () => {
       false,
       expect.any(Function)
     );
-    expect(configService.updateSetupConfiguration).toHaveBeenCalledWith('guild-1', {
-      caseRoleId: 'created-role-1',
-      adminChannelId: 'admin-channel-1',
-      verificationChannelId: 'created-channel-1',
-      settingsPatch: {
-        detection_response_mode: 'notify_only',
-        join_detection_response_mode: null,
-        message_detection_response_mode: null,
-      },
-    });
+    expect(configService.updateSetupConfiguration).toHaveBeenCalledWith(
+      'guild-1',
+      expectedSetupWrite(
+        {
+          caseRoleId: 'created-role-1',
+          adminChannelId: 'admin-channel-1',
+          verificationChannelId: 'created-channel-1',
+        },
+        'notify_only'
+      )
+    );
     expect(interaction.editReply).toHaveBeenCalledWith({
       content: expect.stringContaining('Created case role: <@&created-role-1>'),
       allowedMentions: { parse: [] },
@@ -162,33 +188,11 @@ describe('CommandHandler setup commands (unit)', () => {
   });
 
   it('reuses an existing default case role when no role is configured', async () => {
-    const setupVerificationChannel = jest.fn().mockResolvedValue('created-channel-1');
-    const validateSetupCandidate = jest.fn().mockResolvedValue(setupDiagnostics());
-    const updateServerConfig = jest.fn().mockResolvedValue({});
-    const getServerConfig = jest.fn().mockResolvedValue({
-      case_role_id: 'missing-role-1',
-      verification_channel_id: null,
-      settings: {},
-    });
-    const { handler, configService, notificationManager, setupDiagnosticsService } = buildHandler({
-      setupVerificationChannel,
-      validateSetupCandidate,
-      updateServerConfig,
-      getServerConfig,
-    });
+    const { handler, configService, notificationManager, setupDiagnosticsService } =
+      setupWithConfiguredRole('missing-role-1');
     const adminChannel = adminTextChannel();
-    const defaultRole = { id: 'default-role-1', name: 'Drasil Case' } as any;
-    const guild = {
-      ...adminGuild(),
-      roles: {
-        fetch: jest.fn().mockResolvedValue(null),
-        cache: new Map([['default-role-1', defaultRole]]),
-        create: jest.fn(),
-      },
-      channels: {
-        cache: new Map(),
-      },
-    } as any;
+    const defaultRole = { id: 'default-role-1', name: 'Drasil Case' };
+    const guild = guildWithRoles(null, [defaultRole]);
     const interaction = setupCommand(guild, { adminChannel, caseRole: null });
 
     await handler.handleSlashCommand(interaction);
@@ -209,16 +213,17 @@ describe('CommandHandler setup commands (unit)', () => {
       false,
       expect.any(Function)
     );
-    expect(configService.updateSetupConfiguration).toHaveBeenCalledWith('guild-1', {
-      caseRoleId: 'default-role-1',
-      adminChannelId: 'admin-channel-1',
-      verificationChannelId: 'created-channel-1',
-      settingsPatch: {
-        detection_response_mode: 'notify_only',
-        join_detection_response_mode: null,
-        message_detection_response_mode: null,
-      },
-    });
+    expect(configService.updateSetupConfiguration).toHaveBeenCalledWith(
+      'guild-1',
+      expectedSetupWrite(
+        {
+          caseRoleId: 'default-role-1',
+          adminChannelId: 'admin-channel-1',
+          verificationChannelId: 'created-channel-1',
+        },
+        'notify_only'
+      )
+    );
     expect(interaction.editReply).toHaveBeenCalledWith({
       content: expect.stringContaining('Case role: <@&default-role-1>'),
       allowedMentions: { parse: [] },
@@ -227,37 +232,12 @@ describe('CommandHandler setup commands (unit)', () => {
   });
 
   it('honors case-role-name over a differently named configured role', async () => {
-    const setupVerificationChannel = jest.fn().mockResolvedValue('created-channel-1');
-    const validateSetupCandidate = jest.fn().mockResolvedValue(setupDiagnostics());
-    const updateServerConfig = jest.fn().mockResolvedValue({});
-    const getServerConfig = jest.fn().mockResolvedValue({
-      case_role_id: 'old-role-1',
-      verification_channel_id: null,
-      settings: {},
-    });
-    const { handler, configService, setupDiagnosticsService } = buildHandler({
-      setupVerificationChannel,
-      validateSetupCandidate,
-      updateServerConfig,
-      getServerConfig,
-    });
+    const { handler, configService, setupDiagnosticsService } =
+      setupWithConfiguredRole('old-role-1');
     const adminChannel = adminTextChannel();
-    const configuredRole = { id: 'old-role-1', name: 'Old Case' } as any;
-    const namedRole = { id: 'named-role-1', name: 'New Case' } as any;
-    const guild = {
-      ...adminGuild(),
-      roles: {
-        fetch: jest.fn().mockResolvedValue(configuredRole),
-        cache: new Map([
-          ['old-role-1', configuredRole],
-          ['named-role-1', namedRole],
-        ]),
-        create: jest.fn(),
-      },
-      channels: {
-        cache: new Map(),
-      },
-    } as any;
+    const configuredRole = { id: 'old-role-1', name: 'Old Case' };
+    const namedRole = { id: 'named-role-1', name: 'New Case' };
+    const guild = guildWithRoles(configuredRole, [configuredRole, namedRole]);
     const interaction = setupCommand(guild, {
       adminChannel,
       caseRole: null,
@@ -276,16 +256,17 @@ describe('CommandHandler setup commands (unit)', () => {
       willCreateVerificationChannel: true,
       reportInstructionsChannelId: null,
     });
-    expect(configService.updateSetupConfiguration).toHaveBeenCalledWith('guild-1', {
-      caseRoleId: 'named-role-1',
-      adminChannelId: 'admin-channel-1',
-      verificationChannelId: 'created-channel-1',
-      settingsPatch: {
-        detection_response_mode: 'notify_only',
-        join_detection_response_mode: null,
-        message_detection_response_mode: null,
-      },
-    });
+    expect(configService.updateSetupConfiguration).toHaveBeenCalledWith(
+      'guild-1',
+      expectedSetupWrite(
+        {
+          caseRoleId: 'named-role-1',
+          adminChannelId: 'admin-channel-1',
+          verificationChannelId: 'created-channel-1',
+        },
+        'notify_only'
+      )
+    );
     expect(interaction.editReply.mock.calls[0][0].content).toContain('Case role: <@&named-role-1>');
     expect(interaction.editReply.mock.calls[0][0].content).not.toContain('<@&old-role-1>');
   });
@@ -359,16 +340,17 @@ describe('CommandHandler setup commands (unit)', () => {
 
     await handler.handleSlashCommand(interaction);
 
-    expect(configService.updateSetupConfiguration).toHaveBeenCalledWith('guild-1', {
-      caseRoleId: 'role-1',
-      adminChannelId: 'admin-channel-1',
-      verificationChannelId: 'verification-channel-1',
-      settingsPatch: {
-        detection_response_mode: 'notify_only',
-        join_detection_response_mode: null,
-        message_detection_response_mode: null,
-      },
-    });
+    expect(configService.updateSetupConfiguration).toHaveBeenCalledWith(
+      'guild-1',
+      expectedSetupWrite(
+        {
+          caseRoleId: 'role-1',
+          adminChannelId: 'admin-channel-1',
+          verificationChannelId: 'verification-channel-1',
+        },
+        'notify_only'
+      )
+    );
     expect(reportChannel.send).toHaveBeenCalledTimes(1);
     expect(configService.updateServerSettings).toHaveBeenCalledTimes(1);
     expect(configService.updateServerSettings).toHaveBeenCalledWith('guild-1', {

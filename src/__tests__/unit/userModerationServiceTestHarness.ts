@@ -96,6 +96,19 @@ export function initialCaptchaResolution(verificationEventId: string) {
   };
 }
 
+export function captchaResolution(
+  event: Pick<VerificationEvent, 'id' | 'case_revision'>,
+  challengeId: string,
+  generation = 1
+) {
+  return {
+    verificationEventId: event.id,
+    challengeId,
+    generation,
+    expectedCaseRevision: event.case_revision,
+  };
+}
+
 export function setupUserModeration() {
   let serverMemberRepository: InMemoryServerMemberRepository;
   let verificationEventRepository: InMemoryVerificationEventRepository;
@@ -154,6 +167,13 @@ export function setupUserModeration() {
       userId,
       VerificationStatus.PENDING
     );
+  }
+
+  async function pendingMember(guildId: string, userId: string) {
+    const member = buildMember(guildId, userId);
+    await registerSubject(guildId, userId);
+    const verificationEvent = await createPendingCase(guildId, userId);
+    return { member, verificationEvent };
   }
 
   async function createParkedCase(guildId: string, userId: string) {
@@ -343,6 +363,7 @@ export function setupUserModeration() {
     buildService,
     registerSubject,
     createPendingCase,
+    pendingMember,
     createParkedCase,
     expectSingleOutcome,
     restoredQuarantine,

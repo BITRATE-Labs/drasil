@@ -76,24 +76,61 @@ const createService = (
   };
 };
 
-describe('RoleGateService (unit)', () => {
-  it('removes honeypot role and adds member access role during resolution', async () => {
-    const honeypotRole = createRole('111111111111111111', 'Robot');
-    const memberAccessRole = createRole('222222222222222222', 'Human');
-    const member = createMember([honeypotRole], [honeypotRole, memberAccessRole]);
-    const { service, adminActionService } = createService({
+function configuredGate(state: 'honeypot' | 'quarantined' | 'no-roles' | 'member-access') {
+  const honeypotRole = createRole('111111111111111111', 'Robot');
+  const memberAccessRole = createRole('222222222222222222', 'Human');
+  const assignedRoles = {
+    honeypot: [honeypotRole],
+    quarantined: [],
+    'no-roles': [],
+    'member-access': [memberAccessRole],
+  };
+  const member = createMember(assignedRoles[state], [honeypotRole, memberAccessRole]);
+  const actions = createService(
+    {
       role_gate_enabled: true,
       honeypot_role_id: honeypotRole.id,
       member_access_role_id: memberAccessRole.id,
-    });
+    },
+    state === 'quarantined' ? createSnapshot([honeypotRole.id]) : null
+  );
+  return { honeypotRole, memberAccessRole, member, ...actions };
+}
 
-    const preview = await service.previewResolution(member);
-    const result = await service.applyResolution(
-      member,
-      { id: 'mod-1' } as User,
-      'verify',
-      preview
-    );
+function sharedRoleGate(hasRole: boolean) {
+  const sharedRole = createRole('111111111111111111', 'Human Check');
+  const member = createMember(hasRole ? [sharedRole] : [], [sharedRole]);
+  const actions = createService({
+    role_gate_enabled: true,
+    honeypot_role_id: sharedRole.id,
+    member_access_role_id: sharedRole.id,
+  });
+  return { sharedRole, member, ...actions };
+}
+
+async function resolveMember(
+  service: RoleGateService,
+  member: GuildMember,
+  action: 'verify' | 'close_no_action'
+) {
+  const preview = await service.previewResolution(member);
+  const result = await service.applyResolution(member, { id: 'mod-1' } as User, action, preview);
+  return { preview, result };
+}
+
+async function confirmAndVerify(service: RoleGateService, member: GuildMember) {
+  const preview = await service.previewResolution(member);
+  const confirmation = service.formatResolutionConfirmation(preview);
+  const result = await service.applyResolution(member, { id: 'mod-1' } as User, 'verify', preview);
+  return { preview, confirmation, result };
+}
+
+describe('RoleGateService (unit)', () => {
+  it('removes honeypot role and adds member access role during resolution', async () => {
+    const { honeypotRole, memberAccessRole, adminActionService, member, service } =
+      configuredGate('honeypot');
+
+    const { preview, result } = await resolveMember(service, member, 'verify');
 
     expect(preview.shouldRemoveHoneypot).toBe(true);
     expect(preview.shouldAddMemberAccess).toBe(true);
@@ -117,25 +154,9 @@ describe('RoleGateService (unit)', () => {
   });
 
   it('keeps quarantined honeypot role removed and adds member access role', async () => {
-    const honeypotRole = createRole('111111111111111111', 'Robot');
-    const memberAccessRole = createRole('222222222222222222', 'Human');
-    const member = createMember([], [honeypotRole, memberAccessRole]);
-    const { service } = createService(
-      {
-        role_gate_enabled: true,
-        honeypot_role_id: honeypotRole.id,
-        member_access_role_id: memberAccessRole.id,
-      },
-      createSnapshot([honeypotRole.id])
-    );
+    const { memberAccessRole, member, service } = configuredGate('quarantined');
 
-    const preview = await service.previewResolution(member);
-    const result = await service.applyResolution(
-      member,
-      { id: 'mod-1' } as User,
-      'close_no_action',
-      preview
-    );
+    const { preview, result } = await resolveMember(service, member, 'close_no_action');
 
     expect(preview.honeypotRole?.quarantined).toBe(true);
     expect(member.roles.remove).not.toHaveBeenCalled();
@@ -159,13 +180,7 @@ describe('RoleGateService (unit)', () => {
       createSnapshot([honeypotRoleId])
     );
 
-    const preview = await service.previewResolution(member);
-    const result = await service.applyResolution(
-      member,
-      { id: 'mod-1' } as User,
-      'close_no_action',
-      preview
-    );
+    const { preview, result } = await resolveMember(service, member, 'close_no_action');
 
     expect(preview.shouldRemoveHoneypot).toBe(true);
     expect(preview.honeypotRole?.exists).toBe(false);
@@ -185,14 +200,7 @@ describe('RoleGateService (unit)', () => {
   });
 
   it('formats confirmation copy with the configured role mentions', async () => {
-    const honeypotRole = createRole('111111111111111111', 'Robot');
-    const memberAccessRole = createRole('222222222222222222', 'Human');
-    const member = createMember([honeypotRole], [honeypotRole, memberAccessRole]);
-    const { service } = createService({
-      role_gate_enabled: true,
-      honeypot_role_id: honeypotRole.id,
-      member_access_role_id: memberAccessRole.id,
-    });
+    const { honeypotRole, memberAccessRole, member, service } = configuredGate('honeypot');
 
     const preview = await service.previewResolution(member);
 
@@ -205,14 +213,7 @@ describe('RoleGateService (unit)', () => {
   });
 
   it('does not show a nothing-to-clean warning when member access will be added', async () => {
-    const honeypotRole = createRole('111111111111111111', 'Robot');
-    const memberAccessRole = createRole('222222222222222222', 'Human');
-    const member = createMember([], [honeypotRole, memberAccessRole]);
-    const { service } = createService({
-      role_gate_enabled: true,
-      honeypot_role_id: honeypotRole.id,
-      member_access_role_id: memberAccessRole.id,
-    });
+    const { memberAccessRole, member, service } = configuredGate('no-roles');
 
     const preview = await service.previewResolution(member);
     const confirmation = service.formatResolutionConfirmation(preview);
@@ -226,23 +227,9 @@ describe('RoleGateService (unit)', () => {
   });
 
   it('does not record role gate cleanup when member access is already present', async () => {
-    const honeypotRole = createRole('111111111111111111', 'Robot');
-    const memberAccessRole = createRole('222222222222222222', 'Human');
-    const member = createMember([memberAccessRole], [honeypotRole, memberAccessRole]);
-    const { service, adminActionService } = createService({
-      role_gate_enabled: true,
-      honeypot_role_id: honeypotRole.id,
-      member_access_role_id: memberAccessRole.id,
-    });
+    const { adminActionService, member, service } = configuredGate('member-access');
 
-    const preview = await service.previewResolution(member);
-    const confirmation = service.formatResolutionConfirmation(preview);
-    const result = await service.applyResolution(
-      member,
-      { id: 'mod-1' } as User,
-      'verify',
-      preview
-    );
+    const { preview, confirmation, result } = await confirmAndVerify(service, member);
 
     expect(preview.shouldRemoveHoneypot).toBe(false);
     expect(preview.shouldAddMemberAccess).toBe(false);
@@ -254,21 +241,9 @@ describe('RoleGateService (unit)', () => {
   });
 
   it('does not re-add the honeypot role when member access is configured to the same role', async () => {
-    const sharedRole = createRole('111111111111111111', 'Human Check');
-    const member = createMember([sharedRole], [sharedRole]);
-    const { service } = createService({
-      role_gate_enabled: true,
-      honeypot_role_id: sharedRole.id,
-      member_access_role_id: sharedRole.id,
-    });
+    const { sharedRole, member, service } = sharedRoleGate(true);
 
-    const preview = await service.previewResolution(member);
-    const result = await service.applyResolution(
-      member,
-      { id: 'mod-1' } as User,
-      'verify',
-      preview
-    );
+    const { preview, result } = await resolveMember(service, member, 'verify');
 
     expect(preview.shouldRemoveHoneypot).toBe(true);
     expect(preview.shouldAddMemberAccess).toBe(false);
@@ -291,14 +266,7 @@ describe('RoleGateService (unit)', () => {
       member_access_role_id: missingRoleId,
     });
 
-    const preview = await service.previewResolution(member);
-    const confirmation = service.formatResolutionConfirmation(preview);
-    const result = await service.applyResolution(
-      member,
-      { id: 'mod-1' } as User,
-      'verify',
-      preview
-    );
+    const { preview, confirmation, result } = await confirmAndVerify(service, member);
 
     expect(preview.shouldAddMemberAccess).toBe(false);
     expect(confirmation).not.toContain('this will add the member access role');
@@ -312,21 +280,9 @@ describe('RoleGateService (unit)', () => {
   });
 
   it('does not record role gate cleanup when preview only has warnings', async () => {
-    const sharedRole = createRole('111111111111111111', 'Human Check');
-    const member = createMember([], [sharedRole]);
-    const { service, adminActionService } = createService({
-      role_gate_enabled: true,
-      honeypot_role_id: sharedRole.id,
-      member_access_role_id: sharedRole.id,
-    });
+    const { member, service, adminActionService } = sharedRoleGate(false);
 
-    const preview = await service.previewResolution(member);
-    const result = await service.applyResolution(
-      member,
-      { id: 'mod-1' } as User,
-      'close_no_action',
-      preview
-    );
+    const { preview, result } = await resolveMember(service, member, 'close_no_action');
 
     expect(preview.shouldRemoveHoneypot).toBe(false);
     expect(preview.shouldAddMemberAccess).toBe(false);

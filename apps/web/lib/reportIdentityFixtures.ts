@@ -54,3 +54,22 @@ export function acknowledgedReviewMetadata({
     quarantined_metadata: quarantinedMetadata,
   };
 }
+
+export function resolvedIdentityReviewAnalysis() {
+  return {
+    schemaVersion: 1,
+    sources: {},
+    requestReservations: [],
+    outcome: null,
+    coverage: null,
+    handoff: {
+      state: 'resolved',
+      reason: 'no_match',
+      receipt: 'sent',
+      attempts: 1,
+      nextDueAt: null,
+      resolvedBy: 'staff',
+      resolvedAt: '2026-11-03T00:00:00.000Z',
+    },
+  };
+}

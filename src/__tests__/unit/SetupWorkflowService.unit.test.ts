@@ -1,13 +1,89 @@
-import { SetupWorkflowService } from '../../services/SetupWorkflowService';
+import type { Guild, Role } from 'discord.js';
+import type { VerificationChannelPermissionSyncState } from '../../repositories/types';
+import type { SetupDiagnosticReport } from '../../services/SetupDiagnosticsService';
+import {
+  SetupWorkflowService,
+  type CompleteSetupWorkflowInput,
+} from '../../services/SetupWorkflowService';
+
+type WorkflowServices = ConstructorParameters<typeof SetupWorkflowService>;
+
+function configuredChannel(report: SetupDiagnosticReport) {
+  const configService = { updateSetupConfiguration: jest.fn().mockResolvedValue(undefined) };
+  const service = new SetupWorkflowService(
+    configService,
+    {} as WorkflowServices[1],
+    { captureGuildEvent: jest.fn() } as unknown as WorkflowServices[2],
+    {
+      validateSetupCandidate: jest.fn().mockResolvedValue(report),
+    } as unknown as WorkflowServices[3]
+  );
+  const input: CompleteSetupWorkflowInput = {
+    guild: { id: 'guild-1' } as Guild,
+    caseRole: { id: 'role-1' } as Role,
+    adminChannelId: 'admin-channel-1',
+    initialVerificationChannelId: 'verification-channel-1',
+    candidateVerificationChannelId: 'verification-channel-1',
+    reportInstructionsChannelId: null,
+    candidateReport: report,
+  };
+  return { configService, service, input };
+}
+
+function managedPermissions(channelId: string) {
+  return {
+    channel_id: channelId,
+    managed_overwrites: [
+      {
+        id: 'role-1',
+        type: 0 as const,
+        managed_bits: '1',
+        original_overwrite: { existed: false, allow: '0', deny: '0' },
+      },
+    ],
+  };
+}
+
+function mockChannelReplacement(nextState: VerificationChannelPermissionSyncState) {
+  return jest
+    .fn()
+    .mockImplementation(
+      async (
+        _guild: unknown,
+        _caseRoleId: string,
+        _persistConfig: boolean,
+        _onChannelCreated: unknown,
+        channelId: string,
+        onPermissionsUpdated: jest.Mock
+      ) => {
+        await onPermissionsUpdated({ channelId, entries: [] }, nextState);
+        return channelId;
+      }
+    );
+}
+
+function mockManagedRestore() {
+  return jest
+    .fn()
+    .mockImplementation(
+      async (_guild: unknown, _state: unknown, onPermissionsUpdated: jest.Mock) => {
+        onPermissionsUpdated({ channelId: 'old-verification-channel', entries: [] });
+        return true;
+      }
+    );
+}
 
 describe('SetupWorkflowService (unit)', () => {
-  const readyReport = {
-    guildId: 'guild-1',
-    checkedAt: new Date('2026-08-24T12:00:00.000Z'),
-    issues: [],
-    errorCount: 0,
-    warningCount: 0,
-  };
+  let readyReport: SetupDiagnosticReport;
+  beforeEach(() => {
+    readyReport = {
+      guildId: 'guild-1',
+      checkedAt: new Date('2026-08-24T12:00:00.000Z'),
+      issues: [],
+      errorCount: 0,
+      warningCount: 0,
+    };
+  });
 
   it('saves setup when diagnostics contain only privacy warnings', async () => {
     const warningReport = {
@@ -24,53 +100,18 @@ describe('SetupWorkflowService (unit)', () => {
       errorCount: 0,
       warningCount: 1,
     };
-    const configService = {
-      updateSetupConfiguration: jest.fn().mockResolvedValue(undefined),
-    } as any;
-    const service = new SetupWorkflowService(
-      configService,
-      {} as any,
-      { captureGuildEvent: jest.fn() } as any,
-      { validateSetupCandidate: jest.fn().mockResolvedValue(warningReport) } as any
-    );
-
-    await expect(
-      service.completeSetup({
-        guild: { id: 'guild-1' } as any,
-        caseRole: { id: 'role-1' } as any,
-        adminChannelId: 'admin-channel-1',
-        initialVerificationChannelId: 'verification-channel-1',
-        candidateVerificationChannelId: 'verification-channel-1',
-        reportInstructionsChannelId: null,
-        candidateReport: warningReport,
-      })
-    ).resolves.toMatchObject({ status: 'completed', candidateReport: warningReport });
+    const { configService, service, input } = configuredChannel(warningReport);
+    await expect(service.completeSetup(input)).resolves.toMatchObject({
+      status: 'completed',
+      candidateReport: warningReport,
+    });
 
     expect(configService.updateSetupConfiguration).toHaveBeenCalled();
   });
 
   it('preserves detection settings when a repair omits protection mode', async () => {
-    const configService = {
-      updateSetupConfiguration: jest.fn().mockResolvedValue(undefined),
-    } as any;
-    const service = new SetupWorkflowService(
-      configService,
-      {} as any,
-      { captureGuildEvent: jest.fn() } as any,
-      { validateSetupCandidate: jest.fn().mockResolvedValue(readyReport) } as any
-    );
-
-    await expect(
-      service.completeSetup({
-        guild: { id: 'guild-1' } as any,
-        caseRole: { id: 'role-1' } as any,
-        adminChannelId: 'admin-channel-1',
-        initialVerificationChannelId: 'verification-channel-1',
-        candidateVerificationChannelId: 'verification-channel-1',
-        reportInstructionsChannelId: null,
-        candidateReport: readyReport,
-      })
-    ).resolves.toMatchObject({ status: 'completed' });
+    const { configService, service, input } = configuredChannel(readyReport);
+    await expect(service.completeSetup(input)).resolves.toMatchObject({ status: 'completed' });
 
     expect(configService.updateSetupConfiguration).toHaveBeenCalledWith('guild-1', {
       adminChannelId: 'admin-channel-1',
@@ -81,27 +122,9 @@ describe('SetupWorkflowService (unit)', () => {
   });
 
   it('makes an explicit unified protection mode authoritative over per-event overrides', async () => {
-    const configService = {
-      updateSetupConfiguration: jest.fn().mockResolvedValue(undefined),
-    } as any;
-    const service = new SetupWorkflowService(
-      configService,
-      {} as any,
-      { captureGuildEvent: jest.fn() } as any,
-      { validateSetupCandidate: jest.fn().mockResolvedValue(readyReport) } as any
-    );
-
+    const { configService, service, input } = configuredChannel(readyReport);
     await expect(
-      service.completeSetup({
-        guild: { id: 'guild-1' } as any,
-        caseRole: { id: 'role-1' } as any,
-        adminChannelId: 'admin-channel-1',
-        initialVerificationChannelId: 'verification-channel-1',
-        candidateVerificationChannelId: 'verification-channel-1',
-        reportInstructionsChannelId: null,
-        candidateReport: readyReport,
-        detectionResponseMode: 'off',
-      })
+      service.completeSetup({ ...input, detectionResponseMode: 'off' })
     ).resolves.toMatchObject({ status: 'completed' });
 
     expect(configService.updateSetupConfiguration).toHaveBeenCalledWith('guild-1', {
@@ -181,17 +204,7 @@ describe('SetupWorkflowService (unit)', () => {
   });
 
   it('saves verification permission provenance with the completed setup', async () => {
-    const permissionSyncState = {
-      channel_id: 'verification-channel-1',
-      managed_overwrites: [
-        {
-          id: 'role-1',
-          type: 0 as const,
-          managed_bits: '1',
-          original_overwrite: { existed: false, allow: '0', deny: '0' },
-        },
-      ],
-    };
+    const permissionSyncState = managedPermissions('verification-channel-1');
     const configService = {
       updateSetupConfiguration: jest.fn().mockResolvedValue(undefined),
     } as any;
@@ -249,51 +262,10 @@ describe('SetupWorkflowService (unit)', () => {
   });
 
   it('restores the channel recorded by permission provenance before syncing its replacement', async () => {
-    const priorState = {
-      channel_id: 'old-verification-channel',
-      managed_overwrites: [
-        {
-          id: 'role-1',
-          type: 0 as const,
-          managed_bits: '1',
-          original_overwrite: { existed: false, allow: '0', deny: '0' },
-        },
-      ],
-    };
-    const nextState = {
-      channel_id: 'new-verification-channel',
-      managed_overwrites: [
-        {
-          id: 'role-1',
-          type: 0 as const,
-          managed_bits: '1',
-          original_overwrite: { existed: false, allow: '0', deny: '0' },
-        },
-      ],
-    };
-    const restoreManaged = jest
-      .fn()
-      .mockImplementation(
-        async (_guild: unknown, _state: unknown, onPermissionsUpdated: jest.Mock) => {
-          onPermissionsUpdated({ channelId: 'old-verification-channel', entries: [] });
-          return true;
-        }
-      );
-    const setupVerificationChannel = jest
-      .fn()
-      .mockImplementation(
-        async (
-          _guild: unknown,
-          _caseRoleId: string,
-          _persistConfig: boolean,
-          _onChannelCreated: unknown,
-          channelId: string,
-          onPermissionsUpdated: jest.Mock
-        ) => {
-          await onPermissionsUpdated({ channelId, entries: [] }, nextState);
-          return channelId;
-        }
-      );
+    const priorState = managedPermissions('old-verification-channel');
+    const nextState = managedPermissions('new-verification-channel');
+    const restoreManaged = mockManagedRestore();
+    const setupVerificationChannel = mockChannelReplacement(nextState);
     const persistPermissionSyncState = jest.fn().mockResolvedValue(undefined);
     const configService = {
       updateSetupConfiguration: jest.fn().mockResolvedValue(undefined),
@@ -354,14 +326,7 @@ describe('SetupWorkflowService (unit)', () => {
     };
     const restorePermissions = jest.fn().mockResolvedValue(true);
     const notificationManager = {
-      restoreVerificationChannelManagedPermissions: jest
-        .fn()
-        .mockImplementation(
-          async (_guild: unknown, _state: unknown, onPermissionsUpdated: jest.Mock) => {
-            onPermissionsUpdated({ channelId: 'old-verification-channel', entries: [] });
-            return true;
-          }
-        ),
+      restoreVerificationChannelManagedPermissions: mockManagedRestore(),
       setupVerificationChannel: jest
         .fn()
         .mockImplementation(
@@ -426,21 +391,7 @@ describe('SetupWorkflowService (unit)', () => {
           return true;
         }
       );
-    const setupVerificationChannel = jest
-      .fn()
-      .mockImplementation(
-        async (
-          _guild: unknown,
-          _caseRoleId: string,
-          _persistConfig: boolean,
-          _onChannelCreated: unknown,
-          channelId: string,
-          onPermissionsUpdated: jest.Mock
-        ) => {
-          await onPermissionsUpdated({ channelId, entries: [] }, nextState);
-          return channelId;
-        }
-      );
+    const setupVerificationChannel = mockChannelReplacement(nextState);
     const service = new SetupWorkflowService(
       { updateSetupConfiguration: jest.fn().mockResolvedValue(undefined) } as any,
       {

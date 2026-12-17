@@ -4,7 +4,7 @@ import { createWebDelegationDatabase } from './adapters/database';
 import { createMcpLimits } from './limits';
 import { createDelegationStore } from '@drasil/application/postgres';
 import { createDelegatedAccess } from '@drasil/application';
-import { createMcpQueries } from './queries';
+import { repositoryQueries } from './queryTestFixtures';
 import { createMcpReadTools } from './tools/reads';
 import { ownedTestDatabase } from '../../../../scripts/owned-test-database.js';
 describe.skipIf(!process.env.TEST_DATABASE_URL)('shared persisted budgets', () => {
@@ -68,13 +68,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('shared persisted budgets', () =
       },
     });
     const read = vi.fn(async () => []);
-    const queries = createMcpQueries({
-      access,
-      repository: { read },
-      cursorSecret: 'isolated-query-cursor-secret-value-32',
-      authorizeDiscordContent: async () => ({ kind: 'denied', reason: 'permission_denied' }),
-      messages: async () => [],
-    });
+    const queries = repositoryQueries(access, { read }, 'isolated-query-cursor-secret-value-32');
     const limits = createMcpLimits(db);
     const tools = createMcpReadTools(queries, limits.checkMcpLimit);
     const cases = tools.find((tool) => tool.id === 'list_cases')!;

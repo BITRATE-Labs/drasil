@@ -72,6 +72,12 @@ function form(recordId = 'detection-1') {
   );
   return data;
 }
+function submitObservedBan(data: FormData) {
+  return submitWorkspaceObservedAction(
+    { guildId: 'guild-1', detectionId: 'detection-1', action: 'ban_user' },
+    data
+  );
+}
 beforeEach(() => {
   vi.clearAllMocks();
   m.session.mockResolvedValue({ userId: 'admin-1' });
@@ -170,33 +176,27 @@ it('rejects an observed ban without a verified decision despite current permissi
   const data = form();
   data.set('reason', 'Reviewed');
   data.set('decisionProof', 'edited');
-  expect(
-    await submitWorkspaceObservedAction(
-      { guildId: 'guild-1', detectionId: 'detection-1', action: 'ban_user' },
-      data
-    )
-  ).toMatchObject({ kind: 'failed', message: expect.stringContaining('Review') });
+  expect(await submitObservedBan(data)).toMatchObject({
+    kind: 'failed',
+    message: expect.stringContaining('Review'),
+  });
   expect(m.queue).not.toHaveBeenCalled();
 });
 it('rejects an authorized actor switch before observed ban submission', async () => {
   const data = form();
   data.set('reason', 'Reviewed');
   m.session.mockResolvedValue({ userId: 'admin-2' });
-  expect(
-    await submitWorkspaceObservedAction(
-      { guildId: 'guild-1', detectionId: 'detection-1', action: 'ban_user' },
-      data
-    )
-  ).toMatchObject({ kind: 'failed', message: expect.stringContaining('Review') });
+  expect(await submitObservedBan(data)).toMatchObject({
+    kind: 'failed',
+    message: expect.stringContaining('Review'),
+  });
   expect(m.queue).not.toHaveBeenCalled();
 });
 it('retains the observed ban reason policy', async () => {
-  expect(
-    await submitWorkspaceObservedAction(
-      { guildId: 'guild-1', detectionId: 'detection-1', action: 'ban_user' },
-      form()
-    )
-  ).toMatchObject({ kind: 'failed', message: 'Ban reason is required.' });
+  expect(await submitObservedBan(form())).toMatchObject({
+    kind: 'failed',
+    message: 'Ban reason is required.',
+  });
   expect(m.queue).not.toHaveBeenCalled();
 });
 it.each(['confirmAction', 'confirmedRecordId', 'confirmedTargetUserId'])(

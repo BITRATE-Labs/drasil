@@ -9,6 +9,7 @@ import {
   buildGuildWithMember,
   setupUserModeration,
   initialCaptchaResolution,
+  captchaResolution,
 } from './userModerationServiceTestHarness';
 
 describe('UserModerationService (unit)', () => {
@@ -17,7 +18,7 @@ describe('UserModerationService (unit)', () => {
     buildService,
     createPendingCase,
     buildRoleQuarantine,
-    registerSubject,
+    pendingMember,
     registerRestrictedSubject,
   } = setupUserModeration();
 
@@ -51,9 +52,7 @@ describe('UserModerationService (unit)', () => {
 
     const guildId = 'guild-captcha-other-case';
     const userId = 'user-captcha-other-case';
-    const member = buildMember(guildId, userId);
-    await registerSubject(guildId, userId);
-    const verificationEvent = await createPendingCase(guildId, userId);
+    const { member, verificationEvent } = await pendingMember(guildId, userId);
     await createPendingCase(guildId, userId);
     const service = buildService({ moderationOutcomeService: undefined });
 
@@ -72,9 +71,7 @@ describe('UserModerationService (unit)', () => {
 
     const guildId = 'guild-captcha-restore-fence';
     const userId = 'user-captcha-restore-fence';
-    const member = buildMember(guildId, userId);
-    await registerSubject(guildId, userId);
-    const verificationEvent = await createPendingCase(guildId, userId);
+    const { member, verificationEvent } = await pendingMember(guildId, userId);
     let fenceAllowed = true;
     const roleQuarantineService = buildRoleQuarantine({
       quarantineMember: jest.fn().mockResolvedValue({
@@ -110,12 +107,10 @@ describe('UserModerationService (unit)', () => {
     const service = buildService({ roleQuarantineService });
 
     await expect(
-      service.resolveCaptchaCase(member, {
-        challengeId: 'challenge-restore-fence',
-        expectedCaseRevision: verificationEvent.case_revision,
-        generation: 1,
-        verificationEventId: verificationEvent.id,
-      })
+      service.resolveCaptchaCase(
+        member,
+        captchaResolution(verificationEvent, 'challenge-restore-fence')
+      )
     ).resolves.toEqual({ status: 'held', reason: 'other_pending_case' });
 
     expect(fenceAllowed).toBe(false);
@@ -172,12 +167,10 @@ describe('UserModerationService (unit)', () => {
     const service = buildService({ roleQuarantineService });
 
     await expect(
-      service.resolveCaptchaCase(member, {
-        challengeId: 'challenge-final-member-fence',
-        expectedCaseRevision: verificationEvent.case_revision,
-        generation: 1,
-        verificationEventId: verificationEvent.id,
-      })
+      service.resolveCaptchaCase(
+        member,
+        captchaResolution(verificationEvent, 'challenge-final-member-fence')
+      )
     ).resolves.toEqual({ status: 'held', reason: 'other_pending_case' });
 
     expect(roleManager.assignCaseRole).toHaveBeenCalledWith(member);
@@ -200,9 +193,7 @@ describe('UserModerationService (unit)', () => {
 
     const guildId = 'guild-captcha-race';
     const userId = 'user-captcha-race';
-    const member = buildMember(guildId, userId);
-    await registerSubject(guildId, userId);
-    const verificationEvent = await createPendingCase(guildId, userId);
+    const { member, verificationEvent } = await pendingMember(guildId, userId);
     jest.spyOn(verificationEventRepository, 'completeCaptchaVerification').mockResolvedValue(null);
     await expectHeldAfterCaseChanged(member, verificationEvent.id);
     expect(roleManager.assignCaseRole).toHaveBeenCalledWith(member);
@@ -213,9 +204,7 @@ describe('UserModerationService (unit)', () => {
 
     const guildId = 'guild-captcha-commit-error';
     const userId = 'user-captcha-commit-error';
-    const member = buildMember(guildId, userId);
-    await registerSubject(guildId, userId);
-    const verificationEvent = await createPendingCase(guildId, userId);
+    const { member, verificationEvent } = await pendingMember(guildId, userId);
     jest
       .spyOn(verificationEventRepository, 'completeCaptchaVerification')
       .mockRejectedValue(new Error('Database unavailable'));
@@ -234,9 +223,7 @@ describe('UserModerationService (unit)', () => {
 
     const guildId = 'guild-captcha-terminal-race';
     const userId = 'user-captcha-terminal-race';
-    const member = buildMember(guildId, userId);
-    await registerSubject(guildId, userId);
-    const verificationEvent = await createPendingCase(guildId, userId);
+    const { member, verificationEvent } = await pendingMember(guildId, userId);
     jest
       .spyOn(verificationEventRepository, 'completeCaptchaVerification')
       .mockImplementation(async () => {
@@ -256,9 +243,7 @@ describe('UserModerationService (unit)', () => {
 
     const guildId = 'guild-quarantine-in-progress';
     const userId = 'user-quarantine-in-progress';
-    const member = buildMember(guildId, userId);
-    await registerSubject(guildId, userId);
-    const verificationEvent = await createPendingCase(guildId, userId);
+    const { member, verificationEvent } = await pendingMember(guildId, userId);
     await verificationEventRepository.update(verificationEvent.id, {
       containment_status: CaseContainmentStatus.IN_PROGRESS,
     });
@@ -278,12 +263,10 @@ describe('UserModerationService (unit)', () => {
       service.closeCaseNoAction(buildGuildWithMember(guildId, member), userId, moderator)
     ).rejects.toThrow('Account quarantine is currently in progress');
     await expect(
-      service.resolveCaptchaCase(member, {
-        challengeId: 'challenge-containment-race',
-        expectedCaseRevision: verificationEvent.case_revision,
-        generation: 1,
-        verificationEventId: verificationEvent.id,
-      })
+      service.resolveCaptchaCase(
+        member,
+        captchaResolution(verificationEvent, 'challenge-containment-race')
+      )
     ).resolves.toEqual({ status: 'held', reason: 'case_changed' });
 
     await expect(verificationEventRepository.findById(verificationEvent.id)).resolves.toEqual(

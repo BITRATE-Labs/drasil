@@ -1,3 +1,4 @@
+import { workspaceOwner } from './workspaceAccessFixtures';
 import { beforeEach, vi } from 'vitest';
 
 export const state = {
@@ -50,14 +51,7 @@ vi.mock('./reportQueueDataAdapter', () => ({
   createReportQueueDataAdapter: () => ({ canOpenSubmittedReportCase: () => true }),
 }));
 
-export const actor = {
-  guildId: 'guild-1',
-  userId: 'admin',
-  present: true,
-  owner: true,
-  permissions: '8',
-  roleIds: [],
-};
+export const actor = workspaceOwner();
 
 beforeEach(() => {
   vi.stubEnv('DRASIL_SESSION_SECRET', 'test-session-secret');

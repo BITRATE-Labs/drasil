@@ -2,6 +2,7 @@ import { MessageFlags } from 'discord.js';
 import { buildHandler, adminGuild } from './commandHandlerTestHarness';
 import { setupDiagnostics } from '../fakes/setupDiagnostics';
 import {
+  expectedSetupWrite,
   setupCommand,
   createdVerificationChannel,
   channelCache,
@@ -90,16 +91,17 @@ describe('CommandHandler setup commands (unit)', () => {
 
     await handler.handleSlashCommand(interaction);
 
-    expect(configService.updateSetupConfiguration).toHaveBeenCalledWith('guild-1', {
-      caseRoleId: 'created-role-1',
-      adminChannelId: 'admin-channel-1',
-      verificationChannelId: 'created-channel-1',
-      settingsPatch: {
-        detection_response_mode: 'notify_only',
-        join_detection_response_mode: null,
-        message_detection_response_mode: null,
-      },
-    });
+    expect(configService.updateSetupConfiguration).toHaveBeenCalledWith(
+      'guild-1',
+      expectedSetupWrite(
+        {
+          caseRoleId: 'created-role-1',
+          adminChannelId: 'admin-channel-1',
+          verificationChannelId: 'created-channel-1',
+        },
+        'notify_only'
+      )
+    );
     expect(createdChannel.delete).toHaveBeenCalledWith(
       'Rolling back Drasil setup after config save failed'
     );

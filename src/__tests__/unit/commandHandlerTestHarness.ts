@@ -123,6 +123,34 @@ export function mockRoleIntakeDryRun({
   });
 }
 
+export function mockRefreshedCase(status: 'pending' | 'verified', userTag: string) {
+  return jest.fn().mockResolvedValue({
+    refreshed: true,
+    message: `Refreshed ${status} case notification for ${userTag}.`,
+    verificationEventId: 'ver-1',
+    status,
+    notificationChannelId: 'channel-1',
+    notificationMessageId: 'message-1',
+  });
+}
+
+export function mockRepairedCase(userTag: string) {
+  return jest.fn().mockResolvedValue({
+    repaired: true,
+    message: `Repaired active verification case for ${userTag}.`,
+    verificationEventId: 'ver-1',
+    threadId: 'thread-1',
+    threadCreated: false,
+    userAdded: true,
+    promptSent: true,
+    promptAlreadyPresent: false,
+  });
+}
+
+export function guildWithTarget(targetMember: { id: string }) {
+  return { id: 'guild-1', members: { fetch: jest.fn().mockResolvedValue(targetMember) } };
+}
+
 function buildCommandSecurityActions(overrides: HandlerOverrides) {
   return {
     prepareReportBanReview:
@@ -145,27 +173,8 @@ function buildCommandSecurityActions(overrides: HandlerOverrides) {
         caseRoleActive: false,
       }),
     refreshCaseNotification:
-      overrides.refreshCaseNotification ??
-      jest.fn().mockResolvedValue({
-        refreshed: true,
-        message: 'Refreshed pending case notification for test-user#0001.',
-        verificationEventId: 'ver-1',
-        status: 'pending',
-        notificationChannelId: 'channel-1',
-        notificationMessageId: 'message-1',
-      }),
-    repairActiveCase:
-      overrides.repairActiveCase ??
-      jest.fn().mockResolvedValue({
-        repaired: true,
-        message: 'Repaired active verification case for test-user#0001.',
-        verificationEventId: 'ver-1',
-        threadId: 'thread-1',
-        threadCreated: false,
-        userAdded: true,
-        promptSent: true,
-        promptAlreadyPresent: false,
-      }),
+      overrides.refreshCaseNotification ?? mockRefreshedCase('pending', 'test-user#0001'),
+    repairActiveCase: overrides.repairActiveCase ?? mockRepairedCase('test-user#0001'),
     intakeRoleMembers:
       overrides.intakeRoleMembers ??
       mockRoleIntakeDryRun({ totalMembers: 2, eligibleMembers: 1, processed: 1, skippedBots: 1 }),
@@ -341,6 +350,33 @@ export function adminChannelPrivacyWarnings(count: number) {
   }));
 }
 
+export interface ConfigRequestReaders {
+  getString?: (name: string) => string | null;
+  getChannel?: () => { id: string; type: number };
+}
+
+export function configRequestDetails(
+  id: string,
+  group: string | null,
+  subcommand: string,
+  readers: ConfigRequestReaders = {}
+) {
+  return {
+    id,
+    commandName: 'config',
+    user: { id: 'admin' },
+    guild: {
+      id: 'guild-1',
+      members: { fetch: jest.fn(async () => ({ permissions: { has: () => true } })) },
+    },
+    options: {
+      getSubcommandGroup: () => group,
+      getSubcommand: () => subcommand,
+      ...readers,
+    },
+  };
+}
+
 export function configurationResponseMocks(): {
   deferred: boolean;
   deferReply: jest.Mock;
@@ -357,7 +393,7 @@ export function configurationResponseMocks(): {
 
 export function configurationCommand(
   guild: unknown,
-  group: 'detection' | 'verification',
+  group: 'detection' | 'verification' | 'report' | 'heuristic',
   command: string,
   readers: Record<string, jest.Mock> = {}
 ) {

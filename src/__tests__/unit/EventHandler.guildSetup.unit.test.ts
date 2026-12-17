@@ -16,19 +16,35 @@ function guildWithOwnerFallback(ownerUser: unknown) {
   } as any;
 }
 
-function unconfiguredServer() {
+function unconfiguredServer(
+  settings: Record<string, unknown> = {},
+  adminChannelId: string | null = null
+) {
   return buildWritableConfigService({
     guild_id: 'guild-1',
     case_role_id: null,
-    admin_channel_id: null,
+    admin_channel_id: adminChannelId,
     verification_channel_id: null,
-    settings: {},
+    settings,
   });
 }
 
-function guildInstaller() {
+function expectedNudge(
+  recipient: string | null,
+  source: 'owner' | 'audit_log_installer' | null,
+  result: 'sent' | 'no_recipient'
+) {
   return {
-    id: 'installer-1',
+    setup_nudge_last_attempt_at: expect.any(String),
+    setup_nudge_last_recipient_id: recipient,
+    setup_nudge_last_result: result,
+    setup_nudge_last_source: source,
+  };
+}
+
+function guildInstaller(id = 'installer-1') {
+  return {
+    id,
     bot: false,
     send: jest.fn().mockResolvedValue(undefined),
   };
@@ -72,13 +88,7 @@ async function installWithOwnerFallback(ownerUser: Parameters<typeof guildWithOw
 describe('EventHandler (unit)', () => {
   it('sends a setup nudge to the audit-log installer on guild create', async () => {
     const installer = guildInstaller();
-    const configService = buildWritableConfigService({
-      guild_id: 'guild-1',
-      case_role_id: null,
-      admin_channel_id: 'admin-channel-1',
-      verification_channel_id: null,
-      settings: {},
-    });
+    const configService = unconfiguredServer({}, 'admin-channel-1');
     const notificationManager = {
       upsertObservedDetectionNotification: jest.fn(),
       setupVerificationChannel: jest.fn(),
@@ -108,12 +118,10 @@ describe('EventHandler (unit)', () => {
     expect(setupDm.embeds[0].data.footer?.text).toBe(
       'Setup incomplete - 1 of 3 required steps complete'
     );
-    expect(configService.updateServerSettings).toHaveBeenCalledWith('guild-1', {
-      setup_nudge_last_attempt_at: expect.any(String),
-      setup_nudge_last_recipient_id: 'installer-1',
-      setup_nudge_last_result: 'sent',
-      setup_nudge_last_source: 'audit_log_installer',
-    });
+    expect(configService.updateServerSettings).toHaveBeenCalledWith(
+      'guild-1',
+      expectedNudge('installer-1', 'audit_log_installer', 'sent')
+    );
     expect(guild.fetchOwner).not.toHaveBeenCalled();
   });
 
@@ -239,12 +247,10 @@ describe('EventHandler (unit)', () => {
     expect(ownerUser.send).toHaveBeenCalledWith(
       expect.objectContaining({ embeds: [expect.anything()] })
     );
-    expect(configService.updateServerSettings).toHaveBeenCalledWith('guild-1', {
-      setup_nudge_last_attempt_at: expect.any(String),
-      setup_nudge_last_recipient_id: 'owner-1',
-      setup_nudge_last_result: 'sent',
-      setup_nudge_last_source: 'owner',
-    });
+    expect(configService.updateServerSettings).toHaveBeenCalledWith(
+      'guild-1',
+      expectedNudge('owner-1', 'owner', 'sent')
+    );
   });
 
   it('skips setup nudge when the fallback owner is a bot', async () => {
@@ -256,29 +262,16 @@ describe('EventHandler (unit)', () => {
     const configService = await installWithOwnerFallback(ownerUser);
 
     expect(ownerUser.send).not.toHaveBeenCalled();
-    expect(configService.updateServerSettings).toHaveBeenCalledWith('guild-1', {
-      setup_nudge_last_attempt_at: expect.any(String),
-      setup_nudge_last_recipient_id: null,
-      setup_nudge_last_result: 'no_recipient',
-      setup_nudge_last_source: null,
-    });
+    expect(configService.updateServerSettings).toHaveBeenCalledWith(
+      'guild-1',
+      expectedNudge(null, null, 'no_recipient')
+    );
   });
 
   it('does not fail guild create when setup nudge metadata cannot be saved', async () => {
     const installer = guildInstaller();
-    const configService = {
-      initialize: jest.fn().mockResolvedValue(undefined),
-      getCachedServerConfig: jest.fn().mockReturnValue({}),
-      getServerConfig: jest.fn().mockResolvedValue({
-        guild_id: 'guild-1',
-        case_role_id: null,
-        admin_channel_id: null,
-        verification_channel_id: null,
-        settings: {},
-      }),
-      updateServerConfig: jest.fn().mockResolvedValue({}),
-      updateServerSettings: jest.fn().mockRejectedValue(new Error('database unavailable')),
-    };
+    const configService = unconfiguredServer();
+    configService.updateServerSettings.mockRejectedValue(new Error('database unavailable'));
     const handler = buildHandler({ configService });
     const guild = guildWithInstallationAudit(installer);
 
@@ -292,23 +285,15 @@ describe('EventHandler (unit)', () => {
     expect(installer.send).toHaveBeenCalledWith(
       expect.objectContaining({ embeds: [expect.anything()] })
     );
-    expect(configService.updateServerSettings).toHaveBeenCalledWith('guild-1', {
-      setup_nudge_last_attempt_at: expect.any(String),
-      setup_nudge_last_recipient_id: 'installer-1',
-      setup_nudge_last_result: 'sent',
-      setup_nudge_last_source: 'audit_log_installer',
-    });
+    expect(configService.updateServerSettings).toHaveBeenCalledWith(
+      'guild-1',
+      expectedNudge('installer-1', 'audit_log_installer', 'sent')
+    );
   });
 
   it('suppresses repeated setup nudges after a recent attempt', async () => {
-    const configService = buildWritableConfigService({
-      guild_id: 'guild-1',
-      case_role_id: null,
-      admin_channel_id: null,
-      verification_channel_id: null,
-      settings: {
-        setup_nudge_last_attempt_at: new Date().toISOString(),
-      },
+    const configService = unconfiguredServer({
+      setup_nudge_last_attempt_at: new Date().toISOString(),
     });
     const handler = buildHandler({ configService });
     const guild = guildWithoutInstallerLookup();
@@ -321,20 +306,10 @@ describe('EventHandler (unit)', () => {
   });
 
   it('allows a setup nudge when the resolved recipient changed during suppression window', async () => {
-    const installer = {
-      id: 'installer-2',
-      bot: false,
-      send: jest.fn().mockResolvedValue(undefined),
-    };
-    const configService = buildWritableConfigService({
-      guild_id: 'guild-1',
-      case_role_id: null,
-      admin_channel_id: null,
-      verification_channel_id: null,
-      settings: {
-        setup_nudge_last_attempt_at: new Date().toISOString(),
-        setup_nudge_last_recipient_id: 'installer-1',
-      },
+    const installer = guildInstaller('installer-2');
+    const configService = unconfiguredServer({
+      setup_nudge_last_attempt_at: new Date().toISOString(),
+      setup_nudge_last_recipient_id: 'installer-1',
     });
     const handler = buildHandler({ configService });
     const guild = installedGuild(installer);
@@ -344,11 +319,9 @@ describe('EventHandler (unit)', () => {
     expect(installer.send).toHaveBeenCalledWith(
       expect.objectContaining({ embeds: [expect.anything()] })
     );
-    expect(configService.updateServerSettings).toHaveBeenCalledWith('guild-1', {
-      setup_nudge_last_attempt_at: expect.any(String),
-      setup_nudge_last_recipient_id: 'installer-2',
-      setup_nudge_last_result: 'sent',
-      setup_nudge_last_source: 'audit_log_installer',
-    });
+    expect(configService.updateServerSettings).toHaveBeenCalledWith(
+      'guild-1',
+      expectedNudge('installer-2', 'audit_log_installer', 'sent')
+    );
   });
 });

@@ -14,7 +14,7 @@ const command = {
   reason: null,
   subject: { kind: 'report', reportId: 'report' },
 } as const;
-function fixture(): {
+function fixture({ owner = false, permissions = '4' } = {}): {
   deps: DetectionDependencies;
   actions: ReturnType<typeof createDetectionActions>;
   banCalls: () => number;
@@ -27,8 +27,8 @@ function fixture(): {
         guildId: 'guild',
         userId: 'actor',
         present: true,
-        owner: false,
-        permissions: '4',
+        owner,
+        permissions,
         roleIds: [],
       }),
     },
@@ -76,17 +76,7 @@ function fixture(): {
   return { deps, actions: createDetectionActions(deps), banCalls: (): number => banCalls };
 }
 test('revoked_actor_cannot_start_report_ban', async () => {
-  const f = fixture();
-  f.deps.authority.loadFresh = async (): ReturnType<
-    DetectionDependencies['authority']['loadFresh']
-  > => ({
-    guildId: 'guild',
-    userId: 'actor',
-    present: true,
-    owner: false,
-    permissions: '0',
-    roleIds: [],
-  });
+  const f = fixture({ permissions: '0' });
   expect(await f.actions.execute(context, command)).toEqual({
     kind: 'denied',
     code: 'permission_denied',
@@ -137,18 +127,8 @@ test('uncertain_ban_never_reenforces', async () => {
   expect(f.banCalls()).toBe(0);
 });
 test('accounting_change_is_guild_bound', async () => {
-  const f = fixture();
+  const f = fixture({ owner: true, permissions: '0' });
   let unchanged = true;
-  f.deps.authority.loadFresh = async (): ReturnType<
-    DetectionDependencies['authority']['loadFresh']
-  > => ({
-    guildId: 'guild',
-    userId: 'actor',
-    present: true,
-    owner: true,
-    permissions: '0',
-    roleIds: [],
-  });
   f.deps.repository.findDetection = async (): ReturnType<
     DetectionDependencies['repository']['findDetection']
   > => ({
@@ -219,17 +199,7 @@ test.each([
   'restore_detection_accounting',
   'kick_observed_detection',
 ] as const)('executes bound %s through its named workflow', async (kind) => {
-  const f = fixture();
-  f.deps.authority.loadFresh = async (): ReturnType<
-    DetectionDependencies['authority']['loadFresh']
-  > => ({
-    guildId: 'guild',
-    userId: 'actor',
-    present: true,
-    owner: true,
-    permissions: '0',
-    roleIds: [],
-  });
+  const f = fixture({ owner: true, permissions: '0' });
   expect(
     await f.actions.execute(context, {
       kind,
@@ -350,17 +320,7 @@ test('operator review is bound to the persisted guild and target before invoking
   ).toEqual({ kind: 'denied', code: 'binding_mismatch' });
 });
 test('safe undo does not depend on unrelated enforcement policy availability', async () => {
-  const f = fixture();
-  f.deps.authority.loadFresh = async (): ReturnType<
-    DetectionDependencies['authority']['loadFresh']
-  > => ({
-    guildId: 'guild',
-    userId: 'actor',
-    present: true,
-    owner: true,
-    permissions: '0',
-    roleIds: [],
-  });
+  const f = fixture({ owner: true, permissions: '0' });
   f.deps.settings.loadFresh = async (): ReturnType<
     DetectionDependencies['settings']['loadFresh']
   > => {
@@ -381,17 +341,7 @@ test('safe undo does not depend on unrelated enforcement policy availability', a
 test.each(['ignore_detection_accounting', 'restore_detection_accounting'] as const)(
   'accounting %s requires Manage Server even when Moderate Members remains',
   async (kind) => {
-    const f = fixture();
-    f.deps.authority.loadFresh = async (): ReturnType<
-      DetectionDependencies['authority']['loadFresh']
-    > => ({
-      guildId: 'guild',
-      userId: 'actor',
-      present: true,
-      owner: false,
-      permissions: (1n << 40n).toString(),
-      roleIds: [],
-    });
+    const f = fixture({ permissions: (1n << 40n).toString() });
     expect(
       await f.actions.execute(context, {
         kind,
@@ -406,17 +356,7 @@ test.each(['ignore_detection_accounting', 'restore_detection_accounting'] as con
 test.each(['ignore_detection_accounting', 'restore_detection_accounting'] as const)(
   'accounting %s limits the global-admin exception to null-guild detections',
   async (kind) => {
-    const f = fixture();
-    f.deps.authority.loadFresh = async (): ReturnType<
-      DetectionDependencies['authority']['loadFresh']
-    > => ({
-      guildId: 'guild',
-      userId: 'actor',
-      present: true,
-      owner: false,
-      permissions: '32',
-      roleIds: [],
-    });
+    const f = fixture({ permissions: '32' });
     f.deps.repository.findDetection = async (): ReturnType<
       DetectionDependencies['repository']['findDetection']
     > => ({ guildId: null, targetUserId: 'target', reportId: null });

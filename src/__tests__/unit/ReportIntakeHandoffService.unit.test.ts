@@ -114,6 +114,28 @@ async function fixture(
   };
 }
 
+type HandoffFixture = Awaited<ReturnType<typeof fixture>>;
+
+function stagedPresenter(f: HandoffFixture, config: IConfigService = mock<IConfigService>()) {
+  return new ReportIntakePresentationService(
+    f.repository,
+    f.client as unknown as Client,
+    config,
+    mock<IModerationQueueRepository>()
+  );
+}
+
+function stagedHandoff(f: HandoffFixture, presenter = stagedPresenter(f)) {
+  return new ReportIntakeHandoffService(
+    f.repository,
+    f.queue as unknown as IModerationQueueService,
+    f.client as unknown as Client,
+    f.intakeService as unknown as IReportIntakeService,
+    f.threads as unknown as IThreadManager,
+    presenter
+  );
+}
+
 describe('saved report handoff', () => {
   beforeEach(() => {
     jest.useFakeTimers();
@@ -284,20 +306,7 @@ it('delivers staff review before one shared receipt and persists receipt complet
   await f.repository.update(f.intake.id, {
     metadata: { ...(f.intake.metadata as object), workflow: 'staged' },
   });
-  const presenter = new ReportIntakePresentationService(
-    f.repository,
-    f.client as unknown as Client,
-    mock<IConfigService>(),
-    mock<IModerationQueueRepository>()
-  );
-  const service = new ReportIntakeHandoffService(
-    f.repository,
-    f.queue as unknown as IModerationQueueService,
-    f.client as unknown as Client,
-    f.intakeService as unknown as IReportIntakeService,
-    f.threads as unknown as IThreadManager,
-    presenter
-  );
+  const service = stagedHandoff(f);
   await service.publishOutcome(f.intake.id);
   expect(f.queue.upsertReportIdentityReview).toHaveBeenCalledTimes(1);
   expect(f.channel.send).toHaveBeenCalledTimes(1);
@@ -330,20 +339,7 @@ it('does not claim moderators have the report when staff delivery fails', async 
     metadata: { ...(f.intake.metadata as object), workflow: 'staged' },
   });
   f.queue.upsertReportIdentityReview.mockRejectedValue(new Error('Forbidden'));
-  const presenter = new ReportIntakePresentationService(
-    f.repository,
-    f.client as unknown as Client,
-    mock<IConfigService>(),
-    mock<IModerationQueueRepository>()
-  );
-  const service = new ReportIntakeHandoffService(
-    f.repository,
-    f.queue as unknown as IModerationQueueService,
-    f.client as unknown as Client,
-    f.intakeService as unknown as IReportIntakeService,
-    f.threads as unknown as IThreadManager,
-    presenter
-  );
+  const service = stagedHandoff(f);
   await service.publishOutcome(f.intake.id);
   expect(f.channel.send).toHaveBeenCalledTimes(1);
   expect(JSON.stringify(f.channel.send.mock.calls)).toContain('Close report');
@@ -377,20 +373,7 @@ it.each(['not_dispatched', 'unknown'])(
     config.getServerConfig.mockResolvedValue({
       settings: { report_intake_staged_enabled: true },
     } as Awaited<ReturnType<IConfigService['getServerConfig']>>);
-    const presenter = new ReportIntakePresentationService(
-      f.repository,
-      f.client as unknown as Client,
-      config,
-      mock<IModerationQueueRepository>()
-    );
-    const service = new ReportIntakeHandoffService(
-      f.repository,
-      f.queue as unknown as IModerationQueueService,
-      f.client as unknown as Client,
-      f.intakeService as unknown as IReportIntakeService,
-      f.threads as unknown as IThreadManager,
-      presenter
-    );
+    const service = stagedHandoff(f, stagedPresenter(f, config));
     await service.publishOutcome(f.intake.id);
     expect(f.channel.send).toHaveBeenCalledTimes(1);
     const payload = JSON.stringify(f.channel.send.mock.calls[0]);
@@ -430,12 +413,7 @@ it.each([true, false])(
     const before = (await f.repository.findById(f.intake.id))!;
     await f.servers.updateSettings('guild', { report_intake_staged_enabled: false });
     const config = mock<IConfigService>();
-    const presenter = new ReportIntakePresentationService(
-      f.repository,
-      f.client as unknown as Client,
-      config,
-      mock<IModerationQueueRepository>()
-    );
+    const presenter = stagedPresenter(f, config);
     const render = jest.spyOn(presenter, 'presentClaim');
     const reconcile = jest.spyOn(presenter, 'reconcile');
     const claim = jest.spyOn(f.repository, 'claimPendingPresentation');
@@ -448,14 +426,7 @@ it.each([true, false])(
     expect((await f.repository.findById(f.intake.id))?.metadata).toEqual(before.metadata);
     reconcile.mockClear();
     config.getServerConfig.mockClear();
-    const service = new ReportIntakeHandoffService(
-      f.repository,
-      f.queue as unknown as IModerationQueueService,
-      f.client as unknown as Client,
-      f.intakeService as unknown as IReportIntakeService,
-      f.threads as unknown as IThreadManager,
-      presenter
-    );
+    const service = stagedHandoff(f, presenter);
     if (!delivered)
       f.queue.upsertReportIdentityReview.mockRejectedValue(new Error('Staff delivery unavailable'));
     await service.publishOutcome(f.intake.id);
@@ -566,20 +537,7 @@ it('keeps staff reconciliation claimable when the reporter thread is missing', a
       reporter_presentation: { threadMissing: true, nextDueAt: null },
     },
   });
-  const presenter = new ReportIntakePresentationService(
-    f.repository,
-    f.client as unknown as Client,
-    mock<IConfigService>(),
-    mock<IModerationQueueRepository>()
-  );
-  const configured = new ReportIntakeHandoffService(
-    f.repository,
-    f.queue as unknown as IModerationQueueService,
-    f.client as unknown as Client,
-    f.intakeService as unknown as IReportIntakeService,
-    f.threads as unknown as IThreadManager,
-    presenter
-  );
+  const configured = stagedHandoff(f);
   await configured.publishOutcome(f.intake.id);
   expect((await f.repository.findById(f.intake.id))!.metadata).toMatchObject({
     reporter_presentation: { nextDueAt: null, threadMissing: true },
