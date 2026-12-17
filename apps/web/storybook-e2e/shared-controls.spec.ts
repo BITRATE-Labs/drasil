@@ -195,3 +195,29 @@ test('the restriction chooser keeps enlarged findings and the review action in r
   await expect(details).toHaveCSS('outline-style', 'solid');
   await expect(details).toBeInViewport({ ratio: 1 });
 });
+
+test.describe('desktop pointer targets', () => {
+  test.use({ hasTouch: false, viewport: { width: 1440, height: 1000 } });
+
+  test('copy and theme buttons stay compact while evidence links keep a full row', async ({
+    page,
+  }) => {
+    await page.goto(story);
+    const copy = page.getByRole('button', { name: 'Copy member ID', exact: true });
+    const theme = page.getByRole('button', { name: 'Toggle light and dark mode' });
+    const sources = page.getByRole('navigation', { name: 'Evidence sources' });
+    await expect(sources).toBeVisible();
+    expect(await page.evaluate(() => matchMedia('(any-pointer: coarse)').matches)).toBe(false);
+
+    for (const control of [copy, theme]) {
+      await expect(control).toBeVisible();
+      expect(await control.boundingBox()).toMatchObject({ width: 32, height: 32 });
+    }
+    const links = sources.getByRole('link');
+    await expect(links.first()).toBeVisible();
+    for (const link of await links.all()) {
+      await expect(link).toHaveCSS('min-height', '44px');
+      expect((await link.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    }
+  });
+});
