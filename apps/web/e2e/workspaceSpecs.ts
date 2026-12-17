@@ -4,6 +4,7 @@ export const workspaceSpecs = [
   'workspace-access.spec.ts',
   'workspace-entrypoints.spec.ts',
   'server-selection.spec.ts',
+  'unified-inbox.spec.ts',
   'case-flow.spec.ts',
   'case-people.spec.ts',
   'case-rules.spec.ts',

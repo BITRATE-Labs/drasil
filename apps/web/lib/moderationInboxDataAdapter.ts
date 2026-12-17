@@ -389,6 +389,26 @@ export function reportQueueItemToInboxItem(
   });
 }
 
+function responseIssue(response: ReturnType<typeof readAutomaticModerationResponse>) {
+  if (!response || response.attention === 'resolved') return;
+  if (response.attention === 'acknowledged') return 'acknowledged';
+  // The member may still have access. Keep an explicit failed or uncertain kick ahead
+  // of follow-up errors, then use the same step priority as case reviews.
+  if (response.action === 'kick' && response.outcome === 'unknown') return 'kick_unknown';
+  const steps = response.failures.map(({ step }) => step);
+  if (steps.includes('role') || (response.action === 'restrict' && response.outcome === 'failed'))
+    return 'protection';
+  if (response.action === 'kick' && response.outcome === 'failed') return 'kick';
+  if (steps.includes('thread')) return 'contact';
+  if (
+    steps.includes('notification') ||
+    (response.action === 'notify' && response.outcome === 'failed')
+  )
+    return 'delivery';
+  if (steps.includes('persistence')) return 'record';
+  if (steps.includes('kick')) return 'kick';
+}
+
 export function parseModerationQueueRow(
   row: ModerationQueueRow,
   now = new Date()
@@ -488,6 +508,7 @@ export function parseModerationQueueRow(
           : `queue:${row.id}`,
     sourceMetadata: {
       identityReview: !row.attention_cleanup_pending && isIdentityReviewItem(row),
+      responseIssue: responseIssue(response),
       attentionCleanupPending: row.attention_cleanup_pending ?? false,
       subtype:
         row.item_type === 'quarantine_breach_attention'

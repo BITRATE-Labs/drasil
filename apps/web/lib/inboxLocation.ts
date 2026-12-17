@@ -7,9 +7,35 @@ import {
 } from './moderationInboxViewModel';
 
 export interface InboxLocation {
+  readonly from?: 'unified';
+  readonly start?: number;
   readonly controls: ModerationInboxViewControls;
   readonly selectedItemId: string | null;
   readonly trackedRequestId: string | null;
+}
+
+export function parseInboxStart(value: string | string[] | null | undefined): number {
+  if (typeof value !== 'string' || !/^\d{1,3}$/.test(value)) return 0;
+  const start = Number(value);
+  return start > 0 && start < 200 ? start : 0;
+}
+
+export function unifiedInboxHref(start: number): string {
+  const offset = parseInboxStart(String(start));
+  return offset ? `/admin/inbox?start=${offset}` : '/admin/inbox';
+}
+
+function setUnifiedOrigin(params: URLSearchParams, start = 0): void {
+  params.set('from', 'unified');
+  const offset = parseInboxStart(String(start));
+  if (offset) params.set('start', String(offset));
+}
+
+export function unifiedReviewHref(guildId: string, selected: string | null, start = 0): string {
+  const params = new URLSearchParams();
+  if (selected) params.set('selected', selected);
+  setUnifiedOrigin(params, start);
+  return `/admin/guild/${encodeURIComponent(guildId)}/inbox?${params}`;
 }
 
 export function fullRecordLink(detail: WorkspaceItemDetail): ModerationInboxLink | null {
@@ -42,7 +68,11 @@ export function parseInboxLocation(params: URLSearchParams): InboxLocation {
   const freshness = params.get('freshness');
   const sort = params.get('sort');
   const selectedItemId = params.get('selected') || null;
+  const unified = params.getAll('from').length === 1 && params.get('from') === 'unified';
+  const starts = params.getAll('start');
   return {
+    from: unified ? 'unified' : undefined,
+    start: unified && starts.length === 1 ? parseInboxStart(starts[0]) : undefined,
     controls: {
       kind: kind === 'all' ? kind : parsedKind.success ? parsedKind.data : preset.controls.kind,
       freshness:
@@ -68,6 +98,7 @@ export function serializeInboxLocation(location: InboxLocation): URLSearchParams
   const preset = moderationInboxSavedViews.find((view) =>
     isModerationInboxSavedViewActive(location.controls, view)
   );
+  if (location.from === 'unified') setUnifiedOrigin(params, location.start);
   if (preset) params.set('view', preset.id);
   params.set('kind', location.controls.kind);
   params.set('freshness', location.controls.freshness);
