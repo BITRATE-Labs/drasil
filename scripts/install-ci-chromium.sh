@@ -1,19 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# MCP and smoke use Desktop Chrome without a channel. A headed or channel
+# project would need a different binary and a matching launch check.
 probe() (
   cd apps/web
   node --input-type=module -e '
     import { chromium } from "@playwright/test";
-    const browser = await chromium.launch({ timeout: 15000 });
+    const browser = await chromium.launch();
     await browser.close();
   '
 )
 
-install=(npm exec --workspace apps/web -- playwright install --only-shell chromium)
+install=(npm exec --workspace apps/web -- playwright install --only-shell)
 case "$1" in
   mcp|smoke)
-    if "${install[@]}" && probe; then
+    if "${install[@]}" chromium && probe; then
       exit 0
     fi
     echo "::warning::Chromium setup failed. Retrying with Playwright system dependencies." >&2
@@ -28,5 +30,7 @@ if [ -f /etc/apt/apt-mirrors.txt ]; then
     's#https?://(azure|[[:alnum:]-]+\.ec2)\.archive\.ubuntu\.com/ubuntu([/[:space:]]|$)#https://archive.ubuntu.com/ubuntu\2#g' \
     /etc/apt/apt-mirrors.txt
 fi
-"${install[@]}" --with-deps
-probe
+"${install[@]}" --with-deps chromium
+if [[ "$1" == mcp || "$1" == smoke ]]; then
+  probe
+fi

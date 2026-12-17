@@ -24,8 +24,8 @@ test('functional CI checks require a successful Chromium launch and visual check
     ['smoke', 'missing', 0, 'shell probe full probe'],
     ['smoke', 'broken', 1, 'shell probe full probe'],
     ['mcp', 'failed-install', 7, 'shell probe full'],
-    ['workspace', 'ready', 0, 'full probe'],
-    ['visual', 'ready', 0, 'full probe'],
+    ['workspace', 'ready', 0, 'full'],
+    ['visual', 'ready', 0, 'full'],
     ['unknown', 'ready', 2, ''],
   ]) {
     const result = spawnSync('bash', ['-s', '--', lane], {
@@ -36,6 +36,7 @@ state=${state}
 repaired=false
 sudo() { :; }
 npm() {
+  [[ "$*" == *" --only-shell chromium" || "$*" == *" --only-shell --with-deps chromium" ]] || return 2
   if [[ "$*" != *--with-deps* ]]; then echo shell; return 0; fi
   echo full
   if [[ "$state" == failed-install ]]; then return 7; fi
