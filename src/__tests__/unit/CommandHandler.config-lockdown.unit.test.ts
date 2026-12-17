@@ -1,5 +1,19 @@
-import { ChannelType, MessageFlags } from 'discord.js';
-import { buildHandler } from './commandHandlerTestHarness';
+import { ChannelType, MessageFlags, type ChatInputCommandInteraction } from 'discord.js';
+import { adminGuild, buildHandler, commandReplies } from './commandHandlerTestHarness';
+
+function lockdownCommand(command: string, readers: Record<string, jest.Mock> = {}) {
+  return {
+    commandName: 'config',
+    user: { id: 'admin-1' },
+    guild: adminGuild(),
+    options: {
+      getSubcommandGroup: jest.fn().mockReturnValue('lockdown'),
+      getSubcommand: jest.fn().mockReturnValue(command),
+      ...readers,
+    },
+    ...commandReplies(),
+  } as unknown as ChatInputCommandInteraction;
+}
 
 describe('CommandHandler lockdown config commands (unit)', () => {
   it('defers /config lockdown view before loading settings', async () => {
@@ -10,28 +24,7 @@ describe('CommandHandler lockdown config commands (unit)', () => {
       },
     });
     const { handler, configService } = buildHandler({ getServerConfig });
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue({
-          permissions: {
-            has: jest.fn().mockReturnValue(true),
-          },
-        }),
-      },
-    } as any;
-    const interaction = {
-      commandName: 'config',
-      user: { id: 'admin-1' },
-      guild,
-      options: {
-        getSubcommandGroup: jest.fn().mockReturnValue('lockdown'),
-        getSubcommand: jest.fn().mockReturnValue('view'),
-      },
-      reply: jest.fn().mockResolvedValue(undefined),
-      deferReply: jest.fn().mockResolvedValue(undefined),
-      editReply: jest.fn().mockResolvedValue(undefined),
-    } as any;
+    const interaction = lockdownCommand('view');
 
     await handler.handleSlashCommand(interaction);
 
@@ -49,28 +42,7 @@ describe('CommandHandler lockdown config commands (unit)', () => {
 
   it('defers /config lockdown disable before saving settings', async () => {
     const { handler, configService } = buildHandler();
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue({
-          permissions: {
-            has: jest.fn().mockReturnValue(true),
-          },
-        }),
-      },
-    } as any;
-    const interaction = {
-      commandName: 'config',
-      user: { id: 'admin-1' },
-      guild,
-      options: {
-        getSubcommandGroup: jest.fn().mockReturnValue('lockdown'),
-        getSubcommand: jest.fn().mockReturnValue('disable'),
-      },
-      reply: jest.fn().mockResolvedValue(undefined),
-      deferReply: jest.fn().mockResolvedValue(undefined),
-      editReply: jest.fn().mockResolvedValue(undefined),
-    } as any;
+    const interaction = lockdownCommand('disable');
 
     await handler.handleSlashCommand(interaction);
 
@@ -95,31 +67,11 @@ describe('CommandHandler lockdown config commands (unit)', () => {
         settings: {},
       }),
     });
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue({
-          permissions: {
-            has: jest.fn().mockReturnValue(true),
-          },
-        }),
-      },
-    } as any;
-    const interaction = {
-      commandName: 'config',
-      user: { id: 'admin-1' },
-      guild,
-      options: {
-        getSubcommandGroup: jest.fn().mockReturnValue('lockdown'),
-        getSubcommand: jest.fn().mockReturnValue('allow-add'),
-        getChannel: jest
-          .fn()
-          .mockReturnValue({ id: 'media-channel-1', type: ChannelType.GuildMedia }),
-      },
-      reply: jest.fn().mockResolvedValue(undefined),
-      deferReply: jest.fn().mockResolvedValue(undefined),
-      editReply: jest.fn().mockResolvedValue(undefined),
-    } as any;
+    const interaction = lockdownCommand('allow-add', {
+      getChannel: jest
+        .fn()
+        .mockReturnValue({ id: 'media-channel-1', type: ChannelType.GuildMedia }),
+    });
 
     await handler.handleSlashCommand(interaction);
 
@@ -172,34 +124,12 @@ describe('CommandHandler lockdown config commands (unit)', () => {
       }),
     };
     const { handler } = buildHandler({ caseRoleLockdownService: lockdownService });
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue({
-          permissions: {
-            has: jest.fn().mockReturnValue(true),
-          },
-        }),
-      },
-    } as any;
-    const interaction = {
-      commandName: 'config',
-      user: { id: 'admin-1' },
-      guild,
-      options: {
-        getSubcommandGroup: jest.fn().mockReturnValue('lockdown'),
-        getSubcommand: jest.fn().mockReturnValue('apply'),
-        getBoolean: jest.fn().mockReturnValue(true),
-      },
-      reply: jest.fn().mockResolvedValue(undefined),
-      deferReply: jest.fn().mockResolvedValue(undefined),
-      editReply: jest.fn().mockResolvedValue(undefined),
-    } as any;
+    const interaction = lockdownCommand('apply', { getBoolean: jest.fn().mockReturnValue(true) });
 
     await handler.handleSlashCommand(interaction);
 
     expect(lockdownService.applyGuild).not.toHaveBeenCalled();
-    const content = interaction.editReply.mock.calls[0][0].content as string;
+    const content = (interaction.editReply as jest.Mock).mock.calls[0][0].content as string;
     expect(content).toContain('plan_required');
     expect(content).toContain('/operations/restrictions');
   });

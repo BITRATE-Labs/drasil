@@ -40,27 +40,39 @@ describe('MessageDeletionService (unit)', () => {
       ...overrides,
     }) as unknown as Message;
 
-  it('preserves evidence before deleting the source message', async () => {
-    const repository = new InMemoryDetectionEventsRepository();
-    const detection = await createDetection(repository);
-    const evidenceMessage = { id: 'evidence-message-1' } as Message;
-    const evidenceThread = {
-      send: jest.fn().mockResolvedValue(evidenceMessage),
-    };
+  function evidenceClient(outcome: string | Error) {
+    const send = jest.fn();
+    if (outcome instanceof Error) send.mockRejectedValue(outcome);
+    else send.mockResolvedValue({ id: outcome } as Message);
+    const evidenceThread = { send };
     const client = {
       channels: {
         fetch: jest.fn().mockResolvedValue(evidenceThread),
       },
     } as unknown as Client;
-    const sourceMessage = buildMessage();
+    return { client, evidenceThread };
+  }
+
+  function sourceDeletionInput(detectionEventId: string, sourceMessage: Message) {
+    return { detectionEventId, sourceMessage, evidenceThreadId: 'thread-1', action };
+  }
+
+  async function preserveSource(outcome: string | Error, overrides: Record<string, unknown> = {}) {
+    const repository = new InMemoryDetectionEventsRepository();
+    const detection = await createDetection(repository);
+    const { client, evidenceThread } = evidenceClient(outcome);
+    const sourceMessage = buildMessage(overrides);
     const service = new MessageDeletionService(client, repository);
 
-    const result = await service.preserveAndDeleteSourceMessage({
-      detectionEventId: detection.id,
-      sourceMessage,
-      evidenceThreadId: 'thread-1',
-      action,
-    });
+    const result = await service.preserveAndDeleteSourceMessage(
+      sourceDeletionInput(detection.id, sourceMessage)
+    );
+    return { repository, detection, evidenceThread, sourceMessage, result };
+  }
+
+  it('preserves evidence before deleting the source message', async () => {
+    const { repository, detection, evidenceThread, sourceMessage, result } =
+      await preserveSource('evidence-message-1');
 
     expect(result).toEqual({ attempted: true, deleted: true, evidencePreserved: true });
     expect(evidenceThread.send).toHaveBeenCalledTimes(1);
@@ -82,25 +94,10 @@ describe('MessageDeletionService (unit)', () => {
   });
 
   it('preserves and audits when Discord reports the source message is not deletable', async () => {
-    const repository = new InMemoryDetectionEventsRepository();
-    const detection = await createDetection(repository);
-    const evidenceThread = {
-      send: jest.fn().mockResolvedValue({ id: 'evidence-message-2' } as Message),
-    };
-    const client = {
-      channels: {
-        fetch: jest.fn().mockResolvedValue(evidenceThread),
-      },
-    } as unknown as Client;
-    const sourceMessage = buildMessage({ deletable: false });
-    const service = new MessageDeletionService(client, repository);
-
-    const result = await service.preserveAndDeleteSourceMessage({
-      detectionEventId: detection.id,
-      sourceMessage,
-      evidenceThreadId: 'thread-1',
-      action,
-    });
+    const { repository, detection, sourceMessage, result } = await preserveSource(
+      'evidence-message-2',
+      { deletable: false }
+    );
 
     expect(result).toMatchObject({
       attempted: true,
@@ -120,25 +117,9 @@ describe('MessageDeletionService (unit)', () => {
   });
 
   it('audits and skips deletion when evidence preservation fails', async () => {
-    const repository = new InMemoryDetectionEventsRepository();
-    const detection = await createDetection(repository);
-    const evidenceThread = {
-      send: jest.fn().mockRejectedValue(new Error('missing permissions')),
-    };
-    const client = {
-      channels: {
-        fetch: jest.fn().mockResolvedValue(evidenceThread),
-      },
-    } as unknown as Client;
-    const sourceMessage = buildMessage();
-    const service = new MessageDeletionService(client, repository);
-
-    const result = await service.preserveAndDeleteSourceMessage({
-      detectionEventId: detection.id,
-      sourceMessage,
-      evidenceThreadId: 'thread-1',
-      action,
-    });
+    const { repository, detection, sourceMessage, result } = await preserveSource(
+      new Error('missing permissions')
+    );
 
     expect(result).toMatchObject({
       attempted: true,
@@ -159,24 +140,8 @@ describe('MessageDeletionService (unit)', () => {
   });
 
   it('caps preserved evidence content to Discord message limits', async () => {
-    const repository = new InMemoryDetectionEventsRepository();
-    const detection = await createDetection(repository);
-    const evidenceThread = {
-      send: jest.fn().mockResolvedValue({ id: 'evidence-message-3' } as Message),
-    };
-    const client = {
-      channels: {
-        fetch: jest.fn().mockResolvedValue(evidenceThread),
-      },
-    } as unknown as Client;
-    const sourceMessage = buildMessage({ content: `https://scam.example ${'x'.repeat(5000)}` });
-    const service = new MessageDeletionService(client, repository);
-
-    await service.preserveAndDeleteSourceMessage({
-      detectionEventId: detection.id,
-      sourceMessage,
-      evidenceThreadId: 'thread-1',
-      action,
+    const { evidenceThread, sourceMessage } = await preserveSource('evidence-message-3', {
+      content: `https://scam.example ${'x'.repeat(5000)}`,
     });
 
     const sendPayload = evidenceThread.send.mock.calls[0][0];
@@ -189,14 +154,7 @@ describe('MessageDeletionService (unit)', () => {
   it('uses server report image limits when preserving source evidence', async () => {
     const repository = new InMemoryDetectionEventsRepository();
     const detection = await createDetection(repository);
-    const evidenceThread = {
-      send: jest.fn().mockResolvedValue({ id: 'evidence-message-4' } as Message),
-    };
-    const client = {
-      channels: {
-        fetch: jest.fn().mockResolvedValue(evidenceThread),
-      },
-    } as unknown as Client;
+    const { client, evidenceThread } = evidenceClient('evidence-message-4');
     const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({
       ok: true,
       arrayBuffer: async () => new ArrayBuffer(0),
@@ -219,10 +177,7 @@ describe('MessageDeletionService (unit)', () => {
     const service = new MessageDeletionService(client, repository);
 
     await service.preserveAndDeleteSourceMessage({
-      detectionEventId: detection.id,
-      sourceMessage,
-      evidenceThreadId: 'thread-1',
-      action,
+      ...sourceDeletionInput(detection.id, sourceMessage),
       settings: { report_ai_max_images: 0 },
     });
 

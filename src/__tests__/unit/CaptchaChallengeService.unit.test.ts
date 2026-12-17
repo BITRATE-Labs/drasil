@@ -179,6 +179,24 @@ function createHarness(settings: Record<string, unknown> = { captcha_mode: 'manu
   };
 }
 
+function passedChallengeInput() {
+  return {
+    challengeId: 'challenge-1',
+    expectedCaseRevision: 2,
+    generation: 1,
+    targetUserId: 'user-1',
+    verificationEventId: 'case-1',
+  };
+}
+function reviewedBypass() {
+  return {
+    verificationEventId: 'case-1',
+    moderatorId: 'moderator-1',
+    reason: 'Reviewed manually',
+    expectedChallengeId: 'challenge-1',
+    expectedGeneration: 1,
+  };
+}
 describe('CaptchaChallengeService', () => {
   const originalPublicUrl = process.env.DRASIL_WEB_PUBLIC_URL;
 
@@ -637,30 +655,18 @@ describe('CaptchaChallengeService', () => {
       buildCase({ status: VerificationStatus.VERIFIED })
     );
 
-    await expect(
-      service.bypassChallenge({
-        verificationEventId: 'case-1',
-        moderatorId: 'moderator-1',
-        reason: 'Reviewed manually',
-        expectedChallengeId: 'challenge-1',
-        expectedGeneration: 1,
-      })
-    ).rejects.toThrow('Only pending standard cases');
+    await expect(service.bypassChallenge(reviewedBypass())).rejects.toThrow(
+      'Only pending standard cases'
+    );
   });
 
   it('rejects a bypass submitted for an earlier challenge generation', async () => {
     const { challenges, service } = createHarness();
     challenges.findByCaseId.mockResolvedValue(buildChallenge({ generation: 2 }));
 
-    await expect(
-      service.bypassChallenge({
-        verificationEventId: 'case-1',
-        moderatorId: 'moderator-1',
-        reason: 'Reviewed manually',
-        expectedChallengeId: 'challenge-1',
-        expectedGeneration: 1,
-      })
-    ).rejects.toThrow('The security check changed before it could be bypassed.');
+    await expect(service.bypassChallenge(reviewedBypass())).rejects.toThrow(
+      'The security check changed before it could be bypassed.'
+    );
 
     expect(challenges.bypass).not.toHaveBeenCalled();
   });
@@ -669,13 +675,7 @@ describe('CaptchaChallengeService', () => {
     const { challenges, moderationActionRequests, service } = createHarness();
     challenges.findByCaseId.mockResolvedValue(buildChallenge());
 
-    await service.bypassChallenge({
-      verificationEventId: 'case-1',
-      moderatorId: 'moderator-1',
-      reason: 'Reviewed manually',
-      expectedChallengeId: 'challenge-1',
-      expectedGeneration: 1,
-    });
+    await service.bypassChallenge(reviewedBypass());
 
     expect(moderationActionRequests.enqueue).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -882,74 +882,33 @@ describe('CaptchaChallengeService', () => {
       buildChallenge({ status: CaptchaChallengeStatus.PASSED })
     );
 
-    await expect(
-      service.evaluatePassedChallenge({
-        challengeId: 'challenge-1',
-        expectedCaseRevision: 2,
-        generation: 1,
-        targetUserId: 'user-1',
-        verificationEventId: 'case-1',
-      })
-    ).resolves.toEqual({ status: 'evidence_only' });
-  });
-
-  it('allows an unchanged automatic join-only challenge to resolve', async () => {
-    const { challenges, detectionEvents, service } = createHarness({
-      captcha_mode: 'suspicious_join',
-      captcha_pass_action: 'verify_join_only',
+    await expect(service.evaluatePassedChallenge(passedChallengeInput())).resolves.toEqual({
+      status: 'evidence_only',
     });
-    challenges.findById.mockResolvedValue(
-      buildChallenge({
-        pass_effect: CaptchaChallengePassEffect.VERIFY_JOIN_ONLY,
-        request_source: CaptchaChallengeRequestSource.AUTOMATIC_SUSPICIOUS_JOIN,
-        status: CaptchaChallengeStatus.PASSED,
-      })
-    );
-    detectionEvents.findByVerificationEventId.mockResolvedValue([
-      { detection_type: DetectionType.NEW_ACCOUNT } as any,
-    ]);
-
-    await expect(
-      service.evaluatePassedChallenge({
-        challengeId: 'challenge-1',
-        expectedCaseRevision: 2,
-        generation: 1,
-        targetUserId: 'user-1',
-        verificationEventId: 'case-1',
-      })
-    ).resolves.toEqual({ status: 'eligible' });
   });
 
-  it('holds a previously passed automatic challenge after CAPTCHA is disabled', async () => {
-    const { challenges, detectionEvents, service } = createHarness({
-      captcha_mode: 'off',
-      captcha_pass_action: 'verify_join_only',
-    });
-    challenges.findById.mockResolvedValue(
-      buildChallenge({
-        pass_effect: CaptchaChallengePassEffect.VERIFY_JOIN_ONLY,
-        request_source: CaptchaChallengeRequestSource.AUTOMATIC_SUSPICIOUS_JOIN,
-        status: CaptchaChallengeStatus.PASSED,
-      })
-    );
-    detectionEvents.findByVerificationEventId.mockResolvedValue([
-      { detection_type: DetectionType.NEW_ACCOUNT } as any,
-    ]);
-
-    await expect(
-      service.evaluatePassedChallenge({
-        challengeId: 'challenge-1',
-        expectedCaseRevision: 2,
-        generation: 1,
-        targetUserId: 'user-1',
-        verificationEventId: 'case-1',
-      })
-    ).resolves.toEqual({ status: 'held', reason: 'policy_changed' });
-  });
-
-  it('holds automatic resolution when another pending case exists', async () => {
+  it.each([
+    {
+      title: 'allows an unchanged automatic join-only challenge to resolve',
+      mode: 'suspicious_join',
+      otherPending: false,
+      expected: { status: 'eligible' },
+    },
+    {
+      title: 'holds a previously passed automatic challenge after CAPTCHA is disabled',
+      mode: 'off',
+      otherPending: false,
+      expected: { status: 'held', reason: 'policy_changed' },
+    },
+    {
+      title: 'holds automatic resolution when another pending case exists',
+      mode: 'suspicious_join',
+      otherPending: true,
+      expected: { status: 'held', reason: 'other_pending_case' },
+    },
+  ])('$title', async ({ mode, otherPending, expected }) => {
     const { challenges, detectionEvents, service, verificationEvents } = createHarness({
-      captcha_mode: 'suspicious_join',
+      captcha_mode: mode,
       captcha_pass_action: 'verify_join_only',
     });
     challenges.findById.mockResolvedValue(
@@ -962,19 +921,14 @@ describe('CaptchaChallengeService', () => {
     detectionEvents.findByVerificationEventId.mockResolvedValue([
       { detection_type: DetectionType.NEW_ACCOUNT } as any,
     ]);
-    verificationEvents.findByUserAndServer.mockResolvedValue([
-      buildCase(),
-      buildCase({ id: 'case-2' }),
-    ]);
-
-    await expect(
-      service.evaluatePassedChallenge({
-        challengeId: 'challenge-1',
-        expectedCaseRevision: 2,
-        generation: 1,
-        targetUserId: 'user-1',
-        verificationEventId: 'case-1',
-      })
-    ).resolves.toEqual({ status: 'held', reason: 'other_pending_case' });
+    if (otherPending) {
+      verificationEvents.findByUserAndServer.mockResolvedValue([
+        buildCase(),
+        buildCase({ id: 'case-2' }),
+      ]);
+    }
+    await expect(service.evaluatePassedChallenge(passedChallengeInput())).resolves.toEqual(
+      expected
+    );
   });
 });

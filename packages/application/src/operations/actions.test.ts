@@ -1,15 +1,19 @@
+import { userActionContext } from '../../testing/userActionContext';
 import { fixture } from './restrictionExecutionTestData';
 import type { OperationCommand } from './commands';
 import { createOperationsActions, type OperationsActions } from './actions';
 import type { OperationsDependencies } from './ports';
 import type { ActionContext } from '../context';
 
-const context: ActionContext = {
-  guildId: 'guild',
-  requestId: 'request',
+const context: ActionContext = userActionContext({
+  userId: 'staff',
   source: 'discord_interaction',
-  actor: { kind: 'user', userId: 'staff' },
-};
+});
+
+function integrityAudit(): OperationCommand {
+  return { kind: 'audit_integrity', scope: 'all', days: 30, limit: 50, userId: null };
+}
+
 function arrange(): {
   actions: OperationsActions;
   queue: string[];
@@ -175,13 +179,7 @@ test('queue_clear_is_guild_scoped', async () => {
 test('audit_preview_has_no_repair_effects', async () => {
   const h = arrange();
   await h.actions.execute(context, { kind: 'audit_case_role_lockdown' });
-  await h.actions.execute(context, {
-    kind: 'audit_integrity',
-    scope: 'all',
-    days: 30,
-    limit: 50,
-    userId: null,
-  });
+  await h.actions.execute(context, integrityAudit());
   expect(h.repairCallsDuringPreview).toBe(0);
   await h.actions.execute(context, {
     kind: 'apply_case_role_lockdown',
@@ -212,27 +210,12 @@ test('execution intent alone never proves confirmation and fresh authority stays
     })
   ).toEqual({ kind: 'denied', code: 'confirmation_required' });
   h.setPermissions(1n << 40n);
-  expect(
-    await h.actions.execute(context, {
-      kind: 'audit_integrity',
-      scope: 'all',
-      days: 30,
-      limit: 50,
-      userId: null,
-    })
-  ).toEqual({ kind: 'denied', code: 'permission_denied' });
+  expect(await h.actions.execute(context, integrityAudit())).toEqual({
+    kind: 'denied',
+    code: 'permission_denied',
+  });
   h.setPermissions(1n << 5n);
-  expect(
-    (
-      await h.actions.execute(context, {
-        kind: 'audit_integrity',
-        scope: 'all',
-        days: 30,
-        limit: 50,
-        userId: null,
-      })
-    ).kind
-  ).toBe('outcome');
+  expect((await h.actions.execute(context, integrityAudit())).kind).toBe('outcome');
   expect(
     (
       await h.actions.execute(

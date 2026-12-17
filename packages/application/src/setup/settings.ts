@@ -824,12 +824,10 @@ export interface CaptchaProviderConfiguration {
   readonly expectedHostname: string | undefined;
   readonly publicUrl: string | undefined;
 }
-export function setupCaptchaProviderIssues(configuration: CaptchaProviderConfiguration): string[] {
+
+function publicUrlIssues(configuration: CaptchaProviderConfiguration): string[] {
   const issues: string[] = [];
-  if (!configuration.siteKeyConfigured) issues.push('NEXT_PUBLIC_TURNSTILE_SITE_KEY');
-  if (!configuration.secretKeyConfigured) issues.push('TURNSTILE_SECRET_KEY');
-  if (!configuration.expectedHostname) issues.push('TURNSTILE_EXPECTED_HOSTNAME');
-  if (!configuration.bindingSecretConfigured) issues.push('DRASIL_CAPTCHA_BINDING_SECRET');
+
   if (!configuration.publicUrl) return [...issues, 'NEXT_PUBLIC_APP_URL or DRASIL_WEB_PUBLIC_URL'];
   try {
     const url = new URL(configuration.publicUrl);
@@ -846,6 +844,16 @@ export function setupCaptchaProviderIssues(configuration: CaptchaProviderConfigu
     issues.push('public web URL must be a valid URL');
   }
   return issues;
+}
+
+export function setupCaptchaProviderIssues(configuration: CaptchaProviderConfiguration): string[] {
+  const issues: string[] = [];
+  if (!configuration.siteKeyConfigured) issues.push('NEXT_PUBLIC_TURNSTILE_SITE_KEY');
+  if (!configuration.secretKeyConfigured) issues.push('TURNSTILE_SECRET_KEY');
+  if (!configuration.expectedHostname) issues.push('TURNSTILE_EXPECTED_HOSTNAME');
+  if (!configuration.bindingSecretConfigured) issues.push('DRASIL_CAPTCHA_BINDING_SECRET');
+
+  return [...issues, ...publicUrlIssues(configuration)];
 }
 
 export interface CaptchaMethodReadiness extends CaptchaProviderConfiguration {

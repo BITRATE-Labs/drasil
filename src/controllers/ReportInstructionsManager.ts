@@ -43,6 +43,20 @@ interface ReportInstructionsResult {
   messageId: string;
 }
 
+function previousPanelForCleanup(
+  existingChannelId: string | null,
+  existingMessageId: string | null | undefined,
+  messageId: string,
+  movedOrReposted: boolean
+): { channelId: string; messageId: string } | null {
+  return movedOrReposted &&
+    existingChannelId &&
+    existingMessageId &&
+    existingMessageId !== messageId
+    ? { channelId: existingChannelId, messageId: existingMessageId }
+    : null;
+}
+
 export class ReportInstructionsError extends Error {}
 
 export class ReportInstructionsRollbackRequiredError extends ReportInstructionsError {
@@ -120,6 +134,35 @@ export class ReportInstructionsManager {
     );
   }
 
+  private async publishOrUpdatePanel(
+    guildId: string,
+    targetChannel: TextChannel,
+    options: ReportInstructionsOptions,
+    existingMessageId: string | null | undefined,
+    repost: boolean,
+    messagePayload: ReturnType<ReportInstructionsManager['buildReportInstructionsMessagePayload']>
+  ): Promise<ReportInstructionsResult & { createdMessage: Message | null }> {
+    if (!repost) {
+      const existingMessage = existingMessageId
+        ? await this.fetchReportInstructionsMessage(targetChannel, existingMessageId)
+        : await this.findExistingReportInstructionsMessage(targetChannel, options.repost === true);
+      if (existingMessage) {
+        await existingMessage.edit(messagePayload);
+        return { action: 'updated', messageId: existingMessage.id, createdMessage: null };
+      }
+    }
+    const createdMessage = await this.publishReportInstructionsMessage(
+      guildId,
+      targetChannel,
+      options
+    );
+    return {
+      createdMessage,
+      messageId: createdMessage.id,
+      action: repost ? 'reposted' : existingMessageId ? 'recreated' : 'sent',
+    };
+  }
+
   private async upsertReportInstructionsMessageExclusive(
     guildId: string,
     targetChannel: TextChannel,
@@ -147,9 +190,6 @@ export class ReportInstructionsManager {
       targetChannel.id,
       options
     );
-    let messageId: string;
-    let createdMessage: Message | null = null;
-    let action: ReportInstructionsResult['action'] = 'sent';
     const movedChannels = existingChannelId !== targetChannel.id;
     const repost = options.repost && !hadPendingCleanup && matchesExpectedPanel;
 
@@ -164,54 +204,14 @@ export class ReportInstructionsManager {
       }
     }
 
-    if (repost) {
-      const sentMessage = await this.publishReportInstructionsMessage(
-        guildId,
-        targetChannel,
-        options
-      );
-      createdMessage = sentMessage;
-      messageId = sentMessage.id;
-      action = 'reposted';
-    } else if (existingChannelId === targetChannel.id && existingMessageId) {
-      const existingMessage = await this.fetchReportInstructionsMessage(
-        targetChannel,
-        existingMessageId
-      );
-
-      if (existingMessage) {
-        await existingMessage.edit(messagePayload);
-        messageId = existingMessage.id;
-        action = 'updated';
-      } else {
-        const sentMessage = await this.publishReportInstructionsMessage(
-          guildId,
-          targetChannel,
-          options
-        );
-        createdMessage = sentMessage;
-        messageId = sentMessage.id;
-        action = 'recreated';
-      }
-    } else {
-      const existingMessage = await this.findExistingReportInstructionsMessage(
-        targetChannel,
-        options.repost === true
-      );
-      if (existingMessage) {
-        await existingMessage.edit(messagePayload);
-        messageId = existingMessage.id;
-        action = 'updated';
-      } else {
-        const sentMessage = await this.publishReportInstructionsMessage(
-          guildId,
-          targetChannel,
-          options
-        );
-        createdMessage = sentMessage;
-        messageId = sentMessage.id;
-      }
-    }
+    const { messageId, createdMessage, action } = await this.publishOrUpdatePanel(
+      guildId,
+      targetChannel,
+      options,
+      existingChannelId === targetChannel.id ? existingMessageId : null,
+      Boolean(repost),
+      messagePayload
+    );
 
     const settingsPatch: Partial<ServerSettings> = {
       [REPORT_INSTRUCTIONS_CHANNEL_ID_SETTING_KEY]: targetChannel.id,
@@ -221,13 +221,12 @@ export class ReportInstructionsManager {
     if (createdMessage || options.repost) {
       settingsPatch[REPORT_INSTRUCTIONS_PENDING_PUBLICATION_SETTING_KEY] = null;
     }
-    const cleanupTarget =
-      (movedChannels || repost) &&
-      existingChannelId &&
-      existingMessageId &&
-      existingMessageId !== messageId
-        ? { channelId: existingChannelId, messageId: existingMessageId }
-        : null;
+    const cleanupTarget = previousPanelForCleanup(
+      existingChannelId,
+      existingMessageId,
+      messageId,
+      movedChannels || Boolean(repost)
+    );
     if (cleanupTarget) {
       settingsPatch[REPORT_INSTRUCTIONS_CLEANUP_CHANNEL_ID_SETTING_KEY] = cleanupTarget.channelId;
       settingsPatch[REPORT_INSTRUCTIONS_CLEANUP_MESSAGE_ID_SETTING_KEY] = cleanupTarget.messageId;

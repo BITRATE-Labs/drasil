@@ -1,3 +1,4 @@
+import { workspaceOwner } from './workspaceAccessFixtures';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createModerationAttentionDataAdapter } from './moderationAttentionDataAdapter';
 import { createModerationWorkspaceDataAdapter } from './moderationWorkspaceDataAdapter';
@@ -6,14 +7,7 @@ vi.mock('./setupDataAdapter', () => ({ getPostgresPool: () => db }));
 vi.mock('./reportQueueDataAdapter', () => ({
   createReportQueueDataAdapter: () => ({ canOpenSubmittedReportCase: () => true }),
 }));
-const actor = {
-  guildId: 'guild-1',
-  userId: 'admin',
-  present: true,
-  owner: true,
-  permissions: '8',
-  roleIds: [],
-};
+const actor = workspaceOwner();
 const row = {
   id: 'attention',
   server_id: 'guild-1',

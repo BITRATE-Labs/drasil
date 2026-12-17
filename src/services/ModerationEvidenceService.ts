@@ -5,10 +5,12 @@ import { GuildMember } from 'discord.js';
 import { TYPES } from '../di/symbols';
 import { IDetectionEventsRepository } from '../repositories/DetectionEventsRepository';
 import { IMessageContextRepository } from '../repositories/MessageContextRepository';
-import { DetectionEvent, MessageContext } from '../repositories/types';
+import { DetectionEvent, MessageContext, type VerificationEvent } from '../repositories/types';
 import { IGPTService, ProfileImageDescription } from './GPTService';
+
 const PROFILE_IMAGE_HASH_MAX_BYTES = 3 * 1024 * 1024;
 const PROFILE_IMAGE_HASH_TIMEOUT_MS = 5000;
+
 export interface ProfileAssetSnapshot {
   avatar_url?: string;
   avatar_hash?: string;
@@ -32,6 +34,7 @@ export interface ModerationEvidenceSnapshot {
   recent_messages: MessageContext[];
   unavailable_sources: string[];
 }
+
 export interface StoredMessageReference {
   message_id: string;
   channel_id: string | null;
@@ -39,6 +42,7 @@ export interface StoredMessageReference {
   observed_at: Date;
   expires_at: Date;
 }
+
 export interface StoredModerationEvidenceSnapshot extends Omit<
   ModerationEvidenceSnapshot,
   'recent_messages'
@@ -80,6 +84,60 @@ export class ModerationEvidenceService {
     private readonly verificationEvents?: IVerificationEventRepository
   ) {}
 
+  private detectionDescription(
+    history: DetectionEvent[],
+    assets: ProfileAssetSnapshot | null
+  ): ProfileImageDescription | null {
+    for (const event of history) {
+      const metadata = event.metadata as Record<string, unknown> | null;
+      const stored = metadata?.moderation_evidence as ModerationEvidenceSnapshot | undefined;
+      if (stored?.profile_image_description && this.matchingAssets(assets, stored.profile_assets)) {
+        return stored.profile_image_description;
+      }
+    }
+    return null;
+  }
+
+  private caseDescription(
+    cases: VerificationEvent[],
+    assets: ProfileAssetSnapshot | null
+  ): ProfileImageDescription | null {
+    for (const event of cases) {
+      const stored = (event.metadata as Record<string, unknown> | null)
+        ?.profile_image_description as Record<string, unknown> | undefined;
+      if (
+        stored &&
+        this.matchingAssets(
+          assets,
+          (event.metadata as Record<string, unknown> | null)?.profile_assets as
+            ProfileAssetSnapshot | undefined
+        ) &&
+        typeof stored.summary === 'string' &&
+        typeof stored.analyzed_image_count === 'number' &&
+        typeof stored.model === 'string' &&
+        typeof stored.prompt_version === 'string' &&
+        typeof stored.is_fallback === 'boolean'
+      ) {
+        return {
+          summary: stored.summary,
+          analyzedImageCount: stored.analyzed_image_count,
+          model: stored.model,
+          promptVersion: stored.prompt_version,
+          isFallback: stored.is_fallback,
+        };
+      }
+    }
+    return null;
+  }
+
+  private incompleteHashes(assets: ProfileAssetSnapshot | null): boolean {
+    return Boolean(
+      assets &&
+      ((assets.avatar_url && !assets.avatar_byte_sha256) ||
+        (assets.banner_url && !assets.banner_byte_sha256))
+    );
+  }
+
   public async capture(input: {
     guildId: string;
     userId: string;
@@ -119,54 +177,16 @@ export class ModerationEvidenceService {
           )
         : (unavailable.push('recent_messages'), []),
     ]);
-    let description: ProfileImageDescription | null = null;
-    for (const event of history) {
-      const metadata = event.metadata as Record<string, unknown> | null;
-      const stored = metadata?.moderation_evidence as ModerationEvidenceSnapshot | undefined;
-      if (stored?.profile_image_description && this.matchingAssets(assets, stored.profile_assets)) {
-        description = stored.profile_image_description;
-        break;
-      }
-    }
+    let description = this.detectionDescription(history, assets);
     if (!description && verificationEvents) {
       const cases = await optionalSource(
         'profile_image_description',
         () => verificationEvents.findByUserAndServer(input.userId, input.guildId),
         []
       );
-      for (const event of cases) {
-        const stored = (event.metadata as Record<string, unknown> | null)
-          ?.profile_image_description as Record<string, unknown> | undefined;
-        if (
-          stored &&
-          this.matchingAssets(
-            assets,
-            (event.metadata as Record<string, unknown> | null)?.profile_assets as
-              ProfileAssetSnapshot | undefined
-          ) &&
-          typeof stored.summary === 'string' &&
-          typeof stored.analyzed_image_count === 'number' &&
-          typeof stored.model === 'string' &&
-          typeof stored.prompt_version === 'string' &&
-          typeof stored.is_fallback === 'boolean'
-        ) {
-          description = {
-            summary: stored.summary,
-            analyzedImageCount: stored.analyzed_image_count,
-            model: stored.model,
-            promptVersion: stored.prompt_version,
-            isFallback: stored.is_fallback,
-          };
-          break;
-        }
-      }
+      description = this.caseDescription(cases, assets);
     }
-    if (
-      assets &&
-      ((assets.avatar_url && !assets.avatar_byte_sha256) ||
-        (assets.banner_url && !assets.banner_byte_sha256))
-    )
-      unavailable.push('profile_asset_hashes');
+    if (this.incompleteHashes(assets)) unavailable.push('profile_asset_hashes');
     if (!description && input.describeImages && member && assets) {
       description = await optionalSource(
         'profile_image_description',
@@ -192,6 +212,7 @@ export class ModerationEvidenceService {
       unavailable_sources: unavailable,
     };
   }
+
   private matchingAssets(
     current: ProfileAssetSnapshot | null,
     stored?: ProfileAssetSnapshot | null

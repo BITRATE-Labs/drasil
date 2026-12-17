@@ -2,7 +2,7 @@ import { ActionDeniedError } from '../results';
 import { approvedResetDelivery } from '../setup/resolution';
 import { validateReportCaseTerminal } from '../reports/terminal';
 import { createHash, randomBytes } from 'node:crypto';
-import { workflowDefinitions, type HumanCommand } from './commands';
+import { workflowDefinitions, type HumanCommand, type WorkflowDefinition } from './commands';
 import { confirmationRequirement } from './confirmationPolicy';
 import type { DelegatedAccess } from './access';
 import { settingsSectionSchemas, type SetupServerRecord } from '../setup/settings';
@@ -16,28 +16,27 @@ import type {
   IntentInvocation,
   IntentRecord,
   IntentResolver,
+  IntentResolution,
   IntentStore,
   ResolvedIntent,
-  IntentPreconditions,
   AuthorizedDelivery,
 } from './types';
 
-export class IntentError extends Error {
-  constructor(
-    readonly code: string,
-    readonly retryAfterSeconds?: number
-  ) {
-    super(code);
-    this.name = 'IntentError';
-  }
-}
-/** Admission budget for exact human-visible summaries shared by every approval surface. */
-export const INTENT_SUMMARY_BYTES = 16_384;
-export function assertIntentSummary(summary: string): void {
-  if (!summary.trim()) throw new IntentError('summary_required');
-  if (Buffer.byteLength(JSON.stringify(summary), 'utf8') > INTENT_SUMMARY_BYTES)
-    throw new IntentError('summary_too_large');
-}
+import {
+  IntentError,
+  assertIntentSummary,
+  assertIntentBinding,
+  boundPreviewExpiry,
+  validateSetupBinding,
+} from './intentPreconditions';
+
+export {
+  INTENT_SUMMARY_BYTES,
+  IntentError,
+  assertIntentSummary,
+  assertIntentBinding,
+} from './intentPreconditions';
+
 function canonical(value: unknown): string {
   if (value === null) return 'null';
   if (value instanceof Date) return JSON.stringify(value.toISOString());
@@ -79,18 +78,7 @@ export function setupFingerprintState(record: SetupServerRecord): unknown {
     },
   };
 }
-export function assertIntentBinding(
-  principal: DelegatedPrincipal,
-  intent: Pick<IntentRecord, 'userId' | 'clientId' | 'connectionId' | 'grantVersion'>
-): void {
-  if (
-    principal.userId !== intent.userId ||
-    principal.clientId !== intent.clientId ||
-    principal.connectionId !== intent.connectionId ||
-    principal.grantVersion !== intent.grantVersion
-  )
-    throw new IntentError('binding_mismatch');
-}
+
 export function encodeIntentDelivery(intent: IntentRecord): IntentDelivery {
   if (intent.authorizedDelivery.kind === 'report_case_terminal') {
     validateReportCaseTerminal(intent, intent.authorizedDelivery.outcome);
@@ -125,37 +113,41 @@ export function encodeIntentDelivery(intent: IntentRecord): IntentDelivery {
   return delivery;
 }
 
-function boundPreviewExpiry(command: HumanCommand, precondition: IntentPreconditions): Date | null {
-  switch (command.kind) {
-    case 'execute_case_message_deletion':
-    case 'ban_case_user_with_message_cleanup':
-      if (
-        precondition.kind !== 'cleanup_preview' ||
-        precondition.jobId !== command.jobId ||
-        precondition.jobId !== command.previewReference.jobId ||
-        precondition.generation !== command.previewReference.generation
-      )
-        throw new IntentError('preview_required');
-      return precondition.expiresAt;
-    case 'quarantine_compromised_account':
-      if (
-        precondition.kind !== 'quarantine_preview' ||
-        precondition.requestId !== command.previewReference.requestId ||
-        !precondition.fingerprint
-      )
-        throw new IntentError('preview_required');
-      return precondition.expiresAt;
-    case 'review_uncertain_report_ban':
-      if (
-        precondition.kind !== 'report_ban_review' ||
-        precondition.operationId !== command.operationId ||
-        precondition.reviewReference !== command.reviewReference
-      )
-        throw new IntentError('preview_required');
-      return precondition.expiresAt;
-    default:
-      return null;
+function authorizeDelivery(
+  workflow: WorkflowDefinition,
+  command: HumanCommand,
+  principal: DelegatedPrincipal,
+  resolution: IntentResolution
+): AuthorizedDelivery {
+  if (resolution.delivery.kind === 'report_case_terminal')
+    validateReportCaseTerminal(
+      { workflowId: workflow.id, command, userId: principal.userId },
+      resolution.delivery.outcome
+    );
+  if (
+    resolution.delivery.kind !== 'report_case_terminal' &&
+    resolution.delivery.kind !== workflow.delivery
+  )
+    throw new IntentError('delivery_mismatch');
+  const delivery =
+    resolution.delivery.kind !== 'queued'
+      ? resolution.delivery
+      : ((): AuthorizedDelivery => {
+          const command = queuedCommandSchema.parse(resolution.delivery.command);
+          return { kind: 'queued' as const, command, commandDigest: canonicalDigest(command) };
+        })();
+  if (delivery.kind === 'queued') {
+    const matches =
+      command.kind === 'open_submitted_report_case'
+        ? delivery.command.kind === 'open_case_from_observed_detection' &&
+          delivery.command.reportId === command.reportId &&
+          delivery.command.origin === undefined
+        : command.kind === 'reset_heuristics'
+          ? approvedResetDelivery(command, delivery.command, resolution.preconditions)
+          : delivery.commandDigest === canonicalDigest(command);
+    if (!matches) throw new IntentError('delivery_mismatch');
   }
+  return delivery;
 }
 
 export interface IntentService {
@@ -215,48 +207,10 @@ export function createIntentService(deps: {
     const command = workflow.parseCommand(invocation.input, resolution.bindings);
     const access = await deps.access.authorizeWorkflow(principal, invocation.guildId, command);
     if (access.kind === 'denied') throw new IntentError(access.reason);
-    if (resolution.delivery.kind === 'report_case_terminal')
-      validateReportCaseTerminal(
-        { workflowId: workflow.id, command, userId: principal.userId },
-        resolution.delivery.outcome
-      );
-    if (
-      resolution.delivery.kind !== 'report_case_terminal' &&
-      resolution.delivery.kind !== workflow.delivery
-    )
-      throw new IntentError('delivery_mismatch');
-    const delivery =
-      resolution.delivery.kind !== 'queued'
-        ? resolution.delivery
-        : ((): AuthorizedDelivery => {
-            const command = queuedCommandSchema.parse(resolution.delivery.command);
-            return { kind: 'queued' as const, command, commandDigest: canonicalDigest(command) };
-          })();
-    if (delivery.kind === 'queued') {
-      const matches =
-        command.kind === 'open_submitted_report_case'
-          ? delivery.command.kind === 'open_case_from_observed_detection' &&
-            delivery.command.reportId === command.reportId &&
-            delivery.command.origin === undefined
-          : command.kind === 'reset_heuristics'
-            ? approvedResetDelivery(command, delivery.command, resolution.preconditions)
-            : delivery.commandDigest === canonicalDigest(command);
-      if (!matches) throw new IntentError('delivery_mismatch');
-    }
-    if (
-      workflow.confirmationRule === 'exact_settings_diff' &&
-      resolution.preconditions.kind !== 'setup' &&
-      !(
-        command.kind === 'apply_case_role_lockdown' &&
-        resolution.preconditions.kind === 'restriction_plan'
-      )
-    )
-      throw new IntentError('setup_state_required');
-    if (
-      resolution.preconditions.kind === 'setup' &&
-      resolution.preconditions.approvedState.guild_id !== invocation.guildId
-    )
-      throw new IntentError('binding_mismatch');
+
+    const delivery = authorizeDelivery(workflow, command, principal, resolution);
+    validateSetupBinding(workflow, command, invocation, resolution);
+
     const boundExpiry = boundPreviewExpiry(command, resolution.preconditions);
     const previewExpiry = Math.min(
       boundExpiry?.getTime() ?? Infinity,

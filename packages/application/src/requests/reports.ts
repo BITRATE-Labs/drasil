@@ -5,7 +5,13 @@ import {
   type QueuedReportCommand,
 } from '../reports/commands';
 import type { QueuedRow } from './decode';
-import type { EnqueueInput } from './receipt';
+import { requestTarget, type EnqueueInput } from './receipt';
+
+function submittedReason(source: string, reason: unknown): string | null {
+  if (typeof reason !== 'string') return null;
+  return source === 'mcp' ? reason : reason.trim() || null;
+}
+
 export function decodeReportCommand(row: QueuedRow): QueuedReportCommand | null {
   if (!isQueuedReportKind(row.action_type)) return null;
   const metadata = row.metadata ?? {};
@@ -23,12 +29,9 @@ export function decodeReportCommand(row: QueuedRow): QueuedReportCommand | null 
         targetUserId: row.target_user_id,
         targetLabel:
           typeof metadata.target_label === 'string' ? metadata.target_label : row.target_user_id,
-        reason:
-          typeof metadata.reason === 'string'
-            ? row.actor_surface === 'mcp'
-              ? metadata.reason
-              : metadata.reason.trim() || null
-            : null,
+
+        reason: submittedReason(row.actor_surface, metadata.reason),
+
         ...(row.actor_surface === 'mcp' && typeof metadata.pass_undefined_reason === 'boolean'
           ? { passUndefinedReason: metadata.pass_undefined_reason }
           : {}),
@@ -48,6 +51,36 @@ export function decodeReportCommand(row: QueuedRow): QueuedReportCommand | null 
       });
   }
 }
+
+type IntakeCommand = Extract<
+  QueuedReportCommand,
+  { kind: 'close_report_intake' | 'submit_user_report' | 'start_report_intake' }
+>;
+function reportMetadata(context: ActionContext, command: IntakeCommand): EnqueueInput['metadata'] {
+  if (command.kind === 'submit_user_report')
+    return {
+      reason: command.reason,
+      target_label: command.targetLabel,
+      ...(context.source === 'mcp' && command.passUndefinedReason !== undefined
+        ? { pass_undefined_reason: command.passUndefinedReason }
+        : {}),
+    };
+  if (command.kind === 'start_report_intake') return { channel_id: command.channelId };
+  return command.closeMode ||
+    command.expectedEvidenceRevision !== undefined ||
+    command.promptMessageId
+    ? {
+        report_command: {
+          ...(command.closeMode ? { closeMode: command.closeMode } : {}),
+          ...(command.expectedEvidenceRevision !== undefined
+            ? { expectedEvidenceRevision: command.expectedEvidenceRevision }
+            : {}),
+          ...(command.promptMessageId ? { promptMessageId: command.promptMessageId } : {}),
+        },
+      }
+    : {};
+}
+
 export function encodeReportAction(
   context: ActionContext,
   command: QueuedReportCommand
@@ -60,11 +93,13 @@ export function encodeReportAction(
   ) {
     const { kind, ...fields } = command;
     return {
-      actionType: kind,
-      actorId: context.actor.userId,
-      actorSurface: context.source,
-      serverId: context.guildId,
-      targetUserId: 'targetUserId' in command ? command.targetUserId : null,
+      ...requestTarget(
+        context,
+        context.actor.userId,
+        kind,
+        'targetUserId' in command ? command.targetUserId : null
+      ),
+
       ...('intakeId' in command ? { reportIntakeId: command.intakeId } : {}),
       idempotencyKey: `${context.source}:report:${kind}:${context.guildId}:${context.requestId}`,
       metadata: { requested_surface: context.source, report_command: fields },
@@ -77,39 +112,20 @@ export function encodeReportAction(
         ? context.actor.userId
         : command.intakeId;
   return {
-    actionType: command.kind,
-    actorId: context.actor.userId,
-    actorSurface: context.source,
-    serverId: context.guildId,
-    targetUserId: command.kind === 'submit_user_report' ? command.targetUserId : null,
+    ...requestTarget(
+      context,
+      context.actor.userId,
+      command.kind,
+      command.kind === 'submit_user_report' ? command.targetUserId : null
+    ),
+
     ...(command.kind === 'close_report_intake' ? { reportIntakeId: command.intakeId } : {}),
     idempotencyKey: `web:report:${command.kind}:${context.guildId}:${binding}:${context.requestId}`,
     metadata: {
       report_action: command.kind,
       requested_surface: context.source,
-      ...(command.kind === 'submit_user_report'
-        ? {
-            reason: command.reason,
-            target_label: command.targetLabel,
-            ...(context.source === 'mcp' && command.passUndefinedReason !== undefined
-              ? { pass_undefined_reason: command.passUndefinedReason }
-              : {}),
-          }
-        : command.kind === 'start_report_intake'
-          ? { channel_id: command.channelId }
-          : command.closeMode ||
-              command.expectedEvidenceRevision !== undefined ||
-              command.promptMessageId
-            ? {
-                report_command: {
-                  ...(command.closeMode ? { closeMode: command.closeMode } : {}),
-                  ...(command.expectedEvidenceRevision !== undefined
-                    ? { expectedEvidenceRevision: command.expectedEvidenceRevision }
-                    : {}),
-                  ...(command.promptMessageId ? { promptMessageId: command.promptMessageId } : {}),
-                },
-              }
-            : {}),
+
+      ...reportMetadata(context, command),
     },
   };
 }

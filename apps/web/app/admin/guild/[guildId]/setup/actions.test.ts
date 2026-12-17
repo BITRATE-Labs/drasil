@@ -157,18 +157,27 @@ it('rejects a member method selection before saving', async () => {
   await expect(saveGuildSetup('guild-1', form)).rejects.toThrow(/actor_unavailable|Administrator/);
 });
 
-it('validates and saves welcome sources from this server', async () => {
-  vi.stubEnv('NODE_ENV', 'test');
-  vi.stubEnv('DRASIL_WEB_E2E_FIXTURE_MODE', 'true');
+function signedInAdmin() {
   mocks.session.mockResolvedValue({ userId: 'fixture-admin' });
   mocks.token.mockResolvedValue({ accessToken: 'token' });
   mocks.assertCanManageGuild.mockResolvedValue({ owner: true, permissions: '8' });
+}
+
+function welcomeSources() {
+  vi.stubEnv('NODE_ENV', 'test');
+  vi.stubEnv('DRASIL_WEB_E2E_FIXTURE_MODE', 'true');
+  signedInAdmin();
   mocks.welcomeMember.mockResolvedValue({ roles: [], user: { bot: true } });
   mocks.welcomeChannel.mockResolvedValue({ guild_id: 'guild-1', type: 0 });
   const form = new FormData();
-  form.set('welcomeCleanupEnabled', 'on');
   form.set('welcomeCleanupBotId', '123456789012345678');
   form.set('welcomeCleanupChannelId', '234567890123456789');
+  return form;
+}
+
+it('validates and saves welcome sources from this server', async () => {
+  const form = welcomeSources();
+  form.set('welcomeCleanupEnabled', 'on');
   await saveGuildSetup('guild-1', form);
   const { fixtureServerRecord } = await import('@/lib/e2eFixtures');
   expect(fixtureServerRecord().settings).toMatchObject({
@@ -188,16 +197,7 @@ it('validates and saves welcome sources from this server', async () => {
 });
 
 it('saves unrelated settings without revalidating unchanged welcome sources', async () => {
-  vi.stubEnv('NODE_ENV', 'test');
-  vi.stubEnv('DRASIL_WEB_E2E_FIXTURE_MODE', 'true');
-  mocks.session.mockResolvedValue({ userId: 'fixture-admin' });
-  mocks.token.mockResolvedValue({ accessToken: 'token' });
-  mocks.assertCanManageGuild.mockResolvedValue({ owner: true, permissions: '8' });
-  mocks.welcomeMember.mockResolvedValue({ roles: [], user: { bot: true } });
-  mocks.welcomeChannel.mockResolvedValue({ guild_id: 'guild-1', type: 0 });
-  const form = new FormData();
-  form.set('welcomeCleanupBotId', '123456789012345678');
-  form.set('welcomeCleanupChannelId', '234567890123456789');
+  const form = welcomeSources();
   await saveGuildSetup('guild-1', form);
   mocks.welcomeMember.mockClear().mockRejectedValue(new Error('Discord unavailable'));
   mocks.welcomeChannel.mockClear().mockRejectedValue(new Error('Discord unavailable'));
@@ -211,9 +211,7 @@ it('authenticates bot-name search and returns only safe picker fields', async ()
   mocks.session.mockResolvedValue(null);
   mocks.token.mockResolvedValue(null);
   await expect(searchWelcomeBots('234567890123456789', 'helper')).rejects.toThrow('Sign in');
-  mocks.session.mockResolvedValue({ userId: 'fixture-admin' });
-  mocks.token.mockResolvedValue({ accessToken: 'token' });
-  mocks.assertCanManageGuild.mockResolvedValue({ owner: true, permissions: '8' });
+  signedInAdmin();
   mocks.welcomeSearch.mockResolvedValue([
     { id: '123456789012345678', username: 'helper', bot: true, avatar: null },
   ]);
@@ -229,9 +227,7 @@ it('authenticates bot-name search and returns only safe picker fields', async ()
 });
 
 it('loads the known bot list through the authenticated empty-search request', async () => {
-  mocks.session.mockResolvedValue({ userId: 'fixture-admin' });
-  mocks.token.mockResolvedValue({ accessToken: 'token' });
-  mocks.assertCanManageGuild.mockResolvedValue({ owner: true, permissions: '8' });
+  signedInAdmin();
   mocks.welcomeRoles.mockResolvedValue([]);
   mocks.welcomeBots.mockResolvedValue([
     { id: '123456789012345678', username: 'known-bot', bot: true, avatar: null },

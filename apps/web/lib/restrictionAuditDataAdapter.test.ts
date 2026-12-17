@@ -91,7 +91,7 @@ beforeEach(() => {
   mocks.fresh.mockResolvedValue(audit.facts);
   mocks.queue.mockResolvedValue({ id: 'queued', status: 'queued' });
 });
-it('admits real server selection, re-admits reviewed effects and queues stable references only', async () => {
+async function reviewExceptionSelection() {
   const adapter = createRestrictionAuditDataAdapter();
   const audit = fixtureRestrictionAuditSnapshot();
   const selection = {
@@ -100,6 +100,11 @@ it('admits real server selection, re-admits reviewed effects and queues stable r
     selectedFixIds: ['exception'],
   };
   const review = await adapter.prepareSelection(audit.guildId, selection);
+  return { adapter, audit, selection, review };
+}
+
+it('admits real server selection, re-admits reviewed effects and queues stable references only', async () => {
+  const { adapter, audit, selection, review } = await reviewExceptionSelection();
   await adapter.queueApply(audit.guildId, review.reference);
   await adapter.queueApply(audit.guildId, review.reference);
   expect(mocks.queue.mock.calls[0][0].command).toEqual({
@@ -112,14 +117,7 @@ it('admits real server selection, re-admits reviewed effects and queues stable r
   expect(mocks.fresh).toHaveBeenCalledTimes(3);
 });
 it('rejects stale selected facts before queue and rejects effect injection', async () => {
-  const adapter = createRestrictionAuditDataAdapter();
-  const audit = fixtureRestrictionAuditSnapshot();
-  const selection = {
-    auditRequestId: 'audit',
-    auditRevision: audit.revision,
-    selectedFixIds: ['exception'],
-  };
-  const review = await adapter.prepareSelection(audit.guildId, selection);
+  const { adapter, audit, selection, review } = await reviewExceptionSelection();
   mocks.fresh.mockResolvedValue({ ...audit.facts, quarantineMode: 'on' });
   await expect(adapter.queueApply(audit.guildId, review.reference)).rejects.toThrow('stale_state');
   await expect(

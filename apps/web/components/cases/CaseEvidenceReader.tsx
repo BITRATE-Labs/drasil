@@ -90,39 +90,44 @@ export function CaseEvidenceReader({
     </section>
   );
   const count = groups.reduce((total, group) => total + group.records.length, 0);
-  return (
-    <div className={styles.desk} data-empty={count === 0}>
-      <nav className={styles.index} aria-label="Evidence sources">
-        {count > 0 && (
-          <header>
-            <h2>{hasStatement ? 'Other evidence' : 'Evidence'}</h2>
-            <span>
-              {count} saved {count === 1 ? 'record' : 'records'}
-            </span>
-          </header>
-        )}
-        {sources.length > 0 && beforeRegions.map(renderRegionLink)}
-        {sources.map((source) => (
-          <a
-            key={source.id}
-            href={`#${source.targetId}`}
-            onClick={navigate}
-            aria-current={(active ?? initialTarget) === source.targetId ? 'location' : undefined}
-          >
-            <strong>{source.label}</strong>
-            <Timestamp value={source.records[0].createdAt} format="time" />
+
+  const renderSourceIndex = () => (
+    <nav className={styles.index} aria-label="Evidence sources">
+      {count > 0 && (
+        <header>
+          <h2>{hasStatement ? 'Other evidence' : 'Evidence'}</h2>
+          <span>
+            {count} saved {count === 1 ? 'record' : 'records'}
+          </span>
+        </header>
+      )}
+      {sources.length > 0 && beforeRegions.map(renderRegionLink)}
+      {sources.map((source) => (
+        <a
+          key={source.id}
+          href={`#${source.targetId}`}
+          onClick={navigate}
+          aria-current={(active ?? initialTarget) === source.targetId ? 'location' : undefined}
+        >
+          <strong>{source.label}</strong>
+          <Timestamp value={source.records[0].createdAt} format="time" />
+        </a>
+      ))}
+      {sources.length > 0 && afterRegions.map(renderRegionLink)}
+      <div className={styles.contextJumps}>
+        {contextLinks.map((link) => (
+          <a key={link.id} href={`#${link.id}`} onClick={navigate}>
+            <strong>{link.label}</strong>
+            <span>{link.count}</span>
           </a>
         ))}
-        {sources.length > 0 && afterRegions.map(renderRegionLink)}
-        <div className={styles.contextJumps}>
-          {contextLinks.map((link) => (
-            <a key={link.id} href={`#${link.id}`} onClick={navigate}>
-              <strong>{link.label}</strong>
-              <span>{link.count}</span>
-            </a>
-          ))}
-        </div>
-      </nav>
+      </div>
+    </nav>
+  );
+
+  return (
+    <div className={styles.desk} data-empty={count === 0}>
+      {renderSourceIndex()}
       <div className={styles.reader}>
         {beforeRegions.map(renderRegion)}
         {sources.map((source) => (

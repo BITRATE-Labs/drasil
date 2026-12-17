@@ -1,12 +1,8 @@
+import { userActionContext } from '../../testing/userActionContext';
 import { decodeQueuedAction } from './decode';
 import { encodeQueuedAction } from './encode';
 import type { QueuedReportCommand } from '../reports/commands';
-const context = {
-  guildId: 'guild',
-  requestId: 'request',
-  source: 'web_report',
-  actor: { kind: 'user' as const, userId: 'reporter' },
-};
+const context = userActionContext({ userId: 'reporter', source: 'web_report' });
 it.each<QueuedReportCommand>([
   { kind: 'submit_user_report', targetUserId: 'target', targetLabel: 'Target', reason: 'evidence' },
   { kind: 'start_report_intake', channelId: 'channel' },

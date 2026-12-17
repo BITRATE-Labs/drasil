@@ -143,6 +143,32 @@ export interface ParsedAdminActionCustomId {
   readonly captchaGeneration?: number;
 }
 
+function parseCaptchaRetry(
+  action: string,
+  surface: AdminActionSurface,
+  userId: string,
+  challengeId: string | undefined,
+  generation: string | undefined,
+  confirmationFingerprint: string | undefined
+): ParsedAdminActionCustomId | null {
+  const captchaGeneration = Number(generation);
+  if (
+    !challengeId ||
+    !Number.isInteger(captchaGeneration) ||
+    captchaGeneration < 1 ||
+    confirmationFingerprint
+  ) {
+    return null;
+  }
+  return {
+    action,
+    surface,
+    userId,
+    captchaChallengeId: challengeId,
+    captchaGeneration,
+  };
+}
+
 export function parseAdminActionCustomId(customId: string): ParsedAdminActionCustomId | null {
   const [
     prefix,
@@ -163,22 +189,14 @@ export function parseAdminActionCustomId(customId: string): ParsedAdminActionCus
   }
 
   if (action === 'captcha_retry' || action === 'confirm_captcha_retry') {
-    const captchaGeneration = Number(verificationEventId);
-    if (
-      !detectionEventId ||
-      !Number.isInteger(captchaGeneration) ||
-      captchaGeneration < 1 ||
-      confirmationFingerprint
-    ) {
-      return null;
-    }
-    return {
+    return parseCaptchaRetry(
       action,
       surface,
       userId,
-      captchaChallengeId: detectionEventId,
-      captchaGeneration,
-    };
+      detectionEventId,
+      verificationEventId,
+      confirmationFingerprint
+    );
   }
 
   return {

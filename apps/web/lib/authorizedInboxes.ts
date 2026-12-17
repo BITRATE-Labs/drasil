@@ -86,6 +86,28 @@ export function loadAuthorizedInboxes<T>(
   return withReadCorrelation(() => loadPage(session, token, read, start));
 }
 
+function collectPage<T>(
+  results: Awaited<ReturnType<typeof readServers<T>>>,
+  start: number,
+  total: number
+): AuthorizedInboxes<T> {
+  const servers: AuthorizedInbox<T>[] = [];
+  let unavailable = 0;
+  let nextStart = start;
+  for (const result of results) {
+    if (result.kind === 'unchecked') break;
+    nextStart++;
+    if (result.kind === 'ready') servers.push({ guild: result.guild, data: result.data });
+    if (result.kind === 'unavailable') unavailable++;
+  }
+  return {
+    kind: 'ready',
+    servers,
+    unavailable,
+    ...(nextStart < total ? { nextStart } : {}),
+  };
+}
+
 async function loadPage<T>(
   session: AdminSession,
   token: DiscordTokenSession,
@@ -110,21 +132,8 @@ async function loadPage<T>(
     const results = await readServers(page, identity.checkGuild, read, deadline);
     if (Math.min(session.expiresAt, token.expiresAt) <= Date.now())
       return { kind: 'authentication_required' };
-    const servers: AuthorizedInbox<T>[] = [];
-    let unavailable = 0;
-    let nextStart = start;
-    for (const result of results) {
-      if (result.kind === 'unchecked') break;
-      nextStart++;
-      if (result.kind === 'ready') servers.push({ guild: result.guild, data: result.data });
-      if (result.kind === 'unavailable') unavailable++;
-    }
-    return {
-      kind: 'ready',
-      servers,
-      unavailable,
-      ...(nextStart < ids.length ? { nextStart } : {}),
-    };
+
+    return collectPage(results, start, ids.length);
   } catch (error) {
     if (error instanceof DiscordApiError) {
       if (error.status === 401) return { kind: 'authentication_required' };

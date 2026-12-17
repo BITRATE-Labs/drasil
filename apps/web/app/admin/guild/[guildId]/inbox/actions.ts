@@ -75,6 +75,23 @@ function readFormString(formData: FormData | undefined, key: string): string | n
   return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
+async function assertBotAlertPermission(action: ObservedAlertWebAction, guildId: string) {
+  const resources = await fetchGuildResources(guildId);
+  const botPermissions = computeGuildPermissions({
+    guildId,
+    memberRoleIds: resources.botMember.roles,
+    roles: resources.roles,
+  });
+  const requiredBotPermission = observedDestructivePermission(action);
+  if (requiredBotPermission && !hasPermission(botPermissions, requiredBotPermission)) {
+    throw new Error(
+      action === 'ban_user'
+        ? 'Drasil is missing Ban Members permission.'
+        : 'Drasil is missing Kick Members permission.'
+    );
+  }
+}
+
 async function assertCanQueueObservedAlertAction(
   action: ObservedAlertWebAction,
   guild: { readonly id: string; readonly owner: boolean; readonly permissions: string },
@@ -113,20 +130,7 @@ async function assertCanQueueObservedAlertAction(
     throw new Error(isBanAction ? 'Ban reason is required.' : 'Kick reason is required.');
   }
 
-  const resources = await fetchGuildResources(guild.id);
-  const botPermissions = computeGuildPermissions({
-    guildId: guild.id,
-    memberRoleIds: resources.botMember.roles,
-    roles: resources.roles,
-  });
-  const requiredBotPermission = observedDestructivePermission(action);
-  if (requiredBotPermission && !hasPermission(botPermissions, requiredBotPermission)) {
-    throw new Error(
-      isBanAction
-        ? 'Drasil is missing Ban Members permission.'
-        : 'Drasil is missing Kick Members permission.'
-    );
-  }
+  await assertBotAlertPermission(action, guild.id);
 
   return { reason };
 }

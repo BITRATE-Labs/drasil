@@ -1,21 +1,16 @@
 import { MessageFlags, type ChatInputCommandInteraction } from 'discord.js';
 import type { AuthorityFacts } from '@drasil/application';
-import { buildHandler, configurationResponseMocks } from './commandHandlerTestHarness';
+import {
+  buildHandler,
+  configurationResponseMocks,
+  configRequestDetails,
+} from './commandHandlerTestHarness';
 
 function interactionFor(group: string | null, subcommand: string): ChatInputCommandInteraction {
   return {
-    id: 'config-response',
-    commandName: 'config',
-    user: { id: 'admin' },
-    guild: {
-      id: 'guild-1',
-      members: { fetch: jest.fn(async () => ({ permissions: { has: () => true } })) },
-    },
-    options: {
-      getSubcommandGroup: () => group,
-      getSubcommand: () => subcommand,
+    ...configRequestDetails('config-response', group, subcommand, {
       getString: (name: string) => (name === 'key' ? 'admin_channel_id' : 'channel'),
-    },
+    }),
     ...configurationResponseMocks(),
     replied: false,
     reply: jest.fn(),

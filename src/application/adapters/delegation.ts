@@ -40,6 +40,7 @@ import { createBotAuthority } from './authority';
 import { getCaseResponderSettings } from '../../utils/caseResponderSettings';
 
 const audit = createMcpAudit((line) => console.info(line));
+
 export interface DelegatedWorkerRuntime {
   readonly reviews?: ReportReviewReferenceStore;
   pruneExpiredMcpData?(): Promise<number>;
@@ -53,6 +54,7 @@ export interface DelegatedWorkerRuntime {
   ): Promise<WorkerAdmission>;
   complete(execution: ExecutionRecord, outcome: unknown): Promise<void>;
 }
+
 export function createDelegatedWorkerAdmission(deps: {
   store: DelegationStore;
   access: DelegatedAccess;
@@ -97,6 +99,26 @@ export function createDelegatedWorkerAdmission(deps: {
     },
   };
 }
+
+async function validateReportMessage(
+  client: BotCaseDependencies['client'],
+  execution: ExecutionRecord,
+  command: Extract<ExecutionRecord['command'], { kind: 'submit_message_report' }>,
+  p: ExecutionRecord['preconditions']
+): Promise<void> {
+  if (p.kind !== 'report_message') throw new ActionDeniedError('report_preconditions_required');
+  const current = await readDelegatedMessage(client, execution, command);
+  if (
+    !current ||
+    current.fingerprint !== p.fingerprint ||
+    current.guildId !== p.guildId ||
+    current.channelId !== p.channelId ||
+    current.messageId !== p.messageId ||
+    current.userId !== p.targetUserId
+  )
+    throw new ActionDeniedError('stale_state');
+}
+
 export function createBotDelegatedRuntime(
   deps: Pick<BotCaseDependencies, 'client' | 'configService'> & { prisma: PrismaClient }
 ): DelegatedWorkerRuntime {
@@ -162,18 +184,7 @@ export function createBotDelegatedRuntime(
           throw new ActionDeniedError('stale_state');
       }
       if (execution.command.kind === 'submit_message_report') {
-        if (p.kind !== 'report_message')
-          throw new ActionDeniedError('report_preconditions_required');
-        const current = await readDelegatedMessage(deps.client, execution, execution.command);
-        if (
-          !current ||
-          current.fingerprint !== p.fingerprint ||
-          current.guildId !== p.guildId ||
-          current.channelId !== p.channelId ||
-          current.messageId !== p.messageId ||
-          current.userId !== p.targetUserId
-        )
-          throw new ActionDeniedError('stale_state');
+        await validateReportMessage(deps.client, execution, execution.command, p);
       }
     },
     ...createDelegatedWorkerAdmission({ store, access, native, enabled: isMcpEnabled }),
@@ -181,6 +192,7 @@ export function createBotDelegatedRuntime(
       observeNativeEnforcement(deps.client, await native.reconcileNativeEnforcement(id)),
   };
 }
+
 export function createBotDelegatedAccess(
   deps: Pick<BotCaseDependencies, 'client' | 'configService'> & { prisma: PrismaClient },
   store: DelegationStore

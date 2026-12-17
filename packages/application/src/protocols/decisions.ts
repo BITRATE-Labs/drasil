@@ -157,36 +157,14 @@ function isPriorInvitation(
   );
 }
 
-export function decideAdvertising(
-  active: ActiveProtocol,
-  facts: AdvertisingFacts
+function evaluatePitch(
+  rule: NonNullable<ActiveProtocol['rule']['advertising']>,
+  facts: AdvertisingFacts,
+  assessment: Extract<AdvertisingAssessment, { kind: 'pitch' }>,
+  prior: ReadonlyMap<string, AdvertisingFacts['message']>,
+  evidenceIds: string[]
 ): ProtocolDecision<AdvertisingOutcome> {
-  const stale = changed(active, facts);
-  if (stale) return stale;
-  const rule = active.rule.advertising;
-  if (!rule && !active.rule.manualAdvertising)
-    return {
-      outcome: 'unchanged',
-      reason: 'The server’s ordinary message response applies.',
-      evidenceIds: [],
-    };
-  const { message, assessment, context, independent } = facts;
-  const evidenceIds = [message.id];
-  if (independent !== 'clear')
-    return staff('Separate ' + independent + ' evidence needs review.', evidenceIds);
-  if (assessment.kind === 'unavailable')
-    return staff('The pitch assessment is unavailable.', evidenceIds);
-  if (assessment.messageId !== message.id || assessment.kind === 'uncertain')
-    return staff('The message or invitation is unclear.', evidenceIds);
-  const prior = indexPitchEvidence(message, context);
-  if (!prior) return staff('The same message has conflicting evidence.', evidenceIds);
-  if (assessment.kind === 'unrelated')
-    return {
-      outcome: 'unchanged',
-      reason: 'This message is unrelated to advertising.',
-      evidenceIds,
-    };
-  if (!rule) return staff('Advertising goes to staff for review.', evidenceIds);
+  const { message } = facts;
   const windowStart = message.at - rule.repeat.windowMinutes * 60_000;
   for (const id of new Set(assessment.priorPitchIds)) {
     if (id === message.id) continue;
@@ -225,6 +203,40 @@ export function decideAdvertising(
     reason: 'Permitted channel. The repeat limit has not been reached.',
     evidenceIds,
   };
+}
+
+export function decideAdvertising(
+  active: ActiveProtocol,
+  facts: AdvertisingFacts
+): ProtocolDecision<AdvertisingOutcome> {
+  const stale = changed(active, facts);
+  if (stale) return stale;
+  const rule = active.rule.advertising;
+  if (!rule && !active.rule.manualAdvertising)
+    return {
+      outcome: 'unchanged',
+      reason: 'The server’s ordinary message response applies.',
+      evidenceIds: [],
+    };
+  const { message, assessment, context, independent } = facts;
+  const evidenceIds = [message.id];
+  if (independent !== 'clear')
+    return staff('Separate ' + independent + ' evidence needs review.', evidenceIds);
+  if (assessment.kind === 'unavailable')
+    return staff('The pitch assessment is unavailable.', evidenceIds);
+  if (assessment.messageId !== message.id || assessment.kind === 'uncertain')
+    return staff('The message or invitation is unclear.', evidenceIds);
+  const prior = indexPitchEvidence(message, context);
+  if (!prior) return staff('The same message has conflicting evidence.', evidenceIds);
+  if (assessment.kind === 'unrelated')
+    return {
+      outcome: 'unchanged',
+      reason: 'This message is unrelated to advertising.',
+      evidenceIds,
+    };
+  if (!rule) return staff('Advertising goes to staff for review.', evidenceIds);
+
+  return evaluatePitch(rule, facts, assessment, prior, evidenceIds);
 }
 
 export function evaluateAdvertising(

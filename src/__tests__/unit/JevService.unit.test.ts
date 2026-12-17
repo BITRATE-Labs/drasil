@@ -1,6 +1,27 @@
+import { observationProfile } from './gptServiceTestHarness';
 import { createTracingRecorder } from '../fakes/recordingTracing';
 import { JevService } from '../../services/JevService';
 import type { UserProfileData } from '../../services/GPTService';
+
+interface ClassificationFixture {
+  model: string;
+  choice: 'OK' | 'SUSPICIOUS';
+  probabilities: { OK: number; SUSPICIOUS: number };
+  reason: string;
+}
+
+function mockClassification({ model, choice, probabilities, reason }: ClassificationFixture) {
+  return jest.spyOn(global, 'fetch').mockResolvedValue({
+    ok: true,
+    json: async () => ({
+      model,
+      answers: {
+        classification: { type: 'choice', choice, probabilities: { ...probabilities } },
+        primary_reason: { type: 'choice', choice: reason },
+      },
+    }),
+  } as Response);
+}
 
 describe('JevService', () => {
   const profile: UserProfileData = {
@@ -19,20 +40,12 @@ describe('JevService', () => {
 
   it('returns a typed classification and selected reason from TypeSafe', async () => {
     process.env.TYPESAFE_API_KEY = 'test-key';
-    const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        model: 'jev-1.13.0',
-        answers: {
-          classification: {
-            type: 'choice',
-            choice: 'SUSPICIOUS',
-            probabilities: { OK: 0.08, SUSPICIOUS: 0.92 },
-          },
-          primary_reason: { type: 'choice', choice: 'fraudulent_offer' },
-        },
-      }),
-    } as Response);
+    const fetchMock = mockClassification({
+      model: 'jev-1.13.0',
+      choice: 'SUSPICIOUS',
+      probabilities: { OK: 0.08, SUSPICIOUS: 0.92 },
+      reason: 'fraudulent_offer',
+    });
 
     const result = await new JevService().analyzeProfile(profile);
 
@@ -50,20 +63,12 @@ describe('JevService', () => {
 
   it('keeps promotion in sender or channel history separate from the current message in one profile check', async () => {
     process.env.TYPESAFE_API_KEY = 'test-key';
-    const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        model: 'test',
-        answers: {
-          classification: {
-            type: 'choice',
-            choice: 'SUSPICIOUS',
-            probabilities: { OK: 0.1, SUSPICIOUS: 0.9 },
-          },
-          primary_reason: { type: 'choice', choice: 'current_message_promotion' },
-        },
-      }),
-    } as Response);
+    const fetchMock = mockClassification({
+      model: 'test',
+      choice: 'SUSPICIOUS',
+      probabilities: { OK: 0.1, SUSPICIOUS: 0.9 },
+      reason: 'current_message_promotion',
+    });
     const result = await new JevService().analyzeProfile(
       {
         ...profile,
@@ -107,20 +112,12 @@ describe('JevService', () => {
 
   it('limits report and reply text before sending it to TypeSafe', async () => {
     process.env.TYPESAFE_API_KEY = 'test-key';
-    const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        model: 'jev-1.13.0',
-        answers: {
-          classification: {
-            type: 'choice',
-            choice: 'OK',
-            probabilities: { OK: 0.9, SUSPICIOUS: 0.1 },
-          },
-          primary_reason: { type: 'choice', choice: 'none' },
-        },
-      }),
-    } as Response);
+    const fetchMock = mockClassification({
+      model: 'jev-1.13.0',
+      choice: 'OK',
+      probabilities: { OK: 0.9, SUSPICIOUS: 0.1 },
+      reason: 'none',
+    });
 
     await new JevService().analyzeReportText('r'.repeat(1200), 'm'.repeat(2200));
     await new JevService().analyzeVerificationReplies({
@@ -174,13 +171,8 @@ describe('JevService', () => {
 
 describe('Jev generation observations', () => {
   let recorder: ReturnType<typeof createTracingRecorder>;
+  let profile: UserProfileData;
   const savedKey = process.env.TYPESAFE_API_KEY;
-  const profile: UserProfileData = {
-    username: 'synthetic',
-    accountCreatedAt: new Date('2020-01-01'),
-    joinedServerAt: new Date('2020-01-01'),
-    recentMessages: ['hello'],
-  };
   const providerResult = {
     model: 'jev-1.13.0',
     answers: {
@@ -199,6 +191,7 @@ describe('Jev generation observations', () => {
   });
   beforeEach(() => {
     recorder.spans.length = 0;
+    profile = observationProfile();
     process.env.TYPESAFE_API_KEY = 'synthetic-runtime-secret';
     jest.spyOn(console, 'warn').mockImplementation(() => undefined);
   });

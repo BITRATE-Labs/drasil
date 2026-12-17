@@ -161,12 +161,16 @@ describeIntegration('private image generation lifecycle', () => {
     };
     return { prisma, repository, challenge, binding };
   }
+  function imageMaterial(
+    binding: Awaited<ReturnType<typeof fixture>>['binding'],
+    keyVersion = 'v1'
+  ) {
+    return { ...binding, png, answerDigest: digest, keyVersion };
+  }
 
   it('round trips a generation and revision while keeping private material out of history', async () => {
     const { repository, challenge, binding } = await fixture();
-    await expect(
-      repository.storeImageMaterial({ ...binding, png, answerDigest: digest, keyVersion: 'v1' })
-    ).resolves.toBe(true);
+    await expect(repository.storeImageMaterial(imageMaterial(binding))).resolves.toBe(true);
     expect(await repository.findImageMaterial(binding)).toMatchObject({
       png: new Uint8Array(png),
       answer_digest: new Uint8Array(digest),
@@ -190,28 +194,18 @@ describeIntegration('private image generation lifecycle', () => {
     'atomically erases material on %s',
     async (status) => {
       const { prisma, repository, challenge, binding } = await fixture();
-      await repository.storeImageMaterial({
-        ...binding,
-        png,
-        answerDigest: digest,
-        keyVersion: 'v1',
-      });
+      await repository.storeImageMaterial(imageMaterial(binding));
       await prisma.captcha_challenges.update({ where: { id: challenge.id }, data: { status } });
       expect(await prisma.captcha_challenge_images.count()).toBe(0);
-      await expect(
-        repository.storeImageMaterial({ ...binding, png, answerDigest: digest, keyVersion: 'v2' })
-      ).resolves.toBe(false);
+      await expect(repository.storeImageMaterial(imageMaterial(binding, 'v2'))).resolves.toBe(
+        false
+      );
     }
   );
 
   it('rolls cleanup back with the lifecycle transaction and deletes on generation replacement', async () => {
     const { prisma, repository, challenge, binding } = await fixture();
-    await repository.storeImageMaterial({
-      ...binding,
-      png,
-      answerDigest: digest,
-      keyVersion: 'v1',
-    });
+    await repository.storeImageMaterial(imageMaterial(binding));
     await expect(
       prisma.$transaction(async (tx) => {
         await tx.captcha_challenges.update({
@@ -228,14 +222,7 @@ describeIntegration('private image generation lifecycle', () => {
       data: { generation: 2 },
     });
     expect(await prisma.captcha_challenge_images.count()).toBe(0);
-    expect(
-      await repository.storeImageMaterial({
-        ...binding,
-        png,
-        answerDigest: digest,
-        keyVersion: 'v1',
-      })
-    ).toBe(false);
+    expect(await repository.storeImageMaterial(imageMaterial(binding))).toBe(false);
   });
 
   it('cannot overwrite a concurrently stored answer or reinsert after cancellation', async () => {
@@ -253,7 +240,7 @@ describeIntegration('private image generation lifecycle', () => {
     expect(stores.sort()).toEqual([false, true]);
     expect(await prisma.captcha_challenge_images.count()).toBe(1);
     await Promise.all([
-      repository.storeImageMaterial({ ...binding, png, answerDigest: digest, keyVersion: 'v2' }),
+      repository.storeImageMaterial(imageMaterial(binding, 'v2')),
       repository.cancelPendingForCase(challenge.verification_event_id),
     ]);
     expect(await prisma.captcha_challenge_images.count()).toBe(0);
@@ -280,72 +267,27 @@ describeIntegration('private image generation lifecycle', () => {
         })
       ).toBe(false);
     }
-    await prisma.servers.update({
-      where: { guild_id: 'image-guild' },
-      data: {
-        settings: { captcha_method: 'none', captcha_mode: 'manual', captcha_method_revision: 3 },
-      },
-    });
-    expect(
-      await repository.storeImageMaterial({
-        ...binding,
-        png,
-        answerDigest: digest,
-        keyVersion: 'v1',
-      })
-    ).toBe(false);
-    await prisma.servers.update({
-      where: { guild_id: 'image-guild' },
-      data: {
-        settings: {
-          captcha_method: 'discord_image',
-          captcha_mode: 'manual',
-          captcha_method_revision: 4,
-        },
-      },
-    });
-    expect(
-      await repository.storeImageMaterial({
-        ...binding,
-        png,
-        answerDigest: digest,
-        keyVersion: 'v1',
-      })
-    ).toBe(false);
-    await prisma.servers.update({
-      where: { guild_id: 'image-guild' },
-      data: {
-        settings: {
-          captcha_method: 'discord_image',
-          captcha_mode: 'manual',
-          captcha_method_revision: 3,
-        },
-      },
-    });
+    async function changeMethod(captcha_method: string, captcha_method_revision: number) {
+      await prisma.servers.update({
+        where: { guild_id: 'image-guild' },
+        data: { settings: { captcha_method, captcha_mode: 'manual', captcha_method_revision } },
+      });
+    }
+    await changeMethod('none', 3);
+    expect(await repository.storeImageMaterial(imageMaterial(binding))).toBe(false);
+    await changeMethod('discord_image', 4);
+    expect(await repository.storeImageMaterial(imageMaterial(binding))).toBe(false);
+    await changeMethod('discord_image', 3);
     await prisma.captcha_challenges.update({
       where: { id: challenge.id },
       data: { provider: 'turnstile' },
     });
-    expect(
-      await repository.storeImageMaterial({
-        ...binding,
-        png,
-        answerDigest: digest,
-        keyVersion: 'v1',
-      })
-    ).toBe(false);
+    expect(await repository.storeImageMaterial(imageMaterial(binding))).toBe(false);
     await prisma.captcha_challenges.update({
       where: { id: challenge.id },
       data: { provider: 'discord_image', expires_at: new Date(0) },
     });
-    expect(
-      await repository.storeImageMaterial({
-        ...binding,
-        png,
-        answerDigest: digest,
-        keyVersion: 'v1',
-      })
-    ).toBe(false);
+    expect(await repository.storeImageMaterial(imageMaterial(binding))).toBe(false);
     expect(await prisma.captcha_challenge_images.count()).toBe(0);
   });
 
@@ -370,12 +312,7 @@ describeIntegration('private image generation lifecycle', () => {
       await release;
     });
     await locked;
-    const store = repository.storeImageMaterial({
-      ...binding,
-      png,
-      answerDigest: digest,
-      keyVersion: 'v1',
-    });
+    const store = repository.storeImageMaterial(imageMaterial(binding));
     await new Promise<void>((resolve) =>
       setTimeout(resolve, Math.max(0, expiresAt.getTime() - Date.now()) + 30)
     );
@@ -391,25 +328,13 @@ describeIntegration('private image generation lifecycle', () => {
       where: { id: binding.verificationEventId },
       data: { case_revision: { increment: 1 } },
     });
-    expect(
-      await repository.storeImageMaterial({
-        ...binding,
-        png,
-        answerDigest: digest,
-        keyVersion: 'v1',
-      })
-    ).toBe(true);
+    expect(await repository.storeImageMaterial(imageMaterial(binding))).toBe(true);
     expect(await repository.findImageMaterial(binding)).not.toBeNull();
   });
 
   it('erases pending material through the existing case-reopen cancellation path', async () => {
     const { prisma, repository, challenge, binding } = await fixture();
-    await repository.storeImageMaterial({
-      ...binding,
-      png,
-      answerDigest: digest,
-      keyVersion: 'v1',
-    });
+    await repository.storeImageMaterial(imageMaterial(binding));
     await prisma.verification_events.update({
       where: { id: binding.verificationEventId },
       data: { status: 'verified' },
@@ -423,12 +348,7 @@ describeIntegration('private image generation lifecycle', () => {
 
   it('cleans expired material with a bounded sweep and preserves pending unexpired material', async () => {
     const { prisma, repository, challenge, binding } = await fixture();
-    await repository.storeImageMaterial({
-      ...binding,
-      png,
-      answerDigest: digest,
-      keyVersion: 'v1',
-    });
+    await repository.storeImageMaterial(imageMaterial(binding));
     expect(await repository.cleanupImageMaterial(new Date(), 1)).toBe(0);
     await prisma.captcha_challenge_images.createMany({
       data: [2, 3].map((generation) => ({

@@ -1,3 +1,4 @@
+import { metadataToRecord } from './postgresValues';
 import { reportTargetColumns, savedReportTarget, type ReportTargetRow } from './reportTarget';
 import { reportIntakeStatusLabel } from '@drasil/contracts';
 import {
@@ -151,13 +152,6 @@ function nullableIso(value: unknown): string | null {
   if (!(value instanceof Date) && typeof value !== 'string') return null;
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
-}
-
-function metadataToRecord(metadata: unknown): Record<string, unknown> {
-  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
-    return {};
-  }
-  return metadata as Record<string, unknown>;
 }
 
 function readString(value: unknown): string | null {
@@ -334,33 +328,42 @@ export function caseSummaryToInboxItem(item: CaseSummary): ModerationInboxItem {
   });
 }
 
+function reportedIdentity(item: ReportQueueItem, memberCase?: CaseSummary) {
+  // A reporter and the member they reported are distinct. Only reuse an exact account match.
+  return memberCase &&
+    memberCase.guildId === item.guildId &&
+    memberCase.userId === item.targetUserId &&
+    memberCase.userIdentity.id === item.targetUserId
+    ? memberCase.userIdentity
+    : null;
+}
+
+function submittedSubject(item: ReportQueueItem, memberCase?: CaseSummary) {
+  const member = reportedIdentity(item, memberCase);
+  return {
+    userId: item.targetUserId,
+    displayLabel:
+      (member?.displayLabel !== item.targetUserId ? member?.displayLabel : null) ??
+      (item.targetUserId ? item.targetDisplayName : null) ??
+      (item.targetUserId ? `Target ${item.targetUserId}` : 'Unknown report target'),
+    secondaryLabel: `Reporter ${item.reporterId}`,
+    avatarUrl: member?.avatarUrl ?? (item.targetUserId ? item.targetAvatarUrl : null) ?? null,
+  };
+}
+
 export function reportQueueItemToInboxItem(
   item: ReportQueueItem,
   memberCase?: CaseSummary
 ): ModerationInboxItem {
-  // A reporter and the member they reported are distinct. Only reuse an exact account match.
-  const member =
-    memberCase &&
-    memberCase.guildId === item.guildId &&
-    memberCase.userId === item.targetUserId &&
-    memberCase.userIdentity.id === item.targetUserId
-      ? memberCase.userIdentity
-      : null;
   return moderationInboxItemSchema.parse({
     id: `report:${item.id}`,
     guildId: item.guildId,
     kind: 'submitted_report',
     sourceId: item.id,
     queueItemId: null,
-    subject: {
-      userId: item.targetUserId,
-      displayLabel:
-        (member?.displayLabel !== item.targetUserId ? member?.displayLabel : null) ??
-        (item.targetUserId ? item.targetDisplayName : null) ??
-        (item.targetUserId ? `Target ${item.targetUserId}` : 'Unknown report target'),
-      secondaryLabel: `Reporter ${item.reporterId}`,
-      avatarUrl: member?.avatarUrl ?? (item.targetUserId ? item.targetAvatarUrl : null) ?? null,
-    },
+
+    subject: submittedSubject(item, memberCase),
+
     title: 'Submitted report',
     summary: item.summary,
     summarySource: item.summarySource,
@@ -389,12 +392,21 @@ export function reportQueueItemToInboxItem(
   });
 }
 
-function responseIssue(response: ReturnType<typeof readAutomaticModerationResponse>) {
+type AutomaticResponse = NonNullable<ReturnType<typeof readAutomaticModerationResponse>>;
+export function automaticResponseStatus(response: AutomaticResponse) {
+  if (response.attention === 'acknowledged') return 'Acknowledged, response incomplete';
+  if (response.attention === 'resolved') return 'Response resolved';
+  return 'Response needs review';
+}
+function responseIssue(response: AutomaticResponse | null | undefined) {
   if (!response || response.attention === 'resolved') return;
   if (response.attention === 'acknowledged') return 'acknowledged';
   // The member may still have access. Keep an explicit failed or uncertain kick ahead
   // of follow-up errors, then use the same step priority as case reviews.
   if (response.action === 'kick' && response.outcome === 'unknown') return 'kick_unknown';
+  return failedResponseStep(response);
+}
+function failedResponseStep(response: AutomaticResponse) {
   const steps = response.failures.map(({ step }) => step);
   if (steps.includes('role') || (response.action === 'restrict' && response.outcome === 'failed'))
     return 'protection';
@@ -408,11 +420,7 @@ function responseIssue(response: ReturnType<typeof readAutomaticModerationRespon
   if (steps.includes('persistence')) return 'record';
   if (steps.includes('kick')) return 'kick';
 }
-
-export function parseModerationQueueRow(
-  row: ModerationQueueRow,
-  now = new Date()
-): ModerationInboxItem | null {
+function activeQueueRow(row: ModerationQueueRow) {
   const sourceResponse =
     row.item_type === 'observed_alert_mirror'
       ? readAutomaticModerationResponse(row.detection_metadata)
@@ -428,19 +436,13 @@ export function parseModerationQueueRow(
     };
   }
   const cleanupSource = getAttentionCleanupSource(row);
-  if (cleanupSource) row = { ...row, ...cleanupSource };
-  const kind = queueKindByType[row.item_type];
-  if (!kind) {
-    return null;
-  }
-
-  const updatedAt = toIsoString(row.updated_at);
-  const staleHours = staleHoursFrom(updatedAt, now);
-  const response =
-    row.item_type === 'observed_alert_mirror'
-      ? readAutomaticModerationResponse(row.metadata)
-      : null;
-  const metadata = metadataToRecord(row.metadata);
+  return cleanupSource ? { ...row, ...cleanupSource } : row;
+}
+function queueLinks(
+  row: ModerationQueueRow,
+  metadata: Record<string, unknown>,
+  response: ReturnType<typeof readAutomaticModerationResponse>
+) {
   const detectionMetadata = metadataToRecord(row.detection_metadata);
   const links: ModerationInboxLink[] = [];
 
@@ -472,15 +474,9 @@ export function parseModerationQueueRow(
 
   if (response && row.linked_case_id)
     pushLink(links, 'Linked case', `/admin/guild/${row.server_id}/cases/${row.linked_case_id}`);
-
-  const sourceId =
-    kind === 'observed_alert'
-      ? row.detection_event_id
-      : kind === 'case'
-        ? row.verification_event_id
-        : (row.report_intake_id ?? row.verification_event_id ?? row.source_thread_id ?? row.id);
-  if (!sourceId) return null;
-  const target = savedReportTarget(row, row.report_target_user_id ?? null, row.report_metadata);
+  return links;
+}
+function queueSummary(row: ModerationQueueRow, metadata: Record<string, unknown>) {
   const recoverySummary =
     metadata.reporter_delivery_failure === 'history_ambiguous'
       ? 'Report card recovery blocked: more than one message matches. Review the report thread.'
@@ -498,60 +494,120 @@ export function parseModerationQueueRow(
         ]
           .filter(Boolean)
           .join('\n') || null;
+  return summary;
+}
+
+function queueSourceId(kind: ModerationInboxItemKind, row: ModerationQueueRow) {
+  return kind === 'observed_alert'
+    ? row.detection_event_id
+    : kind === 'case'
+      ? row.verification_event_id
+      : (row.report_intake_id ?? row.verification_event_id ?? row.source_thread_id ?? row.id);
+}
+function queueItemId(kind: ModerationInboxItemKind, row: ModerationQueueRow) {
+  return kind === 'observed_alert' && row.detection_event_id
+    ? `detection:${row.detection_event_id}`
+    : kind === 'case' && row.verification_event_id
+      ? `case:${row.verification_event_id}`
+      : `queue:${row.id}`;
+}
+function queueSourceMetadata(
+  kind: ModerationInboxItemKind,
+  row: ModerationQueueRow,
+  metadata: Record<string, unknown>,
+  response: ReturnType<typeof readAutomaticModerationResponse>
+) {
+  return {
+    identityReview: !row.attention_cleanup_pending && isIdentityReviewItem(row),
+    responseIssue: responseIssue(response),
+    attentionCleanupPending: row.attention_cleanup_pending ?? false,
+    subtype:
+      row.item_type === 'quarantine_breach_attention'
+        ? 'quarantine_breach'
+        : row.item_type === 'support_thread_attention'
+          ? row.case_kind === 'compromised_account'
+            ? 'recovery_reply'
+            : 'support_reply'
+          : null,
+    caseId: row.verification_event_id,
+    reportId: row.report_intake_id,
+    detectionId: row.detection_event_id,
+    sourceThreadId: row.source_thread_id,
+    latestReplyMessageId: row.last_source_message_id,
+    eventAt:
+      kind === 'observed_alert'
+        ? nullableIso(row.detection_detected_at)
+        : nullableIso(metadata.latest_message_at),
+    pendingSince:
+      nullableIso(row.discord_member_pending_since) ?? nullableIso(metadata.pending_since),
+    thresholdDays:
+      typeof metadata.threshold_days === 'number' && metadata.threshold_days >= 0
+        ? metadata.threshold_days
+        : null,
+    lastCheckedAt:
+      nullableIso(row.discord_member_pending_last_checked_at) ??
+      nullableIso(metadata.last_checked_at),
+  };
+}
+function queueSubject(kind: ModerationInboxItemKind, row: ModerationQueueRow) {
+  if (kind !== 'report_attention') return subjectFromQueueRow(row);
+  const target = savedReportTarget(row, row.report_target_user_id ?? null, row.report_metadata);
+  return {
+    userId: row.report_target_user_id ?? null,
+    displayLabel: row.report_target_user_id
+      ? (target.targetDisplayName ?? `Target ${row.report_target_user_id}`)
+      : 'Target not confirmed',
+    secondaryLabel: `Reporter ${row.user_id}`,
+    avatarUrl: target.targetAvatarUrl,
+  };
+}
+function queueItemStatus(
+  kind: ModerationInboxItemKind,
+  row: ModerationQueueRow,
+  response: ReturnType<typeof readAutomaticModerationResponse>
+) {
+  if (response) return automaticResponseStatus(response);
+  if (row.attention_cleanup_pending) return 'Acknowledged, cleanup pending';
+  if (kind === 'report_attention' && row.report_status === 'needs_admin_confirmation')
+    return reportIntakeStatusLabel(row.report_status, row.report_metadata);
+  return queueStatusLabel(kind, row);
+}
+
+export function parseModerationQueueRow(
+  input: ModerationQueueRow,
+  now = new Date()
+): ModerationInboxItem | null {
+  const row = activeQueueRow(input);
+  if (!row) return null;
+
+  const kind = queueKindByType[row.item_type];
+  if (!kind) {
+    return null;
+  }
+
+  const updatedAt = toIsoString(row.updated_at);
+  const staleHours = staleHoursFrom(updatedAt, now);
+  const response =
+    row.item_type === 'observed_alert_mirror'
+      ? readAutomaticModerationResponse(row.metadata)
+      : null;
+  const metadata = metadataToRecord(row.metadata);
+
+  const sourceId = queueSourceId(kind, row);
+  if (!sourceId) return null;
+  const summary = queueSummary(row, metadata);
 
   return moderationInboxItemSchema.parse({
-    id:
-      kind === 'observed_alert' && row.detection_event_id
-        ? `detection:${row.detection_event_id}`
-        : kind === 'case' && row.verification_event_id
-          ? `case:${row.verification_event_id}`
-          : `queue:${row.id}`,
-    sourceMetadata: {
-      identityReview: !row.attention_cleanup_pending && isIdentityReviewItem(row),
-      responseIssue: responseIssue(response),
-      attentionCleanupPending: row.attention_cleanup_pending ?? false,
-      subtype:
-        row.item_type === 'quarantine_breach_attention'
-          ? 'quarantine_breach'
-          : row.item_type === 'support_thread_attention'
-            ? row.case_kind === 'compromised_account'
-              ? 'recovery_reply'
-              : 'support_reply'
-            : null,
-      caseId: row.verification_event_id,
-      reportId: row.report_intake_id,
-      detectionId: row.detection_event_id,
-      sourceThreadId: row.source_thread_id,
-      latestReplyMessageId: row.last_source_message_id,
-      eventAt:
-        kind === 'observed_alert'
-          ? nullableIso(row.detection_detected_at)
-          : nullableIso(metadata.latest_message_at),
-      pendingSince:
-        nullableIso(row.discord_member_pending_since) ?? nullableIso(metadata.pending_since),
-      thresholdDays:
-        typeof metadata.threshold_days === 'number' && metadata.threshold_days >= 0
-          ? metadata.threshold_days
-          : null,
-      lastCheckedAt:
-        nullableIso(row.discord_member_pending_last_checked_at) ??
-        nullableIso(metadata.last_checked_at),
-    },
+    id: queueItemId(kind, row),
+    sourceMetadata: queueSourceMetadata(kind, row, metadata, response),
+
     guildId: row.server_id,
     kind,
     sourceId,
     queueItemId: row.id,
-    subject:
-      kind === 'report_attention'
-        ? {
-            userId: row.report_target_user_id ?? null,
-            displayLabel: row.report_target_user_id
-              ? (target.targetDisplayName ?? `Target ${row.report_target_user_id}`)
-              : 'Target not confirmed',
-            secondaryLabel: `Reporter ${row.user_id}`,
-            avatarUrl: target.targetAvatarUrl,
-          }
-        : subjectFromQueueRow(row),
+
+    subject: queueSubject(kind, row),
+
     title: response ? 'Automatic response needs review' : queueTitle(kind, row.item_type),
     summary: response
       ? formatAutomaticModerationResponse(response)
@@ -559,17 +615,9 @@ export function parseModerationQueueRow(
         ? (formatCaseActionFailures(row.case_metadata, row.case_role_active) ?? summary)
         : summary,
     summarySource: resolveReportSummarySource(row.report_summary, row.report_metadata),
-    statusLabel: response
-      ? response.attention === 'acknowledged'
-        ? 'Acknowledged, response incomplete'
-        : response.attention === 'resolved'
-          ? 'Response resolved'
-          : 'Response needs review'
-      : row.attention_cleanup_pending
-        ? 'Acknowledged, cleanup pending'
-        : kind === 'report_attention' && row.report_status === 'needs_admin_confirmation'
-          ? reportIntakeStatusLabel(row.report_status, row.report_metadata)
-          : queueStatusLabel(kind, row),
+
+    statusLabel: queueItemStatus(kind, row, response),
+
     signalLabel: confidenceSignal(detectionSignal(row.detection_type, row.detection_confidence)),
     createdAt: toIsoString(row.created_at),
     updatedAt,
@@ -579,7 +627,7 @@ export function parseModerationQueueRow(
       kind === 'case' && row.verification_event_id
         ? `/admin/guild/${row.server_id}/cases/${row.verification_event_id}`
         : null,
-    links,
+    links: queueLinks(row, metadata, response),
     allowedActions: queueAllowedActions(kind, row),
   });
 }

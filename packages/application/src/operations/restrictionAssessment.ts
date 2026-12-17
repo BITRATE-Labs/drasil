@@ -114,6 +114,196 @@ function usableInteractions(channel: RestrictionChannelFact, permissions: bigint
   return interactions;
 }
 
+type AddFinding = (
+  code: RestrictionFindingCode,
+  channelId?: string | null,
+  kind?: RestrictionFinding['kind']
+) => void;
+type ChannelPermissions = Map<string, readonly bigint[]>;
+function checkRoles(
+  facts: RestrictionFacts,
+  member: RestrictionCaseFact | null,
+  caseRoleId: string | null,
+  roleIds: readonly string[],
+  add: AddFinding
+): void {
+  if (
+    facts.configurationAvailable !== false &&
+    (!caseRoleId || !facts.roles.some((role) => role.id === caseRoleId))
+  )
+    add('case_role_missing');
+  if (
+    facts.roles.some(
+      (role) =>
+        (role.id === facts.guildId || roleIds.includes(role.id)) &&
+        (BigInt(role.permissions) & COMPROMISED_RESTRICTION_PRIVILEGED_PERMISSIONS) !== 0n
+    )
+  ) {
+    add('retained_privileged_permissions', null, 'manual');
+  }
+  if (member && caseRoleId && !roleIds.includes(caseRoleId)) add('case_role_not_assigned');
+  if (member?.owner) add('owner_bypass', null, 'manual');
+  if (
+    member &&
+    facts.roles.some(
+      (role) => roleIds.includes(role.id) && (BigInt(role.permissions) & ADMIN) !== 0n
+    )
+  )
+    add('administrator_bypass', null, 'manual');
+}
+function checkChannel(
+  facts: RestrictionFacts,
+  channel: RestrictionChannelFact,
+  permissions: bigint,
+  add: AddFinding
+): void {
+  if (channel.type === 'category' || (permissions & VIEW) === 0n) return;
+  const exception = facts.exceptionChannelIds.includes(channel.id);
+  const recovery = channel.id === facts.recoveryParentId;
+  if (!exception && !recovery) add('unexpected_channel_access', channel.id);
+  const interactions = usableInteractions(channel, permissions);
+  if ((exception || recovery) && (recovery ? interactions & ~THREAD_REPLY : interactions) !== 0n)
+    add('exception_write_access', channel.id);
+  // Denying Add Reactions cannot prevent joining an existing reaction.
+  if (exception) add('reaction_limitation', channel.id, 'limitation');
+}
+function auditChannels(
+  facts: RestrictionFacts,
+  member: RestrictionCaseFact | null,
+  roleIds: readonly string[],
+  setupRoles: readonly string[],
+  add: AddFinding
+): { checkedChannels: number; permissionsByChannel: ChannelPermissions; unknown: boolean } {
+  let unknown = false;
+  let checkedChannels = 0;
+  const permissionsByChannel = new Map<string, readonly bigint[]>();
+  for (const channel of facts.channels) {
+    const candidates = member
+      ? [effective(facts, channel, roleIds, member.userId, member.owner)]
+      : setupPermissionCandidates(facts, channel, setupRoles);
+    if (candidates.some((permissions) => permissions === null)) unknown = true;
+    const known = candidates.filter((permissions): permissions is bigint => permissions !== null);
+    if (known.length === 0) continue;
+    checkedChannels++;
+    permissionsByChannel.set(channel.id, known);
+    for (const permissions of known) checkChannel(facts, channel, permissions, add);
+  }
+  return { checkedChannels, permissionsByChannel, unknown };
+}
+function checkThread(
+  thread: RestrictionFacts['threads'][number],
+  member: RestrictionCaseFact | null,
+  permissions: bigint,
+  add: AddFinding
+): void {
+  const manager = (permissions & MANAGE_THREADS) !== 0n;
+  const visible =
+    (permissions & VIEW) !== 0n &&
+    (!thread.private || manager || (member !== null && thread.memberIds.includes(member.userId)));
+  if (member && thread.id === member.threadId) {
+    if (
+      !thread.private ||
+      !visible ||
+      (permissions & THREAD_REPLY) === 0n ||
+      (permissions & HISTORY) === 0n ||
+      (thread.locked && !manager)
+    )
+      add('case_thread_access_missing', thread.id);
+  } else if (visible) add('sibling_thread_access', thread.id);
+}
+function auditThreads(
+  facts: RestrictionFacts,
+  member: RestrictionCaseFact | null,
+  permissionsByChannel: ChannelPermissions,
+  add: AddFinding
+): { checkedThreads: number; unknown: boolean } {
+  let unknown = false;
+  let checkedThreads = 0;
+  for (const thread of facts.threads) {
+    const candidates = permissionsByChannel.get(thread.parentId);
+    if (!thread.metadataAvailable || candidates === undefined) {
+      unknown = true;
+      continue;
+    }
+    checkedThreads++;
+    for (const permissions of candidates) checkThread(thread, member, permissions, add);
+  }
+  if (
+    member &&
+    (!member.threadId || !facts.threads.some((thread) => thread.id === member.threadId))
+  ) {
+    add('case_thread_unavailable', null, 'coverage');
+    unknown = true;
+  }
+  return { checkedThreads, unknown };
+}
+function coverageReport(
+  facts: RestrictionFacts,
+  member: RestrictionCaseFact | null,
+  checkedChannels: number,
+  checkedThreads: number
+): RestrictionCoverage[] {
+  const coverage = (
+    area: RestrictionCoverage['area'],
+    checked: number,
+    total: number | null,
+    complete: boolean
+  ): RestrictionCoverage => ({
+    area,
+    state: complete ? 'complete' : checked ? 'partial' : 'unavailable',
+    checked,
+    total,
+    reason: complete ? null : 'Required metadata unavailable',
+    observedAt: facts.observedAt,
+    completedAt: facts.completedAt,
+  });
+  return [
+    coverage(
+      'channels',
+      checkedChannels,
+      facts.channelsComplete ? facts.channels.length : null,
+      facts.channelsComplete && checkedChannels === facts.channels.length
+    ),
+    coverage(
+      'cases',
+      member ? 1 : facts.cases.length,
+      facts.casesComplete ? (member ? 1 : facts.cases.length) : null,
+      facts.casesComplete
+    ),
+    coverage(
+      'threads',
+      checkedThreads,
+      facts.threadsComplete ? facts.threads.length : null,
+      facts.threadsComplete && checkedThreads === facts.threads.length
+    ),
+    coverage(
+      'affected_members',
+      member?.metadataAvailable ? 1 : 0,
+      member ? 1 : 0,
+      !member || member.metadataAvailable
+    ),
+    {
+      area: 'parent_content',
+      state: 'out_of_scope',
+      checked: 0,
+      total: null,
+      reason: 'Message content is not inspected',
+      observedAt: facts.observedAt,
+      completedAt: facts.completedAt,
+    },
+  ];
+}
+function incompleteFacts(facts: RestrictionFacts, member: RestrictionCaseFact | null): boolean {
+  return (
+    !facts.roles.some((role) => role.id === facts.guildId) ||
+    facts.configurationAvailable === false ||
+    !facts.channelsComplete ||
+    !facts.casesComplete ||
+    !facts.threadsComplete ||
+    (member !== null && !member.metadataAvailable)
+  );
+}
+
 export function assessRestrictionFacts(facts: RestrictionFacts): RestrictionAssessmentSet {
   const dispositions = classifyRestrictionRoles({ ...facts, purpose: 'standard_case' });
   const setupRoles = facts.roles
@@ -144,71 +334,16 @@ export function assessRestrictionFacts(facts: RestrictionFacts): RestrictionAsse
         kind,
       });
     };
-    let unknown =
-      facts.configurationAvailable === false ||
-      !facts.channelsComplete ||
-      !facts.casesComplete ||
-      !facts.threadsComplete ||
-      (member !== null && !member.metadataAvailable);
-    if (
-      facts.configurationAvailable !== false &&
-      (!caseRoleId || !facts.roles.some((role) => role.id === caseRoleId))
-    )
-      add('case_role_missing');
+
     const roleIds = member?.roleIds ?? [
       ...setupRoles,
       ...(facts.caseRoleId ? [facts.caseRoleId] : []),
     ];
-    if (
-      facts.roles.some(
-        (role) =>
-          (role.id === facts.guildId || roleIds.includes(role.id)) &&
-          (BigInt(role.permissions) & COMPROMISED_RESTRICTION_PRIVILEGED_PERMISSIONS) !== 0n
-      )
-    ) {
-      add('retained_privileged_permissions', null, 'manual');
-    }
-    if (!facts.roles.some((role) => role.id === facts.guildId)) unknown = true;
-    if (member && caseRoleId && !roleIds.includes(caseRoleId)) add('case_role_not_assigned');
-    if (member?.owner) add('owner_bypass', null, 'manual');
-    if (
-      member &&
-      facts.roles.some(
-        (role) => roleIds.includes(role.id) && (BigInt(role.permissions) & ADMIN) !== 0n
-      )
-    )
-      add('administrator_bypass', null, 'manual');
-    let checkedChannels = 0;
-    const permissionsByChannel = new Map<string, readonly bigint[]>();
-    const checkChannels = (): void => {
-      for (const channel of facts.channels) {
-        const candidates = member
-          ? [effective(facts, channel, roleIds, member.userId, member.owner)]
-          : setupPermissionCandidates(facts, channel, setupRoles);
-        if (candidates.some((permissions) => permissions === null)) unknown = true;
-        const known = candidates.filter(
-          (permissions): permissions is bigint => permissions !== null
-        );
-        if (known.length === 0) continue;
-        checkedChannels++;
-        permissionsByChannel.set(channel.id, known);
-        for (const permissions of known) {
-          if (channel.type === 'category' || (permissions & VIEW) === 0n) continue;
-          const exception = facts.exceptionChannelIds.includes(channel.id);
-          const recovery = channel.id === facts.recoveryParentId;
-          if (!exception && !recovery) add('unexpected_channel_access', channel.id);
-          const interactions = usableInteractions(channel, permissions);
-          if (
-            (exception || recovery) &&
-            (recovery ? interactions & ~THREAD_REPLY : interactions) !== 0n
-          )
-            add('exception_write_access', channel.id);
-          // Denying Add Reactions cannot prevent joining an existing reaction.
-          if (exception) add('reaction_limitation', channel.id, 'limitation');
-        }
-      }
-    };
-    checkChannels();
+
+    checkRoles(facts, member, caseRoleId, roleIds, add);
+    const channels = auditChannels(facts, member, roleIds, setupRoles, add);
+    let unknown = incompleteFacts(facts, member) || channels.unknown;
+
     const checkRecovery = (): void => {
       if (facts.configurationAvailable === false) return;
       const parent = facts.channels.find((channel) => channel.id === facts.recoveryParentId);
@@ -230,58 +365,12 @@ export function assessRestrictionFacts(facts: RestrictionFacts): RestrictionAsse
     };
     if (!member) checkRecovery();
     if (facts.knownParentContentExposure) add('parent_content_exposure', facts.recoveryParentId);
-    let checkedThreads = 0;
-    const checkThreads = (): void => {
-      for (const thread of facts.threads) {
-        const candidates = permissionsByChannel.get(thread.parentId);
-        if (!thread.metadataAvailable || candidates === undefined) {
-          unknown = true;
-          continue;
-        }
-        checkedThreads++;
-        for (const permissions of candidates) {
-          const manager = (permissions & MANAGE_THREADS) !== 0n;
-          const visible =
-            (permissions & VIEW) !== 0n &&
-            (!thread.private ||
-              manager ||
-              (member !== null && thread.memberIds.includes(member.userId)));
-          if (member && thread.id === member.threadId) {
-            if (
-              !thread.private ||
-              !visible ||
-              (permissions & THREAD_REPLY) === 0n ||
-              (permissions & (1n << 16n)) === 0n ||
-              (thread.locked && !manager)
-            )
-              add('case_thread_access_missing', thread.id);
-          } else if (visible) add('sibling_thread_access', thread.id);
-        }
-      }
-      if (
-        member &&
-        (!member.threadId || !facts.threads.some((thread) => thread.id === member.threadId))
-      ) {
-        add('case_thread_unavailable', null, 'coverage');
-        unknown = true;
-      }
-    };
-    checkThreads();
+
+    const threads = auditThreads(facts, member, channels.permissionsByChannel, add);
+    unknown = unknown || threads.unknown;
+
     if (unknown) add('metadata_unavailable', null, 'coverage');
-    const coverage = (
-      area: RestrictionCoverage['area'],
-      checked: number,
-      total: number | null,
-      complete: boolean
-    ): RestrictionCoverage => ({
-      area,
-      state: complete ? 'complete' : checked ? 'partial' : 'unavailable',
-      checked,
-      total,
-      reason: complete ? null : 'Required metadata unavailable',
-      observedAt: facts.observedAt,
-      completedAt: facts.completedAt,
-    });
+
     return {
       status: findings.some((finding) => finding.kind !== 'coverage')
         ? 'incomplete'
@@ -291,41 +380,8 @@ export function assessRestrictionFacts(facts: RestrictionFacts): RestrictionAsse
       findingCodes: [...new Set(findings.map((finding) => finding.code))],
       findings,
       scope: 'permissions_and_membership',
-      coverage: [
-        coverage(
-          'channels',
-          checkedChannels,
-          facts.channelsComplete ? facts.channels.length : null,
-          facts.channelsComplete && checkedChannels === facts.channels.length
-        ),
-        coverage(
-          'cases',
-          member ? 1 : facts.cases.length,
-          facts.casesComplete ? (member ? 1 : facts.cases.length) : null,
-          facts.casesComplete
-        ),
-        coverage(
-          'threads',
-          checkedThreads,
-          facts.threadsComplete ? facts.threads.length : null,
-          facts.threadsComplete && checkedThreads === facts.threads.length
-        ),
-        coverage(
-          'affected_members',
-          member?.metadataAvailable ? 1 : 0,
-          member ? 1 : 0,
-          !member || member.metadataAvailable
-        ),
-        {
-          area: 'parent_content',
-          state: 'out_of_scope',
-          checked: 0,
-          total: null,
-          reason: 'Message content is not inspected',
-          observedAt: facts.observedAt,
-          completedAt: facts.completedAt,
-        },
-      ],
+
+      coverage: coverageReport(facts, member, channels.checkedChannels, threads.checkedThreads),
     };
   };
   return {

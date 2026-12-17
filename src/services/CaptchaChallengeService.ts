@@ -1,11 +1,8 @@
 import { type CaptchaIssuanceConfiguration, ActionDeniedError } from '@drasil/application';
 import type { GuildMember } from 'discord.js';
-import type { TrapCheckBinding } from '../repositories/trapCheck';
-import { checkTrapMember } from './captcha/trapMember';
 import { isBotCaptchaMethodConfigured } from './captcha/readiness';
 import type { IRoleManager } from './RoleManager';
 import { encodeCaptchaEffect } from '../application/captchaContext';
-import { createHash, randomBytes } from 'node:crypto';
 import { inject, injectable, optional } from 'inversify';
 import { IConfigService } from '../config/ConfigService';
 import { TYPES } from '../di/symbols';
@@ -32,12 +29,17 @@ import {
   canRequestCaptcha,
   CaptchaAutoResolutionDecision,
   evaluateCaptchaAutoResolution,
-  selectCaptchaPassEffect,
 } from './CaptchaChallengePolicy';
 import { IThreadManager } from './ThreadManager';
 import type { INotificationManager } from './NotificationManager';
+import {
+  type TrapRequest,
+  canIssueTrap,
+  prepareChallenge,
+  requireTrapDelivery,
+  matchesPassedChallenge,
+} from './captcha/challengeRequest';
 
-const TOKEN_BYTES = 32;
 const EXPIRY_SWEEP_INTERVAL_MS = 60_000;
 const DELIVERY_LEASE_MS = 5 * 60_000;
 
@@ -164,14 +166,7 @@ export class CaptchaChallengeService implements ICaptchaChallengeService {
       });
       if (review.outcome === 'send_check') {
         const binding = review.binding;
-        if (
-          !this.roleManager ||
-          !isBotCaptchaMethodConfigured(binding.method) ||
-          binding.threadId !== event.thread_id ||
-          event.user_id !== member.id ||
-          event.server_id !== member.guild.id ||
-          !(await checkTrapMember(member, binding, this.roleManager, 'issue'))
-        ) {
+        if (!(await canIssueTrap(member, event, binding, this.roleManager))) {
           reason = 'Check the role hierarchy, member, case thread and security-check settings.';
           attention = 'trap_role_review';
         } else {
@@ -211,6 +206,14 @@ export class CaptchaChallengeService implements ICaptchaChallengeService {
     } catch {
       reason = 'Check the case and delivery status before retrying the trap-role check.';
     }
+    await this.holdTrapCheck(event, reason, attention);
+  }
+
+  private async holdTrapCheck(
+    event: VerificationEvent,
+    reason: string,
+    attention: 'trap_check_held' | 'trap_role_review'
+  ): Promise<void> {
     // Save the refusal before contacting staff. A failed or interrupted send must
     // leave a decision for the next moderator, never trigger a second release.
     const hold = {
@@ -244,48 +247,10 @@ export class CaptchaChallengeService implements ICaptchaChallengeService {
     );
   }
 
-  private async issue(
+  private async createOrRetry(
     input: RequestCaptchaChallengeInput,
-    verificationEvent: VerificationEvent,
-    trap?: { member: GuildMember; binding: TrapCheckBinding }
-  ): Promise<CaptchaChallengeRequestResult> {
-    if (
-      input.expectedCaseRevision !== undefined &&
-      verificationEvent.case_revision !== input.expectedCaseRevision
-    )
-      throw new ActionDeniedError('stale_state');
-    const server = await this.config.getServerConfig(verificationEvent.server_id, {
-      failOnReadError: true,
-      forceRefresh: true,
-    });
-    const settings = getCaptchaSettings(server.settings);
-    if (
-      input.expectedConfiguration &&
-      (settings.method !== input.expectedConfiguration.method ||
-        settings.methodRevision !== input.expectedConfiguration.methodRevision)
-    )
-      throw new ActionDeniedError('stale_state');
-    const token = randomBytes(TOKEN_BYTES).toString('base64url');
-    if (settings.method === 'none') {
-      throw new Error('This security-check method is not available for delivery.');
-    }
-    const challengeInput: CaptchaChallengeIssueInput = {
-      provider: settings.method,
-      methodRevision: settings.methodRevision,
-      actionRequestId: input.actionRequestId,
-      verificationEventId: verificationEvent.id,
-      serverId: verificationEvent.server_id,
-      userId: verificationEvent.user_id,
-      requestSource: input.requestSource,
-      ...(trap ? { trap: trap.binding } : {}),
-      passEffect:
-        trap?.binding.passEffect ??
-        selectCaptchaPassEffect(input.requestSource, settings.passAction),
-      caseRevision: input.expectedCaseRevision ?? verificationEvent.case_revision,
-      tokenHash: createHash('sha256').update(token).digest('hex'),
-      expiresAt: new Date(Date.now() + settings.challengeLifetimeHours * 60 * 60 * 1000),
-      requestedBy: input.requestedBy ?? null,
-    };
+    challengeInput: CaptchaChallengeIssueInput
+  ): Promise<CaptchaChallenge> {
     let challenge: CaptchaChallenge;
     try {
       if (input.retry) {
@@ -316,82 +281,88 @@ export class CaptchaChallengeService implements ICaptchaChallengeService {
         throw new ActionDeniedError('stale_state');
       throw error;
     }
+    return challenge;
+  }
+
+  private async failDelivery(
+    verificationEvent: VerificationEvent,
+    challenge: CaptchaChallenge,
+    code: 'public_url_unavailable' | 'case_thread_unavailable' | 'discord_delivery_failed'
+  ): Promise<boolean> {
+    const recorded = await this.challenges.recordDeliveryFailure(
+      challenge.id,
+      challenge.generation,
+      code
+    );
+    if (recorded) await this.queueDeliveryFailureAttention(challenge, verificationEvent);
+    await this.refreshCaptchaPresentation(verificationEvent, challenge);
+    return recorded;
+  }
+
+  private async recordDelivery(
+    verificationEvent: VerificationEvent,
+    challenge: CaptchaChallenge,
+    deliveryMessageId: string,
+    trap?: TrapRequest
+  ): Promise<CaptchaChallengeRequestResult> {
+    const recorded = trap
+      ? await this.challenges.recordDelivery(challenge.id, challenge.generation, trap.binding)
+      : await this.challenges.recordDelivery(challenge.id, challenge.generation);
+    if (!recorded) {
+      if (trap) throw new Error('The trap-role check changed during delivery.');
+      await this.threads.retractCaptchaChallenge(verificationEvent, deliveryMessageId);
+      await this.compensateRejectedDelivery(verificationEvent);
+    }
+    await this.refreshCaptchaPresentation(verificationEvent, challenge);
+    return { challenge, delivered: recorded };
+  }
+
+  private async issue(
+    input: RequestCaptchaChallengeInput,
+    verificationEvent: VerificationEvent,
+    trap?: TrapRequest
+  ): Promise<CaptchaChallengeRequestResult> {
+    if (
+      input.expectedCaseRevision !== undefined &&
+      verificationEvent.case_revision !== input.expectedCaseRevision
+    )
+      throw new ActionDeniedError('stale_state');
+    const server = await this.config.getServerConfig(verificationEvent.server_id, {
+      failOnReadError: true,
+      forceRefresh: true,
+    });
+    const settings = getCaptchaSettings(server.settings);
+    const { token, challengeInput } = prepareChallenge(input, verificationEvent, settings, trap);
+    const challenge = await this.createOrRetry(input, challengeInput);
     const destination =
       challenge.provider === 'discord_image'
         ? { challengeId: challenge.id, generation: challenge.generation }
         : buildCaptchaChallengeUrl(token);
     if (!destination) {
-      const recorded = await this.challenges.recordDeliveryFailure(
-        challenge.id,
-        challenge.generation,
-        'public_url_unavailable'
-      );
-      if (recorded) {
-        await this.queueDeliveryFailureAttention(challenge, verificationEvent);
-      }
-      await this.refreshCaptchaPresentation(verificationEvent, challenge);
+      await this.failDelivery(verificationEvent, challenge, 'public_url_unavailable');
       return { challenge, delivered: false };
     }
 
     let deliveryMessageId: string | null = null;
     try {
-      if (
-        trap &&
-        (!this.roleManager ||
-          !isBotCaptchaMethodConfigured(trap.binding.method) ||
-          !(await checkTrapMember(trap.member, trap.binding, this.roleManager, 'issue')) ||
-          (
-            await this.challenges.reviewTrapCheck(
-              {
-                ...trap.binding,
-                phase: 'delivery',
-                challengeId: challenge.id,
-                generation: challenge.generation,
-              },
-              trap.binding
-            )
-          ).outcome !== 'send_check')
-      ) {
-        throw new Error('This trap-role check needs review before delivery.');
-      }
+      if (trap) await requireTrapDelivery(trap, challenge, this.roleManager, this.challenges);
       deliveryMessageId = await this.threads.sendCaptchaChallenge(verificationEvent, destination);
       if (!deliveryMessageId) {
-        const recorded = await this.challenges.recordDeliveryFailure(
-          challenge.id,
-          challenge.generation,
-          'case_thread_unavailable'
-        );
-        if (recorded) {
-          await this.queueDeliveryFailureAttention(challenge, verificationEvent);
-        }
-        await this.refreshCaptchaPresentation(verificationEvent, challenge);
+        await this.failDelivery(verificationEvent, challenge, 'case_thread_unavailable');
         return { challenge, delivered: false };
       }
-      const recorded = trap
-        ? await this.challenges.recordDelivery(challenge.id, challenge.generation, trap.binding)
-        : await this.challenges.recordDelivery(challenge.id, challenge.generation);
-      if (!recorded) {
-        if (trap) throw new Error('The trap-role check changed during delivery.');
-        await this.threads.retractCaptchaChallenge(verificationEvent, deliveryMessageId);
-        await this.compensateRejectedDelivery(verificationEvent);
-      }
-      await this.refreshCaptchaPresentation(verificationEvent, challenge);
-      return { challenge, delivered: recorded };
+      return await this.recordDelivery(verificationEvent, challenge, deliveryMessageId, trap);
     } catch (error) {
       if (trap && deliveryMessageId) {
         await this.threads
           .retractCaptchaChallenge(verificationEvent, deliveryMessageId)
           .catch(() => false);
       }
-      const recorded = await this.challenges.recordDeliveryFailure(
-        challenge.id,
-        challenge.generation,
+      const recorded = await this.failDelivery(
+        verificationEvent,
+        challenge,
         'discord_delivery_failed'
       );
-      if (recorded) {
-        await this.queueDeliveryFailureAttention(challenge, verificationEvent);
-      }
-      await this.refreshCaptchaPresentation(verificationEvent, challenge);
       if (trap && recorded) return { challenge, delivered: false };
       throw error;
     }
@@ -467,14 +438,7 @@ export class CaptchaChallengeService implements ICaptchaChallengeService {
     input: EvaluateCaptchaPassInput
   ): Promise<CaptchaAutoResolutionDecision> {
     const challenge = await this.challenges.findById(input.challengeId);
-    if (
-      !challenge ||
-      challenge.status !== CaptchaChallengeStatus.PASSED ||
-      challenge.verification_event_id !== input.verificationEventId ||
-      challenge.user_id !== input.targetUserId ||
-      challenge.generation !== input.generation ||
-      challenge.case_revision_at_issue !== input.expectedCaseRevision
-    ) {
+    if (!matchesPassedChallenge(challenge, input)) {
       return { status: 'held', reason: 'case_changed' };
     }
     const verificationEvent = await this.verificationEvents.findById(input.verificationEventId);

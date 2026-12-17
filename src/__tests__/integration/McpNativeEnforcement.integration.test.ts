@@ -27,6 +27,7 @@ import {
 import { createWebDelegationDatabase } from '../../../apps/web/lib/mcp/adapters/database';
 import { createDelegatedWorkerAdmission } from '../../application/adapters/delegation';
 import { prepareQueuedRequest } from '../../application/requestRuntime';
+import { connectSingleGuild, singleGuildDirectory } from '../fakes/delegatedGuildDirectory';
 
 jest.mock('../../../apps/web/lib/setupDataAdapter', () => ({ getPostgresPool: jest.fn() }));
 const integration = process.env.JEST_INTEGRATION === '1' ? describe : describe.skip;
@@ -42,19 +43,10 @@ integration('MCP native enforcement', () => {
     const native = createNativeEnforcementStore(database);
     await pool.query("insert into servers (guild_id) values ('guild')");
     await pool.query("insert into users (discord_id) values ('target')");
-    const grant = await store.createConnection({
-      userId: 'actor',
-      clientId: 'client',
-      selection: { mode: 'selected', guildIds: ['guild'] },
-      scopes: ['drasil:read', 'drasil:moderate'],
-    });
-    const principal: DelegatedPrincipal = {
-      userId: grant.userId,
-      clientId: grant.clientId,
-      connectionId: grant.connectionId,
-      grantVersion: grant.version,
-      scopes: grant.scopes,
-    };
+    const principal: DelegatedPrincipal = await connectSingleGuild(store, [
+      'drasil:read',
+      'drasil:moderate',
+    ]);
     const access = createDelegatedAccess({
       store,
       authority: {
@@ -67,11 +59,7 @@ integration('MCP native enforcement', () => {
           roleIds: [],
         }),
       },
-      staffRoles: { loadRoleIds: async () => [] },
-      guilds: {
-        isActive: async () => true,
-        listActive: async () => ({ guildIds: ['guild'], nextCursor: null }),
-      },
+      ...singleGuildDirectory(),
     });
     const command =
       kind === 'ban_user'

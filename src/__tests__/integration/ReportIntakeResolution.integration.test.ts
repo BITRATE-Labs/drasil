@@ -1,3 +1,4 @@
+import { userActionContext } from '../../../packages/application/testing/userActionContext';
 import {
   createAttentionActions,
   createReportActions,
@@ -22,12 +23,12 @@ import type { IThreadManager } from '../../services/ThreadManager';
 import { getPrismaClient } from '../testDb';
 
 const describeIntegration = process.env.JEST_INTEGRATION === '1' ? describe : describe.skip;
-const context = {
+const context = userActionContext({
+  userId: 'staff',
+  source: 'discord_interaction',
   guildId: 'guild-resolution',
   requestId: 'resolve',
-  source: 'discord_interaction',
-  actor: { kind: 'user' as const, userId: 'staff' },
-};
+});
 const authority = {
   loadFresh: async (guildId: string, userId: string) => ({
     guildId,

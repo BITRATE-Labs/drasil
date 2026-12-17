@@ -84,6 +84,166 @@ export function workspaceFixtures(options: WorkspaceFixtureOptions = {}) {
   const failures = new Map<string, number>();
   const malformedResponses = new Set<string>();
   const calls: string[] = [];
+
+  const guild = {
+    id: id.guild,
+    name: 'Moderation test server',
+    owner: true,
+    owner_id: id.actor,
+    permissions: '8',
+  };
+
+  const bot = { id: id.bot, username: 'Welcome bot', bot: true, avatar: null };
+
+  const memberUser = {
+    id: id.member,
+    username: 'case_member',
+    global_name: 'Case member',
+    avatar: 'fixture',
+  };
+  function providerSource(pathname: string, bearer: boolean) {
+    if (pathname === '/users/@me/guilds') return 'directory';
+    if (pathname === '/users/@me' && bearer) return 'identity';
+    if (pathname === `/guilds/${id.guild}`) return 'guild';
+    if (pathname.endsWith('/roles')) return 'roles';
+    if (pathname === `/guilds/${id.guild}/members/${id.actor}`) return 'member';
+    if (pathname === `/guilds/${id.guild}/members/${id.member}`) return 'profile';
+    return '';
+  }
+  function providerRoles() {
+    return restrictionSnapshot
+      ? restrictionSnapshot.facts.roles.map((r) => ({
+          ...r,
+          tags: r.botManaged ? { bot_id: id.bot } : undefined,
+          permissions: r.id === id.guild ? selectedPermissions : r.permissions,
+        }))
+      : [
+          {
+            id: id.guild,
+            name: '@everyone',
+            permissions: selectedPermissions,
+            position: 0,
+            managed: false,
+          },
+          {
+            id: '910000000000000020',
+            name: 'Staff',
+            permissions: '0',
+            position: 1,
+            managed: false,
+          },
+          {
+            id: '910000000000000021',
+            name: 'Welcome bot',
+            permissions: '0',
+            position: 2,
+            managed: true,
+            tags: { bot_id: id.bot },
+          },
+        ];
+  }
+  function providerChannels(pathname: string) {
+    const channel = {
+      id: id.channel,
+      guild_id: id.guild,
+      name: 'member-chat',
+      type: 0,
+      permission_overwrites: [],
+    };
+    const message = {
+      id: id.message,
+      channel_id: id.channel,
+      author: { id: id.member, username: 'Case member' },
+      content: fullSource,
+      timestamp: '2026-10-21T14:40:00.000Z',
+      attachments: [],
+    };
+    if (pathname.endsWith('/channels')) {
+      return restrictionSnapshot
+        ? restrictionSnapshot.facts.channels.map((c) => ({
+            id: c.id,
+            guild_id: id.guild,
+            name: c.name,
+            type: 0,
+            permission_overwrites: c.overwrites.map((o) => ({
+              ...o,
+              type: o.type === 'role' ? 0 : 1,
+            })),
+          }))
+        : [channel];
+    }
+    if (unavailable || !pathname.startsWith('/channels/')) return undefined;
+    const channel_id = pathname.split('/')[2];
+    if (pathname.includes('/messages/')) return { ...message, channel_id };
+    if (pathname.endsWith('/messages')) return [message];
+    return { ...channel, id: channel_id };
+  }
+  function memberRoles(pathname: string) {
+    if (pathname.endsWith(id.actor)) return selectedRoleIds;
+    if (!restrictionSnapshot) return [];
+    return pathname.endsWith(id.bot)
+      ? ['910000000000000022']
+      : ['910000000000000021', '910000000000000024'];
+  }
+  function providerMember(url: URL) {
+    if (url.pathname === `/guilds/${id.guild}/members/${id.member}` && !restrictionSnapshot)
+      return { user: memberUser, roles: [] };
+    if (url.pathname === `/guilds/${id.guild}/members/910000000000000088`)
+      return {
+        user: {
+          id: '910000000000000088',
+          username: 'visiting_member',
+          avatar: null,
+          banner: null,
+        },
+        roles: [],
+      };
+    if (url.pathname === `/guilds/${id.guild}/members/search`)
+      return bot.username
+        .toLowerCase()
+        .includes((url.searchParams.get('query') ?? '').toLowerCase())
+        ? [{ user: bot, roles: ['910000000000000021'] }]
+        : [];
+    return {
+      user: url.pathname.endsWith(id.bot) ? bot : { id: url.pathname.split('/').at(-1) },
+      roles: memberRoles(url.pathname),
+      ...(restrictionSnapshot ? { joined_at: restrictionSnapshot.observedAt } : {}),
+    };
+  }
+
+  function supplementalProviderBody(url: URL) {
+    if (url.pathname === '/users/@me' || url.pathname === `/users/${id.bot}`) return bot;
+    if (url.pathname === `/users/${id.member}`) return { ...memberUser, banner: 'landscape' };
+    if (url.pathname === `/guilds/${id.foreignGuild}`) {
+      const server = servers?.find((item) => item.id === id.foreignGuild);
+      if (server) return { ...server, owner_id: id.actor };
+    }
+    if (url.pathname.includes('/members/')) return providerMember(url);
+    return providerChannels(url.pathname);
+  }
+
+  function providerBody(url: URL, source: ReturnType<typeof providerSource>) {
+    switch (source) {
+      case 'directory':
+        return unauthorized ? [] : (servers ?? [guild]);
+      case 'identity':
+        return { id: identityId, username: 'Test moderator' };
+      case 'guild':
+        return {
+          ...guild,
+          ...servers?.find((item) => item.id === id.guild),
+          owner_id: selectedOwner ? id.actor : id.bot,
+        };
+      case 'roles':
+        return providerRoles();
+      case 'member':
+      case 'profile':
+        return providerMember(url);
+    }
+
+    return supplementalProviderBody(url);
+  }
+
   async function start() {
     server = createServer((request, response) => {
       const url = new URL(request.url ?? '/', 'http://127.0.0.1');
@@ -94,20 +254,12 @@ export function workspaceFixtures(options: WorkspaceFixtureOptions = {}) {
         response.end('{}');
         return;
       }
-      const source =
-        url.pathname === '/users/@me/guilds'
-          ? 'directory'
-          : url.pathname === '/users/@me' && request.headers.authorization?.startsWith('Bearer ')
-            ? 'identity'
-            : url.pathname === `/guilds/${id.guild}`
-              ? 'guild'
-              : url.pathname.endsWith('/roles')
-                ? 'roles'
-                : url.pathname === `/guilds/${id.guild}/members/${id.actor}`
-                  ? 'member'
-                  : url.pathname === `/guilds/${id.guild}/members/${id.member}`
-                    ? 'profile'
-                    : '';
+
+      const source = providerSource(
+        url.pathname,
+        request.headers.authorization?.startsWith('Bearer ') ?? false
+      );
+
       if (malformedResponses.has(source)) {
         response.writeHead(200);
         response.end('{"controlledMalformedResponse":');
@@ -119,148 +271,9 @@ export function workspaceFixtures(options: WorkspaceFixtureOptions = {}) {
         response.end(JSON.stringify({ message: 'Controlled provider failure' }));
         return;
       }
-      const guild = {
-        id: id.guild,
-        name: 'Moderation test server',
-        owner: true,
-        owner_id: id.actor,
-        permissions: '8',
-      };
-      const channel = {
-        id: id.channel,
-        guild_id: id.guild,
-        name: 'member-chat',
-        type: 0,
-        permission_overwrites: [],
-      };
-      const message = {
-        id: id.message,
-        channel_id: id.channel,
-        author: { id: id.member, username: 'Case member' },
-        content: fullSource,
-        timestamp: '2026-10-21T14:40:00.000Z',
-        attachments: [],
-      };
-      const bot = { id: id.bot, username: 'Welcome bot', bot: true, avatar: null };
-      let body: unknown;
-      if (url.pathname === '/users/@me/guilds') body = unauthorized ? [] : (servers ?? [guild]);
-      else if (url.pathname === '/users/@me')
-        body = request.headers.authorization?.startsWith('Bearer ')
-          ? { id: identityId, username: 'Test moderator' }
-          : bot;
-      else if (url.pathname === `/guilds/${id.guild}`)
-        body = {
-          ...guild,
-          ...servers?.find((item) => item.id === id.guild),
-          owner_id: selectedOwner ? id.actor : id.bot,
-        };
-      else if (
-        url.pathname === `/guilds/${id.foreignGuild}` &&
-        servers?.some((item) => item.id === id.foreignGuild)
-      )
-        body = { ...servers.find((item) => item.id === id.foreignGuild), owner_id: id.actor };
-      else if (url.pathname === `/users/${id.bot}`) body = bot;
-      else if (url.pathname === `/users/${id.member}`)
-        body = {
-          id: id.member,
-          username: 'case_member',
-          global_name: 'Case member',
-          avatar: 'fixture',
-          banner: 'landscape',
-        };
-      else if (url.pathname === `/guilds/${id.guild}/members/${id.member}` && !restrictionSnapshot)
-        body = {
-          user: {
-            id: id.member,
-            username: 'case_member',
-            global_name: 'Case member',
-            avatar: 'fixture',
-          },
-          roles: [],
-        };
-      else if (url.pathname === `/guilds/${id.guild}/members/910000000000000088`)
-        body = {
-          user: {
-            id: '910000000000000088',
-            username: 'visiting_member',
-            avatar: null,
-            banner: null,
-          },
-          roles: [],
-        };
-      else if (url.pathname.endsWith('/roles'))
-        body = restrictionSnapshot
-          ? restrictionSnapshot.facts.roles.map((r) => ({
-              ...r,
-              tags: r.botManaged ? { bot_id: id.bot } : undefined,
-              permissions: r.id === id.guild ? selectedPermissions : r.permissions,
-            }))
-          : [
-              {
-                id: id.guild,
-                name: '@everyone',
-                permissions: selectedPermissions,
-                position: 0,
-                managed: false,
-              },
-              {
-                id: '910000000000000020',
-                name: 'Staff',
-                permissions: '0',
-                position: 1,
-                managed: false,
-              },
-              {
-                id: '910000000000000021',
-                name: 'Welcome bot',
-                permissions: '0',
-                position: 2,
-                managed: true,
-                tags: { bot_id: id.bot },
-              },
-            ];
-      else if (url.pathname === `/guilds/${id.guild}/members/search`)
-        body = bot.username
-          .toLowerCase()
-          .includes((url.searchParams.get('query') ?? '').toLowerCase())
-          ? [{ user: bot, roles: ['910000000000000021'] }]
-          : [];
-      else if (url.pathname.includes('/members/'))
-        body = {
-          user: url.pathname.endsWith(id.bot) ? bot : { id: url.pathname.split('/').at(-1) },
-          roles: url.pathname.endsWith(id.actor)
-            ? selectedRoleIds
-            : restrictionSnapshot
-              ? url.pathname.endsWith(id.bot)
-                ? ['910000000000000022']
-                : ['910000000000000021', '910000000000000024']
-              : [],
-          ...(restrictionSnapshot ? { joined_at: restrictionSnapshot.observedAt } : {}),
-        };
-      else if (url.pathname.endsWith('/channels'))
-        body = restrictionSnapshot
-          ? restrictionSnapshot.facts.channels.map((c) => ({
-              id: c.id,
-              guild_id: id.guild,
-              name: c.name,
-              type: 0,
-              permission_overwrites: c.overwrites.map((o) => ({
-                ...o,
-                type: o.type === 'role' ? 0 : 1,
-              })),
-            }))
-          : [channel];
-      else if (url.pathname.startsWith('/channels/')) {
-        if (unavailable) {
-          response.writeHead(404);
-          response.end('{}');
-          return;
-        }
-        if (url.pathname.includes('/messages/'))
-          body = { ...message, channel_id: url.pathname.split('/')[2] };
-        else if (url.pathname.endsWith('/messages')) body = [message];
-        else body = { ...channel, id: url.pathname.split('/')[2] };
-      } else {
+
+      const body = providerBody(url, source);
+      if (body === undefined) {
         response.writeHead(404);
         response.end('{}');
         return;

@@ -1,8 +1,6 @@
 import { prepareQueuedRequest } from '../../application/requestRuntime';
-it('checks delegated admission before issuing confirmation evidence', async () => {
-  const recordVerified = jest.fn();
-  const execute = jest.fn();
-  const request = {
+function delegatedQueueRequest() {
+  return {
     id: 'request',
     server_id: 'guild',
     actor_id: 'actor',
@@ -11,6 +9,11 @@ it('checks delegated admission before issuing confirmation evidence', async () =
     action_type: 'clear_moderation_queue',
     metadata: {},
   };
+}
+it('checks delegated admission before issuing confirmation evidence', async () => {
+  const recordVerified = jest.fn();
+  const execute = jest.fn();
+  const request = delegatedQueueRequest();
   const prepared = await prepareQueuedRequest({
     request: request as never,
     runtime: {
@@ -28,15 +31,7 @@ it('checks delegated admission before issuing confirmation evidence', async () =
   expect(execute).not.toHaveBeenCalled();
 });
 it('preserves a fresh domain denial as denied after admission', async () => {
-  const request = {
-    id: 'request',
-    server_id: 'guild',
-    actor_id: 'actor',
-    actor_surface: 'mcp',
-    target_user_id: null,
-    action_type: 'clear_moderation_queue',
-    metadata: {},
-  };
+  const request = delegatedQueueRequest();
   const execute = jest.fn(async () => ({ kind: 'denied', code: 'permission_denied' }));
   const prepared = await prepareQueuedRequest({
     request: request as never,
@@ -56,15 +51,7 @@ import { ModerationActionRequestService } from '../../services/ModerationActionR
 it.each(['processing', 'completed'])(
   'publishes only durable %s receipt after completion fencing',
   async (status) => {
-    const request = {
-      id: 'request',
-      server_id: 'guild',
-      actor_id: 'actor',
-      actor_surface: 'mcp',
-      target_user_id: null,
-      action_type: 'clear_moderation_queue',
-      metadata: {},
-    };
+    const request = delegatedQueueRequest();
     const complete = jest.fn();
     const runtime = {
       caseConfirmations: { recordVerified: jest.fn() },

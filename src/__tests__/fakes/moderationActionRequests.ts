@@ -277,6 +277,31 @@ export class InMemoryModerationActionRequestRepository implements IModerationAct
     this.rows.set(id, next);
     return next;
   }
+  private async releasePreparedCases(
+    cases: IVerificationEventRepository,
+    metadata: ReturnType<typeof parseReportBanState>
+  ): Promise<void> {
+    const candidates = metadata.report_ban_cases ?? [];
+    for (const candidate of candidates) {
+      const event = await cases.findById(String(candidate.id));
+      if (
+        event?.status === 'pending' &&
+        event.quarantine_attempt_id === metadata.report_ban_attempt_id
+      ) {
+        await cases.patchMetadata(event.id, {
+          report_ban_enforcement_operation_id: null,
+        });
+        await cases.updateQuarantineAttempt(event.id, String(metadata.report_ban_attempt_id), {
+          case_kind: candidate.case_kind ?? undefined,
+          attention_state: candidate.attention_state ?? undefined,
+          containment_status: candidate.containment_status ?? undefined,
+          parked_at: candidate.parked_at ? new Date(candidate.parked_at) : null,
+          parked_by: candidate.parked_by,
+        });
+      }
+    }
+  }
+
   async releaseReportBanPreparation(
     id: string,
     expectedPhase: 'preparing' | 'enforcement_started',
@@ -297,30 +322,8 @@ export class InMemoryModerationActionRequestRepository implements IModerationAct
     )
       return row;
     const context = this.banContext;
-    const candidates = metadata.report_ban_cases ?? [];
     if (context) {
-      for (const candidate of candidates) {
-        const event = await context.cases.findById(String(candidate.id));
-        if (
-          event?.status === 'pending' &&
-          event.quarantine_attempt_id === metadata.report_ban_attempt_id
-        ) {
-          await context.cases.patchMetadata(event.id, {
-            report_ban_enforcement_operation_id: null,
-          });
-          await context.cases.updateQuarantineAttempt(
-            event.id,
-            String(metadata.report_ban_attempt_id),
-            {
-              case_kind: candidate.case_kind ?? undefined,
-              attention_state: candidate.attention_state ?? undefined,
-              containment_status: candidate.containment_status ?? undefined,
-              parked_at: candidate.parked_at ? new Date(candidate.parked_at) : null,
-              parked_by: candidate.parked_by,
-            }
-          );
-        }
-      }
+      await this.releasePreparedCases(context.cases, metadata);
       if (row.detection_event_id)
         await context.detections.releaseObservedAction(
           row.detection_event_id,

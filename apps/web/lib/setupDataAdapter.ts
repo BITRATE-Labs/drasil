@@ -10,14 +10,14 @@ import { applyCaptchaMethodChange } from '@drasil/application/postgres';
 import { buildSetupSettingsPatch, normalizeOptionalId } from '@drasil/application/setup-settings';
 import {
   guildSetupUpdateSchema,
-  serverSettingsSchema,
   setupServerRecordSchema,
   type GuildSetupUpdate,
   type SetupServerRecord,
 } from '@drasil/contracts';
-import { Pool, type PoolConfig } from 'pg';
+import { Pool, type PoolConfig, type PoolClient } from 'pg';
 import { readOptionalEnv, readOptionalPositiveIntegerEnv, requireEnv } from './env';
 import { mapWithConcurrency } from './mapWithConcurrency';
+import { parseServerRow } from './setupServerRow';
 import { captchaProviderConfigurationIssues } from './turnstile';
 export { buildSetupSettingsPatch } from '@drasil/application/setup-settings';
 
@@ -108,35 +108,6 @@ export function getPostgresPool(): Pool {
   return postgresPool;
 }
 
-function toIsoString(value: unknown): string | null {
-  if (value instanceof Date) {
-    return value.toISOString();
-  }
-  if (typeof value === 'string') {
-    return value;
-  }
-  return null;
-}
-
-function parseServerRow(row: Record<string, unknown>): SetupServerRecord {
-  const settings = serverSettingsSchema.safeParse(row.settings ?? {});
-  return setupServerRecordSchema.parse({
-    guild_id: row.guild_id,
-    case_role_id: row.case_role_id ?? null,
-    admin_channel_id: row.admin_channel_id ?? null,
-    verification_channel_id: row.verification_channel_id ?? null,
-    admin_notification_role_id: row.admin_notification_role_id ?? null,
-    heuristic_message_threshold: row.heuristic_message_threshold,
-    heuristic_message_timeframe_seconds: row.heuristic_message_timeframe_seconds,
-    heuristic_suspicious_keywords: row.heuristic_suspicious_keywords ?? [],
-    created_at: toIsoString(row.created_at),
-    updated_at: toIsoString(row.updated_at),
-    updated_by: typeof row.updated_by === 'string' ? row.updated_by : null,
-    settings: settings.success ? settings.data : {},
-    is_active: row.is_active ?? true,
-  });
-}
-
 function nextOptionalId(
   value: string | null | undefined,
   current: string | null | undefined
@@ -151,6 +122,28 @@ function hasHeuristicColumnsPatch(update: GuildSetupUpdate): boolean {
     update.heuristicMessageTimeframeSeconds !== undefined ||
     update.heuristicSuspiciousKeywords !== undefined
   );
+}
+
+async function lockSetupServer(
+  client: PoolClient,
+  guildId: string,
+  precondition?: SetupWritePrecondition
+) {
+  if (!precondition)
+    await client.query(
+      'insert into servers(guild_id) values($1) on conflict(guild_id) do nothing',
+      [guildId]
+    );
+  const locked = await client.query('select * from servers where guild_id=$1 for update', [
+    guildId,
+  ]);
+  const row = locked.rows[0] as Record<string, unknown> | undefined;
+  const current = row ? (precondition ? parseSetupStoredRecord(row) : parseServerRow(row)) : null;
+  if (precondition && (!current || !setupStateMatches(current, precondition)))
+    throw new ActionDeniedError('stale_state');
+  if (!current) throw new Error('Server configuration is unavailable.');
+
+  return current;
 }
 
 export class PostgresSetupDataAdapter implements SetupDataAdapter {
@@ -202,23 +195,9 @@ export class PostgresSetupDataAdapter implements SetupDataAdapter {
     const client = await getPostgresPool().connect();
     try {
       await client.query('begin');
-      if (!precondition)
-        await client.query(
-          'insert into servers(guild_id) values($1) on conflict(guild_id) do nothing',
-          [update.guildId]
-        );
-      const locked = await client.query('select * from servers where guild_id=$1 for update', [
-        update.guildId,
-      ]);
-      const row = locked.rows[0] as Record<string, unknown> | undefined;
-      const current = row
-        ? precondition
-          ? parseSetupStoredRecord(row)
-          : parseServerRow(row)
-        : null;
-      if (precondition && (!current || !setupStateMatches(current, precondition)))
-        throw new ActionDeniedError('stale_state');
-      if (!current) throw new Error('Server configuration is unavailable.');
+
+      const current = await lockSetupServer(client, update.guildId, precondition);
+
       const materialized = materializeSetupStoredChange(current, {
         settings: settingsPatch,
         captchaReadiness: {

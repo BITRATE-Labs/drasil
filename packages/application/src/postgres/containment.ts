@@ -33,6 +33,55 @@ const resultSchema = z
   })
   .passthrough();
 const roleSchema = z.array(z.object({ role_id: z.string() }));
+
+function verifyPreviewReceipt(row: { queue: Record<string, unknown>; resolved: IntentRecord }): {
+  binding: { guildId: string; caseId: string; targetUserId: string };
+  receipt: z.infer<typeof resultSchema>;
+  command: Extract<ReturnType<typeof decodeQueuedAction>['command'], { caseId: string }>;
+} {
+  const command = decodeQueuedAction(row.queue).command;
+  const resolved = row.resolved;
+  if (
+    resolved.authorizedDelivery.kind !== 'queued' ||
+    canonicalDigest(command) !== resolved.commandDigest ||
+    canonicalDigest(command) !== resolved.authorizedDelivery.commandDigest ||
+    canonicalDigest(command) !== canonicalDigest(resolved.command) ||
+    resolved.workflowId !== command.kind
+  )
+    throw new ActionDeniedError('binding_mismatch');
+  const receipt = resultSchema.parse(row.queue.result);
+  if (
+    !('caseId' in command) ||
+    receipt.action_type !== command.kind ||
+    receipt.verification_event_id !== command.caseId ||
+    receipt.target_user_id !== command.targetUserId
+  )
+    throw new ActionDeniedError('binding_mismatch');
+  const binding = {
+    guildId: resolved.guildId,
+    caseId: command.caseId,
+    targetUserId: command.targetUserId,
+  };
+  return { binding, receipt, command };
+}
+function cleanupJobMatches(
+  job: z.infer<typeof jobSchema>,
+  command: CleanupCommand,
+  guildId: string,
+  userId: string
+): boolean {
+  return (
+    job.server_id === guildId &&
+    job.verification_event_id === command.caseId &&
+    job.user_id === command.targetUserId &&
+    job.requested_by === userId &&
+    job.actor_surface === 'mcp' &&
+    job.mode === command.mode &&
+    job.scope === command.scope &&
+    job.reason === command.reason
+  );
+}
+
 /** Read-only family resources, reusable in the web and bot compositions. */
 export function createContainmentResources(
   database: DelegationDatabase
@@ -92,29 +141,9 @@ export function createContainmentResources(
         )
       ).rows[0];
       if (!row) throw new ActionDeniedError('preview_not_found');
-      const command = decodeQueuedAction(row.queue).command;
-      const resolved = row.resolved;
-      if (
-        resolved.authorizedDelivery.kind !== 'queued' ||
-        canonicalDigest(command) !== resolved.commandDigest ||
-        canonicalDigest(command) !== resolved.authorizedDelivery.commandDigest ||
-        canonicalDigest(command) !== canonicalDigest(resolved.command) ||
-        resolved.workflowId !== command.kind
-      )
-        throw new ActionDeniedError('binding_mismatch');
-      const receipt = resultSchema.parse(row.queue.result);
-      if (
-        !('caseId' in command) ||
-        receipt.action_type !== command.kind ||
-        receipt.verification_event_id !== command.caseId ||
-        receipt.target_user_id !== command.targetUserId
-      )
-        throw new ActionDeniedError('binding_mismatch');
-      const binding = {
-        guildId: resolved.guildId,
-        caseId: command.caseId,
-        targetUserId: command.targetUserId,
-      };
+
+      const { binding, receipt, command } = verifyPreviewReceipt(row);
+
       if (command.kind === 'preview_account_quarantine') {
         const fingerprint = z.string().min(1).parse(receipt.containment_fingerprint);
         const expiresAt = new Date(
@@ -140,14 +169,7 @@ export function createContainmentResources(
         job.id !== command.jobId ||
         receipt.message_deletion_job_id !== job.id ||
         receipt.preview_generation !== generation ||
-        job.server_id !== binding.guildId ||
-        job.verification_event_id !== binding.caseId ||
-        job.user_id !== binding.targetUserId ||
-        job.requested_by !== principal.userId ||
-        job.actor_surface !== 'mcp' ||
-        job.mode !== command.mode ||
-        job.scope !== command.scope ||
-        job.reason !== command.reason
+        !cleanupJobMatches(job, command, binding.guildId, principal.userId)
       )
         throw new ActionDeniedError('stale_state');
       return {
@@ -283,17 +305,41 @@ async function acceptCleanupPreview(
     p.kind !== 'cleanup_preview' ||
     p.jobId !== command.jobId ||
     p.generation !== job.data.previewed_at.toISOString() ||
-    job.data.server_id !== intent.guildId ||
-    job.data.user_id !== command.targetUserId ||
-    job.data.verification_event_id !== command.caseId ||
-    job.data.requested_by !== intent.userId ||
-    job.data.actor_surface !== 'mcp' ||
-    job.data.evidence_thread_id !== state.private_evidence_thread_id ||
-    job.data.mode !== command.mode ||
-    job.data.scope !== command.scope ||
-    job.data.reason !== command.reason
+    !cleanupJobMatches(job.data, command, intent.guildId, intent.userId) ||
+    job.data.evidence_thread_id !== state.private_evidence_thread_id
   )
     throw new IntentError('stale_state');
+}
+
+async function committedChallenge(
+  client: DelegationQueryClient,
+  kind: string,
+  request: import('../requests/decode').QueuedRow
+): Promise<boolean> {
+  const operation =
+    kind === 'request_captcha_challenge'
+      ? 'request'
+      : kind === 'retry_captcha_challenge'
+        ? 'retry'
+        : 'bypass';
+  const receipt = z
+    .object({
+      operation: z.literal(operation),
+      challenge_id: z.string().min(1),
+      generation: z.number().int().positive(),
+    })
+    .safeParse(request.metadata?.captcha_mutation_receipt);
+  if (!receipt.success) return false;
+  const persisted = (
+    await client.query<{ receipt: unknown }>(
+      `select metadata->'captcha_mutation_receipt' as receipt from moderation_action_requests where id=$1::uuid`,
+      [request.id]
+    )
+  ).rows[0];
+  return (
+    canonicalDigest(persisted?.receipt ?? null) ===
+    canonicalDigest(request.metadata?.captcha_mutation_receipt)
+  );
 }
 
 /** Admission only selects a completion-only adapter. It never authorizes another effect. */
@@ -309,30 +355,7 @@ export async function hasCommittedContainment(
       command.kind
     )
   ) {
-    const operation =
-      command.kind === 'request_captcha_challenge'
-        ? 'request'
-        : command.kind === 'retry_captcha_challenge'
-          ? 'retry'
-          : 'bypass';
-    const receipt = z
-      .object({
-        operation: z.literal(operation),
-        challenge_id: z.string().min(1),
-        generation: z.number().int().positive(),
-      })
-      .safeParse(request.metadata?.captcha_mutation_receipt);
-    if (!receipt.success) return false;
-    const persisted = (
-      await client.query<{ receipt: unknown }>(
-        `select metadata->'captcha_mutation_receipt' as receipt from moderation_action_requests where id=$1::uuid`,
-        [request.id]
-      )
-    ).rows[0];
-    return (
-      canonicalDigest(persisted?.receipt ?? null) ===
-      canonicalDigest(request.metadata?.captcha_mutation_receipt)
-    );
+    return committedChallenge(client, command.kind, request);
   }
   if (command.kind === 'quarantine_compromised_account') {
     const state = (

@@ -8,11 +8,13 @@ import { UserRepository } from '../../repositories/UserRepository';
 import { ServerRepository } from '../../repositories/ServerRepository';
 import { AdminActionService } from '../../services/AdminActionService';
 import { DetectionEventsRepository } from '../../repositories/DetectionEventsRepository';
-import { AdminActionType, DetectionType, VerificationStatus } from '../../repositories/types';
+import { AdminActionType, VerificationStatus } from '../../repositories/types';
 import { getPrismaClient } from '../testDb';
+import { initialSuspiciousDetection } from '../fakes/detectionEvents';
 import { INotificationManager } from '../../services/NotificationManager';
 import { IRoleManager } from '../../services/RoleManager';
 import { IThreadManager } from '../../services/ThreadManager';
+import { expectCaseResolution } from '../fakes/moderationAssertions';
 
 const buildMember = (guildId: string, userId: string): GuildMember =>
   ({
@@ -104,6 +106,34 @@ describeIntegration('UserModerationService (integration)', () => {
     };
   });
 
+  async function pendingModerationCase(guildId: string, userId: string) {
+    const member = buildMember(guildId, userId);
+
+    await serverRepository.getOrCreateServer(guildId);
+    await userRepository.getOrCreateUser(userId, 'test-user');
+
+    const detectionEvent = await detectionEventsRepository.create(
+      initialSuspiciousDetection(guildId, userId)
+    );
+
+    const verificationEvent = await verificationEventRepository.createFromDetection(
+      detectionEvent.id,
+      guildId,
+      userId,
+      VerificationStatus.PENDING
+    );
+
+    const service = new UserModerationService(
+      serverMemberRepository,
+      notificationManager,
+      roleManager,
+      verificationEventRepository,
+      adminActionService,
+      threadManager
+    );
+    return { member, verificationEvent, service };
+  }
+
   it('marks a member verified only when no pending case exists at the write', async () => {
     const guildId = 'guild-captcha-member-fence';
     const userId = 'user-captcha-member-fence';
@@ -157,35 +187,7 @@ describeIntegration('UserModerationService (integration)', () => {
     const guildId = 'guild-verify';
     const userId = 'user-verify';
     const moderator = { id: 'mod-verify' } as User;
-    const member = buildMember(guildId, userId);
-
-    await serverRepository.getOrCreateServer(guildId);
-    await userRepository.getOrCreateUser(userId, 'test-user');
-
-    const detectionEvent = await detectionEventsRepository.create({
-      server_id: guildId,
-      user_id: userId,
-      detection_type: DetectionType.SUSPICIOUS_CONTENT,
-      confidence: 0.8,
-      reasons: ['Initial detection'],
-      detected_at: new Date(),
-    });
-
-    const verificationEvent = await verificationEventRepository.createFromDetection(
-      detectionEvent.id,
-      guildId,
-      userId,
-      VerificationStatus.PENDING
-    );
-
-    const service = new UserModerationService(
-      serverMemberRepository,
-      notificationManager,
-      roleManager,
-      verificationEventRepository,
-      adminActionService,
-      threadManager
-    );
+    const { member, verificationEvent, service } = await pendingModerationCase(guildId, userId);
 
     await service.verifyUser(member, moderator);
 
@@ -208,48 +210,17 @@ describeIntegration('UserModerationService (integration)', () => {
     expect(adminActions[0].action_type).toBe(AdminActionType.VERIFY);
 
     expect(roleManager.removeCaseRole).toHaveBeenCalled();
-    expect(threadManager.resolveVerificationThread).toHaveBeenCalledWith(
-      expect.objectContaining({ id: verificationEvent.id }),
-      VerificationStatus.VERIFIED,
-      moderator.id
+    expectCaseResolution(
+      { threadManager, verificationEvent, moderator, notificationManager },
+      VerificationStatus.VERIFIED
     );
-    expect(notificationManager.logActionToMessage).toHaveBeenCalled();
-    expect(notificationManager.updateNotificationButtons).toHaveBeenCalled();
   });
 
   it('bans a user and records admin action', async () => {
     const guildId = 'guild-ban';
     const userId = 'user-ban';
     const moderator = { id: 'mod-ban' } as User;
-    const member = buildMember(guildId, userId);
-
-    await serverRepository.getOrCreateServer(guildId);
-    await userRepository.getOrCreateUser(userId, 'test-user');
-
-    const detectionEvent = await detectionEventsRepository.create({
-      server_id: guildId,
-      user_id: userId,
-      detection_type: DetectionType.SUSPICIOUS_CONTENT,
-      confidence: 0.8,
-      reasons: ['Initial detection'],
-      detected_at: new Date(),
-    });
-
-    const verificationEvent = await verificationEventRepository.createFromDetection(
-      detectionEvent.id,
-      guildId,
-      userId,
-      VerificationStatus.PENDING
-    );
-
-    const service = new UserModerationService(
-      serverMemberRepository,
-      notificationManager,
-      roleManager,
-      verificationEventRepository,
-      adminActionService,
-      threadManager
-    );
+    const { member, verificationEvent, service } = await pendingModerationCase(guildId, userId);
 
     await service.banUser(member, 'banned in test', moderator);
 
@@ -273,12 +244,9 @@ describeIntegration('UserModerationService (integration)', () => {
     expect(adminActions[0].notes).toBe('banned in test');
 
     expect((member.ban as jest.Mock).mock.calls).toHaveLength(1);
-    expect(threadManager.resolveVerificationThread).toHaveBeenCalledWith(
-      expect.objectContaining({ id: verificationEvent.id }),
-      VerificationStatus.BANNED,
-      moderator.id
+    expectCaseResolution(
+      { threadManager, verificationEvent, moderator, notificationManager },
+      VerificationStatus.BANNED
     );
-    expect(notificationManager.logActionToMessage).toHaveBeenCalled();
-    expect(notificationManager.updateNotificationButtons).toHaveBeenCalled();
   });
 });

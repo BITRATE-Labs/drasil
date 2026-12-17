@@ -46,6 +46,17 @@ async function requestDirectory(): Promise<Directory> {
   return { state: 'failed' };
 }
 
+function navigateDestinations(event: KeyboardEvent<HTMLDivElement>) {
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+  const items = Array.from(
+    event.currentTarget.querySelectorAll<HTMLElement>('input, [data-destination]')
+  );
+  const index = items.indexOf(event.target as HTMLElement);
+  if (index === -1) return;
+  event.preventDefault();
+  items[(index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+}
+
 export function ServerSwitcher({
   guild,
   container,
@@ -103,15 +114,64 @@ export function ServerSwitcher({
       panel.current?.querySelector<HTMLAnchorElement>('a[data-destination]')?.click();
       return;
     }
-    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-    const items = Array.from(
-      event.currentTarget.querySelectorAll<HTMLElement>('input, [data-destination]')
-    );
-    const index = items.indexOf(event.target as HTMLElement);
-    if (index === -1) return;
-    event.preventDefault();
-    items[(index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+    navigateDestinations(event);
   }
+
+  const renderDirectory = () => (
+    <nav aria-label="Servers" className={styles.servers}>
+      {showCurrent && (
+        <button
+          type="button"
+          aria-current="true"
+          className={styles.item}
+          onClick={() => setOpen(false)}
+        >
+          <ServerIcon guild={guild} size="menu" />
+          <bdi>{guild.name}</bdi>
+          <WorkspaceIcon name="check" size={18} />
+        </button>
+      )}
+      {directory?.state === 'loading' && (
+        <p className={styles.notice} role="status">
+          Loading servers…
+        </p>
+      )}
+      {directory?.state === 'failed' && (
+        <div role="alert" className={styles.notice}>
+          Couldn’t load servers.{' '}
+          <button type="button" onClick={() => void load()}>
+            Try again
+          </button>
+        </div>
+      )}
+      {directory?.state === 'auth' && (
+        <p className={styles.notice} role="alert">
+          <a
+            href={`/api/auth/discord?${new URLSearchParams({ returnTo: serverHref(guild, 'inbox') })}`}
+          >
+            Sign in with Discord
+          </a>{' '}
+          to see your servers.
+        </p>
+      )}
+      {directory?.state === 'ready' && count === 0 && !showCurrent && (
+        <p role="status" className={styles.notice}>
+          No matching servers.
+        </p>
+      )}
+      {installed.map((server) => (
+        <Destination key={server.id} server={server} />
+      ))}
+      {available.length > 0 && (
+        <>
+          <p className={styles.group}>Set up Drasil</p>
+          {available.map((server) => (
+            <Destination key={server.id} server={server} />
+          ))}
+        </>
+      )}
+    </nav>
+  );
 
   return (
     <Popover modal open={open} onOpenChange={changeOpen}>
@@ -145,59 +205,7 @@ export function ServerSwitcher({
             </BasePopover.Close>
           </div>
           <ServerSearch query={query} onChange={setQuery} />
-          <nav aria-label="Servers" className={styles.servers}>
-            {showCurrent && (
-              <button
-                type="button"
-                aria-current="true"
-                className={styles.item}
-                onClick={() => setOpen(false)}
-              >
-                <ServerIcon guild={guild} size="menu" />
-                <bdi>{guild.name}</bdi>
-                <WorkspaceIcon name="check" size={18} />
-              </button>
-            )}
-            {directory?.state === 'loading' && (
-              <p className={styles.notice} role="status">
-                Loading servers…
-              </p>
-            )}
-            {directory?.state === 'failed' && (
-              <div role="alert" className={styles.notice}>
-                Couldn’t load servers.{' '}
-                <button type="button" onClick={() => void load()}>
-                  Try again
-                </button>
-              </div>
-            )}
-            {directory?.state === 'auth' && (
-              <p className={styles.notice} role="alert">
-                <a
-                  href={`/api/auth/discord?${new URLSearchParams({ returnTo: serverHref(guild, 'inbox') })}`}
-                >
-                  Sign in with Discord
-                </a>{' '}
-                to see your servers.
-              </p>
-            )}
-            {directory?.state === 'ready' && count === 0 && !showCurrent && (
-              <p role="status" className={styles.notice}>
-                No matching servers.
-              </p>
-            )}
-            {installed.map((server) => (
-              <Destination key={server.id} server={server} />
-            ))}
-            {available.length > 0 && (
-              <>
-                <p className={styles.group}>Set up Drasil</p>
-                {available.map((server) => (
-                  <Destination key={server.id} server={server} />
-                ))}
-              </>
-            )}
-          </nav>
+          {renderDirectory()}
           <a className={styles.all} href="/admin">
             All servers <WorkspaceIcon name="forward" size={16} />
           </a>

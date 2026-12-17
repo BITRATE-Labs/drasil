@@ -54,9 +54,9 @@ const decisions: Partial<Record<WorkspaceConfirmedActionId, DecisionCopy>> = {
     completed: 'Case closed without verification.',
   },
 };
-export function ActionReceipt(input: ActionReceiptProps) {
-  const presentation = deriveWorkspaceActionPresentation(input);
-  if (!input.submitting && presentation.kind === 'idle') return null;
+type Presentation = ReturnType<typeof deriveWorkspaceActionPresentation>;
+
+function receiptIdentity(input: ActionReceiptProps) {
   const request = input.durableRequest;
   const requestId = request?.id ?? workspaceRequestReceipt(input.localResult)?.id;
   const ban = request?.observedBanResult;
@@ -64,6 +64,12 @@ export function ActionReceipt(input: ActionReceiptProps) {
   const actor =
     request?.actorUserId ??
     (input.localResult?.kind === 'report_closure' ? input.localResult.result.actor.id : null);
+  const showDetails = Boolean(requestId || operationId || actor || request);
+  return { request, requestId, ban, operationId, actor, showDetails };
+}
+
+function receiptDecision(input: ActionReceiptProps, presentation: Presentation) {
+  const request = input.durableRequest;
   const decision = input.actionId ? decisions[input.actionId] : undefined;
   const pending = input.submitting || presentation.kind === 'pending';
   const completed = presentation.kind === 'completed' && !pending;
@@ -76,6 +82,15 @@ export function ActionReceipt(input: ActionReceiptProps) {
     'caseKind' in input.record &&
     request.verificationEventId === input.record.id &&
     input.record.status === decision.status;
+  return { decision, pending, completed, status, confirmed };
+}
+
+function receiptMessage(
+  input: ActionReceiptProps,
+  presentation: Presentation,
+  state: ReturnType<typeof receiptDecision>
+) {
+  const { decision, pending, completed, status, confirmed } = state;
   let message = presentation.message;
   if (input.submitting) message = decision?.sending ?? 'Submitting…';
   else if (decision && pending)
@@ -86,8 +101,15 @@ export function ActionReceipt(input: ActionReceiptProps) {
     else if (input.actionId === 'repair_thread') message = 'Thread repair completed for this case.';
     else message = 'Already completed for this case.';
   }
-  const showDetails = Boolean(requestId || operationId || actor || request);
-  const details = (
+  return message;
+}
+
+function renderAuditDetails(
+  input: ActionReceiptProps,
+  identity: ReturnType<typeof receiptIdentity>
+) {
+  const { request, requestId, operationId, actor } = identity;
+  return (
     <>
       {requestId ? (
         <p>
@@ -116,6 +138,38 @@ export function ActionReceipt(input: ActionReceiptProps) {
       ) : null}
     </>
   );
+}
+export function ActionReceipt(input: ActionReceiptProps) {
+  const presentation = deriveWorkspaceActionPresentation(input);
+  if (!input.submitting && presentation.kind === 'idle') return null;
+  const identity = receiptIdentity(input);
+  const { request, ban, showDetails } = identity;
+  const state = receiptDecision(input, presentation);
+  const { decision, pending, completed } = state;
+  const message = receiptMessage(input, presentation, state);
+  const details = renderAuditDetails(input, identity);
+  const renderCompletion = () =>
+    input.historicalCompletion &&
+    completed && (
+      <span className="muted">
+        {request?.completedAt && (
+          <>
+            <Timestamp compact value={request.completedAt} /> ·{' '}
+          </>
+        )}
+        Once per case from the dashboard
+      </span>
+    );
+
+  const renderFollowUp = () =>
+    !input.submitting && request?.resultSummary ? (
+      <p className={styles.followUp}>{request.resultSummary}</p>
+    ) : !input.submitting && ban?.status === 'ban_outcome_unknown' ? (
+      <p className={styles.followUp}>
+        Use /review-report-ban operation:{ban.operationId} reason:&lt;review reason&gt; if no
+        current ban exists.
+      </p>
+    ) : null;
   return (
     <div
       role="status"
@@ -128,30 +182,14 @@ export function ActionReceipt(input: ActionReceiptProps) {
         <WorkspaceIcon name={pending ? 'saving' : completed ? 'check' : 'warn'} size={17} />
         {message}
       </p>
-      {input.historicalCompletion && completed && (
-        <span className="muted">
-          {request?.completedAt && (
-            <>
-              <Timestamp compact value={request.completedAt} /> ·{' '}
-            </>
-          )}
-          Once per case from the dashboard
-        </span>
-      )}
+      {renderCompletion()}
       {!input.submitting && showDetails && (
         <details className={styles.audit}>
           <summary>Request details</summary>
           {details}
         </details>
       )}
-      {!input.submitting && request?.resultSummary ? (
-        <p className={styles.followUp}>{request.resultSummary}</p>
-      ) : !input.submitting && ban?.status === 'ban_outcome_unknown' ? (
-        <p className={styles.followUp}>
-          Use /review-report-ban operation:{ban.operationId} reason:&lt;review reason&gt; if no
-          current ban exists.
-        </p>
-      ) : null}
+      {renderFollowUp()}
     </div>
   );
 }

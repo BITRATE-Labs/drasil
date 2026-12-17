@@ -4,6 +4,10 @@ import { createMessageCleanupActions } from './actions';
 import type { MessageCleanupCommand } from './commands';
 import type { MessageCleanupDependencies, MessageCleanupJob } from './ports';
 
+function adminAuthority(permissions: string, present = true): AuthorityFacts {
+  return { guildId: 'guild', userId: 'admin', present, owner: false, permissions, roleIds: [] };
+}
+
 const context = {
   guildId: 'guild',
   requestId: 'request',
@@ -49,14 +53,9 @@ function setup(): Harness {
     banStatus: 'not_requested',
     caseFinalizationStatus: 'pending',
   };
-  const loadFresh = jest.fn(async () => ({
-    guildId: 'guild',
-    userId: 'admin',
-    present: true,
-    owner: false,
-    permissions: '8',
-    roleIds: [],
-  }));
+
+  const loadFresh = jest.fn(async () => adminAuthority('8'));
+
   const ban = jest.fn(async () => undefined);
   const cleanup = jest.fn(async () => ({
     alreadyCompleted: false,
@@ -115,14 +114,7 @@ function setup(): Harness {
 }
 it('cleanup_requires_current_administrator', async () => {
   const f = setup();
-  f.loadFresh.mockResolvedValue({
-    guildId: 'guild',
-    userId: 'admin',
-    present: true,
-    owner: false,
-    permissions: '32',
-    roleIds: [],
-  });
+  f.loadFresh.mockResolvedValue(adminAuthority('32'));
   const nonAdministrator = await f.actions.execute(context, command);
   expect(nonAdministrator).toEqual({ kind: 'denied', code: 'permission_denied' });
   expect(f.cleanup).not.toHaveBeenCalled();
@@ -141,14 +133,7 @@ it('combined_retry_resumes_after_ban_without_reenforcement', async () => {
   const f = setup();
   f.cleanup.mockRejectedValueOnce(new Error('interrupted'));
   await expect(f.actions.execute(context, command)).rejects.toThrow('interrupted');
-  f.loadFresh.mockResolvedValue({
-    guildId: 'guild',
-    userId: 'admin',
-    present: false,
-    owner: false,
-    permissions: '0',
-    roleIds: [],
-  });
+  f.loadFresh.mockResolvedValue(adminAuthority('0', false));
   f.settings.mockResolvedValue({ moderatorBanActionEnabled: false });
   const result = await f.actions.execute(context, command);
   expect(f.ban).toHaveBeenCalledTimes(1);
@@ -188,14 +173,7 @@ it('never supplies a default for an empty raw cleanup reason', async () => {
 it('a new request cannot adopt a committed job as owned recovery', async () => {
   const f = setup();
   f.job.banStatus = 'succeeded';
-  f.loadFresh.mockResolvedValue({
-    guildId: 'guild',
-    userId: 'admin',
-    present: true,
-    owner: false,
-    permissions: '0',
-    roleIds: [],
-  });
+  f.loadFresh.mockResolvedValue(adminAuthority('0'));
   expect(await f.actions.execute({ ...context, requestId: 'foreign-request' }, command)).toEqual({
     kind: 'denied',
     code: 'permission_denied',
@@ -219,14 +197,7 @@ it('ambiguous legacy committed jobs require fresh authority even on the same req
   f.deps.recovery.resolveCommitted = async (): ReturnType<
     MessageCleanupDependencies['recovery']['resolveCommitted']
   > => ({ kind: 'legacy_unowned', context });
-  f.loadFresh.mockResolvedValue({
-    guildId: 'guild',
-    userId: 'admin',
-    present: true,
-    owner: false,
-    permissions: '0',
-    roleIds: [],
-  });
+  f.loadFresh.mockResolvedValue(adminAuthority('0'));
   expect(await f.actions.execute(context, command)).toEqual({
     kind: 'denied',
     code: 'permission_denied',
@@ -300,15 +271,7 @@ it.each(['authority', 'confirmation', 'generation', 'subject'] as const)(
   'retains %s checks for completed delete-only receipt recovery',
   async (check) => {
     const f = completedDeleteOnly();
-    if (check === 'authority')
-      f.loadFresh.mockResolvedValue({
-        guildId: 'guild',
-        userId: 'admin',
-        present: true,
-        owner: false,
-        permissions: '0',
-        roleIds: [],
-      });
+    if (check === 'authority') f.loadFresh.mockResolvedValue(adminAuthority('0'));
     if (check === 'confirmation') f.deps.confirmations.verify = async (): Promise<boolean> => false;
     if (check === 'generation') f.job.generation = 'changed-generation';
     if (check === 'subject') f.job.targetUserId = 'another-user';

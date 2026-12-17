@@ -9,6 +9,7 @@ import { BackToInbox, ReviewHeader } from './ReviewHeader';
 import { DiscordText, DiscordQuote } from '@/components/members/Person';
 import { MemberId } from '@/components/members/MemberId';
 import { Timestamp } from '@/components/workspace/Timestamp';
+import { renderCaseRecordDetails } from './caseRecordDetails';
 import { CaseEvidenceReader } from './CaseEvidenceReader';
 import type { CaseEvidenceReaderProps, ContextJump } from './CaseEvidenceReader';
 import { EvidenceSourceStatus } from './EvidenceContent';
@@ -122,72 +123,156 @@ export function CaseWorkspaceView({
     return () => observer.disconnect();
   }, []);
   const checks = detail.detectionHistory.filter((item) => item.detectionType !== 'user_report');
+  const renderStatement = () =>
+    statement && (
+      <div className={styles.statement}>
+        <strong>Reporter statement</strong>
+        <EvidenceSourceStatus source={statement.reportCopy?.source} />
+        <DiscordQuote text={statement.text} guildId={detail.guildId} member={detail.userIdentity} />
+        <div>
+          {statement.reportCopy && (
+            <Timestamp
+              compact
+              prefix={statement.caseCopy ? 'Saved with case and report' : 'Submitted with report'}
+              value={statement.reportCopy.createdAt}
+            />
+          )}
+          {statement.caseCopy && !statement.reportCopy && (
+            <Timestamp compact prefix="Saved with case" value={statement.caseCopy.createdAt} />
+          )}
+        </div>
+      </div>
+    );
+  const renderHeader = () => (
+    <ReviewHeader
+      guildId={detail.guildId}
+      userId={detail.userId}
+      displayLabel={detail.userIdentity.displayLabel}
+      avatarUrl={detail.userIdentity.avatarUrl}
+      headingRef={identity}
+      event={<Timestamp value={detail.createdAt} prefix="Opened" />}
+      facts={<MemberId key={detail.userId} userId={detail.userId} />}
+      status={
+        <>
+          {presence.toLowerCase() !== status.toLowerCase() && <span>{presence}</span>}
+          <span className={styles.status}>{status}</span>
+        </>
+      }
+      links={
+        thread && (
+          <a href={thread.url} target="_blank" rel="noreferrer">
+            <WorkspaceIcon name="open" size={14} /> Case thread
+            <span className={styles.srOnly}> in a new tab</span>
+          </a>
+        )
+      }
+    >
+      {renderStatement()}
+      {review ? (
+        <div className={styles.review}>
+          <strong>Security check passed</strong>
+          <p>{review.summary}</p>
+        </div>
+      ) : guidance && !(statement && data.protocolSource === 'report') ? (
+        <p className={styles.review}>{guidance}</p>
+      ) : null}
+      {detail.caseKind === 'compromised_account' ? (
+        <p className={styles.containment}>
+          Compromised account · {recordLabel(detail.containmentStatus ?? 'not_applicable')}
+          {detail.attentionState === 'parked' ? ' · Parked for recovery' : ''}
+        </p>
+      ) : null}
+    </ReviewHeader>
+  );
+
+  const renderEvidence = () => (
+    <div className={styles.document}>
+      <CaseEvidenceReader
+        detail={reading.detail}
+        report={reading.report}
+        hasStatement={Boolean(statement)}
+        onOpenConversation={onOpenConversation}
+        onContextJump={setContextJump}
+        regions={[
+          ...(data.opening
+            ? [
+                {
+                  id: id + '-opening',
+                  label: 'Case opened',
+                  content: <CaseOpening data={data} />,
+                },
+              ]
+            : []),
+          ...(conversation
+            ? [{ id: `${id}-conversation`, label: 'Conversation', content: conversation }]
+            : []),
+          ...(tools
+            ? [{ id: `${id}-tools`, label: 'Case tools', content: tools, afterSources: true }]
+            : []),
+        ]}
+        contextLinks={[
+          ...(checks.length ? [{ id: `${id}-checks`, label: 'Checks', count: checks.length }] : []),
+          { id: `${id}-history`, label: 'History', count: detail.moderationOutcomes.length },
+        ]}
+      />
+    </div>
+  );
+
+  const renderContext = () => (
+    <aside className={styles.rail} aria-label="Case context">
+      {thread && (
+        <nav className={styles.future} aria-label="Future cases">
+          <a href={ruleHref}>
+            <WorkspaceIcon name="rules" size={16} />
+            Rules for future cases
+          </a>
+        </nav>
+      )}
+      {membership ? (
+        <section className={styles.membership} aria-label="Member context">
+          <h2>Member context</h2>
+          {membership.joinDate && (
+            <p>
+              Joined <Timestamp value={membership.joinDate} />
+            </p>
+          )}
+          <p>
+            {membership.caseRoleActive === null
+              ? 'Case role state unknown'
+              : membership.caseRoleActive
+                ? 'Case role active'
+                : 'Case role absent'}
+          </p>
+        </section>
+      ) : null}
+      <CaseChecks
+        detail={detail}
+        opening={data.opening}
+        headingId={`${id}-checks`}
+        contextLink={contextJump?.headingId === `${id}-checks` && backToSource}
+      />
+      <CaseHistory
+        detail={detail}
+        actorUserId={data.actorUserId}
+        headingId={`${id}-history`}
+        contextLink={contextJump?.headingId === `${id}-history` && backToSource}
+      />
+      {detail.notes !== null ? (
+        <details className={styles.record}>
+          <summary>Case notes</summary>
+          <p>
+            <DiscordText guildId={detail.guildId} text={detail.notes} />
+          </p>
+        </details>
+      ) : null}
+      {renderCaseRecordDetails({ className: styles.record, detail, loadedAt: data.loadedAt })}
+    </aside>
+  );
+
   return (
     <article ref={root} className={styles.main}>
       {!embedded && <BackToInbox guildId={detail.guildId} returnHref={returnHref} />}
-      <ReviewHeader
-        guildId={detail.guildId}
-        userId={detail.userId}
-        displayLabel={detail.userIdentity.displayLabel}
-        avatarUrl={detail.userIdentity.avatarUrl}
-        headingRef={identity}
-        event={<Timestamp value={detail.createdAt} prefix="Opened" />}
-        facts={<MemberId key={detail.userId} userId={detail.userId} />}
-        status={
-          <>
-            {presence.toLowerCase() !== status.toLowerCase() && <span>{presence}</span>}
-            <span className={styles.status}>{status}</span>
-          </>
-        }
-        links={
-          thread && (
-            <a href={thread.url} target="_blank" rel="noreferrer">
-              <WorkspaceIcon name="open" size={14} /> Case thread
-              <span className={styles.srOnly}> in a new tab</span>
-            </a>
-          )
-        }
-      >
-        {statement && (
-          <div className={styles.statement}>
-            <strong>Reporter statement</strong>
-            <EvidenceSourceStatus source={statement.reportCopy?.source} />
-            <DiscordQuote
-              text={statement.text}
-              guildId={detail.guildId}
-              member={detail.userIdentity}
-            />
-            <div>
-              {statement.reportCopy && (
-                <Timestamp
-                  compact
-                  prefix={
-                    statement.caseCopy ? 'Saved with case and report' : 'Submitted with report'
-                  }
-                  value={statement.reportCopy.createdAt}
-                />
-              )}
-              {statement.caseCopy && !statement.reportCopy && (
-                <Timestamp compact prefix="Saved with case" value={statement.caseCopy.createdAt} />
-              )}
-            </div>
-          </div>
-        )}
-        {review ? (
-          <div className={styles.review}>
-            <strong>Security check passed</strong>
-            <p>{review.summary}</p>
-          </div>
-        ) : guidance && !(statement && data.protocolSource === 'report') ? (
-          <p className={styles.review}>{guidance}</p>
-        ) : null}
-        {detail.caseKind === 'compromised_account' ? (
-          <p className={styles.containment}>
-            Compromised account · {recordLabel(detail.containmentStatus ?? 'not_applicable')}
-            {detail.attentionState === 'parked' ? ' · Parked for recovery' : ''}
-          </p>
-        ) : null}
-      </ReviewHeader>
+      {renderHeader()}
       <div ref={bar} className={styles.actionBar}>
         {identityOutside ? (
           <p className={styles.actionIdentity} aria-label="Member for these actions">
@@ -209,100 +294,8 @@ export function CaseWorkspaceView({
         </p>
       ) : null}
       <div className={styles.columns}>
-        <div className={styles.document}>
-          <CaseEvidenceReader
-            detail={reading.detail}
-            report={reading.report}
-            hasStatement={Boolean(statement)}
-            onOpenConversation={onOpenConversation}
-            onContextJump={setContextJump}
-            regions={[
-              ...(data.opening
-                ? [
-                    {
-                      id: id + '-opening',
-                      label: 'Case opened',
-                      content: <CaseOpening data={data} />,
-                    },
-                  ]
-                : []),
-              ...(conversation
-                ? [{ id: `${id}-conversation`, label: 'Conversation', content: conversation }]
-                : []),
-              ...(tools
-                ? [{ id: `${id}-tools`, label: 'Case tools', content: tools, afterSources: true }]
-                : []),
-            ]}
-            contextLinks={[
-              ...(checks.length
-                ? [{ id: `${id}-checks`, label: 'Checks', count: checks.length }]
-                : []),
-              { id: `${id}-history`, label: 'History', count: detail.moderationOutcomes.length },
-            ]}
-          />
-        </div>
-        <aside className={styles.rail} aria-label="Case context">
-          {thread && (
-            <nav className={styles.future} aria-label="Future cases">
-              <a href={ruleHref}>
-                <WorkspaceIcon name="rules" size={16} />
-                Rules for future cases
-              </a>
-            </nav>
-          )}
-          {membership ? (
-            <section className={styles.membership} aria-label="Member context">
-              <h2>Member context</h2>
-              {membership.joinDate && (
-                <p>
-                  Joined <Timestamp value={membership.joinDate} />
-                </p>
-              )}
-              <p>
-                {membership.caseRoleActive === null
-                  ? 'Case role state unknown'
-                  : membership.caseRoleActive
-                    ? 'Case role active'
-                    : 'Case role absent'}
-              </p>
-            </section>
-          ) : null}
-          <CaseChecks
-            detail={detail}
-            opening={data.opening}
-            headingId={`${id}-checks`}
-            contextLink={contextJump?.headingId === `${id}-checks` && backToSource}
-          />
-          <CaseHistory
-            detail={detail}
-            actorUserId={data.actorUserId}
-            headingId={`${id}-history`}
-            contextLink={contextJump?.headingId === `${id}-history` && backToSource}
-          />
-          {detail.notes !== null ? (
-            <details className={styles.record}>
-              <summary>Case notes</summary>
-              <p>
-                <DiscordText guildId={detail.guildId} text={detail.notes} />
-              </p>
-            </details>
-          ) : null}
-          <details className={styles.record}>
-            <summary>Record details</summary>
-            <dl>
-              <dt>Case ID</dt>
-              <dd>{detail.id}</dd>
-              <dt>Last queue update</dt>
-              <dd>
-                <Timestamp value={detail.updatedAt} />
-              </dd>
-              <dt>Workspace loaded</dt>
-              <dd>
-                <Timestamp value={data.loadedAt} />
-              </dd>
-            </dl>
-          </details>
-        </aside>
+        {renderEvidence()}
+        {renderContext()}
       </div>
     </article>
   );

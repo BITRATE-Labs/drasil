@@ -4,22 +4,26 @@ import { activeReportEvidence, buildReportEvidenceBatch } from '../../utils/repo
 import { InMemoryReportIntakeRepository } from '../fakes/inMemoryRepositories';
 import { ReportIntakeEvidenceKind } from '../../repositories/types';
 
+function originalEvidenceBatch(intakeId: string, sourceVersion: number, observedAt = new Date()) {
+  return {
+    intakeId,
+    sourceMessageId: 'source',
+    sourceChannelId: 'thread',
+    sourceAuthorId: 'reporter',
+    sourceVersion,
+    sourceFingerprint: 'original',
+    observedAt,
+    editedAt: null,
+    operation: 'upsert' as const,
+    evidence: [{ kind: ReportIntakeEvidenceKind.REPORTER_TEXT, content: 'original' }],
+  };
+}
+
 describe('report evidence revisions', () => {
   it('does not recover an unavailable source from an unverified cached batch', async () => {
     const repository = new InMemoryReportIntakeRepository();
     const intake = await repository.create({ serverId: 'guild', reporterId: 'reporter' });
-    const batch = {
-      intakeId: intake.id,
-      sourceMessageId: 'source',
-      sourceChannelId: 'thread',
-      sourceAuthorId: 'reporter',
-      sourceVersion: 1,
-      sourceFingerprint: 'original',
-      observedAt: new Date(),
-      editedAt: null,
-      operation: 'upsert' as const,
-      evidence: [{ kind: ReportIntakeEvidenceKind.REPORTER_TEXT, content: 'original' }],
-    };
+    const batch = originalEvidenceBatch(intake.id, 1);
     await repository.recordEvidenceBatch(batch);
     await repository.recordEvidenceBatch({ ...batch, availability: 'unavailable', evidence: [] });
     const unavailable = await repository.findById(intake.id);
@@ -30,18 +34,7 @@ describe('report evidence revisions', () => {
   it('requires the latest failure token for same-millisecond fetched recovery', async () => {
     const repository = new InMemoryReportIntakeRepository();
     const intake = await repository.create({ serverId: 'guild', reporterId: 'reporter' });
-    const batch = {
-      intakeId: intake.id,
-      sourceMessageId: 'source',
-      sourceChannelId: 'thread',
-      sourceAuthorId: 'reporter',
-      sourceVersion: 1,
-      sourceFingerprint: 'original',
-      observedAt: new Date('2026-11-03T00:00:00.000Z'),
-      editedAt: null,
-      operation: 'upsert' as const,
-      evidence: [{ kind: ReportIntakeEvidenceKind.REPORTER_TEXT, content: 'original' }],
-    };
+    const batch = originalEvidenceBatch(intake.id, 1, new Date('2026-11-03T00:00:00.000Z'));
     await repository.recordEvidenceBatch(batch);
     const failure = { ...batch, availability: 'unavailable' as const, evidence: [] };
     await repository.recordEvidenceBatch(failure);
@@ -66,18 +59,7 @@ describe('report evidence revisions', () => {
   it('preserves the known author when deletion raced the first evidence commit', async () => {
     const repository = new InMemoryReportIntakeRepository();
     const intake = await repository.create({ serverId: 'guild', reporterId: 'reporter' });
-    const batch = {
-      intakeId: intake.id,
-      sourceMessageId: 'source',
-      sourceChannelId: 'thread',
-      sourceAuthorId: 'reporter',
-      sourceVersion: 5,
-      sourceFingerprint: 'original',
-      observedAt: new Date(),
-      editedAt: null,
-      operation: 'upsert' as const,
-      evidence: [{ kind: ReportIntakeEvidenceKind.REPORTER_TEXT, content: 'original' }],
-    };
+    const batch = originalEvidenceBatch(intake.id, 5);
     await repository.recordEvidenceBatch(batch);
     await repository.recordEvidenceBatch({
       ...batch,
@@ -100,18 +82,7 @@ describe('report evidence revisions', () => {
   it('does not resurrect deleted evidence from a stale create', async () => {
     const repository = new InMemoryReportIntakeRepository();
     const intake = await repository.create({ serverId: 'guild', reporterId: 'reporter' });
-    const batch = {
-      intakeId: intake.id,
-      sourceMessageId: 'source',
-      sourceChannelId: 'thread',
-      sourceAuthorId: 'reporter',
-      sourceVersion: 1,
-      sourceFingerprint: 'original',
-      observedAt: new Date(),
-      editedAt: null,
-      operation: 'upsert' as const,
-      evidence: [{ kind: ReportIntakeEvidenceKind.REPORTER_TEXT, content: 'original' }],
-    };
+    const batch = originalEvidenceBatch(intake.id, 1);
     await repository.recordEvidenceBatch(batch);
     await repository.recordEvidenceBatch({ ...batch, operation: 'delete', evidence: [] });
     const beforeDuplicate = (await repository.findById(intake.id))!;

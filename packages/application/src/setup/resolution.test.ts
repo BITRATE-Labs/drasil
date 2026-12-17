@@ -1,3 +1,5 @@
+import { delegatedActor } from '../../testing/delegatedActor';
+import { unconfiguredGuildRecord } from '../../testing/guildSetupFixture';
 import { fixture } from '../operations/restrictionExecutionTestData';
 import {
   setupResourceFields,
@@ -21,29 +23,14 @@ import { setupChangesSchema, setupCommandSchema } from './commands';
 import { setupStoredChange, setupStateMatches } from './persistence';
 import { confirmationRequirement } from '../delegation/confirmationPolicy';
 import { workflowDefinitions } from '../delegation/commands';
-import type { DelegatedPrincipal, IntentResolver } from '../delegation/types';
+import type { IntentResolver } from '../delegation/types';
 const state = setupServerRecordSchema.parse({
-  guild_id: 'guild',
-  case_role_id: null,
-  admin_channel_id: null,
-  verification_channel_id: null,
-  admin_notification_role_id: null,
+  ...unconfiguredGuildRecord(),
   heuristic_message_threshold: 9,
   heuristic_message_timeframe_seconds: 9,
   heuristic_suspicious_keywords: ['before'],
-  created_at: null,
-  updated_at: null,
-  updated_by: null,
-  settings: {},
-  is_active: true,
 });
-const principal: DelegatedPrincipal = {
-  userId: 'actor',
-  clientId: 'client',
-  connectionId: 'connection',
-  grantVersion: 1,
-  scopes: ['drasil:configure', 'drasil:moderate'],
-};
+const principal = delegatedActor(['drasil:configure', 'drasil:moderate']);
 function resolver(
   owner = true,
   provider = true,

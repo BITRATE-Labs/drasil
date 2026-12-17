@@ -1,3 +1,4 @@
+import { userActionContext } from '../../../packages/application/testing/userActionContext';
 import { mock } from 'jest-mock-extended';
 import { Client, type Guild, type GuildMember } from 'discord.js';
 import {
@@ -8,12 +9,7 @@ import type { IReportIntakeService } from '../../services/ReportIntakeService';
 import type { IConfigService } from '../../config/ConfigService';
 import type { ISecurityActionService } from '../../services/SecurityActionService';
 import { ReportIntakeStatus, type ReportIntake } from '../../repositories/types';
-const context = {
-  guildId: 'guild',
-  requestId: 'request',
-  source: 'discord_interaction',
-  actor: { kind: 'user' as const, userId: 'reporter' },
-};
+const context = userActionContext({ userId: 'reporter', source: 'discord_interaction' });
 function fixture() {
   const client = new Client({ intents: [] });
   const intakes = mock<IReportIntakeService>();
@@ -63,22 +59,40 @@ function fixture() {
     actions: createBotReportActions(deps),
   };
 }
+
+function mockGuildMember(client: Client, { id, permissions }: { id: string; permissions: bigint }) {
+  const member = {
+    id,
+    permissions: { bitfield: permissions },
+    roles: { cache: new Map() },
+  } as unknown as GuildMember;
+  const guild = {
+    id: 'guild',
+    roles: { fetch: jest.fn() },
+    members: { fetch: jest.fn().mockResolvedValue(member) },
+  } as unknown as Guild;
+  const fetchGuild = jest.spyOn(client.guilds, 'fetch').mockResolvedValue(guild as never);
+  return { member, guild, fetchGuild };
+}
+
+function reportWithoutReason() {
+  return {
+    kind: 'submit_user_report' as const,
+    targetUserId: 'target',
+    targetLabel: 'target',
+    reason: null,
+  };
+}
+
 it.each(['guild', 'other-guild'])(
   'activates a persisted report thread only in the requested guild, thread guild=%s',
   async (threadGuildId) => {
     const f = fixture();
-    const reporter = {
+    const { member: reporter, guild } = mockGuildMember(f.client, {
       id: 'reporter',
-      permissions: { bitfield: 0n },
-      roles: { cache: new Map() },
-    } as unknown as GuildMember;
-    const guild = {
-      id: 'guild',
-      roles: { fetch: jest.fn() },
-      members: { fetch: jest.fn().mockResolvedValue(reporter) },
-    } as unknown as Guild;
+      permissions: 0n,
+    });
     const thread = { id: 'thread', guildId: threadGuildId, isThread: (): boolean => true };
-    jest.spyOn(f.client.guilds, 'fetch').mockResolvedValue(guild as never);
     jest.spyOn(f.client.channels, 'fetch').mockResolvedValue(thread as never);
     f.intakes.findOpenIntakeForReporter.mockResolvedValue(f.intake);
     f.threadManager.activateReportIntakeThread.mockResolvedValue(true);
@@ -107,23 +121,8 @@ it.each(['guild', 'other-guild'])(
 );
 it('fresh reporter facts are bound before queued submission', async () => {
   const f = fixture();
-  const member = {
-    id: 'other',
-    permissions: { bitfield: 0n },
-    roles: { cache: new Map() },
-  } as unknown as GuildMember;
-  const guild = {
-    id: 'guild',
-    roles: { fetch: jest.fn() },
-    members: { fetch: jest.fn(async () => member) },
-  } as unknown as Guild;
-  const fetchGuild = jest.spyOn(f.client.guilds, 'fetch').mockResolvedValue(guild as never);
-  const result = await f.actions.execute(context, {
-    kind: 'submit_user_report',
-    targetUserId: 'target',
-    targetLabel: 'target',
-    reason: null,
-  });
+  const { guild, fetchGuild } = mockGuildMember(f.client, { id: 'other', permissions: 0n });
+  const result = await f.actions.execute(context, reportWithoutReason());
   expect(result).toEqual({ kind: 'denied', code: 'binding_mismatch' });
   expect(fetchGuild).toHaveBeenCalledWith({ guild: 'guild', force: true });
   expect(guild.members.fetch).toHaveBeenCalledWith({ user: 'reporter', force: true });
@@ -155,28 +154,14 @@ it('a report ban claim prevents thread closure and domain writes', async () => {
 });
 it('loads current required-reason settings with fail-closed options at execution', async () => {
   const f = fixture();
-  const member = {
-    id: 'reporter',
-    permissions: { bitfield: 0n },
-    roles: { cache: new Map() },
-  } as unknown as GuildMember;
-  const guild = {
-    id: 'guild',
-    roles: { fetch: jest.fn() },
-    members: { fetch: jest.fn(async () => member) },
-  } as unknown as Guild;
-  jest.spyOn(f.client.guilds, 'fetch').mockResolvedValue(guild as never);
+  mockGuildMember(f.client, { id: 'reporter', permissions: 0n });
   f.config.getServerConfig.mockResolvedValue({
     settings: { user_report_reason_required: true },
   } as never);
-  expect(
-    await f.actions.execute(context, {
-      kind: 'submit_user_report',
-      targetUserId: 'target',
-      targetLabel: 'target',
-      reason: null,
-    })
-  ).toEqual({ kind: 'denied', code: 'reason_required' });
+  expect(await f.actions.execute(context, reportWithoutReason())).toEqual({
+    kind: 'denied',
+    code: 'reason_required',
+  });
   expect(f.config.getServerConfig).toHaveBeenCalledWith('guild', {
     forceRefresh: true,
     failOnReadError: true,
@@ -337,17 +322,7 @@ it.each(['resolve_submission', 'resolve_review'] as const)(
           }
         : {}),
     };
-    const member = {
-      id: 'moderator',
-      permissions: { bitfield: 8n },
-      roles: { cache: new Map() },
-    } as unknown as GuildMember;
-    const guild = {
-      id: 'guild',
-      roles: { fetch: jest.fn() },
-      members: { fetch: jest.fn(async () => member) },
-    } as unknown as Guild;
-    jest.spyOn(f.client.guilds, 'fetch').mockResolvedValue(guild as never);
+    mockGuildMember(f.client, { id: 'moderator', permissions: 8n });
     const message =
       kind === 'resolve_submission'
         ? 'Review resolved with your verified outcome.'

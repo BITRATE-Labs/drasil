@@ -1,14 +1,9 @@
 import { fixture as restrictionFixture } from '../../../packages/application/src/operations/restrictionExecutionTestData';
-import { Pool } from 'pg';
 import {
   createDelegatedActionService,
-  createDelegatedAccess,
   createMcpAudit,
   createAlternativeApprovals,
   decodeQueuedAction,
-  type DelegatedPrincipal,
-  type IntentResolver,
-  type AuthorityFacts,
 } from '@drasil/application';
 import {
   createMcpOperationalStore,
@@ -16,100 +11,57 @@ import {
   createActorApprovalStore,
 } from '@drasil/application/postgres';
 import { createWebDelegationDatabase } from '../../../apps/web/lib/mcp/adapters/database';
-import {
-  createDelegatedWorkerAdmission,
-  createBotDelegationDatabase,
-} from '../../application/adapters/delegation';
+import { createDelegatedWorkerAdmission } from '../../application/adapters/delegation';
 import { prepareQueuedRequest } from '../../application/requestRuntime';
 import { getPrismaClient } from '../testDb';
 import { ModerationActionRequestRepository } from '../../repositories/ModerationActionRequestRepository';
 import { ModerationActionRequestService } from '../../services/ModerationActionRequestService';
+import { setupMcpQueue, queueRepository } from './mcpQueueTestHarness';
 
 jest.mock('../../../apps/web/lib/setupDataAdapter', () => ({ getPostgresPool: jest.fn() }));
 const integration = process.env.JEST_INTEGRATION === '1' ? describe : describe.skip;
 integration.each(['pg', 'prisma'] as const)('MCP operational queue lifecycle via %s', (driver) => {
-  let pool: Pool;
-  let store: ReturnType<typeof createDelegationStore>;
-  let principal: DelegatedPrincipal;
-  let access: ReturnType<typeof createDelegatedAccess>;
-  let authorityFacts: AuthorityFacts;
-  const resolver: IntentResolver = {
-    resolve: async () => ({
-      delivery: { kind: 'queued', command: { kind: 'clear_moderation_queue' } },
-      preconditions: { kind: 'none' },
-      relevantState: {},
-      summary: 'Clear queue',
-      previewExpiresAt: null,
-    }),
-  };
-  beforeAll(() => {
-    pool = new Pool({ connectionString: process.env.TEST_DATABASE_URL });
-  });
-  afterAll(async () => pool.end());
-  beforeEach(async () => {
-    store = createDelegationStore(
-      driver === 'pg'
-        ? createWebDelegationDatabase(pool)
-        : createBotDelegationDatabase(getPrismaClient())
-    );
-    await pool.query("insert into servers (guild_id) values ('guild')");
-    const grant = await store.createConnection({
-      userId: 'actor',
-      clientId: 'client',
-      selection: { mode: 'selected', guildIds: ['guild'] },
-      scopes: ['drasil:read', 'drasil:moderate'],
-    });
-    principal = {
-      userId: grant.userId,
-      clientId: grant.clientId,
-      connectionId: grant.connectionId,
-      grantVersion: grant.version,
-      scopes: grant.scopes,
+  type ActionOperations = Parameters<typeof createDelegatedActionService>[0]['operations'];
+  const { getContext, service, invocation, setPermissions } = setupMcpQueue(driver);
+
+  function meteredOperations() {
+    const { pool } = getContext();
+    return {
+      ...createMcpOperationalStore(createWebDelegationDatabase(pool)),
+      enabled: () => true,
+      recordMcpAudit: async () => {},
     };
-    authorityFacts = {
-      guildId: 'guild',
-      userId: 'actor',
-      present: true,
-      owner: false,
-      permissions: '8',
-      roleIds: [],
-    };
-    access = createDelegatedAccess({
-      store,
-      authority: {
-        loadFresh: async () => authorityFacts,
-      },
-      staffRoles: { loadRoleIds: async () => [] },
-      guilds: {
-        isActive: async () => true,
-        listActive: async () => ({ guildIds: ['guild'], nextCursor: null }),
-      },
-    });
-  });
-  const invocation = {
-    workflowId: 'clear_moderation_queue' as const,
-    guildId: 'guild',
-    idempotencyKey: 'key',
-    input: {},
-  };
-  function service() {
-    return createDelegatedActionService({
-      store,
-      access,
-      resolver,
-      direct: { execute: jest.fn() },
-    });
   }
-  async function accept() {
-    const action = service();
+
+  async function submitInvocation(operations?: ActionOperations) {
+    const { principal } = getContext();
+    const action = service(operations);
     const intent = await action.submit(principal, invocation);
+    return { action, intent };
+  }
+
+  async function accept() {
+    const { principal } = getContext();
+    const { action, intent } = await submitInvocation();
     expect(intent.state).toBe('confirmation_required');
     return action.confirm(principal, intent.confirmationId!, 'client_confirmation');
   }
 
+  async function expiredAdmittedClaim() {
+    const { pool } = getContext();
+    const f = await claimed();
+    await f.worker.authorizeDelegatedRequest(f.request, false, decodeQueuedAction(f.request));
+    await pool.query(
+      "update moderation_action_requests set updated_at=clock_timestamp()-interval '16 minutes' where id=$1",
+      [f.request.id]
+    );
+    return f;
+  }
+
   async function claimed() {
+    const { store, access } = getContext();
     const receipt = await accept();
-    const repository = new ModerationActionRequestRepository(getPrismaClient());
+    const repository = queueRepository();
     const request = (await repository.claimNext())!;
     const worker = createDelegatedWorkerAdmission({ store, access });
     return { receipt, repository, request, worker };
@@ -117,6 +69,7 @@ integration.each(['pg', 'prisma'] as const)('MCP operational queue lifecycle via
   it.each([false, true])(
     'settles unresumable crash admitted=%s through real polling without replay',
     async (admitted) => {
+      const { pool, principal } = getContext();
       const f = await claimed();
       if (admitted)
         expect(
@@ -145,6 +98,7 @@ integration.each(['pg', 'prisma'] as const)('MCP operational queue lifecycle via
     }
   );
   it('prevents stale heartbeat and admission after expiry before the next poll', async () => {
+    const { pool } = getContext();
     const f = await claimed();
     await pool.query(
       "update moderation_action_requests set updated_at=clock_timestamp()-interval '16 minutes' where id=$1",
@@ -178,12 +132,8 @@ integration.each(['pg', 'prisma'] as const)('MCP operational queue lifecycle via
     expect((await f.repository.findById(f.request.id))?.result).toEqual(winner);
   });
   it('allows the genuinely admitted owner to complete after interrupted settlement', async () => {
-    const f = await claimed();
-    await f.worker.authorizeDelegatedRequest(f.request, false, decodeQueuedAction(f.request));
-    await pool.query(
-      "update moderation_action_requests set updated_at=clock_timestamp()-interval '16 minutes' where id=$1",
-      [f.request.id]
-    );
+    const { principal } = getContext();
+    const f = await expiredAdmittedClaim();
     await f.repository.claimNext();
     expect((await f.repository.findById(f.request.id))?.status).toBe('failed');
     await f.repository.complete(f.request.id, {
@@ -193,6 +143,7 @@ integration.each(['pg', 'prisma'] as const)('MCP operational queue lifecycle via
     expect((await service().status(principal, f.receipt.executionId!)).state).toBe('completed');
   });
   it('charges new intents only on durable insertion and retains idempotency at the budget', async () => {
+    const { principal, pool } = getContext();
     const action = service();
     for (let i = 0; i < 20; i++)
       expect(
@@ -214,6 +165,7 @@ integration.each(['pg', 'prisma'] as const)('MCP operational queue lifecycle via
     ).toBe(20);
   });
   it('classifies real submissions, alternative approvals, cancellation, status and previews with safe audit', async () => {
+    const { pool, principal, store, access } = getContext();
     let enabled = true;
     const lines: string[] = [];
     const operations = {
@@ -222,13 +174,7 @@ integration.each(['pg', 'prisma'] as const)('MCP operational queue lifecycle via
       recordMcpAudit: createMcpAudit((line) => lines.push(line)),
     };
     const check = jest.spyOn(operations, 'checkMcpLimit');
-    const action = createDelegatedActionService({
-      store,
-      access,
-      resolver,
-      direct: { execute: jest.fn() },
-      operations,
-    });
+    const action = service(operations);
     const first = await action.submit(principal, invocation);
     const receipt = await action.confirm(principal, first.confirmationId!, 'website');
     await action.status(principal, receipt.executionId!);
@@ -293,17 +239,8 @@ integration.each(['pg', 'prisma'] as const)('MCP operational queue lifecycle via
     expect(JSON.parse(lines.at(-1)!)).toMatchObject({ outcome: 'limited' });
   });
   it('never charges an unauthorized target guild for public submissions', async () => {
-    const action = createDelegatedActionService({
-      store,
-      access,
-      resolver,
-      direct: { execute: jest.fn() },
-      operations: {
-        ...createMcpOperationalStore(createWebDelegationDatabase(pool)),
-        enabled: () => true,
-        recordMcpAudit: async () => {},
-      },
-    });
+    const { pool, principal } = getContext();
+    const action = service(meteredOperations());
     expect((await action.submit(principal, { ...invocation, guildId: 'foreign' })).state).toBe(
       'denied'
     );
@@ -322,19 +259,8 @@ integration.each(['pg', 'prisma'] as const)('MCP operational queue lifecycle via
   it.each(['unavailable', 'permission_denied'] as const)(
     'uses the same %s accounting decision for confirmation authorization',
     async (reason) => {
-      const operations = {
-        ...createMcpOperationalStore(createWebDelegationDatabase(pool)),
-        enabled: () => true,
-        recordMcpAudit: async () => {},
-      };
-      const action = createDelegatedActionService({
-        store,
-        access,
-        resolver,
-        direct: { execute: jest.fn() },
-        operations,
-      });
-      const intent = await action.submit(principal, invocation);
+      const { access, principal, pool } = getContext();
+      const { action, intent } = await submitInvocation(meteredOperations());
       const authorize = jest
         .spyOn(access, 'authorizeWorkflowId')
         .mockResolvedValueOnce({ kind: 'denied', reason });
@@ -354,19 +280,9 @@ integration.each(['pg', 'prisma'] as const)('MCP operational queue lifecycle via
     }
   );
   it('keeps a rate-limited confirmation pending and retryable', async () => {
-    const operations = {
-      ...createMcpOperationalStore(createWebDelegationDatabase(pool)),
-      enabled: () => true,
-      recordMcpAudit: async () => {},
-    };
-    const action = createDelegatedActionService({
-      store,
-      access,
-      resolver,
-      direct: { execute: jest.fn() },
-      operations,
-    });
-    const intent = await action.submit(principal, invocation);
+    const { principal, pool } = getContext();
+    const operations = meteredOperations();
+    const { action, intent } = await submitInvocation(operations);
     jest
       .spyOn(operations, 'checkMcpLimit')
       .mockResolvedValueOnce({ kind: 'limited', retryAfterSeconds: 5 });
@@ -386,25 +302,14 @@ integration.each(['pg', 'prisma'] as const)('MCP operational queue lifecycle via
     );
   });
   it('charges status from its own authorization and preserves ownership-only cancellation', async () => {
-    const operations = {
-      ...createMcpOperationalStore(createWebDelegationDatabase(pool)),
-      enabled: () => true,
-      recordMcpAudit: async () => {},
-    };
-    const action = createDelegatedActionService({
-      store,
-      access,
-      resolver,
-      direct: { execute: jest.fn() },
-      operations,
-    });
-    const intent = await action.submit(principal, invocation);
+    const { principal, pool } = getContext();
+    const { action, intent } = await submitInvocation(meteredOperations());
     const receipt = await action.confirm(principal, intent.confirmationId!, 'website');
     const cancel = await action.submit(principal, {
       ...invocation,
       idempotencyKey: 'cancel-owned',
     });
-    authorityFacts = { ...authorityFacts, permissions: '0' };
+    setPermissions('0');
     expect((await action.status(principal, receipt.executionId!)).code).toBe('permission_denied');
     expect(
       (
@@ -414,7 +319,7 @@ integration.each(['pg', 'prisma'] as const)('MCP operational queue lifecycle via
       ).rowCount
     ).toBe(0);
     expect((await action.cancel(principal, cancel.confirmationId!)).code).toBe('cancelled');
-    authorityFacts = { ...authorityFacts, permissions: '8' };
+    setPermissions('8');
     expect((await action.status(principal, receipt.executionId!)).state).toBe('queued');
     expect(
       (
@@ -425,19 +330,9 @@ integration.each(['pg', 'prisma'] as const)('MCP operational queue lifecycle via
     ).toBe(1);
   });
   it('bounds cancellation before mutation when optional accounting context is unavailable', async () => {
-    const operations = {
-      ...createMcpOperationalStore(createWebDelegationDatabase(pool)),
-      enabled: () => true,
-      recordMcpAudit: async () => {},
-    };
-    const action = createDelegatedActionService({
-      store,
-      access,
-      resolver,
-      direct: { execute: jest.fn() },
-      operations,
-    });
-    const intent = await action.submit(principal, invocation);
+    const { store, principal, pool } = getContext();
+    const operations = meteredOperations();
+    const { action, intent } = await submitInvocation(operations);
     jest.spyOn(store, 'loadIntent').mockRejectedValueOnce(new Error('temporary context read'));
     jest
       .spyOn(operations, 'checkMcpLimit')
@@ -452,19 +347,10 @@ integration.each(['pg', 'prisma'] as const)('MCP operational queue lifecycle via
     ).toBe('pending');
   });
   it('omits denied saved guild context without bypassing durable confirmation denial', async () => {
-    const action = createDelegatedActionService({
-      store,
-      access,
-      resolver,
-      direct: { execute: jest.fn() },
-      operations: {
-        ...createMcpOperationalStore(createWebDelegationDatabase(pool)),
-        enabled: () => true,
-        recordMcpAudit: async () => {},
-      },
-    });
+    const { pool, principal, access } = getContext();
+    const action = service(meteredOperations());
     const intent = await action.submit(principal, invocation);
-    authorityFacts = { ...authorityFacts, permissions: '0' };
+    setPermissions('0');
     const approvals = createAlternativeApprovals({
       store: createActorApprovalStore(createWebDelegationDatabase(pool)),
       access,
@@ -511,13 +397,14 @@ integration.each(['pg', 'prisma'] as const)('MCP operational queue lifecycle via
         ])
       ).rows[0].state
     ).toBe('denied');
-    authorityFacts = { ...authorityFacts, permissions: '8' };
+    setPermissions('8');
     expect((await action.confirm(principal, intent.confirmationId!, 'discord')).state).toBe(
       'denied'
     );
     expect((await pool.query('select * from mcp_executions')).rowCount).toBe(0);
   });
   it('prunes idle expired intents and buckets with a total cap and never cascades executions', async () => {
+    const { principal, pool } = getContext();
     const receipt = await accept();
     const idle = await service().submit(principal, { ...invocation, idempotencyKey: 'idle' });
     await pool.query(
@@ -551,6 +438,7 @@ integration.each(['pg', 'prisma'] as const)('MCP operational queue lifecycle via
     ).toBe(2);
   });
   it('gates new admission but preserves already admitted observations after flag changes', async () => {
+    const { pool, access, principal } = getContext();
     let enabled = true;
     const guardedStore = createDelegationStore(createWebDelegationDatabase(pool), {
       enabled: () => enabled,
@@ -586,6 +474,7 @@ integration.each(['pg', 'prisma'] as const)('MCP operational queue lifecycle via
     expect((await action.status(principal, receipt.executionId!)).state).toBe('completed');
   });
   it('honors both retention ages and keeps denied intents outside ephemeral cleanup', async () => {
+    const { principal, pool } = getContext();
     const now = new Date();
     for (const [key, state, days] of [
       ['old-cancelled', 'cancelled', 8],
@@ -620,8 +509,9 @@ integration.each(['pg', 'prisma'] as const)('MCP operational queue lifecycle via
     ).toEqual([{ subject: 'young-bucket' }]);
   });
   it('defers transient admission reads and preserves the queue without a denial', async () => {
+    const { store, access, pool } = getContext();
     const receipt = await accept();
-    const repository = new ModerationActionRequestRepository(getPrismaClient());
+    const repository = queueRepository();
     const worker = createDelegatedWorkerAdmission({
       store,
       access: {
@@ -639,6 +529,7 @@ integration.each(['pg', 'prisma'] as const)('MCP operational queue lifecycle via
     expect((await pool.query('select outcome from mcp_executions')).rows[0].outcome).toBeNull();
   });
   it('rechecks the live lease after asynchronous authority resolution', async () => {
+    const { pool, store, access } = getContext();
     const f = await claimed();
     await pool.query(
       "update moderation_action_requests set updated_at=clock_timestamp()-interval '14 minutes 59.8 seconds' where id=$1",
@@ -662,17 +553,14 @@ integration.each(['pg', 'prisma'] as const)('MCP operational queue lifecycle via
     ).toBeNull();
   });
   it('settles safely across two real pollers', async () => {
-    const f = await claimed();
-    await f.worker.authorizeDelegatedRequest(f.request, false, decodeQueuedAction(f.request));
-    await pool.query(
-      "update moderation_action_requests set updated_at=clock_timestamp()-interval '16 minutes' where id=$1",
-      [f.request.id]
-    );
-    const other = new ModerationActionRequestRepository(getPrismaClient());
+    const { principal } = getContext();
+    const f = await expiredAdmittedClaim();
+    const other = queueRepository();
     expect(await Promise.all([f.repository.claimNext(), other.claimNext()])).toEqual([null, null]);
     expect((await service().status(principal, f.receipt.executionId!)).state).toBe('uncertain');
   });
   it('serializes actual queue delay and original execution provenance safely', async () => {
+    const { pool, access, principal } = getContext();
     const f = await claimed();
     const lines: string[] = [];
     const { createMcpAudit } = await import('@drasil/application');
@@ -703,6 +591,7 @@ integration.each(['pg', 'prisma'] as const)('MCP operational queue lifecycle via
   it.each(['update', 'readback', 'observation'] as const)(
     'never fabricates failure audit when the %s database operation fails',
     async (stage) => {
+      const { store, access, pool } = getContext();
       const receipt = await accept();
       const prisma = getPrismaClient();
       const repository = new ModerationActionRequestRepository(prisma);
@@ -770,8 +659,9 @@ integration.each(['pg', 'prisma'] as const)('MCP operational queue lifecycle via
   it.each([false, true])(
     'audits a generic dispatch exception without polling, preserving completed winner=%s',
     async (completed) => {
+      const { store, access, pool, principal } = getContext();
       const receipt = await accept();
-      const repository = new ModerationActionRequestRepository(getPrismaClient());
+      const repository = queueRepository();
       const winner = {
         action_type: 'clear_moderation_queue',
         server_id: 'guild',
@@ -831,8 +721,9 @@ integration.each(['pg', 'prisma'] as const)('MCP operational queue lifecycle via
     }
   );
   it('settles past a full batch of protected report-ban claims without changing their receipts', async () => {
+    const { pool, store, access, principal } = getContext();
     await pool.query("insert into users(discord_id) values('target')");
-    const repository = new ModerationActionRequestRepository(getPrismaClient());
+    const repository = queueRepository();
     const worker = createDelegatedWorkerAdmission({ store, access });
     for (let index = 0; index < 51; index++) {
       // Populate historical admitted work through the real service; each group starts a new budget window.
@@ -910,6 +801,7 @@ integration.each(['pg', 'prisma'] as const)('MCP operational queue lifecycle via
   }, 30_000);
 
   it('pages restriction diagnostics through the same authorized, rate-limited status read', async () => {
+    const { store, access, principal, pool } = getContext();
     const f = restrictionFixture();
     f.audit.setup.findings = Array.from({ length: 75 }, (_, i) => ({
       code: 'unexpected_channel_access' as const,

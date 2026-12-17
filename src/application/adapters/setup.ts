@@ -68,11 +68,13 @@ export interface BotSetupDependencies {
   readonly setupDiagnosticsService: ISetupDiagnosticsService;
   readonly actionRequests: IModerationActionRequestRepository;
 }
+
 export interface SetupPanelPublication {
   readonly action: string | null;
   readonly messageId: string | null;
   readonly error: string | null;
 }
+
 export type SetupExecution =
   | { readonly kind: 'configuration' }
   | {
@@ -86,6 +88,7 @@ export type SetupExecution =
       readonly publishPanel: boolean;
     }
   | { readonly kind: 'queued' };
+
 export interface BotSetupRuntime {
   readonly actions: SetupActions;
   readonly confirmations: ReturnType<typeof createCaseConfirmationStore>;
@@ -96,6 +99,15 @@ export interface BotSetupRuntime {
     execution: SetupExecution
   ): Promise<ActionResult<SetupOutcome>>;
 }
+
+function requestsFullAnalytics(command: SetupCommand | undefined): boolean {
+  return (
+    command?.kind === 'update_settings' &&
+    command.section === 'analytics' &&
+    command.changes.analytics_consent_level === 'full'
+  );
+}
+
 export function requireSetupOutcome(
   result: ActionResult<SetupOutcome>,
   command?: SetupCommand
@@ -110,12 +122,7 @@ export function requireSetupOutcome(
       result.code,
       'Report panel repost requires current Administrator permission.'
     );
-  if (
-    result.code === 'permission_denied' &&
-    command?.kind === 'update_settings' &&
-    command.section === 'analytics' &&
-    command.changes.analytics_consent_level === 'full'
-  )
+  if (result.code === 'permission_denied' && requestsFullAnalytics(command))
     throw new ActionDeniedError(
       result.code,
       'Only the server owner can enable full analytics sharing because it may include raw Discord IDs.'
@@ -131,6 +138,7 @@ export function requireSetupOutcome(
     throw new ActionDeniedError(result.code, 'Confirm the report panel repost before continuing.');
   throw new ActionDeniedError(result.code, `Setup action denied: ${result.code}`);
 }
+
 function projectServer(server: Server): SetupConfigurationState {
   return {
     case_role_id: server.case_role_id ?? null,
@@ -142,6 +150,7 @@ function projectServer(server: Server): SetupConfigurationState {
     }),
   };
 }
+
 function createConfiguration(
   config: IConfigService,
   command: SetupCommand,
@@ -207,6 +216,7 @@ function createConfiguration(
     },
   };
 }
+
 async function saveConfiguration(
   config: IConfigService,
   context: ActionContext,
@@ -246,6 +256,7 @@ export async function fetchSetupTextChannel(
     throw new Error(`${label} does not belong to the request guild.`);
   return channel;
 }
+
 function createSetupAuthority(client: Client): AuthorityPort {
   const authority = createBotAuthority(client);
   return {
@@ -255,6 +266,7 @@ function createSetupAuthority(client: Client): AuthorityPort {
     },
   };
 }
+
 export function createBotSetupRuntime(
   deps: BotSetupDependencies,
   authority: AuthorityPort = createSetupAuthority(deps.client),
@@ -362,6 +374,7 @@ export function createBotSetupRuntime(
   };
   return runtime;
 }
+
 // Permission provenance is a private persisted workflow envelope, never a public command field.
 const permissionSyncSchema = z.object({
   channel_id: z.string(),
@@ -374,6 +387,7 @@ const permissionSyncSchema = z.object({
     })
   ),
 });
+
 async function queuedPermissionState(
   deps: BotSetupDependencies,
   context: ActionContext
@@ -413,6 +427,27 @@ async function queuedPermissionState(
     },
   };
 }
+
+function captureBlockedSetup(
+  deps: BotSetupDependencies,
+  context: ActionContext,
+  command: Extract<SetupCommand, { kind: 'complete_setup_verification' }>,
+  execution: SetupExecution,
+  result: SetupProvisioningOutcome
+): void {
+  if (execution.kind === 'queued' && command.onboardingWizard && result.status !== 'completed')
+    void deps.productAnalyticsService.captureGuildEvent(context.guildId, 'setup wizard blocked', {
+      diagnostic_codes:
+        'report' in result
+          ? result.report.issues
+              .filter((issue) => issue.severity === 'error')
+              .map((issue) => issue.code)
+          : [],
+      reason: result.status,
+      surface: 'web',
+    });
+}
+
 async function completeSetup(
   deps: BotSetupDependencies,
   context: ActionContext,
@@ -443,6 +478,17 @@ async function completeSetup(
     await guild.roles.fetch();
     await guild.channels.fetch();
   };
+  const currentSelection = (
+    state: ReturnType<typeof parseSetupStoredRecord>
+  ): SetupProvisioningSelection =>
+    selectSetupProvisioning(state, command, {
+      roles: [...guild.roles.cache.values()].map(({ id, name }) => ({ id, name })),
+      channels: [...guild.channels.cache.values()].map(({ id, name, type }) => ({
+        id,
+        name,
+        type,
+      })),
+    });
   const assertSelection = async (
     selection: SetupProvisioningSelection,
     startEffects = true
@@ -458,17 +504,7 @@ async function completeSetup(
     const state = parseSetupStoredRecord(
       (await approved.read(context.guildId)) as unknown as Record<string, unknown>
     );
-    await assertSelection(
-      selectSetupProvisioning(state, command, {
-        roles: [...guild.roles.cache.values()].map(({ id, name }) => ({ id, name })),
-        channels: [...guild.channels.cache.values()].map(({ id, name, type }) => ({
-          id,
-          name,
-          type,
-        })),
-      }),
-      false
-    );
+    await assertSelection(currentSelection(state), false);
   };
   if (command.mode === 'verification_modal') {
     const finish = async (): Promise<SetupProvisioningOutcome> => {
@@ -478,16 +514,7 @@ async function completeSetup(
         const state = parseSetupStoredRecord(
           (await approved.read(context.guildId)) as unknown as Record<string, unknown>
         );
-        await assertSelection(
-          selectSetupProvisioning(state, command, {
-            roles: [...guild.roles.cache.values()].map(({ id, name }) => ({ id, name })),
-            channels: [...guild.channels.cache.values()].map(({ id, name, type }) => ({
-              id,
-              name,
-              type,
-            })),
-          })
-        );
+        await assertSelection(currentSelection(state));
         if (!expectedSelection) throw new ActionDeniedError('setup_preconditions_required');
         const choice = expectedSelection.verification;
         if (choice.kind !== 'reuse' && choice.kind !== 'create')
@@ -569,16 +596,6 @@ async function completeSetup(
       }
     },
   });
-  if (execution.kind === 'queued' && command.onboardingWizard && result.status !== 'completed')
-    void deps.productAnalyticsService.captureGuildEvent(context.guildId, 'setup wizard blocked', {
-      diagnostic_codes:
-        'report' in result
-          ? result.report.issues
-              .filter((issue) => issue.severity === 'error')
-              .map((issue) => issue.code)
-          : [],
-      reason: result.status,
-      surface: 'web',
-    });
+  captureBlockedSetup(deps, context, command, execution, result);
   return result.status === 'completed' ? { ...result, reportInstructions: publication } : result;
 }

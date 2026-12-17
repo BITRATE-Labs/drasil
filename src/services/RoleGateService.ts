@@ -1,3 +1,4 @@
+import { getGuildRole, getBotMember } from '../utils/discordRoleLookup';
 import { GuildMember, PermissionFlagsBits, Role, User } from 'discord.js';
 import { inject, injectable } from 'inversify';
 import { IConfigService } from '../config/ConfigService';
@@ -166,7 +167,7 @@ export class RoleGateService implements IRoleGateService {
     roleId: string,
     snapshot: RoleQuarantineSnapshot | null
   ): Promise<RoleGateRolePreview> {
-    const role = await this.getGuildRole(member, roleId);
+    const role = await getGuildRole(member, roleId);
     return {
       roleId,
       roleName: role?.name ?? null,
@@ -213,7 +214,7 @@ export class RoleGateService implements IRoleGateService {
     preview: RoleGateRolePreview,
     moderator: User
   ): Promise<RoleGateRoleResult> {
-    const role = await this.getGuildRole(member, preview.roleId);
+    const role = await getGuildRole(member, preview.roleId);
     if (!role) {
       if (preview.quarantined) {
         return this.roleResult(
@@ -264,7 +265,7 @@ export class RoleGateService implements IRoleGateService {
     preview: RoleGateRolePreview,
     moderator: User
   ): Promise<RoleGateRoleResult> {
-    const role = await this.getGuildRole(member, preview.roleId);
+    const role = await getGuildRole(member, preview.roleId);
     if (!role) {
       return this.roleResult(
         preview,
@@ -332,7 +333,7 @@ export class RoleGateService implements IRoleGateService {
       return `Role gate: role (${role.id}) is managed by an integration.`;
     }
 
-    const botMember = await this.getBotMember(member);
+    const botMember = await getBotMember(member);
     if (!botMember) {
       return 'Role gate: Drasil member could not be loaded for role hierarchy checks.';
     }
@@ -397,19 +398,6 @@ export class RoleGateService implements IRoleGateService {
       snapshot.planned_role_ids.includes(roleId) ||
       snapshot.removed_role_ids.includes(roleId)
     );
-  }
-
-  private async getGuildRole(member: GuildMember, roleId: string): Promise<Role | null> {
-    const cached = member.guild.roles.cache.get(roleId);
-    if (cached) {
-      return cached;
-    }
-
-    return member.guild.roles.fetch(roleId).catch(() => null);
-  }
-
-  private async getBotMember(member: GuildMember): Promise<GuildMember | null> {
-    return member.guild.members.me ?? (await member.guild.members.fetchMe().catch(() => null));
   }
 
   private formatError(error: unknown): string {

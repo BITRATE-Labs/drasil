@@ -37,6 +37,16 @@ export async function nativeCompletion(
       : { state: 'uncertain', code: 'native_outcome_unknown' }
     : null;
 }
+
+function reconciledOutcome(
+  fence: ActionCompletion | null,
+  durable: ActionCompletion | undefined | null
+): ActionCompletion {
+  if (fence?.state === 'uncertain') return fence;
+  if (durable && durable.state !== 'uncertain') return durable;
+  return fence ?? durable ?? { state: 'uncertain', code: 'execution_interrupted_before_send' };
+}
+
 export function createNativeEnforcementStore(
   database: DelegationDatabase,
   enabled: () => boolean = () => true
@@ -111,16 +121,9 @@ export function createNativeEnforcementStore(
             (row.queue_status === 'failed' && !fence
               ? { state: 'failed' as const, code: 'execution_interrupted_before_send' }
               : undefined));
-      const result =
-        fence?.state === 'uncertain'
-          ? fence
-          : durable && durable.state !== 'uncertain'
-            ? durable
-            : (fence ??
-              durable ?? {
-                state: 'uncertain' as const,
-                code: 'execution_interrupted_before_send',
-              });
+
+      const result = reconciledOutcome(fence, durable);
+
       return {
         ...result,
         executionId,

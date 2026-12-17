@@ -26,6 +26,7 @@ import { createCaseConfirmationStore } from '../../application/context';
 import { ModerationActionRequestRepository } from '../../repositories/ModerationActionRequestRepository';
 import { ModerationActionRequestService } from '../../services/ModerationActionRequestService';
 import { getPrismaClient } from '../testDb';
+import { connectSingleGuild, singleGuildDirectory } from '../fakes/delegatedGuildDirectory';
 
 jest.mock('../../../apps/web/lib/setupDataAdapter', () => ({ getPostgresPool: jest.fn() }));
 const integration = process.env.JEST_INTEGRATION === '1' ? describe : describe.skip;
@@ -65,19 +66,7 @@ integration.each(['pg', 'prisma'] as const)('MCP lockdown configuration via %s',
         ? createWebDelegationDatabase(pool)
         : createBotDelegationDatabase(getPrismaClient());
     const store = createDelegationStore(database);
-    const grant = await store.createConnection({
-      userId: 'actor',
-      clientId: 'client',
-      selection: { mode: 'selected', guildIds: ['guild'] },
-      scopes,
-    });
-    const principal = {
-      userId: grant.userId,
-      clientId: grant.clientId,
-      connectionId: grant.connectionId,
-      grantVersion: grant.version,
-      scopes: grant.scopes,
-    };
+    const principal = await connectSingleGuild(store, scopes);
     // Current administrator authority is independent of the delegated scope ceiling.
     const authority = {
       loadFresh: async () => ({
@@ -92,11 +81,7 @@ integration.each(['pg', 'prisma'] as const)('MCP lockdown configuration via %s',
     const access = createDelegatedAccess({
       store,
       authority,
-      staffRoles: { loadRoleIds: async () => [] },
-      guilds: {
-        isActive: async () => true,
-        listActive: async () => ({ guildIds: ['guild'], nextCursor: null }),
-      },
+      ...singleGuildDirectory(),
     });
     const selected = restrictionFixture();
     selected.audit.expiresAt = new Date(Date.now() + 600000).toISOString();

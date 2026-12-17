@@ -1,6 +1,23 @@
 import { ChannelType, type ChatInputCommandInteraction } from 'discord.js';
 import type { ServerSettings } from '../../repositories/types';
-import { buildHandler, configurationResponseMocks } from './commandHandlerTestHarness';
+import {
+  buildHandler,
+  configurationResponseMocks,
+  configRequestDetails,
+  type ConfigRequestReaders,
+} from './commandHandlerTestHarness';
+
+function configRequest(
+  group: string | null,
+  subcommand: string,
+  readers: ConfigRequestReaders = {}
+) {
+  return {
+    ...configRequestDetails('config-request', group, subcommand, readers),
+    reply: jest.fn(),
+    ...configurationResponseMocks(),
+  } as unknown as ChatInputCommandInteraction;
+}
 
 const rows = [
   ['role-gate', 'enable', {}, { role_gate_enabled: true }],
@@ -34,23 +51,10 @@ test.each(rows)(
       getServerConfig: jest.fn(async () => ({ settings })),
       updateServerSettings,
     });
-    const interaction = {
-      id: 'config-request',
-      commandName: 'config',
-      user: { id: 'admin' },
-      guild: {
-        id: 'guild-1',
-        members: { fetch: jest.fn(async () => ({ permissions: { has: () => true } })) },
-      },
-      options: {
-        getSubcommandGroup: () => group,
-        getSubcommand: () => subcommand,
-        getString: (name: string) => options[name] ?? null,
-        getChannel: () => ({ id: 'channel', type: ChannelType.GuildText }),
-      },
-      reply: jest.fn(),
-      ...configurationResponseMocks(),
-    } as unknown as ChatInputCommandInteraction;
+    const interaction = configRequest(group, subcommand, {
+      getString: (name: string) => options[name] ?? null,
+      getChannel: () => ({ id: 'channel', type: ChannelType.GuildText }),
+    });
     await handler.handleSlashCommand(interaction);
     expect(updateServerSettings).toHaveBeenCalledWith('guild-1', patch);
     expect(configService.getServerConfig).toHaveBeenCalledWith('guild-1', {
@@ -69,18 +73,7 @@ test('fresh setup authority can reject a config change after the interaction gat
       },
     },
   });
-  const interaction = {
-    id: 'config-request',
-    commandName: 'config',
-    user: { id: 'admin' },
-    guild: {
-      id: 'guild-1',
-      members: { fetch: jest.fn(async () => ({ permissions: { has: () => true } })) },
-    },
-    options: { getSubcommandGroup: () => 'role-gate', getSubcommand: () => 'enable' },
-    reply: jest.fn(),
-    ...configurationResponseMocks(),
-  } as unknown as ChatInputCommandInteraction;
+  const interaction = configRequest('role-gate', 'enable');
   await handler.handleSlashCommand(interaction);
   expect(configService.updateServerSettings).not.toHaveBeenCalled();
   expect(interaction.editReply).toHaveBeenCalledWith(
@@ -92,22 +85,9 @@ test('fresh setup authority can reject a config change after the interaction gat
 
 test('bare config set preserves its single column write without an empty settings mutation', async () => {
   const { handler, configService } = buildHandler();
-  const interaction = {
-    id: 'config-request',
-    commandName: 'config',
-    user: { id: 'admin' },
-    guild: {
-      id: 'guild-1',
-      members: { fetch: jest.fn(async () => ({ permissions: { has: () => true } })) },
-    },
-    options: {
-      getSubcommandGroup: () => null,
-      getSubcommand: () => 'set',
-      getString: (name: string) => (name === 'key' ? 'admin_channel_id' : 'channel'),
-    },
-    reply: jest.fn(),
-    ...configurationResponseMocks(),
-  } as unknown as ChatInputCommandInteraction;
+  const interaction = configRequest(null, 'set', {
+    getString: (name: string) => (name === 'key' ? 'admin_channel_id' : 'channel'),
+  });
   await handler.handleSlashCommand(interaction);
   expect(configService.updateSetupIfUnchanged).toHaveBeenCalledTimes(1);
   expect(configService.updateSetupIfUnchanged).toHaveBeenCalledWith(

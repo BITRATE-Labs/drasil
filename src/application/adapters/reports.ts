@@ -14,6 +14,7 @@ import {
   type ReportOutcome,
   type ReportIntakeState,
   type ReportCommand,
+  type ReportCloseResult,
   type ReportDependencies,
   type AuthorityPort,
 } from '@drasil/application';
@@ -55,14 +56,29 @@ export interface BotReportDependencies {
   readonly threadManager: IThreadManager;
   readonly securityActionService: ISecurityActionService;
 }
+
 export function projectReportIntake(intake: ReportIntake): ReportIntakeState {
   return projectReportIntakeState(intake);
 }
+
 function actorId(context: ActionContext): string {
   if (context.actor.kind !== 'user')
     throw new Error('Report requires its authenticated reporter or staff actor.');
   return context.actor.userId;
 }
+
+async function confirmedReportMember(
+  client: Client,
+  context: ActionContext,
+  targetUserId: string
+): Promise<GuildMember> {
+  const guild = await client.guilds.fetch(context.guildId);
+  const member = await guild.members.fetch(targetUserId);
+  if (member.id !== targetUserId || member.guild.id !== context.guildId)
+    throw new Error('Selected member is unavailable');
+  return member;
+}
+
 export function createBotReportActions(
   deps: BotReportDependencies,
   authority: AuthorityPort = createBotAuthority(deps.client)
@@ -248,10 +264,7 @@ export function createBotReportActions(
         const token = intake.submission?.token;
         let dispatched = false;
         try {
-          const guild = await client.guilds.fetch(context.guildId);
-          const member = await guild.members.fetch(intake.confirmedTargetUserId);
-          if (member.id !== intake.confirmedTargetUserId || member.guild.id !== context.guildId)
-            throw new Error('Selected member is unavailable');
+          const member = await confirmedReportMember(client, context, intake.confirmedTargetUserId);
           const reporter = await client.users
             .fetch(intake.reporterId)
             .catch(() => ({ id: intake.reporterId, username: 'unknown', tag: 'unknown' }) as User);
@@ -290,11 +303,47 @@ export function createBotReportActions(
     },
   });
 }
+
 export class ReportThreadCloseError extends Error {
   constructor() {
     super("Couldn't close the thread. Try again.");
   }
 }
+
+interface ArchiveProgress {
+  archived: boolean;
+  initialArchiveSucceeded: boolean;
+  restored: boolean;
+}
+
+async function reconcileThreadArchive(
+  intakes: IReportIntakeService,
+  loadedThread: ThreadChannel,
+  intakeId: string,
+  current: ReportIntake,
+  closed: ReportIntake | null,
+  result: ReportCloseResult,
+  initialArchiveSucceeded: boolean
+): Promise<ArchiveProgress> {
+  let restored = false;
+  const verified = await loadedThread.fetch(true).catch(() => null);
+  let archived = verified?.archived === true;
+  if (verified && !verified.archived && closed && !initialArchiveSucceeded)
+    restored =
+      (await intakes
+        .restoreFailedThreadClose?.(current, closed, result.closeVersion)
+        .catch((restoreError) => {
+          console.warn('Report thread close restoration unconfirmed:', restoreError);
+          return false;
+        })) === true;
+  if (archived) {
+    initialArchiveSucceeded = true;
+    await intakes.refreshPresentation?.(intakeId).catch(() => undefined);
+    archived = (await loadedThread.fetch(true).catch(() => null))?.archived === true;
+  }
+  return { archived, initialArchiveSucceeded, restored };
+}
+
 function createReportThreadPorts(deps: BotReportDependencies): ReportDependencies['threads'] {
   const loaded = new Map<string, ThreadChannel>();
   async function thread(id: string): Promise<ThreadChannel> {
@@ -331,23 +380,15 @@ function createReportThreadPorts(deps: BotReportDependencies): ReportDependencie
               if (archived) await deps.reportIntakeService.refreshPresentation?.(intake.id);
             } catch (error) {
               console.warn('Report thread close pending:', error);
-              const verified = await loadedThread.fetch(true).catch(() => null);
-              archived = verified?.archived === true;
-              if (verified && !verified.archived && closed && !initialArchiveSucceeded)
-                restored =
-                  (await deps.reportIntakeService
-                    .restoreFailedThreadClose?.(current, closed, result.closeVersion)
-                    .catch((restoreError) => {
-                      console.warn('Report thread close restoration unconfirmed:', restoreError);
-                      return false;
-                    })) === true;
-              if (archived) {
-                initialArchiveSucceeded = true;
-                await deps.reportIntakeService
-                  .refreshPresentation?.(intake.id)
-                  .catch(() => undefined);
-                archived = (await loadedThread.fetch(true).catch(() => null))?.archived === true;
-              }
+              ({ archived, initialArchiveSucceeded, restored } = await reconcileThreadArchive(
+                deps.reportIntakeService,
+                loadedThread,
+                intake.id,
+                current,
+                closed,
+                result,
+                initialArchiveSucceeded
+              ));
             }
             if (!archived && initialArchiveSucceeded)
               return {
@@ -422,11 +463,52 @@ function createReportThreadPorts(deps: BotReportDependencies): ReportDependencie
     },
   };
 }
+
+interface SubmissionNotice {
+  promptMessageId: string;
+  statusRecorded: boolean;
+  targetUsername?: string;
+}
+
+async function postSubmissionReceipt(
+  thread: ThreadChannel | null,
+  intake: ReportIntakeState,
+  input: SubmissionNotice
+): Promise<void> {
+  const targetLabel = input.targetUsername?.trim()
+    ? `@${formatInlineIdentifier(input.targetUsername)}`
+    : `user ${formatInlineIdentifier(intake.confirmedTargetUserId ?? '')}`;
+  const receipt = `Report submitted for ${targetLabel}.`;
+  if (thread)
+    await thread
+      .send({
+        content: input.statusRecorded
+          ? receipt
+          : `${receipt}\nDrasil couldn't record its final status. Please ask a moderator to review this thread.`,
+        allowedMentions: { parse: [] },
+      })
+      .catch((error) => console.warn('Failed to post submitted report receipt:', error));
+}
+
+async function finishSubmittedThread(
+  deps: BotReportDependencies,
+  intake: ReportIntakeState,
+  input: SubmissionNotice,
+  thread: ThreadChannel | null
+): Promise<void> {
+  if (!input.statusRecorded)
+    await deps.reportIntakeHandoffService?.publishOutcome(intake.id).catch(() => undefined);
+  if (input.statusRecorded && thread && !thread.archived)
+    await thread
+      .setArchived(true, 'Report intake submitted')
+      .catch((error) => console.warn('Failed to archive submitted report intake:', error));
+}
+
 async function notifySubmitted(
   deps: BotReportDependencies,
   context: ActionContext,
   intake: ReportIntakeState,
-  input: { promptMessageId: string; statusRecorded: boolean; targetUsername?: string }
+  input: SubmissionNotice
 ): Promise<void> {
   try {
     const current = await deps.reportIntakeService.findIntakeById(intake.id);
@@ -438,19 +520,7 @@ async function notifySubmitted(
       ? await deps.client.channels.fetch(intake.threadId).catch(() => null)
       : null;
     const thread = channel?.isThread() && channel.guildId === context.guildId ? channel : null;
-    const targetLabel = input.targetUsername?.trim()
-      ? `@${formatInlineIdentifier(input.targetUsername)}`
-      : `user ${formatInlineIdentifier(intake.confirmedTargetUserId ?? '')}`;
-    const receipt = `Report submitted for ${targetLabel}.`;
-    if (thread)
-      await thread
-        .send({
-          content: input.statusRecorded
-            ? receipt
-            : `${receipt}\nDrasil couldn't record its final status. Please ask a moderator to review this thread.`,
-          allowedMentions: { parse: [] },
-        })
-        .catch((error) => console.warn('Failed to post submitted report receipt:', error));
+    await postSubmissionReceipt(thread, intake, input);
     if (current)
       await deps.threadManager
         .retireReportConfirmationPrompts(
@@ -461,12 +531,7 @@ async function notifySubmitted(
           )
         )
         .catch((error) => console.warn('Failed to retire submitted report confirmations:', error));
-    if (!input.statusRecorded)
-      await deps.reportIntakeHandoffService?.publishOutcome(intake.id).catch(() => undefined);
-    if (input.statusRecorded && thread && !thread.archived)
-      await thread
-        .setArchived(true, 'Report intake submitted')
-        .catch((error) => console.warn('Failed to archive submitted report intake:', error));
+    await finishSubmittedThread(deps, intake, input, thread);
   } catch (error) {
     console.warn('Failed to deliver submitted report follow-up:', error);
   }
@@ -527,6 +592,7 @@ async function notifyOpened(
     console.warn(`Failed to notify admin channel for report intake thread ${thread.id}:`, error);
   }
 }
+
 export function requireReportOutcome<K extends ReportCommand['kind']>(
   result: ActionResult<ReportOutcome>,
   kind: K

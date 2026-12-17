@@ -1,50 +1,44 @@
+import { unconfiguredGuildRecord } from '../../../../../packages/application/testing/guildSetupFixture';
+import { userActionContext } from '../../../../../packages/application/testing/userActionContext';
 import { describe, expect, it, vi } from 'vitest';
 import { createApprovedSetupExecutor } from './setup';
-import { setupServerRecordSchema } from '@drasil/application';
-const state = setupServerRecordSchema.parse({
-  guild_id: 'guild',
-  case_role_id: null,
-  admin_channel_id: 'admin',
-  verification_channel_id: null,
-  admin_notification_role_id: null,
-  heuristic_message_threshold: 5,
-  heuristic_message_timeframe_seconds: 10,
-  heuristic_suspicious_keywords: [],
-  created_at: null,
-  updated_at: null,
-  updated_by: null,
-  settings: {},
-  is_active: true,
-});
-const context = {
-  guildId: 'guild',
-  requestId: 'execution',
-  source: 'mcp',
-  actor: { kind: 'user' as const, userId: 'actor' },
-};
+import { setupServerRecordSchema, type SetupSelectionResources } from '@drasil/application';
+
+function setupExecutor(loadGuildResources?: (guildId: string) => Promise<SetupSelectionResources>) {
+  const state = setupServerRecordSchema.parse({
+    ...unconfiguredGuildRecord(),
+    admin_channel_id: 'admin',
+    heuristic_message_timeframe_seconds: 10,
+  });
+  const updateGuildSetup = vi.fn(async () => state);
+  const executor = createApprovedSetupExecutor({
+    adapter: {
+      provider: 'postgres',
+      getServer: async () => state,
+      listConfiguredGuildIds: async () => new Set(),
+      listActiveGuildSetup: async () => new Map(),
+      updateGuildSetup,
+    },
+    authority: {
+      loadFresh: async () => ({
+        guildId: 'guild',
+        userId: 'actor',
+        present: true,
+        owner: true,
+        permissions: '8',
+        roleIds: [],
+      }),
+    },
+    provider: { isConfigured: () => true },
+    loadGuildResources,
+  });
+  return { executor, updateGuildSetup, state };
+}
+
+const context = userActionContext({ userId: 'actor', source: 'mcp', requestId: 'execution' });
 describe('approved setup executor', () => {
   it('passes the exact full approved state to the narrow atomic web write', async () => {
-    const updateGuildSetup = vi.fn(async () => state);
-    const executor = createApprovedSetupExecutor({
-      adapter: {
-        provider: 'postgres',
-        getServer: async () => state,
-        listConfiguredGuildIds: async () => new Set(),
-        listActiveGuildSetup: async () => new Map(),
-        updateGuildSetup,
-      },
-      authority: {
-        loadFresh: async () => ({
-          guildId: 'guild',
-          userId: 'actor',
-          present: true,
-          owner: true,
-          permissions: '8',
-          roleIds: [],
-        }),
-      },
-      provider: { isConfigured: () => true },
-    });
+    const { executor, updateGuildSetup, state } = setupExecutor();
     const result = await executor.execute(
       context,
       { kind: 'update_setup', changes: { userReportReasonRequired: false } },
@@ -67,29 +61,8 @@ describe('approved setup executor', () => {
 });
 
 it('rechecks supplied channel IDs at execution even when equal to the approved value, and allows clearing', async () => {
-  const updateGuildSetup = vi.fn(async () => state);
   const loadGuildResources = vi.fn(async () => ({ roles: [], channels: [] }));
-  const executor = createApprovedSetupExecutor({
-    adapter: {
-      provider: 'postgres',
-      getServer: async () => state,
-      listConfiguredGuildIds: async () => new Set(),
-      listActiveGuildSetup: async () => new Map(),
-      updateGuildSetup,
-    },
-    authority: {
-      loadFresh: async () => ({
-        guildId: 'guild',
-        userId: 'actor',
-        present: true,
-        owner: true,
-        permissions: '8',
-        roleIds: [],
-      }),
-    },
-    provider: { isConfigured: () => true },
-    loadGuildResources,
-  });
+  const { executor, updateGuildSetup, state } = setupExecutor(loadGuildResources);
   await expect(
     executor.execute(
       context,

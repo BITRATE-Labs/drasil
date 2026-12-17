@@ -45,6 +45,7 @@ export interface RestrictionRepairAppend {
   userId: string;
   roleIds: readonly string[];
 }
+
 export interface RestrictionRepairOutcome {
   snapshotId: string;
   requestId: string;
@@ -52,6 +53,7 @@ export interface RestrictionRepairOutcome {
   roleId: string;
   state: 'applied' | 'failed' | 'unknown';
 }
+
 export interface IRoleQuarantineSnapshotRepository {
   appendRestrictionRepairRoles(
     input: RestrictionRepairAppend
@@ -77,6 +79,24 @@ export interface IRoleQuarantineSnapshotRepository {
     verificationEventId: string,
     attemptId: string
   ): Promise<RoleQuarantineSnapshot | null>;
+}
+
+function repairRoleOwnership(
+  snapshot: RoleQuarantineSnapshot | undefined,
+  input: RestrictionRepairAppend
+): Prisma.JsonObject | null {
+  const metadata = (snapshot?.metadata ?? {}) as Prisma.JsonObject;
+  const owners = (metadata.restriction_role_owners ?? {}) as Prisma.JsonObject;
+  if (input.roleIds.some((id) => restrictionSnapshotRoleBlock(snapshot ?? null, id, input)))
+    return null;
+  const nextOwners = { ...owners };
+  for (const id of input.roleIds)
+    nextOwners[id] = owners[id] ?? {
+      requestId: input.requestId,
+      attemptToken: input.attemptToken,
+      state: 'started',
+    };
+  return { ...metadata, restriction_role_owners: nextOwners };
 }
 
 @injectable()
@@ -128,22 +148,13 @@ export class RoleQuarantineSnapshotRepository implements IRoleQuarantineSnapshot
         )
       )
         return null;
-      const metadata = (snapshot?.metadata ?? {}) as Prisma.JsonObject;
-      const owners = (metadata.restriction_role_owners ?? {}) as Prisma.JsonObject;
-      if (input.roleIds.some((id) => restrictionSnapshotRoleBlock(snapshot ?? null, id, input)))
-        return null;
-      const nextOwners = { ...owners };
-      for (const id of input.roleIds)
-        nextOwners[id] = owners[id] ?? {
-          requestId: input.requestId,
-          attemptToken: input.attemptToken,
-          state: 'started',
-        };
+      const metadata = repairRoleOwnership(snapshot, input);
+      if (!metadata) return null;
       const union = (prior: string[] = []): string[] => [...new Set([...prior, ...input.roleIds])];
       const data = {
         original_role_ids: union(snapshot?.original_role_ids),
         planned_role_ids: union(snapshot?.planned_role_ids),
-        metadata: { ...metadata, restriction_role_owners: nextOwners },
+        metadata,
         updated_at: new Date(),
       };
       if (snapshot)

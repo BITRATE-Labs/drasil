@@ -96,10 +96,10 @@ function readNumberSetting(
   return Math.min(Math.max(value, minimum), maximum);
 }
 
-export function getDetectionResponseSettings(
+function detectionModes(
   settings: ServerSettings,
   event?: DetectionResponseEvent
-): DetectionResponseSettings {
+): Pick<DetectionResponseSettings, 'mode' | 'defaultMode' | 'messageMode' | 'joinMode'> {
   const configuredMode = readDetectionResponseMode(settings[DETECTION_RESPONSE_MODE_SETTING_KEY]);
   const defaultMode = configuredMode ?? DEFAULT_DETECTION_RESPONSE_MODE;
   const messageMode =
@@ -107,6 +107,14 @@ export function getDetectionResponseSettings(
   const joinMode =
     readDetectionResponseMode(settings[JOIN_DETECTION_RESPONSE_MODE_SETTING_KEY]) ?? defaultMode;
   const mode = event === 'message' ? messageMode : event === 'join' ? joinMode : defaultMode;
+  return { mode, defaultMode, messageMode, joinMode };
+}
+
+export function getDetectionResponseSettings(
+  settings: ServerSettings,
+  event?: DetectionResponseEvent
+): DetectionResponseSettings {
+  const modes = detectionModes(settings, event);
 
   const observedNotificationChannelId =
     typeof settings[OBSERVED_DETECTION_NOTIFICATION_CHANNEL_ID_SETTING_KEY] === 'string'
@@ -117,10 +125,7 @@ export function getDetectionResponseSettings(
     DEFAULT_MODERATOR_BAN_ACTION_REQUIRES_REASON;
 
   return {
-    mode,
-    defaultMode,
-    messageMode,
-    joinMode,
+    ...modes,
     observedNotificationChannelId: observedNotificationChannelId || undefined,
     observedMinConfidenceThreshold: readNumberSetting(
       settings[OBSERVED_DETECTION_MIN_CONFIDENCE_THRESHOLD_SETTING_KEY],

@@ -1,14 +1,10 @@
+import { userActionContext } from '../../testing/userActionContext';
 import {
   createReportRequestSubmission,
   type ReportRequestSubmissionDependencies,
 } from './submission';
 import { matchesConfirmation } from '../confirmation';
-const context = {
-  guildId: 'guild',
-  requestId: 'request',
-  source: 'web_report',
-  actor: { kind: 'user' as const, userId: 'reporter' },
-};
+const context = userActionContext({ userId: 'reporter', source: 'web_report' });
 it('report submission requires authenticated action-bound form evidence', async () => {
   let queued = 0;
   const deps: ReportRequestSubmissionDependencies = {

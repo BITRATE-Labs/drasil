@@ -184,6 +184,15 @@ function advertisingExamples(before: ActiveProtocol, after: ActiveProtocol): Pro
   }));
 }
 
+function ruleValue(
+  rule: ProtocolRule,
+  field: Exclude<ProtocolChange['field'], 'advertisingMode'>
+): ProtocolChange['before'] {
+  return field === 'trap' || field === 'guidance'
+    ? rule[field]
+    : (rule.advertising?.[field] ?? null);
+}
+
 export function compareRules(previous: ProtocolRule, next: ProtocolRule): ProtocolComparison {
   const changes: ProtocolChange[] = [];
   if (previous.manualAdvertising !== next.manualAdvertising) {
@@ -196,12 +205,9 @@ export function compareRules(previous: ProtocolRule, next: ProtocolRule): Protoc
     changes.push({ field: 'advertisingMode', before: mode(previous), after: mode(next) });
   }
   for (const field of ['trap', 'channelId', 'invitedReplies', 'repeat', 'guidance'] as const) {
-    const before =
-      field === 'trap' || field === 'guidance'
-        ? previous[field]
-        : (previous.advertising?.[field] ?? null);
-    const after =
-      field === 'trap' || field === 'guidance' ? next[field] : (next.advertising?.[field] ?? null);
+    const before = ruleValue(previous, field);
+    const after = ruleValue(next, field);
+
     if (JSON.stringify(before) !== JSON.stringify(after)) changes.push({ field, before, after });
   }
   const channel = next.advertising?.channelId ?? previous.advertising?.channelId ?? null;

@@ -13,6 +13,51 @@ export class McpAuthenticationError extends Error {
     super('A current MCP connection authorization is required.');
   }
 }
+
+type VerifiedClaims = Awaited<ReturnType<typeof verifyBearerToken>>;
+function verifySignedClient(authorization: string, claims: VerifiedClaims) {
+  // The library normalizes client_id from azp; require the signed values to agree.
+  const signedClient = z
+    .object({ client_id: z.string(), azp: z.string().optional() })
+    .parse(
+      JSON.parse(Buffer.from(authorization.slice(7).split('.')[1], 'base64url').toString('utf8'))
+    );
+  if (
+    signedClient.client_id !== claims.client_id ||
+    (signedClient.azp !== undefined && signedClient.azp !== signedClient.client_id) ||
+    claims.cnf !== undefined
+  )
+    throw new McpAuthenticationError();
+}
+function readDelegatedScopes(scope: string) {
+  const scopes = scope.split(' ').filter(Boolean);
+  if (scopes.some((scope) => !MCP_OAUTH_SCOPES.includes(scope))) throw new McpAuthenticationError();
+  const delegatedScopes = scopes.filter((scope): scope is DelegatedScope =>
+    MCP_SCOPES.includes(scope as DelegatedScope)
+  );
+  if (!delegatedScopes.length) throw new McpAuthenticationError();
+  return delegatedScopes;
+}
+function validateDelegation(claims: VerifiedClaims, config: McpConfig) {
+  if (
+    claims.aud !== config.resource ||
+    typeof claims.sub !== 'string' ||
+    typeof claims.client_id !== 'string' ||
+    typeof claims.scope !== 'string' ||
+    typeof claims.delegation_grant_id !== 'string' ||
+    !/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(claims.delegation_grant_id) ||
+    !Number.isSafeInteger(claims.delegation_grant_version) ||
+    Number(claims.delegation_grant_version) < 1
+  )
+    throw new McpAuthenticationError();
+  return {
+    subject: claims.sub,
+    clientId: claims.client_id,
+    connectionId: claims.delegation_grant_id,
+    delegatedScopes: readDelegatedScopes(claims.scope),
+  };
+}
+
 export function createBearerVerifier({
   pool,
   config,
@@ -43,44 +88,19 @@ export function createBearerVerifier({
         },
         jwksUrl: `${config.issuer}/jwks`,
       });
-      // The library normalizes client_id from azp; require the signed values to agree.
-      const signedClient = z
-        .object({ client_id: z.string(), azp: z.string().optional() })
-        .parse(
-          JSON.parse(
-            Buffer.from(authorization.slice(7).split('.')[1], 'base64url').toString('utf8')
-          )
-        );
-      if (
-        signedClient.client_id !== claims.client_id ||
-        (signedClient.azp !== undefined && signedClient.azp !== signedClient.client_id) ||
-        claims.cnf !== undefined
-      )
-        throw new McpAuthenticationError();
-      if (
-        claims.aud !== config.resource ||
-        typeof claims.sub !== 'string' ||
-        typeof claims.client_id !== 'string' ||
-        typeof claims.scope !== 'string' ||
-        typeof claims.delegation_grant_id !== 'string' ||
-        !/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(claims.delegation_grant_id) ||
-        !Number.isSafeInteger(claims.delegation_grant_version) ||
-        Number(claims.delegation_grant_version) < 1
-      )
-        throw new McpAuthenticationError();
-      const scopes = claims.scope.split(' ').filter(Boolean);
-      if (scopes.some((scope) => !MCP_OAUTH_SCOPES.includes(scope)))
-        throw new McpAuthenticationError();
-      const delegatedScopes = scopes.filter((scope): scope is DelegatedScope =>
-        MCP_SCOPES.includes(scope as DelegatedScope)
+
+      verifySignedClient(authorization, claims);
+      const { subject, clientId, connectionId, delegatedScopes } = validateDelegation(
+        claims,
+        config
       );
-      if (!delegatedScopes.length) throw new McpAuthenticationError();
-      const actor = await resolveDiscordActor(pool, claims.sub);
-      const grant = await grants.findConnection(claims.delegation_grant_id);
+
+      const actor = await resolveDiscordActor(pool, subject);
+      const grant = await grants.findConnection(connectionId);
       const client = (
         await pool.query<{ disabled: boolean | null }>(
           'select disabled from mcp_auth_oauth_client where "clientId"=$1',
-          [claims.client_id]
+          [clientId]
         )
       ).rows[0];
       if (
@@ -89,7 +109,7 @@ export function createBearerVerifier({
         !grant ||
         grant.revokedAt ||
         grant.userId !== actor ||
-        grant.clientId !== claims.client_id ||
+        grant.clientId !== clientId ||
         grant.version !== claims.delegation_grant_version ||
         delegatedScopes.some((scope) => !grant.scopes.includes(scope))
       )

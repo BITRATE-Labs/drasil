@@ -82,6 +82,55 @@ function providerError(errorCodes: readonly string[] = []): SanitizedTurnstileRe
   };
 }
 
+function interpretVerification(
+  value: unknown,
+  expectedHostname: string,
+  expectedCdata: string
+): SanitizedTurnstileResult {
+  const parsed = turnstileResponseSchema.safeParse(value);
+  if (!parsed.success) {
+    return providerError(['internal-error']);
+  }
+
+  const errorCodes = sanitizeErrorCodes(parsed.data['error-codes']);
+  const hostname = parsed.data.hostname?.toLowerCase() ?? null;
+  const action = parsed.data.action ?? null;
+
+  if (!parsed.data.success) {
+    return {
+      state:
+        errorCodes.length > 0 && errorCodes.every((code) => USER_INVALID_ERROR_CODES.has(code))
+          ? 'invalid'
+          : 'provider_error',
+      success: false,
+      action,
+      hostname,
+      errorCodes,
+    };
+  }
+
+  if (hostname !== expectedHostname) {
+    return providerError(['hostname-mismatch']);
+  }
+  if (action !== CAPTCHA_TURNSTILE_ACTION || parsed.data.cdata !== expectedCdata) {
+    return {
+      state: 'invalid',
+      success: true,
+      action,
+      hostname,
+      errorCodes: ['binding-mismatch'],
+    };
+  }
+
+  return {
+    state: 'passed',
+    success: true,
+    action,
+    hostname,
+    errorCodes: [],
+  };
+}
+
 export async function validateTurnstileToken(input: {
   readonly token: string;
   readonly expectedCdata: string;
@@ -126,46 +175,9 @@ export async function validateTurnstileToken(input: {
     return providerError(['internal-error']);
   }
 
-  const parsed = turnstileResponseSchema.safeParse(await response.json().catch(() => null));
-  if (!parsed.success) {
-    return providerError(['internal-error']);
-  }
-
-  const errorCodes = sanitizeErrorCodes(parsed.data['error-codes']);
-  const hostname = parsed.data.hostname?.toLowerCase() ?? null;
-  const action = parsed.data.action ?? null;
-
-  if (!parsed.data.success) {
-    return {
-      state:
-        errorCodes.length > 0 && errorCodes.every((code) => USER_INVALID_ERROR_CODES.has(code))
-          ? 'invalid'
-          : 'provider_error',
-      success: false,
-      action,
-      hostname,
-      errorCodes,
-    };
-  }
-
-  if (hostname !== expectedHostname) {
-    return providerError(['hostname-mismatch']);
-  }
-  if (action !== CAPTCHA_TURNSTILE_ACTION || parsed.data.cdata !== input.expectedCdata) {
-    return {
-      state: 'invalid',
-      success: true,
-      action,
-      hostname,
-      errorCodes: ['binding-mismatch'],
-    };
-  }
-
-  return {
-    state: 'passed',
-    success: true,
-    action,
-    hostname,
-    errorCodes: [],
-  };
+  return interpretVerification(
+    await response.json().catch(() => null),
+    expectedHostname,
+    input.expectedCdata
+  );
 }

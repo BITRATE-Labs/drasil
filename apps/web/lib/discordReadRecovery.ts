@@ -131,7 +131,7 @@ function cancellableSleep(milliseconds: number, signal: AbortSignal): Promise<vo
   });
 }
 
-async function attempt<T>(args: {
+interface AttemptOptions<T> {
   input: URL;
   init: RequestInit;
   decode: (response: Response) => Promise<T>;
@@ -142,9 +142,11 @@ async function attempt<T>(args: {
   signal: AbortSignal;
   number: number;
   serverListDeadline?: number;
-}): Promise<AttemptResult<T>> {
-  const { signal, budget } = args;
-  signal.throwIfAborted();
+}
+
+function attemptTimeout<T>(args: AttemptOptions<T>) {
+  const { budget } = args;
+
   const remaining = budget.remainingReadRecoveryMs();
   if (remaining <= 0) throw new ReadDependencyUnavailableError({});
   const timeoutMs =
@@ -154,6 +156,28 @@ async function attempt<T>(args: {
         ? Math.min(INITIAL_ATTEMPT_TIMEOUT_MS, remaining)
         : remaining;
   if (timeoutMs <= 0) throw new ReadDependencyUnavailableError({});
+
+  return timeoutMs;
+}
+
+function canRetryResponse(response: Response | undefined, error: unknown) {
+  // Once Discord has supplied a non-recoverable status, a stalled error body
+  // must not turn that response into a retryable transport failure.
+  const nonRecoverableStatus =
+    response !== undefined &&
+    response.status >= 400 &&
+    response.status !== 429 &&
+    !TRANSIENT_HTTP_STATUSES.has(response.status);
+
+  return !nonRecoverableStatus && (error instanceof AttemptTimeoutError || transportFailure(error));
+}
+
+async function attempt<T>(args: AttemptOptions<T>): Promise<AttemptResult<T>> {
+  const { signal, budget } = args;
+  signal.throwIfAborted();
+
+  const timeoutMs = attemptTimeout(args);
+
   const controller = new AbortController();
   const started = args.now();
   let response: Response | undefined;
@@ -219,17 +243,8 @@ async function attempt<T>(args: {
       category = 'aborted';
       throw signal.reason;
     }
-    // Once Discord has supplied a non-recoverable status, a stalled error body
-    // must not turn that response into a retryable transport failure.
-    const nonRecoverableStatus =
-      response !== undefined &&
-      response.status >= 400 &&
-      response.status !== 429 &&
-      !TRANSIENT_HTTP_STATUSES.has(response.status);
-    if (
-      !nonRecoverableStatus &&
-      (error instanceof AttemptTimeoutError || transportFailure(error))
-    ) {
+
+    if (canRetryResponse(response, error)) {
       if (!response) category = 'network';
       budget.startReadRecovery();
       return {

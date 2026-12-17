@@ -4,6 +4,7 @@ import {
   InMemoryReportIntakeRepository,
   InMemoryServerRepository,
 } from '../fakes/inMemoryRepositories';
+import { userIdMatch } from '../fakes/reportIntakeAnalysis';
 import { ReportIntakeEvidenceKind } from '../../repositories/types';
 import { processingMetadata } from '../../repositories/reportIntakeProcessing';
 import type { IReportIntakeAgentService } from '../../services/ReportIntakeAgentService';
@@ -18,6 +19,15 @@ const outcome: ReportAnalysisOutcome = {
   excludedEvidenceIds: [],
 };
 
+function confirmationFor(candidate: ReturnType<typeof userIdMatch>, evidenceId: string) {
+  return {
+    kind: 'confirm' as const,
+    candidate,
+    coverage: outcome.coverage,
+    includedEvidenceIds: [evidenceId],
+    excludedEvidenceIds: [],
+  };
+}
 describe('ReportIntakeAnalysisWorker', () => {
   beforeEach(() => {
     jest.useFakeTimers();
@@ -221,26 +231,8 @@ describe('ReportIntakeAnalysisWorker', () => {
 
   it('routes an unanswered confirmation after ten minutes without analyzing again', async () => {
     const f = await fixture();
-    const candidate = {
-      candidateId: 'target',
-      discordUserId: 'target',
-      serverId: 'guild',
-      username: 'target',
-      globalName: null,
-      nickname: null,
-      displayName: 'Target',
-      avatarUrl: null,
-      sourceRefs: [],
-      matchedFields: ['userId' as const],
-      subjectMatches: [{ subjectId: 'target', sourceRefs: [], matchedFields: ['userId' as const] }],
-    };
-    f.agent.analyze.mockResolvedValue({
-      kind: 'confirm',
-      candidate,
-      coverage: outcome.coverage,
-      includedEvidenceIds: ['evidence-1'],
-      excludedEvidenceIds: [],
-    });
+    const candidate = userIdMatch('guild');
+    f.agent.analyze.mockResolvedValue(confirmationFor(candidate, 'evidence-1'));
     await f.worker.processPending();
     expect((await f.repository.findById(f.intake.id))?.analysis_due_at).toEqual(
       new Date('2026-11-03T00:10:15Z')
@@ -281,26 +273,8 @@ describe('ReportIntakeAnalysisWorker', () => {
       observedAt: new Date(),
     });
     jest.advanceTimersByTime(60_000);
-    const candidate = {
-      candidateId: 'target',
-      discordUserId: 'target',
-      serverId: 'guild',
-      username: 'target',
-      globalName: null,
-      nickname: null,
-      displayName: 'Target',
-      avatarUrl: null,
-      sourceRefs: [],
-      matchedFields: ['userId' as const],
-      subjectMatches: [{ subjectId: 'target', sourceRefs: [], matchedFields: ['userId' as const] }],
-    };
-    f.agent.analyze.mockResolvedValue({
-      kind: 'confirm',
-      candidate,
-      coverage: outcome.coverage,
-      includedEvidenceIds: ['evidence-2'],
-      excludedEvidenceIds: [],
-    });
+    const candidate = userIdMatch('guild');
+    f.agent.analyze.mockResolvedValue(confirmationFor(candidate, 'evidence-2'));
     await f.worker.processPending();
     const updated = (await f.repository.findById(f.intake.id))!;
     expect(updated.status).toBe('needs_admin_confirmation');
@@ -323,26 +297,8 @@ describe('ReportIntakeAnalysisWorker', () => {
   });
   it('saves admin review when the final settings read crosses the investigation deadline', async () => {
     const f = await fixture();
-    const candidate = {
-      candidateId: 'target',
-      discordUserId: 'target',
-      serverId: 'guild',
-      username: 'target',
-      globalName: null,
-      nickname: null,
-      displayName: 'Target',
-      avatarUrl: null,
-      sourceRefs: [],
-      matchedFields: ['userId' as const],
-      subjectMatches: [{ subjectId: 'target', sourceRefs: [], matchedFields: ['userId' as const] }],
-    };
-    f.agent.analyze.mockResolvedValue({
-      kind: 'confirm',
-      candidate,
-      coverage: outcome.coverage,
-      includedEvidenceIds: ['evidence-1'],
-      excludedEvidenceIds: [],
-    });
+    const candidate = userIdMatch('guild');
+    f.agent.analyze.mockResolvedValue(confirmationFor(candidate, 'evidence-1'));
     const settings = { settings: { report_intake_staged_enabled: true } };
     let release!: () => void;
     const finalSettings = new Promise<void>((resolve) => {

@@ -207,15 +207,43 @@ export class RoleIntakeProcessor {
     }
   }
 
+  private collectRoleMembers(
+    role: Role,
+    pageMembers: GuildMember[],
+    limit: number,
+    selection: RoleIntakeMemberSelection
+  ): void {
+    for (const member of pageMembers) {
+      if (!member.roles.cache.has(role.id)) {
+        continue;
+      }
+
+      selection.totalMembers += 1;
+      if (member.user.bot) {
+        selection.skippedBots += 1;
+        continue;
+      }
+
+      selection.eligibleMembers += 1;
+      if (selection.selectedMembers.length < limit) {
+        selection.selectedMembers.push(member);
+      } else {
+        selection.skippedOverLimit += 1;
+      }
+    }
+  }
+
   private async selectRoleMembersForIntake(
     role: Role,
     limit: number
   ): Promise<RoleIntakeMemberSelection> {
-    const selectedMembers: GuildMember[] = [];
-    let totalMembers = 0;
-    let eligibleMembers = 0;
-    let skippedBots = 0;
-    let skippedOverLimit = 0;
+    const selection: RoleIntakeMemberSelection = {
+      totalMembers: 0,
+      eligibleMembers: 0,
+      selectedMembers: [],
+      skippedBots: 0,
+      skippedOverLimit: 0,
+    };
     let after: string | undefined;
     let hasMoreMembers = true;
 
@@ -226,24 +254,7 @@ export class RoleIntakeProcessor {
       }
 
       const pageMembers = [...page.values()].sort((a, b) => a.id.localeCompare(b.id));
-      for (const member of pageMembers) {
-        if (!member.roles.cache.has(role.id)) {
-          continue;
-        }
-
-        totalMembers += 1;
-        if (member.user.bot) {
-          skippedBots += 1;
-          continue;
-        }
-
-        eligibleMembers += 1;
-        if (selectedMembers.length < limit) {
-          selectedMembers.push(member);
-        } else {
-          skippedOverLimit += 1;
-        }
-      }
+      this.collectRoleMembers(role, pageMembers, limit, selection);
 
       after = pageMembers[pageMembers.length - 1]?.id;
       if (!after || page.size < 1000) {
@@ -251,7 +262,7 @@ export class RoleIntakeProcessor {
       }
     }
 
-    return { totalMembers, eligibleMembers, selectedMembers, skippedBots, skippedOverLimit };
+    return selection;
   }
 
   private async sleep(delayMs: number): Promise<void> {

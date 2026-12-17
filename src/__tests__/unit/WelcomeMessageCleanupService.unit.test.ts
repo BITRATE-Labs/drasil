@@ -374,13 +374,22 @@ describe('welcome cleanup', () => {
     expect(stored.snapshots_complete).toBe(false);
   });
 
-  it('keeps a card that welcomes someone else while mentioning a recent inviter', async () => {
+  it.each([
+    {
+      name: 'keeps a card that welcomes someone else while mentioning a recent inviter',
+      content: 'Welcome Alice! Invited by <@target>.',
+    },
+    {
+      name: 'does not treat an adjacent inviter mention after an exclamation as the welcome recipient',
+      content: 'Welcome! <@target> brought a new member.',
+    },
+  ] as const)('$name', async ({ content }) => {
     const f = setup();
     f.message.mentions.users.set('target', f.user);
     f.candidate.member_snapshots.other = { names: ['Alice'], joinedAt: joined.toISOString() };
     f.fetchMessage.mockResolvedValue({
       ...f.message,
-      content: 'Welcome Alice! Invited by <@target>.',
+      content,
     });
     f.gpt.extractWelcomeRecipient.mockResolvedValue({
       is_welcome: true,
@@ -409,23 +418,6 @@ describe('welcome cleanup', () => {
       user_id: 'target',
       match_path: 'image',
     });
-  });
-
-  it('does not treat an adjacent inviter mention after an exclamation as the welcome recipient', async () => {
-    const f = setup();
-    f.message.mentions.users.set('target', f.user);
-    f.candidate.member_snapshots.other = { names: ['Alice'], joinedAt: joined.toISOString() };
-    f.fetchMessage.mockResolvedValue({
-      ...f.message,
-      content: 'Welcome! <@target> brought a new member.',
-    });
-    f.gpt.extractWelcomeRecipient.mockResolvedValue({
-      is_welcome: true,
-      recipient_name: 'Alice',
-      confidence: 1,
-    });
-    await f.service.cleanupAfterBan(f.guild, f.user);
-    expect(f.message.delete).not.toHaveBeenCalled();
   });
 
   it('shares concurrent cleanup for the same ban', async () => {

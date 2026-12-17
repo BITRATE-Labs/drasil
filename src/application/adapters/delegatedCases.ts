@@ -8,7 +8,7 @@ import {
   type ExecutionRecord,
   type CaseResolutionDependencies,
 } from '@drasil/application';
-import { PermissionFlagsBits as P } from 'discord.js';
+import { PermissionFlagsBits as P, type Guild, type GuildTextBasedChannel } from 'discord.js';
 import { createBotCaseActions, createBotCaseDependencies, type BotCaseDependencies } from './cases';
 import type { NativeEnforcementStore } from '@drasil/application/postgres';
 
@@ -58,6 +58,34 @@ export function createDelegatedCaseActions(
   };
 }
 
+async function readMessageChannel(
+  guild: Guild,
+  execution: Pick<ExecutionRecord, 'guildId'>,
+  channelId: string
+): Promise<GuildTextBasedChannel | null> {
+  const channel = await guild.channels.fetch(channelId, { force: true });
+  if (
+    !channel ||
+    channel.guildId !== execution.guildId ||
+    !channel.isTextBased() ||
+    !('messages' in channel)
+  )
+    return null;
+  if (channel.isThread()) {
+    if (!channel.parentId) return null;
+    // Thread permissions use their parent; refresh it instead of trusting the cache.
+    const parent = await guild.channels.fetch(channel.parentId, { force: true });
+    if (
+      !parent ||
+      parent.id !== channel.parentId ||
+      parent.guildId !== execution.guildId ||
+      parent.isThread()
+    )
+      return null;
+  }
+  return channel;
+}
+
 export async function readDelegatedMessage(
   client: BotCaseDependencies['client'],
   execution: Pick<ExecutionRecord, 'guildId' | 'userId'>,
@@ -73,26 +101,8 @@ export async function readDelegatedMessage(
       return null;
     const guild = await client.guilds.fetch({ guild: execution.guildId, force: true });
     await guild.roles.fetch();
-    const channel = await guild.channels.fetch(channelId, { force: true });
-    if (
-      !channel ||
-      channel.guildId !== execution.guildId ||
-      !channel.isTextBased() ||
-      !('messages' in channel)
-    )
-      return null;
-    if (channel.isThread()) {
-      if (!channel.parentId) return null;
-      // Thread permissions use their parent; refresh it instead of trusting the cache.
-      const parent = await guild.channels.fetch(channel.parentId, { force: true });
-      if (
-        !parent ||
-        parent.id !== channel.parentId ||
-        parent.guildId !== execution.guildId ||
-        parent.isThread()
-      )
-        return null;
-    }
+    const channel = await readMessageChannel(guild, execution, channelId);
+    if (!channel) return null;
     const actor = await guild.members.fetch({ user: execution.userId, force: true });
     const bot = await guild.members.fetchMe({ force: true });
     for (const member of [actor, bot]) {

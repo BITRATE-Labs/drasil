@@ -6,113 +6,39 @@ import {
   persistSetupChange,
   type DelegationDatabase,
 } from '../../../packages/application/src/postgres';
-import type {
-  ActionContext,
-  CaptchaBoundAttemptInput,
-  CaptchaCompletionInput,
-} from '../../../packages/application/src';
 import { CaptchaChallengeRepository } from '../../repositories/CaptchaChallengeRepository';
-import { DetectionEventsRepository } from '../../repositories/DetectionEventsRepository';
+
 import { ServerRepository } from '../../repositories/ServerRepository';
-import { UserRepository } from '../../repositories/UserRepository';
-import { VerificationEventRepository } from '../../repositories/VerificationEventRepository';
+
 import {
   CaptchaProvider,
   CaptchaChallengePassEffect,
   CaptchaChallengeRequestSource,
-  DetectionType,
-  VerificationStatus,
 } from '../../repositories/types';
-import { getPrismaClient } from '../testDb';
+
+import { captchaDatabase, pendingCaptcha, startAttempt } from './captchaCompletionTestHarness';
+
 import { ownedTestDatabase } from '../../../scripts/owned-test-database.js';
 
 const describeIntegration = process.env.JEST_INTEGRATION === '1' ? describe : describe.skip;
 describeIntegration('CaptchaMethodConfiguration (integration)', () => {
   let pool: Pool;
   let database: DelegationDatabase;
-  const statements: string[] = [];
-  let observeQuery = (text: string): void => {
-    statements.push(text);
-  };
+
   let store: ReturnType<typeof createCaptchaCompletionStore>;
   beforeAll(() => {
     pool = new Pool({ connectionString: ownedTestDatabase() });
-    database = {
-      async query(text, values) {
-        return pool.query(text, values ? [...values] : undefined);
-      },
-      async transaction(operation) {
-        const client = await pool.connect();
-        try {
-          await client.query('begin');
-          await client.query("set local lock_timeout = '3s'");
-          const result = await operation({
-            async query(text, values) {
-              observeQuery(text);
-              return client.query(text, values ? [...values] : undefined);
-            },
-          });
-          await client.query('commit');
-          return result;
-        } catch (error) {
-          await client.query('rollback');
-          throw error;
-        } finally {
-          client.release();
-        }
-      },
-    };
+    database = captchaDatabase(pool);
     store = createCaptchaCompletionStore(database);
   });
   afterAll(async () => {
     await pool.end();
   });
   async function fixture(provider: 'turnstile' | 'discord_image' = 'discord_image') {
-    const prisma = getPrismaClient();
-    const guildId = `guild-${randomUUID()}`;
-    const userId = `user-${randomUUID()}`;
-    const servers = new ServerRepository(prisma);
-    await servers.getOrCreateServer(guildId);
-    await prisma.servers.update({
-      where: { guild_id: guildId },
-      data: {
-        settings: {
-          captcha_mode: 'manual',
-          captcha_method: provider,
-          captcha_method_revision: 0,
-          unrelated: 'kept',
-        },
-      },
-    });
-    await new UserRepository(prisma).getOrCreateUser(userId, 'captcha-target');
-    const detection = await new DetectionEventsRepository(prisma).create({
-      server_id: guildId,
-      user_id: userId,
-      detection_type: DetectionType.NEW_ACCOUNT,
-      confidence: 0.9,
-      reasons: ['New account'],
-      detected_at: new Date(),
-    });
-    const verification = await new VerificationEventRepository(prisma).createFromDetection(
-      detection.id,
-      guildId,
-      userId,
-      VerificationStatus.PENDING
-    );
-    const challenge = await new CaptchaChallengeRepository(prisma).create({
-      verificationEventId: verification.id,
-      serverId: guildId,
-      userId,
-      provider:
-        provider === 'discord_image' ? CaptchaProvider.DISCORD_IMAGE : CaptchaProvider.TURNSTILE,
-      methodRevision: 0,
-      requestSource: CaptchaChallengeRequestSource.MODERATOR,
-      passEffect: CaptchaChallengePassEffect.EVIDENCE_ONLY,
-      caseRevision: verification.case_revision,
-      tokenHash: randomUUID(),
-      expiresAt: new Date(Date.now() + 60_000),
-      requestedBy: 'moderator',
-    });
+    const pending = await pendingCaptcha(provider, { unrelated: 'kept' });
+    const { prisma, challenge, guildId, userId } = pending;
+    const answerDigest = Buffer.alloc(32);
+    const keyVersion = 'a'.repeat(64);
     if (provider === 'discord_image') {
       await new CaptchaChallengeRepository(prisma).storeImageMaterial({
         challengeId: challenge.id,
@@ -123,23 +49,14 @@ describeIntegration('CaptchaMethodConfiguration (integration)', () => {
         caseRevision: challenge.case_revision_at_issue,
         methodRevision: 0,
         png: Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(40)]),
-        answerDigest: Buffer.alloc(32),
-        keyVersion: 'a'.repeat(64),
+        answerDigest,
+        keyVersion,
       });
     }
-    const context: ActionContext = {
-      guildId,
-      requestId: randomUUID(),
-      source: 'captcha',
-      actor: { kind: 'user', userId },
+    return {
+      ...pending,
+      imageIssuance: { keyVersion, answerDigest: answerDigest.toString('hex') },
     };
-    const input: CaptchaBoundAttemptInput = {
-      challengeId: challenge.id,
-      generation: 1,
-      idempotencyKey: `discord-image:${randomUUID()}`,
-      provider,
-    };
-    return { prisma, guildId, userId, challenge, context, input };
   }
   it('shared containment reads None with retained issuance as disabled', async () => {
     const f = await fixture('turnstile');
@@ -151,39 +68,6 @@ describeIntegration('CaptchaMethodConfiguration (integration)', () => {
     });
     await expect(resources.loadPolicy(f.guildId)).resolves.toMatchObject({ captchaEnabled: false });
   });
-
-  async function start(
-    f: Awaited<ReturnType<typeof fixture>>,
-    state: 'passed' | 'invalid' | 'provider_error' = 'passed'
-  ): Promise<CaptchaCompletionInput> {
-    const result = await store.beginAttempt(f.context, {
-      ...f.input,
-      idempotencyKey: `discord-image:${randomUUID()}`,
-    });
-    expect(result.state).toBe('ready');
-    if (!result.attemptId) throw new Error('Attempt was not created');
-    return {
-      challengeId: f.challenge.id,
-      generation: 1,
-      ...(f.input.provider === 'discord_image'
-        ? {
-            provider: 'discord_image',
-            imageIssuance: {
-              keyVersion: 'a'.repeat(64),
-              answerDigest: Buffer.alloc(32).toString('hex'),
-            },
-          }
-        : { provider: 'turnstile' }),
-      attemptId: result.attemptId,
-      validation: {
-        state,
-        success: state === 'provider_error' ? null : state === 'passed',
-        action: null,
-        hostname: null,
-        errorCodes: [],
-      },
-    };
-  }
 
   async function save(f: Awaited<ReturnType<typeof fixture>>, settings: Record<string, unknown>) {
     return database.transaction((client) => persistSetupChange(client, f.guildId, { settings }));
@@ -217,7 +101,7 @@ describeIntegration('CaptchaMethodConfiguration (integration)', () => {
   });
   it('reads stored revisions beyond one and cannot revive a revision-zero pass', async () => {
     const f = await fixture('turnstile');
-    const attempt = await start(f);
+    const attempt = await startAttempt(store, f);
     expect(
       (await save(f, { captcha_method: 'discord_image' }))?.settings.captcha_method_revision
     ).toBe(1);
@@ -249,7 +133,7 @@ describeIntegration('CaptchaMethodConfiguration (integration)', () => {
   });
   it('serializes a completion behind a method change and preserves parallel unrelated writes', async () => {
     const f = await fixture();
-    const attempt = await start(f);
+    const attempt = await startAttempt(store, f);
     const client = await pool.connect();
     try {
       await client.query('begin');

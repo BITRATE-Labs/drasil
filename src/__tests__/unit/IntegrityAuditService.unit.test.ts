@@ -1,7 +1,11 @@
+import { buildVerificationEvent } from '../fakes/verificationEvents';
 import { fixture } from '../../../packages/application/src/operations/restrictionExecutionTestData';
-import { Guild } from 'discord.js';
+import type { Client, Guild } from 'discord.js';
+import type { IConfigService } from '../../config/ConfigService';
+import type { IRestrictionAuditService } from '../../services/RestrictionAuditService';
 import { IntegrityAuditService } from '../../services/IntegrityAuditService';
-import {
+import type {
+  IntegrityAuditVerificationEvent,
   IntegrityAuditCandidates,
   IIntegrityAuditRepository,
 } from '../../repositories/IntegrityAuditRepository';
@@ -14,10 +18,121 @@ import {
   ModerationOutcomeType,
   ModerationQueueItemType,
   RoleQuarantineSnapshotStatus,
+  type RoleQuarantineSnapshot,
+  type ServerMember,
+  type ServerSettings,
   VerificationStatus,
 } from '../../repositories/types';
 
-const baseDate = new Date('2026-01-01T00:00:00.000Z');
+let baseDate: Date;
+beforeEach(() => {
+  baseDate = new Date('2026-01-01T00:00:00.000Z');
+});
+
+function auditCase(
+  id: string,
+  user_id: string,
+  overrides: Partial<IntegrityAuditVerificationEvent> = {}
+): IntegrityAuditVerificationEvent {
+  return {
+    ...buildVerificationEvent({
+      id,
+      user_id,
+      created_at: baseDate,
+      updated_at: baseDate,
+      metadata: {},
+    }),
+    admin_actions: [],
+    moderation_outcomes: [],
+    ...overrides,
+  };
+}
+
+function caseRoleMember(user_id: string, verification_status: VerificationStatus): ServerMember {
+  return {
+    server_id: 'guild-1',
+    user_id,
+    join_date: baseDate,
+    case_role_active: true,
+    last_verified_at: null,
+    last_message_at: null,
+    verification_status,
+    last_status_change: baseDate,
+    discord_member_pending: false,
+    discord_member_pending_since: null,
+    discord_member_pending_cleared_at: null,
+    discord_member_pending_last_checked_at: null,
+    discord_member_pending_digest_sent_at: null,
+    created_by: null,
+    updated_by: null,
+  };
+}
+
+function activeSnapshot(
+  id: string,
+  user_id: string,
+  overrides: Partial<RoleQuarantineSnapshot> = {}
+): RoleQuarantineSnapshot {
+  return {
+    id,
+    server_id: 'guild-1',
+    user_id,
+    verification_event_id: null,
+    status: RoleQuarantineSnapshotStatus.ACTIVE,
+    mode: 'automatic',
+    original_role_ids: ['role-a'],
+    planned_role_ids: [],
+    removed_role_ids: ['role-a'],
+    restored_role_ids: [],
+    skipped_roles: [],
+    failed_removals: [],
+    failed_restores: [],
+    created_at: baseDate,
+    updated_at: baseDate,
+    restored_at: null,
+    restored_by: null,
+    metadata: {},
+    ...overrides,
+  };
+}
+
+function guildWithoutRole(): Guild {
+  return {
+    id: 'guild-1',
+    members: {
+      fetch: jest.fn(async (userId: string) => ({
+        id: userId,
+        roles: { cache: { has: jest.fn().mockReturnValue(false) } },
+      })),
+    },
+    bans: { fetch: jest.fn(async () => Promise.reject({ code: 10026 })) },
+  } as unknown as Guild;
+}
+
+interface AuditOptions {
+  caseRoleId?: string | null;
+  settings?: ServerSettings;
+  fetchChannel?: jest.Mock;
+  shared?: IRestrictionAuditService;
+}
+
+function buildAudit(
+  candidates: IntegrityAuditCandidates,
+  { caseRoleId = 'case-role-1', settings = {}, fetchChannel = jest.fn(), shared }: AuditOptions = {}
+) {
+  const repository: IIntegrityAuditRepository = {
+    listCandidates: jest.fn().mockResolvedValue(candidates),
+  };
+  const service = new IntegrityAuditService(
+    { channels: { fetch: fetchChannel } } as unknown as Client,
+    {
+      getServerConfig: jest.fn().mockResolvedValue({ case_role_id: caseRoleId, settings }),
+    } as unknown as IConfigService,
+    repository,
+    shared
+  );
+  return { service, repository };
+}
 
 function buildCandidates(
   overrides: Partial<IntegrityAuditCandidates> = {}
@@ -36,45 +151,20 @@ describe('IntegrityAuditService (unit)', () => {
   it('reports live Discord drift and missing durable rows without mutating state', async () => {
     const candidates = buildCandidates({
       pendingVerificationEvents: [
-        {
-          id: 'pending-1',
-          server_id: 'guild-1',
-          user_id: 'user-pending',
-          detection_event_id: null,
+        auditCase('pending-1', 'user-pending', {
           thread_id: 'thread-1',
-          private_evidence_thread_id: null,
           notification_channel_id: 'notify-channel-1',
           notification_message_id: 'notify-message-1',
-          status: VerificationStatus.PENDING,
-          case_revision: 0,
-          created_at: baseDate,
-          updated_at: baseDate,
-          resolved_at: null,
-          resolved_by: null,
-          notes: null,
-          metadata: {},
-          admin_actions: [],
-          moderation_outcomes: [],
-        },
+        }),
       ],
       recentResolvedVerificationEvents: [
-        {
-          id: 'resolved-1',
-          server_id: 'guild-1',
-          user_id: 'user-resolved',
-          detection_event_id: null,
+        auditCase('resolved-1', 'user-resolved', {
           thread_id: 'thread-2',
-          private_evidence_thread_id: null,
           notification_channel_id: 'notify-channel-1',
           notification_message_id: 'notify-message-2',
           status: VerificationStatus.BANNED,
-          case_revision: 0,
-          created_at: baseDate,
-          updated_at: baseDate,
           resolved_at: baseDate,
           resolved_by: 'admin-1',
-          notes: null,
-          metadata: {},
           admin_actions: [
             {
               id: 'action-1',
@@ -91,50 +181,10 @@ describe('IntegrityAuditService (unit)', () => {
               metadata: {},
             },
           ],
-          moderation_outcomes: [],
-        },
+        }),
       ],
-      caseRoleMembers: [
-        {
-          server_id: 'guild-1',
-          user_id: 'user-restricted',
-          join_date: baseDate,
-          case_role_active: true,
-          last_verified_at: null,
-          last_message_at: null,
-          verification_status: VerificationStatus.PENDING,
-          last_status_change: baseDate,
-          discord_member_pending: false,
-          discord_member_pending_since: null,
-          discord_member_pending_cleared_at: null,
-          discord_member_pending_last_checked_at: null,
-          discord_member_pending_digest_sent_at: null,
-          created_by: null,
-          updated_by: null,
-        },
-      ],
-      activeRoleQuarantineSnapshots: [
-        {
-          id: 'snapshot-1',
-          server_id: 'guild-1',
-          user_id: 'user-restricted',
-          verification_event_id: null,
-          status: RoleQuarantineSnapshotStatus.ACTIVE,
-          mode: 'automatic',
-          original_role_ids: ['role-a'],
-          planned_role_ids: [],
-          removed_role_ids: ['role-a'],
-          restored_role_ids: [],
-          skipped_roles: [],
-          failed_removals: [],
-          failed_restores: [],
-          created_at: baseDate,
-          updated_at: baseDate,
-          restored_at: null,
-          restored_by: null,
-          metadata: {},
-        },
-      ],
+      caseRoleMembers: [caseRoleMember('user-restricted', VerificationStatus.PENDING)],
+      activeRoleQuarantineSnapshots: [activeSnapshot('snapshot-1', 'user-restricted')],
       moderationQueueItems: [
         {
           id: 'queue-1',
@@ -156,33 +206,20 @@ describe('IntegrityAuditService (unit)', () => {
         },
       ],
     });
-    const repository: IIntegrityAuditRepository = {
-      listCandidates: jest.fn().mockResolvedValue(candidates),
-    };
-    const service = new IntegrityAuditService(
-      {
-        channels: {
-          fetch: jest.fn(async (channelId: string) => ({
-            id: channelId,
-            messages: {
-              fetch: jest.fn(async (messageId: string) => {
-                if (messageId === 'missing-message-1') {
-                  throw { code: 10008, message: 'Unknown Message' };
-                }
-                return { id: messageId };
-              }),
-            },
-          })),
+    const { service, repository } = buildAudit(candidates, {
+      settings: { moderation_queue_channel_id: 'queue-channel-1' },
+      fetchChannel: jest.fn(async (channelId: string) => ({
+        id: channelId,
+        messages: {
+          fetch: jest.fn(async (messageId: string) => {
+            if (messageId === 'missing-message-1') {
+              throw { code: 10008, message: 'Unknown Message' };
+            }
+            return { id: messageId };
+          }),
         },
-      } as any,
-      {
-        getServerConfig: jest.fn().mockResolvedValue({
-          case_role_id: 'case-role-1',
-          settings: { moderation_queue_channel_id: 'queue-channel-1' },
-        }),
-      } as any,
-      repository
-    );
+      })),
+    });
     const guild = {
       id: 'guild-1',
       members: {
@@ -231,24 +268,11 @@ describe('IntegrityAuditService (unit)', () => {
   it('does not require admin actions for externally resolved cases with durable outcomes', async () => {
     const candidates = buildCandidates({
       recentResolvedVerificationEvents: [
-        {
-          id: 'external-ban-1',
-          server_id: 'guild-1',
-          user_id: 'user-external-ban',
-          detection_event_id: null,
-          thread_id: null,
-          private_evidence_thread_id: null,
-          notification_channel_id: null,
-          notification_message_id: null,
+        auditCase('external-ban-1', 'user-external-ban', {
           status: VerificationStatus.BANNED,
-          case_revision: 0,
-          created_at: baseDate,
-          updated_at: baseDate,
           resolved_at: baseDate,
           resolved_by: 'native-mod-1',
-          notes: null,
           metadata: { moderation_outcome_source: ModerationOutcomeSource.NATIVE_DISCORD },
-          admin_actions: [],
           moderation_outcomes: [
             {
               id: 'outcome-1',
@@ -265,19 +289,10 @@ describe('IntegrityAuditService (unit)', () => {
               metadata: {},
             },
           ],
-        },
+        }),
       ],
     });
-    const repository: IIntegrityAuditRepository = {
-      listCandidates: jest.fn().mockResolvedValue(candidates),
-    };
-    const service = new IntegrityAuditService(
-      { channels: { fetch: jest.fn() } } as any,
-      {
-        getServerConfig: jest.fn().mockResolvedValue({ case_role_id: null, settings: {} }),
-      } as any,
-      repository
-    );
+    const { service } = buildAudit(candidates, { caseRoleId: null });
     const guild = {
       id: 'guild-1',
       members: { fetch: jest.fn(async () => ({ roles: { cache: { has: jest.fn() } } })) },
@@ -296,39 +311,9 @@ describe('IntegrityAuditService (unit)', () => {
 
   it('ignores banned case-role member rows because ban records keep that marker', async () => {
     const candidates = buildCandidates({
-      caseRoleMembers: [
-        {
-          server_id: 'guild-1',
-          user_id: 'user-banned',
-          join_date: baseDate,
-          case_role_active: true,
-          last_verified_at: null,
-          last_message_at: null,
-          verification_status: VerificationStatus.BANNED,
-          last_status_change: baseDate,
-          discord_member_pending: false,
-          discord_member_pending_since: null,
-          discord_member_pending_cleared_at: null,
-          discord_member_pending_last_checked_at: null,
-          discord_member_pending_digest_sent_at: null,
-          created_by: null,
-          updated_by: null,
-        },
-      ],
+      caseRoleMembers: [caseRoleMember('user-banned', VerificationStatus.BANNED)],
     });
-    const repository: IIntegrityAuditRepository = {
-      listCandidates: jest.fn().mockResolvedValue(candidates),
-    };
-    const service = new IntegrityAuditService(
-      { channels: { fetch: jest.fn() } } as any,
-      {
-        getServerConfig: jest.fn().mockResolvedValue({
-          case_role_id: 'case-role-1',
-          settings: {},
-        }),
-      } as any,
-      repository
-    );
+    const { service } = buildAudit(candidates);
     const guild = {
       id: 'guild-1',
       members: { fetch: jest.fn() },
@@ -347,61 +332,10 @@ describe('IntegrityAuditService (unit)', () => {
 
   it('emits live fetch failures once for users in multiple audit categories', async () => {
     const candidates = buildCandidates({
-      caseRoleMembers: [
-        {
-          server_id: 'guild-1',
-          user_id: 'user-restricted',
-          join_date: baseDate,
-          case_role_active: true,
-          last_verified_at: null,
-          last_message_at: null,
-          verification_status: VerificationStatus.PENDING,
-          last_status_change: baseDate,
-          discord_member_pending: false,
-          discord_member_pending_since: null,
-          discord_member_pending_cleared_at: null,
-          discord_member_pending_last_checked_at: null,
-          discord_member_pending_digest_sent_at: null,
-          created_by: null,
-          updated_by: null,
-        },
-      ],
-      activeRoleQuarantineSnapshots: [
-        {
-          id: 'snapshot-1',
-          server_id: 'guild-1',
-          user_id: 'user-restricted',
-          verification_event_id: null,
-          status: RoleQuarantineSnapshotStatus.ACTIVE,
-          mode: 'automatic',
-          original_role_ids: ['role-a'],
-          planned_role_ids: [],
-          removed_role_ids: ['role-a'],
-          restored_role_ids: [],
-          skipped_roles: [],
-          failed_removals: [],
-          failed_restores: [],
-          created_at: baseDate,
-          updated_at: baseDate,
-          restored_at: null,
-          restored_by: null,
-          metadata: {},
-        },
-      ],
+      caseRoleMembers: [caseRoleMember('user-restricted', VerificationStatus.PENDING)],
+      activeRoleQuarantineSnapshots: [activeSnapshot('snapshot-1', 'user-restricted')],
     });
-    const repository: IIntegrityAuditRepository = {
-      listCandidates: jest.fn().mockResolvedValue(candidates),
-    };
-    const service = new IntegrityAuditService(
-      { channels: { fetch: jest.fn() } } as any,
-      {
-        getServerConfig: jest.fn().mockResolvedValue({
-          case_role_id: 'case-role-1',
-          settings: {},
-        }),
-      } as any,
-      repository
-    );
+    const { service } = buildAudit(candidates);
     const guild = {
       id: 'guild-1',
       members: { fetch: jest.fn(async () => Promise.reject(new Error('member api down'))) },
@@ -419,52 +353,10 @@ describe('IntegrityAuditService (unit)', () => {
 
   it('does not expect case-role findings for pending cases without active case-role state', async () => {
     const candidates = buildCandidates({
-      pendingVerificationEvents: [
-        {
-          id: 'pending-open-case-1',
-          server_id: 'guild-1',
-          user_id: 'user-open-case',
-          detection_event_id: null,
-          thread_id: null,
-          private_evidence_thread_id: null,
-          notification_channel_id: null,
-          notification_message_id: null,
-          status: VerificationStatus.PENDING,
-          case_revision: 0,
-          created_at: baseDate,
-          updated_at: baseDate,
-          resolved_at: null,
-          resolved_by: null,
-          notes: null,
-          metadata: {},
-          admin_actions: [],
-          moderation_outcomes: [],
-        },
-      ],
+      pendingVerificationEvents: [auditCase('pending-open-case-1', 'user-open-case')],
     });
-    const repository: IIntegrityAuditRepository = {
-      listCandidates: jest.fn().mockResolvedValue(candidates),
-    };
-    const service = new IntegrityAuditService(
-      { channels: { fetch: jest.fn() } } as any,
-      {
-        getServerConfig: jest.fn().mockResolvedValue({
-          case_role_id: 'case-role-1',
-          settings: {},
-        }),
-      } as any,
-      repository
-    );
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn(async (userId: string) => ({
-          id: userId,
-          roles: { cache: { has: jest.fn().mockReturnValue(false) } },
-        })),
-      },
-      bans: { fetch: jest.fn(async () => Promise.reject({ code: 10026 })) },
-    } as unknown as Guild;
+    const { service } = buildAudit(candidates);
+    const guild = guildWithoutRole();
 
     const report = await service.auditGuild(guild, { scope: 'cases', days: 30, limit: 50 });
 
@@ -475,71 +367,11 @@ describe('IntegrityAuditService (unit)', () => {
 
   it('uses case-role member findings instead of duplicate pending-case findings under all scope', async () => {
     const candidates = buildCandidates({
-      pendingVerificationEvents: [
-        {
-          id: 'pending-restricted-1',
-          server_id: 'guild-1',
-          user_id: 'user-restricted',
-          detection_event_id: null,
-          thread_id: null,
-          private_evidence_thread_id: null,
-          notification_channel_id: null,
-          notification_message_id: null,
-          status: VerificationStatus.PENDING,
-          case_revision: 0,
-          created_at: baseDate,
-          updated_at: baseDate,
-          resolved_at: null,
-          resolved_by: null,
-          notes: null,
-          metadata: {},
-          admin_actions: [],
-          moderation_outcomes: [],
-        },
-      ],
-      caseRoleMembers: [
-        {
-          server_id: 'guild-1',
-          user_id: 'user-restricted',
-          join_date: baseDate,
-          case_role_active: true,
-          last_verified_at: null,
-          last_message_at: null,
-          verification_status: VerificationStatus.PENDING,
-          last_status_change: baseDate,
-          discord_member_pending: false,
-          discord_member_pending_since: null,
-          discord_member_pending_cleared_at: null,
-          discord_member_pending_last_checked_at: null,
-          discord_member_pending_digest_sent_at: null,
-          created_by: null,
-          updated_by: null,
-        },
-      ],
+      pendingVerificationEvents: [auditCase('pending-restricted-1', 'user-restricted')],
+      caseRoleMembers: [caseRoleMember('user-restricted', VerificationStatus.PENDING)],
     });
-    const repository: IIntegrityAuditRepository = {
-      listCandidates: jest.fn().mockResolvedValue(candidates),
-    };
-    const service = new IntegrityAuditService(
-      { channels: { fetch: jest.fn() } } as any,
-      {
-        getServerConfig: jest.fn().mockResolvedValue({
-          case_role_id: 'case-role-1',
-          settings: {},
-        }),
-      } as any,
-      repository
-    );
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn(async (userId: string) => ({
-          id: userId,
-          roles: { cache: { has: jest.fn().mockReturnValue(false) } },
-        })),
-      },
-      bans: { fetch: jest.fn(async () => Promise.reject({ code: 10026 })) },
-    } as unknown as Guild;
+    const { service } = buildAudit(candidates);
+    const guild = guildWithoutRole();
 
     const report = await service.auditGuild(guild, { scope: 'all', days: 30, limit: 50 });
     const findingCodes = report.findings.map((finding) => finding.code);
@@ -549,53 +381,21 @@ describe('IntegrityAuditService (unit)', () => {
   });
 
   it('maps shared restriction findings to a parked quarantine', async () => {
-    const parkedCase = {
-      id: 'parked-1',
-      server_id: 'guild-1',
-      user_id: 'user-parked',
-      detection_event_id: null,
-      thread_id: null,
-      private_evidence_thread_id: null,
-      notification_channel_id: null,
-      notification_message_id: null,
-      status: VerificationStatus.PENDING,
-      case_revision: 0,
+    const parkedCase = auditCase('parked-1', 'user-parked', {
       case_kind: CaseKind.COMPROMISED_ACCOUNT,
       attention_state: CaseAttentionState.PARKED,
       containment_status: CaseContainmentStatus.CONTAINED,
       quarantine_case_role_id: 'persisted-case-role',
-      created_at: baseDate,
-      updated_at: baseDate,
-      resolved_at: null,
-      resolved_by: null,
-      notes: null,
-      metadata: {},
-      admin_actions: [],
-      moderation_outcomes: [],
-    };
+    });
     const candidates = buildCandidates({
       pendingVerificationEvents: [parkedCase],
       activeRoleQuarantineSnapshots: [
-        {
-          id: 'snapshot-parked-1',
-          server_id: 'guild-1',
-          user_id: 'user-parked',
+        activeSnapshot('snapshot-parked-1', 'user-parked', {
           verification_event_id: parkedCase.id,
-          status: RoleQuarantineSnapshotStatus.ACTIVE,
           mode: 'on',
           original_role_ids: [],
-          planned_role_ids: [],
           removed_role_ids: [],
-          restored_role_ids: [],
-          skipped_roles: [],
-          failed_removals: [],
-          failed_restores: [],
-          created_at: baseDate,
-          updated_at: baseDate,
-          restored_at: null,
-          restored_by: null,
-          metadata: {},
-        },
+        }),
       ],
     });
     const guild = {
@@ -612,17 +412,7 @@ describe('IntegrityAuditService (unit)', () => {
     const audit = fixture().audit;
     audit.cases = [{ ...audit.setup, caseId: parkedCase.id, caseRevision: '0', userId: member.id }];
     const shared = { auditGuild: jest.fn().mockResolvedValue(audit) };
-    const service = new IntegrityAuditService(
-      { channels: { fetch: jest.fn() } } as any,
-      {
-        getServerConfig: jest.fn().mockResolvedValue({
-          case_role_id: 'case-role-1',
-          settings: {},
-        }),
-      } as any,
-      { listCandidates: jest.fn().mockResolvedValue(candidates) },
-      shared
-    );
+    const { service } = buildAudit(candidates, { shared });
     const report = await service.auditGuild(guild, { scope: 'cases' });
 
     expect(shared.auditGuild).toHaveBeenCalledWith(guild.id);

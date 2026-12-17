@@ -84,6 +84,75 @@ export function ReportActions({ report, state, onAction, onNext, hasNext }: Repo
   const blocked =
     submitting ||
     (result !== null && ['queued', 'processing', 'completed'].includes(result.status));
+  const renderReceipt = () => {
+    if (submitting)
+      return (
+        <p className={styles.request} role="status">
+          {reportActionLabel(state)}
+        </p>
+      );
+    if (!result || state.kind !== 'settled') return null;
+    return (
+      <div
+        ref={receipt}
+        tabIndex={-1}
+        className={styles.request}
+        role={result.status === 'failed' ? 'alert' : 'status'}
+        data-status={result.status}
+      >
+        <h3>{reportActionLabel(state) ?? 'Report not updated'}</h3>
+        {result.status !== 'completed' && result.message ? <p>{result.message}</p> : null}
+        {closed ? (
+          <ActionButton ref={nextButton} onClick={onNext}>
+            {hasNext ? 'Next report' : 'Back to queue'}
+          </ActionButton>
+        ) : null}
+      </div>
+    );
+  };
+  const renderConfirmation = () =>
+    confirmationAction && !blocked ? (
+      <form
+        ref={confirmationForm}
+        className={styles.confirmation}
+        aria-labelledby={confirmationId}
+        onSubmit={(event) => {
+          event.preventDefault();
+          setConfirmationAction(null);
+          onAction(confirmationAction);
+        }}
+      >
+        <h3
+          id={confirmationId}
+          ref={confirmationHeading}
+          tabIndex={-1}
+          aria-describedby={`${confirmationId}-context ${confirmationId}-effect`}
+        >
+          {confirmationAction === 'open_case'
+            ? `Open a case for ${reportName(report)}?`
+            : confirmations[confirmationAction].heading}
+        </h3>
+        <p id={`${confirmationId}-context`} className={styles.confirmationContext}>
+          <strong>{reportName(report)}</strong>
+          <span>{report.id}</span>
+        </p>
+        <p id={`${confirmationId}-effect`}>{confirmations[confirmationAction].effect}</p>
+        <div className={styles.actionRow}>
+          <ActionButton
+            onClick={() => {
+              setConfirmationAction(null);
+              confirmationTrigger.current?.focus();
+            }}
+          >
+            Cancel
+          </ActionButton>
+          <ActionButton type="submit" tone={confirmations[confirmationAction].tone}>
+            {actionLabels[confirmationAction]}
+          </ActionButton>
+        </div>
+      </form>
+    ) : null;
+
   return (
     <div className={styles.actionArea}>
       {!closed ? (
@@ -109,68 +178,8 @@ export function ReportActions({ report, state, onAction, onNext, hasNext }: Repo
             ))}
         </div>
       ) : null}
-      {confirmationAction && !blocked ? (
-        <form
-          ref={confirmationForm}
-          className={styles.confirmation}
-          aria-labelledby={confirmationId}
-          onSubmit={(event) => {
-            event.preventDefault();
-            setConfirmationAction(null);
-            onAction(confirmationAction);
-          }}
-        >
-          <h3
-            id={confirmationId}
-            ref={confirmationHeading}
-            tabIndex={-1}
-            aria-describedby={`${confirmationId}-context ${confirmationId}-effect`}
-          >
-            {confirmationAction === 'open_case'
-              ? `Open a case for ${reportName(report)}?`
-              : confirmations[confirmationAction].heading}
-          </h3>
-          <p id={`${confirmationId}-context`} className={styles.confirmationContext}>
-            <strong>{reportName(report)}</strong>
-            <span>{report.id}</span>
-          </p>
-          <p id={`${confirmationId}-effect`}>{confirmations[confirmationAction].effect}</p>
-          <div className={styles.actionRow}>
-            <ActionButton
-              onClick={() => {
-                setConfirmationAction(null);
-                confirmationTrigger.current?.focus();
-              }}
-            >
-              Cancel
-            </ActionButton>
-            <ActionButton type="submit" tone={confirmations[confirmationAction].tone}>
-              {actionLabels[confirmationAction]}
-            </ActionButton>
-          </div>
-        </form>
-      ) : null}
-      {submitting ? (
-        <p className={styles.request} role="status">
-          {reportActionLabel(state)}
-        </p>
-      ) : result && state.kind === 'settled' ? (
-        <div
-          ref={receipt}
-          tabIndex={-1}
-          className={styles.request}
-          role={result.status === 'failed' ? 'alert' : 'status'}
-          data-status={result.status}
-        >
-          <h3>{reportActionLabel(state) ?? 'Report not updated'}</h3>
-          {result.status !== 'completed' && result.message ? <p>{result.message}</p> : null}
-          {closed ? (
-            <ActionButton ref={nextButton} onClick={onNext}>
-              {hasNext ? 'Next report' : 'Back to queue'}
-            </ActionButton>
-          ) : null}
-        </div>
-      ) : null}
+      {renderConfirmation()}
+      {renderReceipt()}
     </div>
   );
 }

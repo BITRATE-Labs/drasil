@@ -66,6 +66,71 @@ export function MessageCleanupResult({ job }: { readonly job: MessageCleanupJobD
   );
 }
 
+function executionIntent(
+  job: MessageCleanupJobDetail,
+  integration: CaseMessageCleanupIntegration,
+  selected: boolean,
+  finalizationOnly: boolean
+) {
+  const combined = job.mode === 'ban_with_cleanup';
+  const retry = isMessageCleanupFinalizationRetry(job);
+  const id: CleanupActionId = combined
+    ? 'ban_case_user_with_message_cleanup'
+    : 'execute_case_message_deletion';
+  const visible = selected && (finalizationOnly ? retry : !retry);
+  const submit = adaptInboxStateAction(
+    combined ? integration.combinedBanAction : integration.executeAction
+  );
+  return { id, visible, submit };
+}
+
+function executionReceipt(
+  integration: CaseMessageCleanupIntegration,
+  job: MessageCleanupJobDetail,
+  id: CleanupActionId,
+  token: string
+) {
+  return (
+    integration.requests.find(
+      (request) =>
+        request.actionType === id &&
+        request.messageDeletionJobId === job.id &&
+        request.cleanupIntentToken === token
+    ) ?? null
+  );
+}
+
+function describeExecution(job: MessageCleanupJobDetail, finalizationOnly: boolean) {
+  const combined = job.mode === 'ban_with_cleanup';
+  const count = job.outcomes.candidateCount;
+  const label = finalizationOnly
+    ? 'Retry case finalization'
+    : `${combined ? 'Ban and delete' : 'Delete'} ${count} message${count === 1 ? '' : 's'}`;
+  const description = finalizationOnly
+    ? `Ban succeeded. Retry case finalization for job ${job.id}. This continues the same job without repeating ban or deletion.`
+    : `${combined ? 'Ban this member, then preserve evidence and delete' : 'Preserve evidence and delete'} ${count} frozen message${count === 1 ? '' : 's'}. Scope: ${scopes.find((scope) => scope.value === job.scope)?.label}. Coverage: ${job.coverage ?? 'unknown'}. Preview: ${job.previewedAt ?? 'unknown'}. Job: ${job.id}. Changed messages are skipped.`;
+  return { label, description };
+}
+
+function executionAllowed(
+  job: MessageCleanupJobDetail,
+  policy: WorkspaceActionPolicy,
+  finalizationOnly: boolean
+) {
+  const eligibility = getMessageCleanupExecutionEligibility({
+    ...job,
+    candidateCount: job.outcomes.candidateCount,
+  });
+  const requiresBan = job.mode === 'ban_with_cleanup' && !finalizationOnly;
+  const canSubmit =
+    policy.canManageCleanup &&
+    eligibility.canExecute &&
+    job.items.length === job.outcomes.candidateCount &&
+    (!requiresBan ||
+      policy.allowedActions.some((action) => action === 'ban_user' || action === 'ban_by_id'));
+  return { canSubmit, canExecute: eligibility.canExecute };
+}
+
 function CleanupExecution({
   integration,
   job,
@@ -85,27 +150,12 @@ function CleanupExecution({
   useEffect(() => {
     setToken(`execute-${crypto.randomUUID()}`);
   }, []);
-  const eligibility = getMessageCleanupExecutionEligibility({
-    ...job,
-    candidateCount: job.outcomes.candidateCount,
-  });
-  const combined = job.mode === 'ban_with_cleanup';
-  const retry = isMessageCleanupFinalizationRetry(job);
-  const id: CleanupActionId = combined
-    ? 'ban_case_user_with_message_cleanup'
-    : 'execute_case_message_deletion';
-  const receipt =
-    integration.requests.find(
-      (request) =>
-        request.actionType === id &&
-        request.messageDeletionJobId === job.id &&
-        request.cleanupIntentToken === token
-    ) ?? null;
+  const { canSubmit, canExecute } = executionAllowed(job, policy, finalizationOnly);
+  const { id, visible, submit } = executionIntent(job, integration, selected, finalizationOnly);
+  const receipt = executionReceipt(integration, job, id, token);
   const count = job.outcomes.candidateCount;
-  const label = finalizationOnly
-    ? 'Retry case finalization'
-    : `${combined ? 'Ban and delete' : 'Delete'} ${count} message${count === 1 ? '' : 's'}`;
-  const visible = selected && (finalizationOnly ? retry : !retry);
+  const { label, description } = describeExecution(job, finalizationOnly);
+
   return (
     <>
       {receipt?.status === 'failed' && visible ? (
@@ -131,21 +181,8 @@ function CleanupExecution({
           finalizationOnly,
           reasonMaxLength: MESSAGE_CLEANUP_REASON_MAX_LENGTH,
           frozenReason: job.reason,
-          description: finalizationOnly
-            ? `Ban succeeded. Retry case finalization for job ${job.id}. This continues the same job without repeating ban or deletion.`
-            : `${combined ? 'Ban this member, then preserve evidence and delete' : 'Preserve evidence and delete'} ${count} frozen message${count === 1 ? '' : 's'}. Scope: ${scopes.find((scope) => scope.value === job.scope)?.label}. Coverage: ${job.coverage ?? 'unknown'}. Preview: ${job.previewedAt ?? 'unknown'}. Job: ${job.id}. Changed messages are skipped.`,
-          disabled:
-            !visible ||
-            busy ||
-            !token ||
-            !policy.canManageCleanup ||
-            !eligibility.canExecute ||
-            job.items.length !== count ||
-            (combined &&
-              !finalizationOnly &&
-              !policy.allowedActions.some(
-                (action) => action === 'ban_user' || action === 'ban_by_id'
-              )),
+          description,
+          disabled: !visible || busy || !token || !canSubmit,
           fields: [
             { name: 'jobId', value: job.id },
             { name: 'mode', value: job.mode },
@@ -156,10 +193,8 @@ function CleanupExecution({
             { name: 'idempotencyKey', value: token },
           ],
         }}
-        hideTrigger={!visible || !eligibility.canExecute || receipt?.status === 'failed'}
-        submit={adaptInboxStateAction(
-          combined ? integration.combinedBanAction : integration.executeAction
-        )}
+        hideTrigger={!visible || !canExecute || receipt?.status === 'failed'}
+        submit={submit}
         durableRequest={receipt}
         cleanupJob={visible || receipt ? job : null}
       />
@@ -171,34 +206,10 @@ export interface MessageCleanupPanelProps {
   readonly integration: CaseMessageCleanupIntegration;
   readonly policy: WorkspaceActionPolicy;
 }
-export function MessageCleanupPanel({ integration, policy }: MessageCleanupPanelProps) {
+function matchingPreview(integration: CaseMessageCleanupIntegration, mode: MessageCleanupJobMode) {
   const { workspace } = integration;
-  const [mode, setMode] = useState<MessageCleanupJobMode>(
-    integration.deleteOnlyJob
-      ? 'delete_only'
-      : integration.combinedJob
-        ? 'ban_with_cleanup'
-        : 'delete_only'
-  );
-  const [scope, setScope] = useState<MessageCleanupScope>(
-    () => (integration.deleteOnlyJob ?? integration.combinedJob)?.scope ?? 'source_message'
-  );
-  const [previewToken, setPreviewToken] = useState('');
-  const [previewVersion, setPreviewVersion] = useState(0);
-  const [newPreview, setNewPreview] = useState(!workspace.latestJobs.length);
-  useEffect(() => {
-    setPreviewToken(`preview-${crypto.randomUUID()}`);
-  }, []);
   const job = mode === 'delete_only' ? integration.deleteOnlyJob : integration.combinedJob;
   const summary = workspace.latestJobs.find((value) => value.mode === mode);
-  const lastJobs = useRef(workspace.latestJobs.map((value) => value.id).join(':'));
-  useEffect(() => {
-    const ids = workspace.latestJobs.map((value) => value.id).join(':');
-    if (ids !== lastJobs.current) {
-      setNewPreview(false);
-      lastJobs.current = ids;
-    }
-  }, [workspace.latestJobs]);
   const matching =
     job &&
     job.id === summary?.id &&
@@ -218,6 +229,16 @@ export function MessageCleanupPanel({ integration, policy }: MessageCleanupPanel
         candidateCount: summary.outcomes.candidateCount,
       })
     : null;
+  return { summary, matching, eligibility };
+}
+
+function currentPreview(
+  integration: CaseMessageCleanupIntegration,
+  mode: MessageCleanupJobMode,
+  previewToken: string
+) {
+  const { workspace } = integration;
+  const { summary, matching, eligibility } = matchingPreview(integration, mode);
   const previewRequest =
     integration.requests.find(
       (request) =>
@@ -233,6 +254,40 @@ export function MessageCleanupPanel({ integration, policy }: MessageCleanupPanel
         request.verificationEventId === workspace.verificationEventId &&
         ['queued', 'processing'].includes(request.status)
     );
+  return { summary, matching, eligibility, previewRequest, busy };
+}
+
+export function MessageCleanupPanel({ integration, policy }: MessageCleanupPanelProps) {
+  const { workspace } = integration;
+  const [mode, setMode] = useState<MessageCleanupJobMode>(
+    integration.deleteOnlyJob
+      ? 'delete_only'
+      : integration.combinedJob
+        ? 'ban_with_cleanup'
+        : 'delete_only'
+  );
+  const [scope, setScope] = useState<MessageCleanupScope>(
+    () => (integration.deleteOnlyJob ?? integration.combinedJob)?.scope ?? 'source_message'
+  );
+  const [previewToken, setPreviewToken] = useState('');
+  const [previewVersion, setPreviewVersion] = useState(0);
+  const [newPreview, setNewPreview] = useState(!workspace.latestJobs.length);
+  useEffect(() => {
+    setPreviewToken(`preview-${crypto.randomUUID()}`);
+  }, []);
+  const lastJobs = useRef(workspace.latestJobs.map((value) => value.id).join(':'));
+  useEffect(() => {
+    const ids = workspace.latestJobs.map((value) => value.id).join(':');
+    if (ids !== lastJobs.current) {
+      setNewPreview(false);
+      lastJobs.current = ids;
+    }
+  }, [workspace.latestJobs]);
+  const { summary, matching, eligibility, previewRequest, busy } = currentPreview(
+    integration,
+    mode,
+    previewToken
+  );
   function enterPreviewIntent(): void {
     setNewPreview(true);
     // Only a matching terminal receipt ends the prior intent. Field changes alone
@@ -243,6 +298,131 @@ export function MessageCleanupPanel({ integration, policy }: MessageCleanupPanel
     }
   }
   if (!policy.canManageCleanup) return null;
+
+  const renderModeAndScope = () =>
+    (workspace.canPreview || workspace.latestJobs.length > 0) && (
+      <div className={styles.options}>
+        <label>
+          Action
+          <select
+            aria-label="Cleanup action"
+            value={mode}
+            onChange={(event) => {
+              const nextMode = event.target.value as MessageCleanupJobMode;
+              const nextJob =
+                nextMode === 'delete_only' ? integration.deleteOnlyJob : integration.combinedJob;
+              setMode(nextMode);
+              setScope(nextJob?.scope ?? 'source_message');
+              if (nextJob) setNewPreview(false);
+              else enterPreviewIntent();
+            }}
+          >
+            <option value="delete_only">Delete messages</option>
+            <option value="ban_with_cleanup">Ban and delete messages</option>
+          </select>
+        </label>
+        <label>
+          Scope
+          <select
+            aria-label="Scope"
+            value={scope}
+            onChange={(event) => {
+              setScope(event.target.value as MessageCleanupScope);
+              enterPreviewIntent();
+            }}
+          >
+            {scopes.map((value) => (
+              <option key={value.value} value={value.value}>
+                {value.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+    );
+
+  const renderSummary = () =>
+    summary ? (
+      <>
+        <MessageCleanupJobSummaryBlock job={summary} />
+        <p className={styles.coverage} role="status">
+          Coverage: {summary.coverage ?? 'pending'}.{' '}
+          {summary.coverage ? coverageCopy[summary.coverage] : ''}
+        </p>
+        <p>
+          Previewed <Timestamp value={summary.previewedAt} />. Window:{' '}
+          <Timestamp value={summary.requestedWindowStart} /> to{' '}
+          <Timestamp value={summary.requestedWindowEnd} />.
+        </p>
+        <MessageCleanupOutcomes outcomes={summary.outcomes} />
+        {matching ? (
+          <>
+            <MessageCleanupResult job={matching} />
+            <MessageCleanupItemList
+              items={matching.items}
+              channelNames={integration.channelNames}
+            />
+          </>
+        ) : (
+          <p>Open the job to review every frozen message before execution.</p>
+        )}
+        <a
+          href={`/admin/guild/${workspace.guildId}/cases/${workspace.verificationEventId}/message-cleanup/${summary.id}`}
+        >
+          View cleanup job
+        </a>
+        {eligibility && !eligibility.canExecute && summary.status === 'ready' ? (
+          <p>
+            Execution blocked: {eligibility.blockedReason?.split('_').join(' ')}. Request a new
+            preview.
+          </p>
+        ) : null}
+      </>
+    ) : null;
+
+  const renderPreviewAction = () =>
+    workspace.canPreview ? (
+      <ConfirmedAction
+        hideTrigger={!newPreview}
+        key={previewVersion}
+        target={{
+          kind: 'case',
+          guildId: workspace.guildId,
+          recordId: workspace.verificationEventId,
+          targetUserId: workspace.targetUserId,
+          label: `Member ${workspace.targetUserId} · Case ${workspace.verificationEventId}`,
+          loadedAt: integration.loadedAt,
+          returnTo: integration.returnHref,
+        }}
+        action={{
+          id: 'preview_case_message_deletion',
+          label: 'Find messages to delete',
+          description: `Drasil will save up to 500 matching messages for review (${scopes.find((value) => value.value === scope)?.label}). ${mode === 'delete_only' ? 'No messages will be deleted.' : 'This step does not ban the member or delete messages.'} You can confirm deletion of up to 100 messages afterward.`,
+          reasonRequired: true,
+          reasonMaxLength: MESSAGE_CLEANUP_REASON_MAX_LENGTH,
+          disabled: !previewToken || busy || !newPreview,
+          fields: [
+            { name: 'mode', value: mode },
+            { name: 'scope', value: scope },
+            { name: 'idempotencyKey', value: previewToken },
+          ],
+        }}
+        submit={adaptInboxStateAction(integration.previewAction)}
+        durableRequest={previewRequest}
+      />
+    ) : null;
+
+  const renderPreviewUnavailable = () =>
+    !workspace.canPreview ? (
+      <p>
+        {workspace.blockedReason === 'missing_evidence_thread'
+          ? 'Message cleanup needs an evidence thread to save copies before deletion.'
+          : workspace.blockedReason === 'missing_target_user'
+            ? 'Message cleanup needs a confirmed member.'
+            : 'Message cleanup is available while the case is open.'}
+      </p>
+    ) : null;
+
   return (
     <section className={styles.panel} aria-label="Message cleanup">
       <h2>Message cleanup</h2>
@@ -253,46 +433,7 @@ export function MessageCleanupPanel({ integration, policy }: MessageCleanupPanel
             : 'See which messages match before you decide what to delete. Nothing is deleted during review.'}
         </p>
       )}
-      {(workspace.canPreview || workspace.latestJobs.length > 0) && (
-        <div className={styles.options}>
-          <label>
-            Action
-            <select
-              aria-label="Cleanup action"
-              value={mode}
-              onChange={(event) => {
-                const nextMode = event.target.value as MessageCleanupJobMode;
-                const nextJob =
-                  nextMode === 'delete_only' ? integration.deleteOnlyJob : integration.combinedJob;
-                setMode(nextMode);
-                setScope(nextJob?.scope ?? 'source_message');
-                if (nextJob) setNewPreview(false);
-                else enterPreviewIntent();
-              }}
-            >
-              <option value="delete_only">Delete messages</option>
-              <option value="ban_with_cleanup">Ban and delete messages</option>
-            </select>
-          </label>
-          <label>
-            Scope
-            <select
-              aria-label="Scope"
-              value={scope}
-              onChange={(event) => {
-                setScope(event.target.value as MessageCleanupScope);
-                enterPreviewIntent();
-              }}
-            >
-              {scopes.map((value) => (
-                <option key={value.value} value={value.value}>
-                  {value.label}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-      )}
+      {renderModeAndScope()}
       {integration.requests
         .filter(
           (request) =>
@@ -308,66 +449,21 @@ export function MessageCleanupPanel({ integration, policy }: MessageCleanupPanel
             {request.lastError ?? request.resultSummary ?? 'Review the job before retrying.'}
           </p>
         ))}
-      {summary ? (
-        <>
-          <MessageCleanupJobSummaryBlock job={summary} />
-          <p className={styles.coverage} role="status">
-            Coverage: {summary.coverage ?? 'pending'}.{' '}
-            {summary.coverage ? coverageCopy[summary.coverage] : ''}
-          </p>
-          <p>
-            Previewed <Timestamp value={summary.previewedAt} />. Window:{' '}
-            <Timestamp value={summary.requestedWindowStart} /> to{' '}
-            <Timestamp value={summary.requestedWindowEnd} />.
-          </p>
-          <MessageCleanupOutcomes outcomes={summary.outcomes} />
-          {matching ? (
-            <>
-              <MessageCleanupResult job={matching} />
-              <MessageCleanupItemList
-                items={matching.items}
-                channelNames={integration.channelNames}
-              />
-            </>
-          ) : (
-            <p>Open the job to review every frozen message before execution.</p>
-          )}
-          <a
-            href={`/admin/guild/${workspace.guildId}/cases/${workspace.verificationEventId}/message-cleanup/${summary.id}`}
-          >
-            View cleanup job
-          </a>
-          {eligibility && !eligibility.canExecute && summary.status === 'ready' ? (
-            <p>
-              Execution blocked: {eligibility.blockedReason?.split('_').join(' ')}. Request a new
-              preview.
-            </p>
-          ) : null}
-        </>
-      ) : null}
+      {renderSummary()}
       {[integration.deleteOnlyJob, integration.combinedJob]
         .filter((value): value is MessageCleanupJobDetail => value !== null)
-        .map((value) => (
-          <div key={value.id}>
-            <CleanupExecution
-              integration={integration}
-              policy={policy}
-              busy={busy}
-              job={value}
-              selected={matching?.id === value.id && scope === value.scope && !newPreview}
-            />
-            {value.mode === 'ban_with_cleanup' ? (
-              <CleanupExecution
-                integration={integration}
-                policy={policy}
-                busy={busy}
-                job={value}
-                selected={matching?.id === value.id && scope === value.scope && !newPreview}
-                finalizationOnly
-              />
-            ) : null}
-          </div>
-        ))}
+        .map((job) => {
+          const selected = matching?.id === job.id && scope === job.scope && !newPreview;
+          const execution = { integration, policy, busy, job, selected };
+          return (
+            <div key={job.id}>
+              <CleanupExecution {...execution} />
+              {job.mode === 'ban_with_cleanup' ? (
+                <CleanupExecution {...execution} finalizationOnly />
+              ) : null}
+            </div>
+          );
+        })}
       {workspace.canPreview && !newPreview ? (
         <ActionButton icon="search" disabled={busy} onClick={enterPreviewIntent}>
           Review another selection
@@ -378,45 +474,8 @@ export function MessageCleanupPanel({ integration, policy }: MessageCleanupPanel
           Retry message search
         </ActionButton>
       ) : null}
-      {workspace.canPreview ? (
-        <ConfirmedAction
-          hideTrigger={!newPreview}
-          key={previewVersion}
-          target={{
-            kind: 'case',
-            guildId: workspace.guildId,
-            recordId: workspace.verificationEventId,
-            targetUserId: workspace.targetUserId,
-            label: `Member ${workspace.targetUserId} · Case ${workspace.verificationEventId}`,
-            loadedAt: integration.loadedAt,
-            returnTo: integration.returnHref,
-          }}
-          action={{
-            id: 'preview_case_message_deletion',
-            label: 'Find messages to delete',
-            description: `Drasil will save up to 500 matching messages for review (${scopes.find((value) => value.value === scope)?.label}). ${mode === 'delete_only' ? 'No messages will be deleted.' : 'This step does not ban the member or delete messages.'} You can confirm deletion of up to 100 messages afterward.`,
-            reasonRequired: true,
-            reasonMaxLength: MESSAGE_CLEANUP_REASON_MAX_LENGTH,
-            disabled: !previewToken || busy || !newPreview,
-            fields: [
-              { name: 'mode', value: mode },
-              { name: 'scope', value: scope },
-              { name: 'idempotencyKey', value: previewToken },
-            ],
-          }}
-          submit={adaptInboxStateAction(integration.previewAction)}
-          durableRequest={previewRequest}
-        />
-      ) : null}
-      {!workspace.canPreview ? (
-        <p>
-          {workspace.blockedReason === 'missing_evidence_thread'
-            ? 'Message cleanup needs an evidence thread to save copies before deletion.'
-            : workspace.blockedReason === 'missing_target_user'
-              ? 'Message cleanup needs a confirmed member.'
-              : 'Message cleanup is available while the case is open.'}
-        </p>
-      ) : null}
+      {renderPreviewAction()}
+      {renderPreviewUnavailable()}
     </section>
   );
 }

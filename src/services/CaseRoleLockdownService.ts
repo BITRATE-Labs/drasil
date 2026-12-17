@@ -4,11 +4,13 @@ import {
   COMPROMISED_RESTRICTION_PRIVILEGED_PERMISSIONS,
   type RestrictionAudit,
   type RestrictionFacts,
+  type RestrictionCaseFact,
   type CaseRoleLockdownIssue,
   type CaseRoleLockdownPlannedAction,
   type CaseRoleLockdownReport,
 } from '@drasil/application';
 import { IRestrictionAuditService } from './RestrictionAuditService';
+
 export type {
   CaseRoleLockdownSeverity,
   CaseRoleLockdownActionScope,
@@ -20,6 +22,7 @@ export type {
 import { Guild, GuildMember, PermissionFlagsBits, ThreadChannel } from 'discord.js';
 import { inject, injectable } from 'inversify';
 import { TYPES } from '../di/symbols';
+
 export interface CaseRoleLockdownAuditContext {
   readonly siblingThreadsByParentId: Map<string, Promise<readonly ThreadChannel[]>>;
 }
@@ -56,12 +59,43 @@ export interface ICaseRoleLockdownService {
   ): Promise<CaseRoleLockdownMemberAudit>;
 }
 
+export function hasNoMemberBypasses(memberAudit: CaseRoleLockdownMemberAudit): boolean {
+  return (
+    memberAudit.bypasses.length === 0 &&
+    memberAudit.retainedPrivilegedRoleIds.length === 0 &&
+    memberAudit.retainedAdministratorRoleIds.length === 0 &&
+    memberAudit.unremovablePrivilegeReasons.length === 0
+  );
+}
+
+function memberRestrictionCase(
+  collected: RestrictionCaseFact | undefined,
+  member: GuildMember,
+  roles: string[],
+  caseRoleId: string | null,
+  threadId: string | null
+): RestrictionCaseFact {
+  return {
+    caseId: collected?.caseId ?? `member:${member.id}`,
+    caseRoleId,
+    caseRevision: collected?.caseRevision ?? 'prospective',
+    joinedAt: collected?.joinedAt ?? member.joinedAt?.toISOString() ?? null,
+    userId: member.id,
+    purpose: collected?.purpose ?? ('standard_case' as const),
+    roleIds: roles,
+    owner: member.id === member.guild.ownerId,
+    metadataAvailable: collected?.metadataAvailable ?? true,
+    threadId,
+  };
+}
+
 @injectable()
 export class CaseRoleLockdownService implements ICaseRoleLockdownService {
   private readonly restrictionAuditContexts = new WeakMap<
     CaseRoleLockdownAuditContext,
     Map<string, Promise<RestrictionAudit>>
   >();
+
   constructor(
     @inject(TYPES.RestrictionAuditService)
     private readonly restrictionAuditService: IRestrictionAuditService
@@ -75,6 +109,7 @@ export class CaseRoleLockdownService implements ICaseRoleLockdownService {
     const audit = await this.restrictionAuditService.auditGuild(guild.id);
     return this.projectRestrictionAudit(audit, recoveryThreadId, caseRoleId);
   }
+
   public async auditMemberBypasses(
     member: GuildMember,
     ignoredRoleIds: ReadonlySet<string> = new Set(),
@@ -189,18 +224,13 @@ export class CaseRoleLockdownService implements ICaseRoleLockdownService {
     const facts = {
       ...base,
       cases: [
-        {
-          caseId: collected?.caseId ?? `member:${member.id}`,
-          caseRoleId: caseRoleId === undefined ? (collected?.caseRoleId ?? null) : caseRoleId,
-          caseRevision: collected?.caseRevision ?? 'prospective',
-          joinedAt: collected?.joinedAt ?? member.joinedAt?.toISOString() ?? null,
-          userId: member.id,
-          purpose: collected?.purpose ?? ('standard_case' as const),
-          roleIds: roles,
-          owner: member.id === member.guild.ownerId,
-          metadataAvailable: collected?.metadataAvailable ?? true,
-          threadId: allowedThreadId === undefined ? (collected?.threadId ?? null) : allowedThreadId,
-        },
+        memberRestrictionCase(
+          collected,
+          member,
+          roles,
+          caseRoleId === undefined ? (collected?.caseRoleId ?? null) : caseRoleId,
+          allowedThreadId === undefined ? (collected?.threadId ?? null) : allowedThreadId
+        ),
       ],
     };
     const assessment = assessRestrictionFacts(facts).cases[0];

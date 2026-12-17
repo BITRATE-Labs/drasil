@@ -133,25 +133,37 @@ export function reviewLink(review: PendingReview, adminChannelId: string | null)
   return url ? `[Open case](<${url}>)` : null;
 }
 
+const reviewLinkLabel = (kind: ReviewDestination['kind'], review: PendingReview): string => {
+  const { item, reason } = review;
+  let label = 'Open case';
+  if (kind === 'reply') label = 'Read reply';
+  else if (kind === 'evidence') label = 'Review new evidence';
+  else if (kind === 'case' && !item.departed && (reason === 'decision' || reason === 'overdue'))
+    label = 'Review access';
+  return label;
+};
+
+const digestTiming = ({ item, reason, dueAt }: PendingReview): string | undefined => {
+  if (item.reviewAfter !== undefined) return 'Due ' + reviewTime(dueAt);
+  if (reason === 'evidence' || reason === 'reply') {
+    return item.activityAt !== undefined ? reviewTime(item.activityAt) : undefined;
+  }
+  return !item.failure && reason !== 'trap_review' ? reviewTime(dueAt) : undefined;
+};
+
 function digestRow(review: PendingReview, adminChannelId: string): string {
-  const { item, reason, dueAt } = review;
+  const { item, reason } = review;
   const { url, kind } = reviewDestination(review, adminChannelId);
   const parts = [`- <@${item.event.user_id}>`];
   if (kind !== 'evidence' || item.reviewAfter !== undefined) parts.push(reviewCopy[reason][0]);
   if (item.departed) parts.push('Left or removed');
   if (url) {
-    let label = 'Open case';
-    if (kind === 'reply') label = 'Read reply';
-    else if (kind === 'evidence') label = 'Review new evidence';
-    else if (kind === 'case' && !item.departed && (reason === 'decision' || reason === 'overdue'))
-      label = 'Review access';
+    const label = reviewLinkLabel(kind, review);
     parts.push(`[${label}](<${url}>)`);
   }
   if (item.ownerId) parts.push(`Owner <@${item.ownerId}>`);
-  if (item.reviewAfter !== undefined) parts.push('Due ' + reviewTime(dueAt));
-  else if (reason === 'evidence' || reason === 'reply') {
-    if (item.activityAt !== undefined) parts.push(reviewTime(item.activityAt));
-  } else if (!item.failure && reason !== 'trap_review') parts.push(reviewTime(dueAt));
+  const timing = digestTiming(review);
+  if (timing !== undefined) parts.push(timing);
   return parts.join(' · ');
 }
 
@@ -173,6 +185,24 @@ function caseSummary(actionable: PendingReview[], waiting: number): string {
   );
 }
 
+function screeningLines(
+  screeningIds: string[],
+  thresholdDays: number,
+  queueChannelId?: string
+): string[] {
+  const lines: string[] = [];
+  const screeningCount = screeningIds.length;
+  if (screeningCount) {
+    const link =
+      screeningCount > MAX_VISIBLE_CASES && queueChannelId ? ` · <#${queueChannelId}>` : '';
+    lines.push(
+      `Membership screening · ${screeningCount} member${screeningCount === 1 ? '' : 's'} pending for ${thresholdDays} day${thresholdDays === 1 ? '' : 's'} or more${link}`
+    );
+    if (!link) lines.push(screeningIds.map((id) => `<@${id}>`).join(' '));
+  }
+  return lines;
+}
+
 export function digestContent(input: {
   queueChannelId?: string;
   heading: string;
@@ -188,18 +218,7 @@ export function digestContent(input: {
     screeningIds,
     thresholdDays,
   } = input;
-  const lines = [heading];
-  const screeningCount = screeningIds.length;
-  if (screeningCount) {
-    const link =
-      screeningCount > MAX_VISIBLE_CASES && input.queueChannelId
-        ? ` · <#${input.queueChannelId}>`
-        : '';
-    lines.push(
-      `Membership screening · ${screeningCount} member${screeningCount === 1 ? '' : 's'} pending for ${thresholdDays} day${thresholdDays === 1 ? '' : 's'} or more${link}`
-    );
-    if (!link) lines.push(screeningIds.map((id) => `<@${id}>`).join(' '));
-  }
+  const lines = [heading, ...screeningLines(screeningIds, thresholdDays, input.queueChannelId)];
   if (actionable.length) {
     lines.splice(1, 0, caseSummary(actionable, waiting.length));
     let visible = 0;

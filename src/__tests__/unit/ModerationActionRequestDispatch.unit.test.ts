@@ -444,25 +444,29 @@ it('has exact schema, handler and shipped database enum coverage', () => {
     ].sort()
   ).toEqual(expected);
 });
+function buildDispatchRequest(kind: (typeof kinds)[number], fixture: Fixture) {
+  return {
+    ...mock<ModerationActionRequest>({
+      id: 'request',
+      action_type: kind as ModerationActionRequestType,
+      server_id: 'guild',
+      actor_surface: fixture.source ?? 'web',
+      actor_id: fixture.source === 'captcha' ? 'drasil:captcha' : 'moderator',
+      target_user_id: fixture.target === null ? null : 'target',
+      detection_event_id: 'detection',
+      verification_event_id: 'case',
+      report_intake_id: kind === 'close_report_intake' ? 'report' : null,
+      message_deletion_job_id: 'job',
+    }),
+    metadata: fixture.metadata ?? {},
+  };
+}
+
 it.each(kinds)('decodes and dispatches the shipped %s row with its receipt', async (kind) => {
   jest.useFakeTimers().setSystemTime(new Date('2026-10-20T00:00:00.000Z'));
   try {
     const fixture: Fixture = fixtures[kind];
-    const request = {
-      ...mock<ModerationActionRequest>({
-        id: 'request',
-        action_type: kind as ModerationActionRequestType,
-        server_id: 'guild',
-        actor_surface: fixture.source ?? 'web',
-        actor_id: fixture.source === 'captcha' ? 'drasil:captcha' : 'moderator',
-        target_user_id: fixture.target === null ? null : 'target',
-        detection_event_id: 'detection',
-        verification_event_id: 'case',
-        report_intake_id: kind === 'close_report_intake' ? 'report' : null,
-        message_deletion_job_id: 'job',
-      }),
-      metadata: fixture.metadata ?? {},
-    };
+    const request = buildDispatchRequest(kind, fixture);
     const action = decodeQueuedAction(request);
     expect(queuedCommandSchemas[kind].safeParse(action.command).success).toBe(true);
     expect(JSON.stringify(action)).not.toContain('private');

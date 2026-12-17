@@ -7,6 +7,7 @@ import {
   type SetupProvisioningOutcome,
 } from '@drasil/application';
 import { requireSetupOutcome, type BotSetupRuntime } from './adapters/setup';
+
 export type QueuedSetupOutcome =
   | {
       readonly action_type: 'complete_setup_verification';
@@ -41,6 +42,27 @@ export type QueuedSetupOutcome =
       readonly verification_channel_action: string;
       readonly verification_channel_id: string;
     };
+
+function completedSetupReceipt(
+  context: ActionContext,
+  command: Extract<QueuedSetupCommand, { kind: 'complete_setup_verification' }>,
+  result: Extract<SetupProvisioningOutcome, { status: 'completed' }>
+): QueuedSetupOutcome {
+  return {
+    action_type: command.kind,
+    admin_channel_id: result.adminChannelId,
+    case_role_created: result.caseRoleWasCreated,
+    case_role_id: result.caseRoleId,
+    report_instructions_action: result.reportInstructions?.action ?? null,
+    report_instructions_channel_id: command.reportInstructionsChannelId ?? null,
+    report_instructions_error: result.reportInstructions?.error ?? null,
+    report_instructions_message_id: result.reportInstructions?.messageId ?? null,
+    server_id: context.guildId,
+    verification_channel_action: result.verificationChannelAction,
+    verification_channel_id: result.verificationChannelId,
+  };
+}
+
 export async function dispatchSetupAction(
   runtime: BotSetupRuntime,
   context: ActionContext,
@@ -84,20 +106,9 @@ export async function dispatchSetupAction(
       };
     throw new Error(describeSetupFailure(result));
   }
-  return {
-    action_type: outcome.kind,
-    admin_channel_id: result.adminChannelId,
-    case_role_created: result.caseRoleWasCreated,
-    case_role_id: result.caseRoleId,
-    report_instructions_action: result.reportInstructions?.action ?? null,
-    report_instructions_channel_id: command.reportInstructionsChannelId ?? null,
-    report_instructions_error: result.reportInstructions?.error ?? null,
-    report_instructions_message_id: result.reportInstructions?.messageId ?? null,
-    server_id: context.guildId,
-    verification_channel_action: result.verificationChannelAction,
-    verification_channel_id: result.verificationChannelId,
-  };
+  return completedSetupReceipt(context, command, result);
 }
+
 function describeSetupFailure(
   result: Exclude<SetupProvisioningOutcome, { status: 'completed' }>
 ): string {

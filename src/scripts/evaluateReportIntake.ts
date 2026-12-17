@@ -3,7 +3,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import OpenAI from 'openai';
 import { z } from 'zod';
-import type { ReportIdentityExtraction } from '@drasil/application';
+import type { ReportIdentityExtraction, ReportSubjectClues } from '@drasil/application';
 import { GPTService } from '../services/GPTService';
 import { MAX_REPORT_AI_MAX_IMAGE_BYTES } from '../utils/reportAiSettings';
 
@@ -25,32 +25,31 @@ type Labels = Omit<z.infer<typeof labelSchema>, 'id'>;
 const normalize = (name: string): string =>
   name.normalize('NFC').trim().replace(/\s+/gu, ' ').toLowerCase();
 
-export function evaluateLabels(extraction: ReportIdentityExtraction, labels: Labels): string[] {
-  if (extraction.kind === 'failed') return [`extraction failed: ${extraction.reason}`];
+function hasSubjectName(subject: ReportSubjectClues, name: string): boolean {
+  return [...subject.displayNames, ...subject.usernames].some(
+    (actual) => normalize(actual) === normalize(name)
+  );
+}
+
+function evaluateSubjects(subjects: ReportSubjectClues[], labels: Labels): string[] {
   const failures: string[] = [];
   for (const expected of labels.subjects) {
-    const matches = extraction.subjects.filter((subject) => subject.role === expected.role);
+    const matches = subjects.filter((subject) => subject.role === expected.role);
     for (const name of expected.readableNames) {
-      if (
-        !matches.some((subject) =>
-          [...subject.displayNames, ...subject.usernames].some(
-            (actual) => normalize(actual) === normalize(name)
-          )
-        )
-      )
+      if (!matches.some((subject) => hasSubjectName(subject, name)))
         failures.push(`missing ${expected.role}: ${name}`);
       if (
-        extraction.subjects.some(
-          (subject) =>
-            subject.role !== expected.role &&
-            [...subject.displayNames, ...subject.usernames].some(
-              (actual) => normalize(actual) === normalize(name)
-            )
-        )
+        subjects.some((subject) => subject.role !== expected.role && hasSubjectName(subject, name))
       )
         failures.push(`wrong subject for ${name}`);
     }
   }
+  return failures;
+}
+
+export function evaluateLabels(extraction: ReportIdentityExtraction, labels: Labels): string[] {
+  if (extraction.kind === 'failed') return [`extraction failed: ${extraction.reason}`];
+  const failures = evaluateSubjects(extraction.subjects, labels);
   for (const name of labels.contextLabels)
     if (!extraction.contextLabels.some((label) => normalize(label.text) === normalize(name)))
       failures.push(`missing context: ${name}`);

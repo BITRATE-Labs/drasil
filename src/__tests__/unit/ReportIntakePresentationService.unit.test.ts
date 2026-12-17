@@ -105,7 +105,62 @@ async function fixture() {
   const service = new ReportIntakePresentationService(repository, client, config, queue);
   return { repository, intake, channel, messages, service, client, config, queue };
 }
-async function suggest(f: Awaited<ReturnType<typeof fixture>>): Promise<void> {
+
+type PresentationFixture = Awaited<ReturnType<typeof fixture>>;
+
+function failMessageIdSaveOnce(
+  f: PresentationFixture,
+  field: 'openingMessageId' | 'followupMessageId',
+  id: string,
+  error: string
+) {
+  const binding = `${field}":"${id}`;
+  const update = f.repository.updateIfCurrent.bind(f.repository);
+  let fail = true;
+  jest.spyOn(f.repository, 'updateIfCurrent').mockImplementation(async (intake, data) => {
+    if (fail && JSON.stringify(data.metadata).includes(binding)) {
+      fail = false;
+      throw new Error(error);
+    }
+    return update(intake, data);
+  });
+}
+
+function setRollout(f: PresentationFixture, enabled: boolean) {
+  f.config.getServerConfig.mockResolvedValue({
+    settings: { report_intake_staged_enabled: enabled },
+  } as never);
+}
+
+async function expectDisabledConfirmation(f: PresentationFixture) {
+  await expect(f.service.reconcile(f.intake.id)).rejects.toThrow(
+    'Staged report confirmation disabled'
+  );
+  expect(f.messages.get('1')!.components).toEqual([]);
+}
+
+function saveStagedSubmission(
+  f: PresentationFixture,
+  state: 'unknown' | 'dispatching' | 'not_dispatched'
+) {
+  return f.repository.update(f.intake.id, {
+    status: ReportIntakeStatus.NEEDS_ADMIN_CONFIRMATION,
+    confirmedTargetUserId: 'target',
+    metadata: {
+      workflow: 'staged',
+      submission: {
+        token: 'token',
+        targetUserId: 'target',
+        state,
+        claimedAt: new Date().toISOString(),
+        ...(state === 'not_dispatched' ? {} : { dispatchedAt: new Date().toISOString() }),
+        ...(state === 'dispatching' ? {} : { settledAt: new Date().toISOString() }),
+      },
+    },
+  });
+}
+
+async function suggest(f: PresentationFixture): Promise<void> {
   const candidate = {
     candidateId: 'candidate',
     discordUserId: 'target',
@@ -273,15 +328,7 @@ describe('durable reporter presentation', () => {
   });
   it('recovers a send accepted before its message ID was persisted', async () => {
     const f = await fixture();
-    const update = f.repository.updateIfCurrent.bind(f.repository);
-    let fail = true;
-    jest.spyOn(f.repository, 'updateIfCurrent').mockImplementation(async (intake, data) => {
-      if (fail && JSON.stringify(data.metadata).includes('openingMessageId":"1')) {
-        fail = false;
-        throw new Error('DB unavailable');
-      }
-      return update(intake, data);
-    });
+    failMessageIdSaveOnce(f, 'openingMessageId', '1', 'DB unavailable');
     await expect(f.service.reconcile(f.intake.id)).rejects.toThrow('DB unavailable');
     await f.service.reconcile(f.intake.id);
     expect(f.channel.send).toHaveBeenCalledTimes(1);
@@ -307,9 +354,7 @@ describe('durable reporter presentation', () => {
           },
         },
       });
-      f.config.getServerConfig.mockResolvedValue({
-        settings: { report_intake_staged_enabled: enabled },
-      } as never);
+      setRollout(f, enabled);
       if (enabled) {
         await f.service.reconcile(f.intake.id);
         expect(JSON.stringify(f.messages.get('2')?.components)).toContain('Try again');
@@ -342,20 +387,7 @@ it('does not take over the shipped non-staged multiple-candidate flow', async ()
 });
 it('keeps retry controls disabled when saving the sent-message binding fails', async () => {
   const f = await fixture();
-  await f.repository.update(f.intake.id, {
-    status: ReportIntakeStatus.NEEDS_ADMIN_CONFIRMATION,
-    confirmedTargetUserId: 'target',
-    metadata: {
-      workflow: 'staged',
-      submission: {
-        token: 'token',
-        targetUserId: 'target',
-        state: 'not_dispatched',
-        claimedAt: new Date().toISOString(),
-        settledAt: new Date().toISOString(),
-      },
-    },
-  });
+  await saveStagedSubmission(f, 'not_dispatched');
   const send = f.channel.send.getMockImplementation()!;
   f.channel.send.mockImplementationOnce(async (payload) => {
     const message = await send(payload);
@@ -369,26 +401,15 @@ it('keeps retry controls disabled when saving the sent-message binding fails', a
   expect(JSON.stringify(f.messages.get('1')?.components)).toContain('Try again');
 });
 
-it.each(['unknown', 'dispatching'])('never enables retry for %s submission', async (state) => {
-  const f = await fixture();
-  await f.repository.update(f.intake.id, {
-    status: ReportIntakeStatus.NEEDS_ADMIN_CONFIRMATION,
-    confirmedTargetUserId: 'target',
-    metadata: {
-      workflow: 'staged',
-      submission: {
-        token: 'token',
-        targetUserId: 'target',
-        state,
-        claimedAt: new Date().toISOString(),
-        dispatchedAt: new Date().toISOString(),
-        ...(state === 'unknown' ? { settledAt: new Date().toISOString() } : {}),
-      },
-    },
-  });
-  await f.service.reconcile(f.intake.id);
-  expect(f.messages.get('1')?.components).toEqual([]);
-});
+it.each(['unknown', 'dispatching'] as const)(
+  'never enables retry for %s submission',
+  async (state) => {
+    const f = await fixture();
+    await saveStagedSubmission(f, state);
+    await f.service.reconcile(f.intake.id);
+    expect(f.messages.get('1')?.components).toEqual([]);
+  }
+);
 it('removes stale controls and schedules correction when state changes during an edit', async () => {
   const f = await fixture();
   await f.service.reconcile(f.intake.id);
@@ -430,15 +451,7 @@ it('recovers an accepted confirmation reservation even when newer evidence chang
   const f = await fixture();
   await f.service.reconcile(f.intake.id);
   await suggest(f);
-  const update = f.repository.updateIfCurrent.bind(f.repository);
-  let fail = true;
-  jest.spyOn(f.repository, 'updateIfCurrent').mockImplementation(async (intake, data) => {
-    if (fail && JSON.stringify(data.metadata).includes('followupMessageId":"2')) {
-      fail = false;
-      throw new Error('ID save failed');
-    }
-    return update(intake, data);
-  });
+  failMessageIdSaveOnce(f, 'followupMessageId', '2', 'ID save failed');
   await expect(f.service.reconcile(f.intake.id)).rejects.toThrow('ID save failed');
   const current = (await f.repository.findById(f.intake.id))!;
   await f.repository.update(f.intake.id, {
@@ -476,15 +489,7 @@ it.each([-60000, 60000])(
       message.createdTimestamp += offset;
       return message;
     });
-    const update = f.repository.updateIfCurrent.bind(f.repository);
-    let fail = true;
-    jest.spyOn(f.repository, 'updateIfCurrent').mockImplementation(async (intake, data) => {
-      if (fail && JSON.stringify(data.metadata).includes('followupMessageId":"2')) {
-        fail = false;
-        throw new Error('ID save failed');
-      }
-      return update(intake, data);
-    });
+    failMessageIdSaveOnce(f, 'followupMessageId', '2', 'ID save failed');
     await expect(f.service.reconcile(f.intake.id)).rejects.toThrow('ID save failed');
     expect(f.messages.get('2')!.components).toEqual([]);
     await f.service.reconcile(f.intake.id);
@@ -496,15 +501,7 @@ it.each([-60000, 60000])(
 it('does not ping again when an uncertain first confirmation was deleted before recovery', async () => {
   const f = await fixture();
   await suggest(f);
-  const update = f.repository.updateIfCurrent.bind(f.repository);
-  let fail = true;
-  jest.spyOn(f.repository, 'updateIfCurrent').mockImplementation(async (intake, data) => {
-    if (fail && JSON.stringify(data.metadata).includes('followupMessageId":"1')) {
-      fail = false;
-      throw new Error('ID save failed');
-    }
-    return update(intake, data);
-  });
+  failMessageIdSaveOnce(f, 'followupMessageId', '1', 'ID save failed');
   await expect(f.service.reconcile(f.intake.id)).rejects.toThrow('ID save failed');
   f.messages.clear();
   await f.service.reconcile(f.intake.id);
@@ -516,9 +513,7 @@ it('does not ping again when an uncertain first confirmation was deleted before 
 it('does not publish a saved confirmation when the rollout is disabled', async () => {
   const f = await fixture();
   await suggest(f);
-  f.config.getServerConfig.mockResolvedValue({
-    settings: { report_intake_staged_enabled: false },
-  } as never);
+  setRollout(f, false);
   await expect(f.service.reconcile(f.intake.id)).resolves.toBe(true);
   expect(f.config.getServerConfig).toHaveBeenCalledWith('guild', {
     forceRefresh: true,
@@ -532,15 +527,10 @@ it('rechecks the rollout before enabling a newly sent confirmation', async () =>
   const send = f.channel.send.getMockImplementation()!;
   f.channel.send.mockImplementation(async (payload) => {
     const message = await send(payload);
-    f.config.getServerConfig.mockResolvedValue({
-      settings: { report_intake_staged_enabled: false },
-    } as never);
+    setRollout(f, false);
     return message;
   });
-  await expect(f.service.reconcile(f.intake.id)).rejects.toThrow(
-    'Staged report confirmation disabled'
-  );
-  expect(f.messages.get('1')!.components).toEqual([]);
+  await expectDisabledConfirmation(f);
 });
 
 it('updates a submitted receipt in an auto-archived active report thread', async () => {
@@ -751,17 +741,12 @@ it('retires confirmation controls if the rollout is disabled during their edit',
     const edit = message.edit.getMockImplementation()!;
     message.edit.mockImplementation(async (next: MessageCreateOptions) => {
       const result = await edit(next);
-      f.config.getServerConfig.mockResolvedValue({
-        settings: { report_intake_staged_enabled: false },
-      } as never);
+      setRollout(f, false);
       return result;
     });
     return message;
   });
-  await expect(f.service.reconcile(f.intake.id)).rejects.toThrow(
-    'Staged report confirmation disabled'
-  );
-  expect(f.messages.get('1')!.components).toEqual([]);
+  await expectDisabledConfirmation(f);
 });
 
 it('starts a fresh short retry delay after successful card updates', async () => {

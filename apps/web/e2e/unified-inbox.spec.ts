@@ -220,6 +220,7 @@ test('delivery failures outrank recent replies and are distinct from acknowledge
     "delete from moderation_queue_items where server_id=$1 and item_type='quarantine_breach_attention'",
     [id.guild]
   );
+  // Playwright loads this seed as ESM. The application test helpers run under CommonJS.
   const response = {
     action: 'kick',
     outcome: 'kicked',

@@ -2,7 +2,7 @@ import type { QueuedRow } from './decode';
 import { queuedCommandSchema, type QueuedCommand } from './commands';
 import type { ActionContext } from '../context';
 import type { QueuedDetectionCommand } from '../detections/commands';
-import type { EnqueueInput } from './receipt';
+import { requestTarget, type EnqueueInput } from './receipt';
 const inboxAction = {
   dismiss_observed_detection: 'dismiss_no_action',
   mark_observed_detection_false_positive: 'mark_false_positive',
@@ -10,6 +10,13 @@ const inboxAction = {
   kick_observed_detection: 'kick_user',
   ban_observed_detection: 'ban_user',
 } as const;
+
+function reportBanTarget(
+  command: Extract<QueuedDetectionCommand, { kind: 'ban_observed_detection' }>
+): string | null {
+  return command.subject.kind === 'report' ? command.subject.reportId : null;
+}
+
 export function encodeDetectionAction(
   context: ActionContext,
   command: QueuedDetectionCommand
@@ -21,21 +28,20 @@ export function encodeDetectionAction(
   ) {
     const { kind, ...fields } = command;
     return {
-      actionType: kind,
-      actorId: context.actor.userId,
-      actorSurface: context.source,
-      serverId: context.guildId,
-      targetUserId: 'targetUserId' in command ? command.targetUserId : null,
+      ...requestTarget(
+        context,
+        context.actor.userId,
+        kind,
+        'targetUserId' in command ? command.targetUserId : null
+      ),
+
       idempotencyKey: `${context.source}:review:${kind}:${context.guildId}:${context.requestId}`,
       metadata: { requested_surface: context.source, review_command: fields },
     };
   }
   const base = {
-    actionType: command.kind,
-    actorId: context.actor.userId,
-    actorSurface: context.source,
-    serverId: context.guildId,
-    targetUserId: command.targetUserId,
+    ...requestTarget(context, context.actor.userId, command.kind, command.targetUserId),
+
     detectionEventId: command.detectionEventId,
   };
   if (
@@ -56,14 +62,14 @@ export function encodeDetectionAction(
   )
     return {
       ...base,
-      reportIntakeId: command.subject.kind === 'report' ? command.subject.reportId : null,
+      reportIntakeId: reportBanTarget(command),
       idempotencyKey: `observed-ban:${context.guildId}:${command.detectionEventId}`,
       metadata: { reason: command.reason, requested_action: 'ban_user' },
     };
   return {
     ...base,
     ...(command.kind === 'ban_observed_detection'
-      ? { reportIntakeId: command.subject.kind === 'report' ? command.subject.reportId : null }
+      ? { reportIntakeId: reportBanTarget(command) }
       : {}),
     idempotencyKey: `web:observed-action:${inboxAction[command.kind]}:${context.guildId}:${command.detectionEventId}`,
     metadata: {

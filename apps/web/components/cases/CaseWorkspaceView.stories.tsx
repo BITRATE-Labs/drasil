@@ -258,11 +258,10 @@ export const AccountRecovery: Story = {
   },
 };
 
-function security(
-  state: 'pending' | 'passed' | 'expired' | 'delivery_failed' | 'bypassed',
-  method: 'turnstile' | 'discord_image' = 'turnstile'
-): Story {
-  const challenge = {
+type SecurityState = 'pending' | 'passed' | 'expired' | 'delivery_failed' | 'bypassed';
+type ChallengeMethod = 'turnstile' | 'discord_image';
+function challengeFor(state: SecurityState, method: ChallengeMethod) {
+  return {
     id: '11111111-1111-4111-8111-111111111111',
     status: state === 'delivery_failed' ? ('failed' as const) : state,
     method,
@@ -280,6 +279,9 @@ function security(
     bypassedBy: state === 'bypassed' ? 'moderator-1' : null,
     bypassReason: state === 'bypassed' ? 'Identity checked in the case thread.' : null,
   };
+}
+function security(state: SecurityState, method: ChallengeMethod = 'turnstile'): Story {
+  const challenge = challengeFor(state, method);
   return {
     args: {
       data: { ...data, detail: { ...data.detail, captchaChallenge: challenge } },
@@ -335,7 +337,14 @@ export const SecurityCheckDeliveryFailed: Story = security('delivery_failed');
 export const SecurityCheckBypassed: Story = security('bypassed');
 export const DiscordImageCheck: Story = security('pending', 'discord_image');
 
-function cleanup(state: 'scope' | 'preview' | 'blocked' | 'results' | 'finalization'): Story {
+const cleanupStatuses = {
+  scope: 'Choose scope',
+  preview: 'Frozen preview',
+  blocked: 'Blocked',
+  finalization: 'Case updates failed',
+  results: 'Recorded results',
+};
+function cleanup(state: keyof typeof cleanupStatuses): Story {
   const job =
     fixtureMessageCleanupJobDetails[state === 'results' || state === 'finalization' ? 1 : 0];
   const workspace = fixtureMessageCleanupCaseWorkspaces[0];
@@ -361,20 +370,7 @@ function cleanup(state: 'scope' | 'preview' | 'blocked' | 'results' | 'finalizat
         },
       },
       tools: (
-        <ToolRegion
-          title="Message cleanup"
-          status={
-            state === 'scope'
-              ? 'Choose scope'
-              : state === 'preview'
-                ? 'Frozen preview'
-                : state === 'blocked'
-                  ? 'Blocked'
-                  : state === 'finalization'
-                    ? 'Case updates failed'
-                    : 'Recorded results'
-          }
-        >
+        <ToolRegion title="Message cleanup" status={cleanupStatuses[state]}>
           {state === 'scope' ? (
             <>
               <label>
@@ -508,10 +504,9 @@ function conversation(unavailable: boolean): Story {
 export const ChannelConversation: Story = conversation(false);
 export const ConversationUnavailable: Story = conversation(true);
 
-function receipt(
-  state: 'queued' | 'processing' | 'failed' | 'updates' | 'unknown' | 'resolved'
-): Story {
-  const summary: ModerationActionRequestSummary = {
+type ReceiptState = 'queued' | 'processing' | 'failed' | 'updates' | 'unknown' | 'resolved';
+function banSummary(state: ReceiptState): ModerationActionRequestSummary {
+  return {
     id: 'request-ban-1',
     actionType: 'ban_user',
     actorSurface: 'web_case',
@@ -536,6 +531,9 @@ function receipt(
           ? { status: 'ban_outcome_unknown', operationId: 'operation-1' }
           : null,
   };
+}
+function receipt(state: ReceiptState): Story {
+  const summary = banSummary(state);
   const labels = {
     queued: 'Ban request queued',
     processing: 'Ban request processing',

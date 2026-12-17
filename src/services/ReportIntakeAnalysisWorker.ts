@@ -1,3 +1,4 @@
+import { retainModeratorReview, reviewCandidate } from '../utils/reportAnalysisReview';
 import { IReportIntakeHandoffService } from './ReportIntakeHandoffService';
 import { activeReportEvidence } from '../utils/reportIntakeEvidence';
 import { awaitReportLookup } from './ReportMemberDirectory';
@@ -7,7 +8,7 @@ import { IConfigService } from '../config/ConfigService';
 import { TYPES } from '../di/symbols';
 import { IReportIntakeRepository } from '../repositories/ReportIntakeRepository';
 import { processingMetadata } from '../repositories/reportIntakeProcessing';
-import { ReportIntakeStatus, type ReportAnalysisClaim } from '../repositories/types';
+import { type ReportAnalysisClaim } from '../repositories/types';
 import { getReportIntakeSettings } from '../utils/reportIntakeSettings';
 import { IReportIntakeAgentService } from './ReportIntakeAgentService';
 
@@ -21,6 +22,19 @@ export interface IReportIntakeAnalysisWorker {
   start(): void;
   stop(): void;
   processPending(limit?: number): Promise<number>;
+}
+
+function confirmationTimeout(
+  analysis: ReturnType<typeof processingMetadata>['analysis']
+): ReportAnalysisOutcome {
+  return {
+    kind: 'admin_review',
+    reason: 'confirmation_timeout',
+    candidates: [],
+    coverage: analysis.outcome?.coverage ?? { kind: 'unavailable', reason: 'transport' },
+    includedEvidenceIds: analysis.outcome?.includedEvidenceIds ?? [],
+    excludedEvidenceIds: analysis.outcome?.excludedEvidenceIds ?? [],
+  };
 }
 
 @injectable()
@@ -86,9 +100,14 @@ export class ReportIntakeAnalysisWorker implements IReportIntakeAnalysisWorker {
     return getReportIntakeSettings(config.settings).stagedEnabled;
   }
 
+  // Stop and abort can change while a repository or configuration read is in flight.
+  private running(signal?: AbortSignal): boolean {
+    return !signal?.aborted && !this.stopped;
+  }
+
   private async drain(limit: number): Promise<number> {
     let processed = 0;
-    while (!this.stopped && processed < limit) {
+    while (this.running() && processed < limit) {
       const claim = await this.repository.claimAnalysis(new Date(), LEASE_MS);
       if (!claim || this.stopped) break;
       await this.processClaim(claim);
@@ -97,9 +116,10 @@ export class ReportIntakeAnalysisWorker implements IReportIntakeAnalysisWorker {
     return processed;
   }
 
-  private async processClaim(claim: ReportAnalysisClaim): Promise<void> {
-    const controller = new AbortController();
-    this.owned = controller;
+  private maintainLease(
+    claim: ReportAnalysisClaim,
+    controller: AbortController
+  ): ReturnType<typeof setInterval> {
     let renewing = false;
     const heartbeat = setInterval(() => {
       if (renewing || controller.signal.aborted) return;
@@ -117,6 +137,56 @@ export class ReportIntakeAnalysisWorker implements IReportIntakeAnalysisWorker {
         });
     }, HEARTBEAT_MS);
     heartbeat.unref();
+    return heartbeat;
+  }
+
+  private async analyze(
+    claim: ReportAnalysisClaim,
+    controller: AbortController
+  ): Promise<ReportAnalysisOutcome | null> {
+    try {
+      if (Date.now() >= claim.deadline.getTime()) controller.abort(DEADLINE);
+      controller.signal.throwIfAborted();
+      const outcome = await awaitReportLookup(
+        this.agent.analyze({
+          claim,
+          signal: controller.signal,
+          reserveModelAttempt: async () => {
+            if (!this.running(controller.signal) || !(await this.enabled(claim))) return false;
+            if (controller.signal.aborted) return false;
+            const reserved = await this.repository.reserveModelAttempt(claim, new Date());
+            return reserved && this.running(controller.signal);
+          },
+        }),
+        controller.signal
+      );
+      if (Date.now() >= claim.deadline.getTime()) controller.abort(DEADLINE);
+      controller.signal.throwIfAborted();
+      return outcome;
+    } catch {
+      if (controller.signal.aborted && controller.signal.reason !== DEADLINE) return null;
+      return {
+        kind: 'admin_review',
+        reason: 'provider_failure',
+        candidates: [],
+        coverage: { kind: 'unavailable', reason: 'transport' },
+        includedEvidenceIds: [],
+        excludedEvidenceIds: activeReportEvidence(
+          claim.intake,
+          await this.repository.listEvidence(claim.intake.id)
+        ).map((row) => row.id),
+      };
+    }
+  }
+
+  private cancelled(controller: AbortController): boolean {
+    return this.stopped || (controller.signal.aborted && controller.signal.reason !== DEADLINE);
+  }
+
+  private async processClaim(claim: ReportAnalysisClaim): Promise<void> {
+    const controller = new AbortController();
+    this.owned = controller;
+    const heartbeat = this.maintainLease(claim, controller);
     const deadline =
       claim.kind === 'analyze'
         ? setTimeout(
@@ -127,85 +197,20 @@ export class ReportIntakeAnalysisWorker implements IReportIntakeAnalysisWorker {
     try {
       if (!(await this.enabled(claim)) || this.stopped) return;
       const { analysis } = processingMetadata(claim.intake);
-      let outcome: ReportAnalysisOutcome;
-      if (claim.kind === 'confirmation_timeout') {
-        outcome = {
-          kind: 'admin_review',
-          reason: 'confirmation_timeout',
-          candidates: [],
-          coverage: analysis.outcome?.coverage ?? { kind: 'unavailable', reason: 'transport' },
-          includedEvidenceIds: analysis.outcome?.includedEvidenceIds ?? [],
-          excludedEvidenceIds: analysis.outcome?.excludedEvidenceIds ?? [],
-        };
-      } else {
-        try {
-          if (Date.now() >= claim.deadline.getTime()) controller.abort(DEADLINE);
-          controller.signal.throwIfAborted();
-          outcome = await awaitReportLookup(
-            this.agent.analyze({
-              claim,
-              signal: controller.signal,
-              reserveModelAttempt: async () => {
-                if (controller.signal.aborted || this.stopped || !(await this.enabled(claim)))
-                  return false;
-                if (controller.signal.aborted) return false;
-                const reserved = await this.repository.reserveModelAttempt(claim, new Date());
-                return reserved && !controller.signal.aborted && !this.stopped;
-              },
-            }),
-            controller.signal
-          );
-          if (Date.now() >= claim.deadline.getTime()) controller.abort(DEADLINE);
-          controller.signal.throwIfAborted();
-        } catch {
-          if (controller.signal.aborted && controller.signal.reason !== DEADLINE) return;
-          outcome = {
-            kind: 'admin_review',
-            reason: 'provider_failure',
-            candidates: [],
-            coverage: { kind: 'unavailable', reason: 'transport' },
-            includedEvidenceIds: [],
-            excludedEvidenceIds: activeReportEvidence(
-              claim.intake,
-              await this.repository.listEvidence(claim.intake.id)
-            ).map((row) => row.id),
-          };
-        }
-      }
-      if (
-        this.stopped ||
-        (controller.signal.aborted && controller.signal.reason !== DEADLINE) ||
-        !(await this.enabled(claim))
-      )
-        return;
-      if (this.stopped || (controller.signal.aborted && controller.signal.reason !== DEADLINE))
-        return;
+      let outcome =
+        claim.kind === 'confirmation_timeout'
+          ? confirmationTimeout(analysis)
+          : await this.analyze(claim, controller);
+      if (!outcome) return;
+      if (this.cancelled(controller) || !(await this.enabled(claim))) return;
+      if (this.cancelled(controller)) return;
       if (
         claim.kind === 'analyze' &&
         outcome.kind === 'confirm' &&
         Date.now() >= claim.deadline.getTime()
       )
-        outcome = {
-          kind: 'admin_review',
-          reason: 'provider_failure',
-          candidates: [outcome.candidate],
-          coverage: outcome.coverage,
-          includedEvidenceIds: outcome.includedEvidenceIds,
-          excludedEvidenceIds: outcome.excludedEvidenceIds,
-        };
-      if (
-        outcome.kind === 'confirm' &&
-        (analysis.handoff.state !== 'none' ||
-          claim.intake.status === ReportIntakeStatus.NEEDS_ADMIN_CONFIRMATION)
-      )
-        outcome = {
-          kind: 'admin_review',
-          reason: analysis.handoff.state === 'none' ? 'ambiguous' : analysis.handoff.reason,
-          candidates: [outcome.candidate],
-          coverage: outcome.coverage,
-          includedEvidenceIds: outcome.includedEvidenceIds,
-          excludedEvidenceIds: outcome.excludedEvidenceIds,
-        };
+        outcome = reviewCandidate(outcome, 'provider_failure');
+      outcome = retainModeratorReview(claim.intake, analysis, outcome);
       await this.repository.completeAnalysis(claim, outcome, new Date());
     } finally {
       clearInterval(heartbeat);

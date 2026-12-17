@@ -41,31 +41,11 @@ export interface CaseToolsProps {
   readonly cleanup?: CaseMessageCleanupIntegration;
   readonly collapsible?: boolean;
 }
-export function CaseTools({
-  data,
-  actions,
-  returnHref,
-  children,
-  advanced,
-  cleanup,
-  collapsible = false,
-}: CaseToolsProps) {
+function caseToolRequests(
+  data: CaseWorkspaceData,
+  cleanup: CaseMessageCleanupIntegration | undefined
+) {
   const { detail } = data;
-  const caseActions = filterCaseKindActions(detail, detail.allowedActions);
-  const quarantine: WorkspaceMutation = (form) => {
-    form.set('returnTo', returnHref);
-    return actions.caseAction(
-      { guildId: detail.guildId, caseId: detail.id, action: 'quarantine_compromised_account' },
-      form
-    );
-  };
-  const release: WorkspaceMutation = (form) => {
-    form.set('returnTo', returnHref);
-    return actions.caseAction(
-      { guildId: detail.guildId, caseId: detail.id, action: 'verify_user' },
-      form
-    );
-  };
   const requests = findAccountQuarantineActionRequests(
     data.requests.filter((request) => request.targetUserId === detail.userId),
     detail.id
@@ -104,6 +84,59 @@ export function CaseTools({
     !!cleanup?.deleteOnlyJob ||
     !!cleanup?.combinedJob ||
     toolRequests.length > 0;
+  return { requests, ownRequests, scopedRequests, toolRequests, relevant };
+}
+
+function toolStatus(
+  scopedRequests: CaseWorkspaceData['requests'],
+  toolRequests: CaseWorkspaceData['requests']
+) {
+  const toolSummary =
+    outstandingRequest(toolRequests) || (toolRequests.length ? 'Request complete' : '');
+  const repairs = scopedRequests.filter((request) =>
+    ['refresh_case_notification', 'repair_active_case'].includes(request.actionType)
+  );
+  const activeRepair = outstandingRequest(repairs);
+  const completedRepairs = new Set(
+    repairs.filter((request) => request.status === 'completed').map((request) => request.actionType)
+  );
+  const summary = [
+    completedRepairs.has('refresh_case_notification') && 'Alert updated',
+    completedRepairs.has('repair_active_case') && 'Thread updated',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  return { toolSummary, activeRepair, summary };
+}
+export function CaseTools({
+  data,
+  actions,
+  returnHref,
+  children,
+  advanced,
+  cleanup,
+  collapsible = false,
+}: CaseToolsProps) {
+  const { detail } = data;
+  const caseActions = filterCaseKindActions(detail, detail.allowedActions);
+  const quarantine: WorkspaceMutation = (form) => {
+    form.set('returnTo', returnHref);
+    return actions.caseAction(
+      { guildId: detail.guildId, caseId: detail.id, action: 'quarantine_compromised_account' },
+      form
+    );
+  };
+  const release: WorkspaceMutation = (form) => {
+    form.set('returnTo', returnHref);
+    return actions.caseAction(
+      { guildId: detail.guildId, caseId: detail.id, action: 'verify_user' },
+      form
+    );
+  };
+  const { requests, ownRequests, scopedRequests, toolRequests, relevant } = caseToolRequests(
+    data,
+    cleanup
+  );
   const routine = (
     <div className={styles.panels}>
       {detail.caseKind === 'compromised_account' ||
@@ -171,21 +204,7 @@ export function CaseTools({
     );
 
   // Keep the panels mounted so a draft, receipt or running poll survives collapse.
-  const toolSummary =
-    outstandingRequest(toolRequests) || (toolRequests.length ? 'Request complete' : '');
-  const repairs = scopedRequests.filter((request) =>
-    ['refresh_case_notification', 'repair_active_case'].includes(request.actionType)
-  );
-  const activeRepair = outstandingRequest(repairs);
-  const completedRepairs = new Set(
-    repairs.filter((request) => request.status === 'completed').map((request) => request.actionType)
-  );
-  const summary = [
-    completedRepairs.has('refresh_case_notification') && 'Alert updated',
-    completedRepairs.has('repair_active_case') && 'Thread updated',
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const { toolSummary, activeRepair, summary } = toolStatus(scopedRequests, toolRequests);
   return (
     <Accordion
       className={styles.tools}

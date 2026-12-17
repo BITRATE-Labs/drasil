@@ -4,6 +4,21 @@ import type { ModerationInboxItem } from '@drasil/contracts';
 // Keep fixture avatars local and deterministic for Storybook and Playwright snapshots.
 const fixtureAvatarUrl = null;
 
+export function emptyInboxSourceMetadata(): NonNullable<ModerationInboxItem['sourceMetadata']> {
+  return {
+    subtype: null,
+    caseId: null,
+    reportId: null,
+    detectionId: null,
+    sourceThreadId: null,
+    latestReplyMessageId: null,
+    eventAt: null,
+    pendingSince: null,
+    thresholdDays: null,
+    lastCheckedAt: null,
+  };
+}
+
 export function fixtureModerationInboxItems(guildId = 'guild-1'): ModerationInboxItem[] {
   return sortModerationInboxItems([
     moderationInboxItemSchema.parse({

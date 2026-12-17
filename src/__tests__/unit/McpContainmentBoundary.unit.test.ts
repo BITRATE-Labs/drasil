@@ -1,3 +1,4 @@
+import { userActionContext } from '../../../packages/application/testing/userActionContext';
 import { mockDeep } from 'jest-mock-extended';
 import { encodeQueuedAction, type ExecutionRecord, type HumanCommand } from '@drasil/application';
 import {
@@ -7,12 +8,7 @@ import {
 import { prepareQueuedRequest } from '../../application/requestRuntime';
 import type { QueuedRequestRuntime } from '../../application/requestDispatch';
 import type { ModerationActionRequest } from '../../repositories/types';
-const context = {
-  guildId: 'guild',
-  requestId: 'request',
-  source: 'mcp',
-  actor: { kind: 'user' as const, userId: 'actor' },
-};
+const context = userActionContext({ userId: 'actor', source: 'mcp' });
 const authority = {
   loadFresh: async () => ({
     guildId: 'guild',

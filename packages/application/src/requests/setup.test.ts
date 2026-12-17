@@ -1,12 +1,12 @@
+import { userActionContext } from '../../testing/userActionContext';
 import { decodeQueuedAction } from './decode';
 import { encodeQueuedAction } from './encode';
 import type { ActionContext } from '../context';
-const context: ActionContext = {
-  guildId: 'guild',
-  requestId: 'submission',
+const context: ActionContext = userActionContext({
+  userId: 'admin',
   source: 'web',
-  actor: { kind: 'user', userId: 'admin' },
-};
+  requestId: 'submission',
+});
 test('onboarding retains shipped key, null preservation and metadata', () => {
   const encoded = encodeQueuedAction(context, {
     kind: 'complete_setup_verification',

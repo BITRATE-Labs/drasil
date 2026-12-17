@@ -101,6 +101,13 @@ const MAX_HEURISTIC_TIMEFRAME_SECONDS = 600;
 const MAX_HEURISTIC_KEYWORDS = 200;
 const SERVER_CONFIG_CACHE_TTL_MS = 30_000;
 
+// Preserve explicitly cleared fields while ignoring omitted patch values.
+function definedServerFields(
+  fields: Partial<Server> | NonNullable<SetupStoredChange['columns']>
+): Record<string, unknown> {
+  const entries: [string, unknown][] = Object.entries(fields);
+  return Object.fromEntries(entries.filter(([, value]) => value !== undefined));
+}
 export interface HeuristicSettings {
   readonly messageThreshold: number;
   readonly timeWindowMs: number;
@@ -412,6 +419,7 @@ export class ConfigService implements IConfigService {
   public findServerConfig(guildId: string): Promise<Server | null> {
     return this.serverRepository.findByGuildId(guildId);
   }
+
   public async updateSetupIfUnchanged(
     guildId: string,
     precondition: SetupWritePrecondition | undefined,
@@ -442,9 +450,7 @@ export class ConfigService implements IConfigService {
       for (const key of change.resetSettings ?? []) delete settings[key];
       const updated: Server = {
         ...current,
-        ...Object.fromEntries(
-          Object.entries(change.columns ?? {}).filter(([, value]) => value !== undefined)
-        ),
+        ...definedServerFields(change.columns ?? {}),
         settings,
         updated_at: new Date().toISOString(),
       };
@@ -585,6 +591,39 @@ export class ConfigService implements IConfigService {
     return role;
   }
 
+  private async readOrCreateServerConfig(guildId: string): Promise<Server> {
+    const server = await this.serverRepository.findByGuildId(guildId);
+    if (server) {
+      this.cacheServerConfig(server);
+      return server;
+    }
+
+    const defaultConfig = this.createDefaultConfig(guildId);
+    const configForDb = {
+      guild_id: defaultConfig.guild_id,
+      case_role_id: defaultConfig.case_role_id,
+      admin_channel_id: defaultConfig.admin_channel_id,
+      verification_channel_id: defaultConfig.verification_channel_id,
+      admin_notification_role_id: defaultConfig.admin_notification_role_id,
+      heuristic_message_threshold: defaultConfig.heuristic_message_threshold,
+      heuristic_message_timeframe_seconds: defaultConfig.heuristic_message_timeframe_seconds,
+      heuristic_suspicious_keywords: defaultConfig.heuristic_suspicious_keywords,
+      is_active: defaultConfig.is_active,
+      settings: defaultConfig.settings,
+    };
+
+    await this.serverRepository.createIfMissing(guildId, configForDb);
+
+    const savedServer = await this.serverRepository.findByGuildId(guildId);
+    if (savedServer) {
+      this.cacheServerConfig(savedServer);
+      return savedServer;
+    }
+
+    this.cacheServerConfig(defaultConfig);
+    return defaultConfig;
+  }
+
   /**
    * Get a server configuration, first from cache, then from database
    * Falls back to environment variables if needed
@@ -596,42 +635,10 @@ export class ConfigService implements IConfigService {
     if (!options.forceRefresh && cachedServer && this.isServerConfigCacheFresh(guildId)) {
       return cachedServer;
     }
-    if (!process.env.DATABASE_URL && cachedServer) {
-      return cachedServer;
-    }
 
     if (process.env.DATABASE_URL) {
       try {
-        const server = await this.serverRepository.findByGuildId(guildId);
-        if (server) {
-          this.cacheServerConfig(server);
-          return server;
-        }
-
-        const defaultConfig = this.createDefaultConfig(guildId);
-        const configForDb = {
-          guild_id: defaultConfig.guild_id,
-          case_role_id: defaultConfig.case_role_id,
-          admin_channel_id: defaultConfig.admin_channel_id,
-          verification_channel_id: defaultConfig.verification_channel_id,
-          admin_notification_role_id: defaultConfig.admin_notification_role_id,
-          heuristic_message_threshold: defaultConfig.heuristic_message_threshold,
-          heuristic_message_timeframe_seconds: defaultConfig.heuristic_message_timeframe_seconds,
-          heuristic_suspicious_keywords: defaultConfig.heuristic_suspicious_keywords,
-          is_active: defaultConfig.is_active,
-          settings: defaultConfig.settings,
-        };
-
-        await this.serverRepository.createIfMissing(guildId, configForDb);
-
-        const savedServer = await this.serverRepository.findByGuildId(guildId);
-        if (savedServer) {
-          this.cacheServerConfig(savedServer);
-          return savedServer;
-        }
-
-        this.cacheServerConfig(defaultConfig);
-        return defaultConfig;
+        return await this.readOrCreateServerConfig(guildId);
       } catch (error) {
         console.error(`Failed to get server configuration for guild ${guildId}:`, error);
         if (options.failOnReadError) {
@@ -639,12 +646,10 @@ export class ConfigService implements IConfigService {
             ? error
             : new Error(`Failed to get server configuration for guild ${guildId}`);
         }
-        if (cachedServer) {
-          return cachedServer;
-        }
       }
     }
 
+    if (cachedServer) return cachedServer;
     const defaultConfig = this.createDefaultConfig(guildId);
     this.cacheServerConfig(defaultConfig);
     return defaultConfig;
@@ -674,7 +679,7 @@ export class ConfigService implements IConfigService {
       this.serverCache.get(guildId) || (await this.createDefaultServerConfig(guildId));
     const updatedServer: Server = {
       ...currentConfig,
-      ...Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined)),
+      ...definedServerFields(data),
       updated_at: new Date().toISOString(),
     };
 

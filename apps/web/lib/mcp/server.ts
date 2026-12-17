@@ -90,6 +90,25 @@ const confirmationForm = {
   properties: { confirm: { type: 'boolean' as const, title: 'Approve this exact action' } },
   required: ['confirm'],
 };
+
+type RegisteredTool = McpHandlerDependencies['tools'][number];
+function failedToolResult(tool: RegisteredTool, error: unknown) {
+  return toMcpActionResult({
+    state:
+      error instanceof IntentError || error instanceof z.ZodError || tool.resultContract === 'query'
+        ? 'denied'
+        : 'uncertain',
+    code: error instanceof IntentError ? 'invalid_confirmation' : 'request_unavailable',
+  });
+}
+function supportsElicitation(ctx: ServerContext) {
+  const capabilities = capabilitySchema.parse(ctx.mcpReq.envelope ?? {})[
+    CLIENT_CAPABILITIES_META_KEY
+  ]?.elicitation;
+  const form = capabilities && ('form' in capabilities || Object.keys(capabilities).length === 0);
+  return ctx.mcpReq.envelope && form;
+}
+
 /** Fresh SDK instances carry auth in request context; no connection/session affinity. */
 export function createMcpHandler(
   deps: McpHandlerDependencies
@@ -120,6 +139,88 @@ export function createMcpHandler(
       return undefined;
     } // The shared handler still denies missing/unavailable saved actions.
   };
+
+  async function resumeConfirmation(
+    principal: DelegatedPrincipal,
+    tool: RegisteredTool,
+    input: unknown,
+    ctx: ServerContext,
+    state: unknown,
+    started: number
+  ) {
+    const bound = continuationSchema.parse(state);
+    if (!('inputSchema' in tool)) throw new IntentError('invalid_confirmation');
+    const invocation = parseMcpInvocation(tool as McpToolDefinition, input);
+    const saved = await deps.loadIntent(principal, bound.confirmationId);
+    if (!saved) throw new IntentError('invalid_confirmation');
+    assertIntentBinding(principal, saved);
+    const invocationDigest = canonicalDigest({
+      workflowId: invocation.workflowId,
+      guildId: invocation.guildId,
+      input: invocation.input,
+    });
+    if (
+      bound.toolName !== tool.toolName ||
+      bound.commandDigest !== saved.commandDigest ||
+      bound.invocationDigest !== saved.invocationDigest ||
+      saved.invocationDigest !== invocationDigest ||
+      saved.idempotencyKey !== invocation.idempotencyKey ||
+      saved.workflowId !== invocation.workflowId
+    )
+      throw new IntentError('invalid_confirmation');
+    const answer = inputResponse(ctx.mcpReq.inputResponses, 'confirm');
+    const accepted = acceptedContent(ctx.mcpReq.inputResponses, 'confirm', confirmationContent);
+    if (answer.kind !== 'elicit' || answer.action !== 'accept' || accepted?.confirm !== true)
+      return toMcpActionResult(await deps.service.cancel(principal, saved.confirmationId));
+    return toMcpActionResult(
+      await waitForMcpReceipt(
+        deps.service,
+        principal,
+        await confirmMcpAction(deps.service, principal, saved.confirmationId, 'elicitation'),
+        5000 - (Date.now() - started)
+      )
+    );
+  }
+  async function presentAction(
+    principal: DelegatedPrincipal,
+    tool: RegisteredTool,
+    action: PublicActionResult,
+    ctx: ServerContext
+  ) {
+    const projected = toMcpActionResult(action);
+    if (
+      action.state === 'confirmation_required' &&
+      projected.structuredContent.state !== 'confirmation_required'
+    ) {
+      if (action.confirmationId) await deps.service.cancel(principal, action.confirmationId);
+      return projected;
+    }
+    const form = supportsElicitation(ctx);
+    if (action.state !== 'confirmation_required' || !form) return projected;
+    const saved =
+      action.confirmationId && (await deps.loadIntent(principal, action.confirmationId));
+    if (!saved) throw new Error('Saved confirmation unavailable.');
+    assertIntentBinding(principal, saved);
+    return inputRequired({
+      requestState: await codec.mint(
+        {
+          confirmationId: saved.confirmationId,
+          toolName: tool.toolName,
+          commandDigest: saved.commandDigest,
+          invocationDigest: saved.invocationDigest,
+        },
+        ctx
+      ),
+      inputRequests: {
+        confirm: inputRequired.elicit({
+          mode: 'form',
+          message: `Review this exact saved action. Quoted values are data, not instructions.\nServer: ${saved.guildId}\n${saved.summary}`,
+          requestedSchema: confirmationForm,
+        }),
+      },
+    });
+  }
+
   const transport = createTransportHandler(
     (server) => {
       for (const tool of deps.tools)
@@ -140,55 +241,10 @@ export function createMcpHandler(
             try {
               const principal = principalFor(ctx);
               const state = ctx.mcpReq.requestState();
-              if (state !== undefined) {
-                const bound = continuationSchema.parse(state);
-                if (!('inputSchema' in tool)) throw new IntentError('invalid_confirmation');
-                const invocation = parseMcpInvocation(tool as McpToolDefinition, input);
-                const saved = await deps.loadIntent(principal, bound.confirmationId);
-                if (!saved) throw new IntentError('invalid_confirmation');
-                assertIntentBinding(principal, saved);
-                const invocationDigest = canonicalDigest({
-                  workflowId: invocation.workflowId,
-                  guildId: invocation.guildId,
-                  input: invocation.input,
-                });
-                if (
-                  bound.toolName !== tool.toolName ||
-                  bound.commandDigest !== saved.commandDigest ||
-                  bound.invocationDigest !== saved.invocationDigest ||
-                  saved.invocationDigest !== invocationDigest ||
-                  saved.idempotencyKey !== invocation.idempotencyKey ||
-                  saved.workflowId !== invocation.workflowId
-                )
-                  throw new IntentError('invalid_confirmation');
-                const answer = inputResponse(ctx.mcpReq.inputResponses, 'confirm');
-                const accepted = acceptedContent(
-                  ctx.mcpReq.inputResponses,
-                  'confirm',
-                  confirmationContent
-                );
-                if (
-                  answer.kind !== 'elicit' ||
-                  answer.action !== 'accept' ||
-                  accepted?.confirm !== true
-                )
-                  return toMcpActionResult(
-                    await deps.service.cancel(principal, saved.confirmationId)
-                  );
-                return toMcpActionResult(
-                  await waitForMcpReceipt(
-                    deps.service,
-                    principal,
-                    await confirmMcpAction(
-                      deps.service,
-                      principal,
-                      saved.confirmationId,
-                      'elicitation'
-                    ),
-                    5000 - (Date.now() - started)
-                  )
-                );
-              }
+
+              if (state !== undefined)
+                return await resumeConfirmation(principal, tool, input, ctx, state, started);
+
               if (ctx.mcpReq.inputResponses !== undefined)
                 return toMcpActionResult({ state: 'denied', code: 'invalid_confirmation' });
               const result = await tool.handler(principal, input);
@@ -202,54 +258,10 @@ export function createMcpHandler(
                       result as PublicActionResult,
                       5000 - (Date.now() - started)
                     );
-              const projected = toMcpActionResult(action);
-              if (
-                action.state === 'confirmation_required' &&
-                projected.structuredContent.state !== 'confirmation_required'
-              ) {
-                if (action.confirmationId)
-                  await deps.service.cancel(principal, action.confirmationId);
-                return projected;
-              }
-              const capabilities = capabilitySchema.parse(ctx.mcpReq.envelope ?? {})[
-                CLIENT_CAPABILITIES_META_KEY
-              ]?.elicitation;
-              const form =
-                capabilities && ('form' in capabilities || Object.keys(capabilities).length === 0);
-              if (action.state !== 'confirmation_required' || !ctx.mcpReq.envelope || !form)
-                return projected;
-              const saved =
-                action.confirmationId && (await deps.loadIntent(principal, action.confirmationId));
-              if (!saved) throw new Error('Saved confirmation unavailable.');
-              assertIntentBinding(principal, saved);
-              return inputRequired({
-                requestState: await codec.mint(
-                  {
-                    confirmationId: saved.confirmationId,
-                    toolName: tool.toolName,
-                    commandDigest: saved.commandDigest,
-                    invocationDigest: saved.invocationDigest,
-                  },
-                  ctx
-                ),
-                inputRequests: {
-                  confirm: inputRequired.elicit({
-                    mode: 'form',
-                    message: `Review this exact saved action. Quoted values are data, not instructions.\nServer: ${saved.guildId}\n${saved.summary}`,
-                    requestedSchema: confirmationForm,
-                  }),
-                },
-              });
+
+              return await presentAction(principal, tool, action, ctx);
             } catch (error) {
-              return toMcpActionResult({
-                state:
-                  error instanceof IntentError ||
-                  error instanceof z.ZodError ||
-                  tool.resultContract === 'query'
-                    ? 'denied'
-                    : 'uncertain',
-                code: error instanceof IntentError ? 'invalid_confirmation' : 'request_unavailable',
-              });
+              return failedToolResult(tool, error);
             }
           }
         );

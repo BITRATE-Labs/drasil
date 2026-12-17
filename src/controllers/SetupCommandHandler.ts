@@ -1,3 +1,4 @@
+import type { SetupOutcome, SetupCommand } from '@drasil/application';
 import { requireSetupOutcome } from '../application/adapters/setup';
 import { createDiscordActionContext } from '../application/context';
 import type { BotApplication } from '../application/createBotApplication';
@@ -28,6 +29,105 @@ type ConfigSetupReportInstructionsStatus = {
   warningLine: string | null;
 };
 
+type SetupResult = Extract<SetupOutcome, { kind: 'complete_setup_verification' }>['result'];
+type SelectedSetup = Exclude<
+  SetupResult,
+  { status: 'invalid_selection' | 'ambiguous_case_role' | 'ambiguous_verification_channel' }
+>;
+
+async function selectedSetup(
+  interaction: ChatInputCommandInteraction,
+  outcome: SetupOutcome,
+  command: 'setup' | '/config setup'
+): Promise<SelectedSetup | null> {
+  if (outcome.kind !== 'complete_setup_verification') throw new Error('Setup outcome mismatch.');
+  const setupResult = outcome.result;
+
+  if (setupResult.status === 'ambiguous_case_role') {
+    if (command === 'setup') {
+      await interaction.editReply({
+        content: 'Setup not saved. Choose one case role before rerunning setup.',
+      });
+    } else {
+      await interaction.editReply({
+        content:
+          `Setup not saved. Multiple roles named \`${setupResult.roleName}\` already exist: ` +
+          setupResult.roleIds.map((roleId) => `<@&${roleId}>`).join(', ') +
+          '. Choose one with `case-role` before rerunning /config setup.',
+        allowedMentions: { parse: [] },
+      });
+    }
+    return null;
+  }
+  if (setupResult.status === 'ambiguous_verification_channel') {
+    await interaction.editReply({
+      content:
+        `Setup not saved. Multiple #${DEFAULT_VERIFICATION_CHANNEL_NAME} channels already exist: ` +
+        setupResult.channelIds.map((channelId) => `<#${channelId}>`).join(', ') +
+        '. Choose one with `verification-channel` before rerunning ' +
+        command +
+        '.',
+      allowedMentions: { parse: [] },
+    });
+    return null;
+  }
+  if (setupResult.status === 'invalid_selection') {
+    await interaction.editReply({ content: `Setup not saved. ${setupResult.detail}` });
+    return null;
+  }
+  return setupResult;
+}
+
+function panelStatus(
+  reportChannel: { id: string } | null,
+  setupResult: Extract<SelectedSetup, { status: 'completed' }>
+): ConfigSetupReportInstructionsStatus {
+  const reportInstructionsStatus: ConfigSetupReportInstructionsStatus = {
+    line: null,
+    warningLine: null,
+  };
+  if (reportChannel && setupResult.reportInstructions) {
+    if (setupResult.reportInstructions.error)
+      reportInstructionsStatus.warningLine = `[WARNING] Core setup was saved, but report instructions were not updated in <#${reportChannel.id}>. Check Drasil can send messages and embeds there, then rerun setup.`;
+    else
+      reportInstructionsStatus.line = `Report instructions ${setupResult.reportInstructions.action}: <#${reportChannel.id}>`;
+  }
+  return reportInstructionsStatus;
+}
+
+interface SetupOptions {
+  adminChannel: { id: string };
+  existingCaseRole: { id: string } | null;
+  requestedRoleName: string | null;
+  verificationChannel: { id: string } | null;
+  reportChannel: { id: string } | null;
+  protectionMode: DetectionResponseMode | null;
+}
+
+function configSetupCommand(
+  options: SetupOptions
+): Extract<SetupCommand, { kind: 'complete_setup_verification' }> {
+  const {
+    adminChannel,
+    existingCaseRole,
+    requestedRoleName,
+    verificationChannel,
+    reportChannel,
+    protectionMode,
+  } = options;
+  return {
+    kind: 'complete_setup_verification',
+    mode: 'provision',
+    adminChannelId: adminChannel.id,
+    caseRoleId: existingCaseRole?.id ?? null,
+    caseRoleName: requestedRoleName,
+    verificationChannelId: verificationChannel?.id ?? null,
+    reportInstructionsChannelId: reportChannel?.id ?? null,
+    detectionResponseMode: protectionMode ?? undefined,
+    onboardingWizard: false,
+  };
+}
+
 export class SetupCommandHandler {
   public constructor(
     private readonly configService: IConfigService,
@@ -35,6 +135,59 @@ export class SetupCommandHandler {
     private readonly replyGuildInstallRequired: ReplyGuildInstallRequired,
     private readonly application?: BotApplication
   ) {}
+
+  private async reportVerificationSetup(
+    interaction: ChatInputCommandInteraction,
+    setupResult: SelectedSetup,
+    caseRole: { id: string },
+    adminChannel: { id: string }
+  ): Promise<void> {
+    if (setupResult.status === 'candidate_validation_failed') {
+      await this.editReplyWithPages(interaction, [
+        'Setup not saved. Fix the errors below and rerun setup.',
+        '',
+        ...this.buildSetupDiagnosticsLines(setupResult.report),
+      ]);
+      return;
+    }
+
+    if (setupResult.status === 'final_validation_failed') {
+      const setupFailureDetail = setupResult.setupFailureDetail;
+      const rollbackNote =
+        setupFailureDetail !== DEFAULT_SETUP_FAILURE_DETAIL ? `\n\n${setupFailureDetail}` : '';
+      await this.editReplyWithPages(interaction, [
+        `Setup not saved. Fix the errors below and rerun setup.${rollbackNote}`,
+        '',
+        ...this.buildSetupDiagnosticsLines(setupResult.report),
+      ]);
+      return;
+    }
+
+    if (
+      setupResult.status === 'verification_channel_failed' ||
+      setupResult.status === 'config_save_failed'
+    )
+      throw setupResult.error;
+    const verificationChannelMessage =
+      setupResult.verificationChannelAction === 'created'
+        ? `Created verification channel: <#${setupResult.verificationChannelId}>`
+        : setupResult.verificationChannelAction === 'synced'
+          ? `Synced verification channel permissions: <#${setupResult.verificationChannelId}>`
+          : `Verification channel: <#${setupResult.verificationChannelId}>`;
+
+    const responseLines = [
+      'Setup complete.',
+      `Case role: <@&${caseRole.id}>`,
+      `Admin channel: <#${adminChannel.id}>`,
+      verificationChannelMessage,
+    ];
+
+    if (setupResult.candidateReport.warningCount > 0) {
+      this.appendSetupDiagnosticsLines(responseLines, setupResult.candidateReport);
+    }
+
+    await this.editReplyWithPages(interaction, responseLines);
+  }
 
   public async handleSetupVerificationCommand(
     interaction: ChatInputCommandInteraction
@@ -116,81 +269,10 @@ export class SetupCommandHandler {
           }
         )
       );
-      if (outcome.kind !== 'complete_setup_verification')
-        throw new Error('Setup outcome mismatch.');
-      const setupResult = outcome.result;
-
-      if (setupResult.status === 'ambiguous_case_role') {
-        await interaction.editReply({
-          content: 'Setup not saved. Choose one case role before rerunning setup.',
-        });
-        return;
-      }
-      if (setupResult.status === 'ambiguous_verification_channel') {
-        await interaction.editReply({
-          content:
-            `Setup not saved. Multiple #${DEFAULT_VERIFICATION_CHANNEL_NAME} channels already exist: ` +
-            setupResult.channelIds.map((channelId) => `<#${channelId}>`).join(', ') +
-            '. Choose one with `verification-channel` before rerunning setup.',
-          allowedMentions: { parse: [] },
-        });
-        return;
-      }
-      if (setupResult.status === 'invalid_selection') {
-        await interaction.editReply({ content: `Setup not saved. ${setupResult.detail}` });
-        return;
-      }
-
-      if (setupResult.status === 'candidate_validation_failed') {
-        await this.editReplyWithPages(interaction, [
-          'Setup not saved. Fix the errors below and rerun setup.',
-          '',
-          ...this.buildSetupDiagnosticsLines(setupResult.report),
-        ]);
-        return;
-      }
-
-      if (setupResult.status === 'final_validation_failed') {
-        setupFailureDetail = setupResult.setupFailureDetail;
-        const rollbackNote =
-          setupFailureDetail !== DEFAULT_SETUP_FAILURE_DETAIL ? `\n\n${setupFailureDetail}` : '';
-        await this.editReplyWithPages(interaction, [
-          `Setup not saved. Fix the errors below and rerun setup.${rollbackNote}`,
-          '',
-          ...this.buildSetupDiagnosticsLines(setupResult.report),
-        ]);
-        return;
-      }
-
-      if (setupResult.status === 'verification_channel_failed') {
-        setupFailureDetail = setupResult.setupFailureDetail;
-        throw setupResult.error;
-      }
-
-      if (setupResult.status === 'config_save_failed') {
-        setupFailureDetail = setupResult.setupFailureDetail;
-        throw setupResult.error;
-      }
-
-      const verificationChannelMessage =
-        setupResult.verificationChannelAction === 'created'
-          ? `Created verification channel: <#${setupResult.verificationChannelId}>`
-          : setupResult.verificationChannelAction === 'synced'
-            ? `Synced verification channel permissions: <#${setupResult.verificationChannelId}>`
-            : `Verification channel: <#${setupResult.verificationChannelId}>`;
-
-      const responseLines = [
-        'Setup complete.',
-        `Case role: <@&${caseRole.id}>`,
-        `Admin channel: <#${adminChannel.id}>`,
-        verificationChannelMessage,
-      ];
-
-      if (setupResult.candidateReport.warningCount > 0) {
-        this.appendSetupDiagnosticsLines(responseLines, setupResult.candidateReport);
-      }
-
-      await this.editReplyWithPages(interaction, responseLines);
+      const setupResult = await selectedSetup(interaction, outcome, 'setup');
+      if (!setupResult) return;
+      if ('setupFailureDetail' in setupResult) setupFailureDetail = setupResult.setupFailureDetail;
+      await this.reportVerificationSetup(interaction, setupResult, caseRole, adminChannel);
     } catch (error) {
       console.error('Failed to complete setup verification command:', error);
       const errorResponse = {
@@ -266,10 +348,6 @@ export class SetupCommandHandler {
     let setupFailureDetail: string | null = null;
 
     try {
-      const reportInstructionsStatus: ConfigSetupReportInstructionsStatus = {
-        line: null,
-        warningLine: null,
-      };
       const outcome = requireSetupOutcome(
         await this.application.setupRuntime.execute(
           createDiscordActionContext({
@@ -277,17 +355,14 @@ export class SetupCommandHandler {
             userId: interaction.user.id,
             requestId: interaction.id,
           }),
-          {
-            kind: 'complete_setup_verification',
-            mode: 'provision',
-            adminChannelId: adminChannel.id,
-            caseRoleId: existingCaseRole?.id ?? null,
-            caseRoleName: requestedRoleName,
-            verificationChannelId: verificationChannel?.id ?? null,
-            reportInstructionsChannelId: reportChannel?.id ?? null,
-            detectionResponseMode: protectionMode ?? undefined,
-            onboardingWizard: false,
-          },
+          configSetupCommand({
+            adminChannel,
+            existingCaseRole,
+            requestedRoleName,
+            verificationChannel,
+            reportChannel,
+            protectionMode,
+          }),
           {
             kind: 'direct',
             guild,
@@ -300,35 +375,8 @@ export class SetupCommandHandler {
           }
         )
       );
-      if (outcome.kind !== 'complete_setup_verification')
-        throw new Error('Setup outcome mismatch.');
-      const setupResult = outcome.result;
-
-      if (setupResult.status === 'ambiguous_case_role') {
-        await interaction.editReply({
-          content:
-            `Setup not saved. Multiple roles named \`${setupResult.roleName}\` already exist: ` +
-            setupResult.roleIds.map((roleId) => `<@&${roleId}>`).join(', ') +
-            '. Choose one with `case-role` before rerunning /config setup.',
-          allowedMentions: { parse: [] },
-        });
-        return;
-      }
-      if (setupResult.status === 'ambiguous_verification_channel') {
-        await interaction.editReply({
-          content:
-            `Setup not saved. Multiple #${DEFAULT_VERIFICATION_CHANNEL_NAME} channels already exist: ` +
-            setupResult.channelIds.map((channelId) => `<#${channelId}>`).join(', ') +
-            '. Choose one with `verification-channel` before rerunning /config setup.',
-          allowedMentions: { parse: [] },
-        });
-        return;
-      }
-      if (setupResult.status === 'invalid_selection') {
-        await interaction.editReply({ content: `Setup not saved. ${setupResult.detail}` });
-        return;
-      }
-
+      const setupResult = await selectedSetup(interaction, outcome, '/config setup');
+      if (!setupResult) return;
       if (setupResult.status !== 'completed') {
         const incompleteResult = await this.resolveIncompleteConfigSetupResult(
           interaction,
@@ -343,12 +391,7 @@ export class SetupCommandHandler {
         return;
       }
 
-      if (reportChannel && setupResult.reportInstructions) {
-        if (setupResult.reportInstructions.error)
-          reportInstructionsStatus.warningLine = `[WARNING] Core setup was saved, but report instructions were not updated in <#${reportChannel.id}>. Check Drasil can send messages and embeds there, then rerun setup.`;
-        else
-          reportInstructionsStatus.line = `Report instructions ${setupResult.reportInstructions.action}: <#${reportChannel.id}>`;
-      }
+      const reportInstructionsStatus = panelStatus(reportChannel, setupResult);
 
       const lines = this.buildConfigSetupSuccessLines(
         setupResult,

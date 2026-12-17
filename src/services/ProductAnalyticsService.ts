@@ -155,6 +155,21 @@ function addIdentifierProperties(
   }
 }
 
+function distinctAnalyticsId(
+  input: ProductAnalyticsCaptureInput,
+  guildIdHash: string,
+  userIdHash: string | undefined
+): string {
+  if (input.userId) {
+    return input.consentLevel === 'full'
+      ? `discord_user:${input.userId}`
+      : `drasil_user:${userIdHash}`;
+  }
+  return input.consentLevel === 'full'
+    ? `discord_guild:${input.guildId}`
+    : `drasil_guild:${guildIdHash}`;
+}
+
 export function buildProductAnalyticsPayload(
   input: ProductAnalyticsCaptureInput
 ): ProductAnalyticsPayload | null {
@@ -164,13 +179,7 @@ export function buildProductAnalyticsPayload(
 
   const guildIdHash = hashIdentifier(input.guildId);
   const userIdHash = input.userId ? hashIdentifier(input.userId) : undefined;
-  const distinctId = input.userId
-    ? input.consentLevel === 'full'
-      ? `discord_user:${input.userId}`
-      : `drasil_user:${userIdHash}`
-    : input.consentLevel === 'full'
-      ? `discord_guild:${input.guildId}`
-      : `drasil_guild:${guildIdHash}`;
+  const distinctId = distinctAnalyticsId(input, guildIdHash, userIdHash);
 
   const properties: Record<string, unknown> = {
     ...sanitizeProperties(input.properties),

@@ -1,15 +1,16 @@
+import { unconfiguredGuildRecord } from '../../testing/guildSetupFixture';
+import { userActionContext } from '../../testing/userActionContext';
+import type { SetupCommand } from './commands';
 import { materializeSetupStoredChange } from './persistence';
 import { createSetupActions, type SetupActions } from './actions';
 import type { SetupDependencies } from './ports';
 import type { ActionContext } from '../context';
 import type { SetupServerRecord } from './settings';
 
-const context: ActionContext = {
-  guildId: 'guild',
-  requestId: 'request',
-  source: 'web',
-  actor: { kind: 'user', userId: 'admin' },
-};
+function resetVerification(reset: 'context' | 'prompt'): SetupCommand {
+  return { kind: 'update_settings', section: 'verification', changes: {}, reset };
+}
+const context: ActionContext = userActionContext({ userId: 'admin', source: 'web' });
 function arrange(): {
   actions: SetupActions;
   server(): SetupServerRecord;
@@ -25,19 +26,9 @@ function arrange(): {
   let confirmed = true;
   let panelCreateCount = 0;
   let server: SetupServerRecord = {
-    guild_id: 'guild',
-    case_role_id: null,
-    admin_channel_id: null,
-    verification_channel_id: null,
-    admin_notification_role_id: null,
-    heuristic_message_threshold: 5,
+    ...unconfiguredGuildRecord(),
     heuristic_message_timeframe_seconds: 10,
-    heuristic_suspicious_keywords: [],
-    created_at: null,
-    updated_at: null,
-    updated_by: null,
     settings: { unrelated_setting: 'preserved' },
-    is_active: true,
   };
   const panels = new Map<string, { action: 'reposted'; messageId: string }>();
   const deps: SetupDependencies = {
@@ -228,23 +219,13 @@ test('verification resets remove only their owned fields', async () => {
       captcha_mode: 'off',
     },
   });
-  await state.actions.execute(context, {
-    kind: 'update_settings',
-    section: 'verification',
-    changes: {},
-    reset: 'context',
-  });
+  await state.actions.execute(context, resetVerification('context'));
   expect(state.server().settings).toEqual({
     unrelated_setting: 'preserved',
     verification_prompt_template: 'prompt',
     captcha_mode: 'off',
   });
-  await state.actions.execute(context, {
-    kind: 'update_settings',
-    section: 'verification',
-    changes: {},
-    reset: 'prompt',
-  });
+  await state.actions.execute(context, resetVerification('prompt'));
   expect(state.server().settings).toEqual({ unrelated_setting: 'preserved', captcha_mode: 'off' });
 });
 test('lockdown allows mutate the fresh selected list and retain other categories', async () => {
@@ -464,12 +445,7 @@ test('retains the staged selector across unrelated report patches and verificati
     section: 'report',
     changes: { report_ai_analyze_text: false },
   });
-  await state.actions.execute(context, {
-    kind: 'update_settings',
-    section: 'verification',
-    changes: {},
-    reset: 'context',
-  });
+  await state.actions.execute(context, resetVerification('context'));
   expect(state.server().settings).toMatchObject({
     report_intake_staged_enabled: true,
     report_ai_analyze_text: false,

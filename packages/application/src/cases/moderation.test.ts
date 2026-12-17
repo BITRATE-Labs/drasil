@@ -1,15 +1,16 @@
+import { userActionContext } from '../../testing/userActionContext';
 import { matchesConfirmation } from '../confirmation';
 import { createCaseActions } from './actions';
 import { caseCommandSchema, type CaseCommand } from './commands';
 import type { CaseDependencies, CasePolicy } from './ports';
 import type { ActionContext } from '../context';
 
-const context: ActionContext = {
+const context: ActionContext = userActionContext({
+  userId: 'moderator-1',
+  source: 'discord_interaction',
   guildId: 'guild-1',
   requestId: 'request-1',
-  source: 'discord_interaction',
-  actor: { kind: 'user', userId: 'moderator-1' },
-};
+});
 interface Fixture {
   readonly deps: CaseDependencies;
   readonly ban: jest.Mock<Promise<boolean>, []>;

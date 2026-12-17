@@ -27,6 +27,7 @@ import {
   RoleQuarantineApplyResult,
   RoleQuarantinePreviewResult,
 } from '../../services/RoleQuarantineService';
+import { enabledLockdown } from '../fakes/caseRoleLockdown';
 
 const event: VerificationEvent = {
   id: 'case-1',
@@ -76,20 +77,7 @@ function lockdownReport(overrides: Partial<CaseRoleLockdownReport> = {}): CaseRo
       coverage: [],
       scope: 'permissions_and_membership',
     },
-    guildId: 'guild-1',
-    checkedAt: new Date(),
-    enabled: true,
-    allowedChannelIds: [],
-    allowedCategoryIds: [],
-    autoAllowedChannelIds: [],
-    issues: [],
-    plannedActions: [],
-    appliedActions: [],
-    failedActions: [],
-    syncedAllowedChannels: [],
-    unsyncedAllowedChannels: [],
-    errorCount: 0,
-    warningCount: 0,
+    ...enabledLockdown(new Date()),
     ...overrides,
   };
 }

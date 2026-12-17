@@ -1,6 +1,10 @@
 import { context, trace } from '@opentelemetry/api';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
-import { BasicTracerProvider, type SpanProcessor } from '@opentelemetry/sdk-trace-base';
+import {
+  BasicTracerProvider,
+  type SpanProcessor,
+  type ReadableSpan,
+} from '@opentelemetry/sdk-trace-base';
 import { setLangfuseTracerProvider } from '@langfuse/tracing';
 
 const METADATA_KEYS = [
@@ -22,6 +26,36 @@ const METADATA_KEYS = [
 ];
 const USAGE_KEYS = ['input', 'input_cached_tokens', 'output', 'output_reasoning_tokens', 'total'];
 
+function receiptMetadata(span: ReadableSpan): Record<string, string | number | boolean> {
+  const metadata: Record<string, string | number | boolean> = {};
+  for (const key of METADATA_KEYS) {
+    const value = span.attributes[`langfuse.observation.metadata.${key}`];
+    if (
+      typeof value === 'string' &&
+      (key === 'response_id' || key === 'request_id'
+        ? /^[A-Za-z0-9_-]{1,200}$/.test(value)
+        : /^[a-z0-9_]{1,64}$/.test(value))
+    )
+      metadata[key] = value;
+    else if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value)))
+      metadata[key] = value;
+  }
+  return metadata;
+}
+
+function receiptUsage(encoded: unknown): Record<string, number> {
+  const usage: Record<string, number> = {};
+  if (typeof encoded !== 'string') return usage;
+  const parsed: unknown = JSON.parse(encoded);
+  if (typeof parsed !== 'object' || parsed === null) return usage;
+  for (const key of USAGE_KEYS) {
+    if (!(key in parsed)) continue;
+    const value: unknown = Reflect.get(parsed, key);
+    if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) usage[key] = value;
+  }
+  return usage;
+}
+
 /** Local receipts omit raw span names, evidence and arbitrary observation attributes. */
 export function initLocalDiagnostics(
   write: (line: string) => void = (line) => console.log(line)
@@ -31,35 +65,8 @@ export function initLocalDiagnostics(
     onEnd: (span) => {
       if (span.attributes['drasil.observation'] !== true) return;
       try {
-        const metadata: Record<string, string | number | boolean> = {};
-        for (const key of METADATA_KEYS) {
-          const value = span.attributes[`langfuse.observation.metadata.${key}`];
-          if (
-            typeof value === 'string' &&
-            (key === 'response_id' || key === 'request_id'
-              ? /^[A-Za-z0-9_-]{1,200}$/.test(value)
-              : /^[a-z0-9_]{1,64}$/.test(value))
-          )
-            metadata[key] = value;
-          else if (
-            typeof value === 'boolean' ||
-            (typeof value === 'number' && Number.isFinite(value))
-          )
-            metadata[key] = value;
-        }
-        const usage: Record<string, number> = {};
-        const encoded = span.attributes['langfuse.observation.usage_details'];
-        if (typeof encoded === 'string') {
-          const parsed: unknown = JSON.parse(encoded);
-          if (typeof parsed === 'object' && parsed !== null) {
-            for (const key of USAGE_KEYS) {
-              if (!(key in parsed)) continue;
-              const value: unknown = Reflect.get(parsed, key);
-              if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0)
-                usage[key] = value;
-            }
-          }
-        }
+        const metadata = receiptMetadata(span);
+        const usage = receiptUsage(span.attributes['langfuse.observation.usage_details']);
         write(
           JSON.stringify({
             event: 'local_observation',

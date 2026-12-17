@@ -25,12 +25,9 @@ export interface WorkspaceActionPresentationInput {
 type ReportClosureResult = Extract<WorkspaceMutationResult, { kind: 'report_closure' }>['result'];
 type ReportOpenResult = Extract<WorkspaceMutationResult, { kind: 'report_open' }>['result'];
 
-export function deriveWorkspaceActionPresentation({
-  localResult,
-  durableRequest,
-  cleanupJob,
-  record,
-}: WorkspaceActionPresentationInput): WorkspaceActionPresentation {
+function observedBanPresentation(
+  durableRequest: ModerationActionRequestSummary | null
+): WorkspaceActionPresentation | null {
   const banStatus = durableRequest?.observedBanResult?.status;
   if (banStatus === 'ban_reviewed_no_current_ban')
     return {
@@ -49,20 +46,13 @@ export function deriveWorkspaceActionPresentation({
       message: 'Member banned. Record and notification updates are pending.',
     };
   if (banStatus === 'banned') return { kind: 'completed', message: 'Member banned.' };
-  const activeStatus =
-    durableRequest?.status ?? (localResult?.kind === 'request' ? localResult.receipt.status : null);
-  if (cleanupJob && (activeStatus === 'queued' || activeStatus === 'processing')) {
-    return {
-      kind: 'pending',
-      message: activeStatus === 'queued' ? 'Request queued.' : 'Request processing.',
-    };
-  }
-  if (cleanupJob && isMessageCleanupFinalizationRetry(cleanupJob))
-    return {
-      kind: 'finalization_retry',
-      message: 'Member banned. Cleanup finished; case finalization needs a retry.',
-    };
-  if (durableRequest) return requestPresentation(durableRequest.status, durableRequest.lastError);
+  return null;
+}
+
+function localActionPresentation(
+  localResult: WorkspaceMutationResult | null,
+  record: CaseDetail | ReportDetail | null
+): WorkspaceActionPresentation {
   if (!localResult) return { kind: 'idle', message: '' };
   switch (localResult.kind) {
     case 'failed':
@@ -81,6 +71,33 @@ export function deriveWorkspaceActionPresentation({
             message: 'Already handled. Refresh the record before continuing.',
           };
   }
+}
+
+export function deriveWorkspaceActionPresentation({
+  localResult,
+  durableRequest,
+  cleanupJob,
+  record,
+}: WorkspaceActionPresentationInput): WorkspaceActionPresentation {
+  const observedBan = observedBanPresentation(durableRequest);
+  if (observedBan) return observedBan;
+
+  const activeStatus =
+    durableRequest?.status ?? (localResult?.kind === 'request' ? localResult.receipt.status : null);
+  if (cleanupJob && (activeStatus === 'queued' || activeStatus === 'processing')) {
+    return {
+      kind: 'pending',
+      message: activeStatus === 'queued' ? 'Request queued.' : 'Request processing.',
+    };
+  }
+  if (cleanupJob && isMessageCleanupFinalizationRetry(cleanupJob))
+    return {
+      kind: 'finalization_retry',
+      message: 'Member banned. Cleanup finished; case finalization needs a retry.',
+    };
+  if (durableRequest) return requestPresentation(durableRequest.status, durableRequest.lastError);
+
+  return localActionPresentation(localResult, record);
 }
 
 const requestPresentation = (

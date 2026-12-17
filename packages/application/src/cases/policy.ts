@@ -23,6 +23,16 @@ type ReasonCommand = Extract<CaseCommand, { reason: string | null }>;
 export type CasePolicyIntent =
   | Pick<ReasonCommand, 'kind' | 'reason'>
   | { readonly kind: Exclude<CaseCommand['kind'], ReasonCommand['kind']> };
+
+function checkEnforcement(
+  enabled: boolean,
+  requiresReason: boolean,
+  reason?: string | null
+): ActionDenialCode | null {
+  if (!enabled) return 'policy_disabled';
+  return requiresReason && !reason ? 'reason_required' : null;
+}
+
 export function evaluateCasePolicy(
   command: CasePolicyIntent,
   policy: CasePolicy
@@ -33,12 +43,18 @@ export function evaluateCasePolicy(
     command.kind === 'ban_case_user' ||
     command.kind === 'ban_case_user_by_id'
   ) {
-    if (!policy.moderatorBanActionEnabled) return 'policy_disabled';
-    if (policy.moderatorBanActionRequiresReason && !reason) return 'reason_required';
+    return checkEnforcement(
+      policy.moderatorBanActionEnabled,
+      policy.moderatorBanActionRequiresReason,
+      reason
+    );
   }
   if (command.kind === 'kick_user' || command.kind === 'kick_case_user') {
-    if (!policy.moderatorKickActionEnabled) return 'policy_disabled';
-    if (policy.moderatorKickActionRequiresReason && !reason) return 'reason_required';
+    return checkEnforcement(
+      policy.moderatorKickActionEnabled,
+      policy.moderatorKickActionRequiresReason,
+      reason
+    );
   }
   if (command.kind === 'open_admin_case' && policy.adminCaseOpenRequiresReason && !reason)
     return 'reason_required';

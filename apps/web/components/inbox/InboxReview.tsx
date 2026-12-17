@@ -82,14 +82,54 @@ function statusLabel(detail: Review) {
   return `${itemLabel(item)} · ${status}`;
 }
 
-function ReviewFacts({ detail, memberLabel }: { detail: Review; memberLabel: string }) {
-  const { item } = detail;
+function reportInReview(detail: Review) {
   const report =
     detail.kind === 'submitted_report'
       ? detail.report
       : detail.kind === 'report_attention'
         ? detail.intake
         : null;
+  return report;
+}
+
+function reviewLinks(detail: Review, prefix: string, embedded: boolean | undefined) {
+  const { item } = detail;
+  const existingCase = detail.kind === 'submitted_report' ? detail.report.latestCaseId : null;
+  const linkedCase = existingCase
+    ? item.links.find((link) => link.url === `${prefix}cases/${encodeURIComponent(existingCase)}`)
+    : null;
+  const supportCase =
+    !embedded && detail.kind === 'support_attention' ? fullRecordLink(detail) : null;
+  const links = item.links.filter((link) => link !== linkedCase && link.url !== supportCase?.url);
+  if (supportCase) links.unshift(supportCase);
+  return { linkedCase, links };
+}
+
+function renderReviewStatus(detail: Review) {
+  return (
+    <span
+      className={styles.status}
+      data-breach={detail.kind === 'support_attention' && detail.subtype === 'quarantine_breach'}
+    >
+      <WorkspaceIcon
+        name={
+          detail.kind === 'observed_alert'
+            ? 'shield'
+            : detail.kind === 'submitted_report'
+              ? 'list'
+              : detail.kind === 'pending_screening'
+                ? 'lock'
+                : 'message'
+        }
+        size={15}
+      />
+      <span>{statusLabel(detail)}</span>
+    </span>
+  );
+}
+function ReviewFacts({ detail, memberLabel }: { detail: Review; memberLabel: string }) {
+  const { item } = detail;
+  const report = reportInReview(detail);
   return (
     <div className={styles.facts}>
       {report && (
@@ -178,14 +218,7 @@ export function InboxReview({
     return `${url.pathname}${url.search}${url.hash}`;
   }
 
-  const existingCase = detail.kind === 'submitted_report' ? detail.report.latestCaseId : null;
-  const linkedCase = existingCase
-    ? item.links.find((link) => link.url === `${prefix}cases/${encodeURIComponent(existingCase)}`)
-    : null;
-  const supportCase =
-    !embedded && detail.kind === 'support_attention' ? fullRecordLink(detail) : null;
-  const links = item.links.filter((link) => link !== linkedCase && link.url !== supportCase?.url);
-  if (supportCase) links.unshift(supportCase);
+  const { linkedCase, links } = reviewLinks(detail, prefix, embedded);
   const decisions =
     linkedCase || actions ? (
       <div className={styles.actionBar}>
@@ -200,74 +233,99 @@ export function InboxReview({
       </div>
     ) : null;
 
-  return (
-    <article className={layout.main}>
-      {!embedded && <BackToInbox guildId={item.guildId} returnHref={returnHref} />}
-      <ReviewHeader
-        guildId={item.guildId}
-        userId={reviewOnly ? null : item.subject.userId}
-        displayLabel={reviewOnly ? 'Report review' : memberLabel}
-        avatarUrl={avatarUrl}
-        event={
-          detail.kind === 'submitted_report' ? (
-            <Timestamp prefix="Report created" value={detail.report.createdAt} />
-          ) : detail.kind === 'observed_alert' ? (
-            <Timestamp prefix="Detected" value={detail.detection.detectedAt} />
-          ) : (
-            <Timestamp prefix="Updated" value={item.updatedAt} />
-          )
-        }
-        facts={<ReviewFacts detail={detail} memberLabel={memberLabel} />}
-        status={
-          <span
-            className={styles.status}
-            data-breach={
-              detail.kind === 'support_attention' && detail.subtype === 'quarantine_breach'
-            }
+  const renderHeader = () => (
+    <ReviewHeader
+      guildId={item.guildId}
+      userId={reviewOnly ? null : item.subject.userId}
+      displayLabel={reviewOnly ? 'Report review' : memberLabel}
+      avatarUrl={avatarUrl}
+      event={
+        detail.kind === 'submitted_report' ? (
+          <Timestamp prefix="Report created" value={detail.report.createdAt} />
+        ) : detail.kind === 'observed_alert' ? (
+          <Timestamp prefix="Detected" value={detail.detection.detectedAt} />
+        ) : (
+          <Timestamp prefix="Updated" value={item.updatedAt} />
+        )
+      }
+      facts={<ReviewFacts detail={detail} memberLabel={memberLabel} />}
+      status={renderReviewStatus(detail)}
+      links={links.map((link) => {
+        const external = link.url.startsWith('https://');
+        return (
+          <a
+            key={link.label + link.url}
+            href={returnLink(link.url)}
+            target={external ? '_blank' : undefined}
+            rel={external ? 'noreferrer' : undefined}
           >
-            <WorkspaceIcon
-              name={
-                detail.kind === 'observed_alert'
-                  ? 'shield'
-                  : detail.kind === 'submitted_report'
-                    ? 'list'
-                    : detail.kind === 'pending_screening'
-                      ? 'lock'
-                      : 'message'
-              }
-              size={15}
-            />
-            <span>{statusLabel(detail)}</span>
-          </span>
-        }
-        links={links.map((link) => {
-          const external = link.url.startsWith('https://');
-          return (
-            <a
-              key={link.label + link.url}
-              href={returnLink(link.url)}
-              target={external ? '_blank' : undefined}
-              rel={external ? 'noreferrer' : undefined}
-            >
-              <WorkspaceIcon name={external ? 'open' : 'list'} size={14} /> {link.label}
-            </a>
-          );
-        })}
-      >
-        {summary && (
-          <p className={styles.summary}>
-            <DiscordText
-              text={summary}
-              guildId={item.guildId}
-              member={
-                item.subject.userId ? { id: item.subject.userId, displayLabel: heading } : undefined
-              }
-            />
+            <WorkspaceIcon name={external ? 'open' : 'list'} size={14} /> {link.label}
+          </a>
+        );
+      })}
+    >
+      {summary && (
+        <p className={styles.summary}>
+          <DiscordText
+            text={summary}
+            guildId={item.guildId}
+            member={
+              item.subject.userId ? { id: item.subject.userId, displayLabel: heading } : undefined
+            }
+          />
+        </p>
+      )}
+    </ReviewHeader>
+  );
+
+  const renderDetection = (detail: Extract<Review, { kind: 'observed_alert' }>) => (
+    <>
+      <section>
+        <h2>
+          <WorkspaceIcon name="shield" size={18} /> Detection
+        </h2>
+        <p>
+          {recordLabel(detail.detection.detectionType)}
+          {detectionSignal(detail.detection.detectionType, detail.detection.confidence) !== null &&
+            ` · ${Math.round(detail.detection.confidence * 100)}% confidence`}
+        </p>
+        {detail.automaticResponse?.action === 'kick' &&
+        detail.automaticResponse.outcome === 'failed' ? (
+          <p>Check Member history for an existing case before creating another.</p>
+        ) : null}
+        {detail.reviewClosure ? (
+          <p>
+            Last review closed by{' '}
+            <PersonLink guildId={item.guildId} userId={detail.reviewClosure.actorId} />,{' '}
+            <Timestamp value={detail.reviewClosure.closedAt} />
           </p>
-        )}
-      </ReviewHeader>
-      <div className={styles.body}>
-        {detail.kind === 'submitted_report' ? (
+        ) : null}
+        <ul>
+          {detail.detection.reasons.map((reason, index) => (
+            <li key={index}>
+              <DetectionReason
+                guildId={item.guildId}
+                type={detail.detection.detectionType}
+                reason={reason}
+              />
+            </li>
+          ))}
+        </ul>
+        {detail.detection.sourceMessageUrl &&
+          !item.links.some((link) => link.url === detail.detection.sourceMessageUrl) && (
+            <a href={detail.detection.sourceMessageUrl} target="_blank" rel="noreferrer">
+              <WorkspaceIcon name="open" size={15} /> Open detection in Discord
+            </a>
+          )}
+      </section>
+      {decisions}
+    </>
+  );
+
+  const renderEvidence = () => {
+    switch (detail.kind) {
+      case 'submitted_report':
+        return (
           <ReportEvidence
             guildId={item.guildId}
             memberId={item.subject.userId}
@@ -278,49 +336,11 @@ export function InboxReview({
             sources={detail.conversationSources}
             actions={decisions}
           />
-        ) : detail.kind === 'observed_alert' ? (
-          <>
-            <section>
-              <h2>
-                <WorkspaceIcon name="shield" size={18} /> Detection
-              </h2>
-              <p>
-                {recordLabel(detail.detection.detectionType)}
-                {detectionSignal(detail.detection.detectionType, detail.detection.confidence) !==
-                  null && ` · ${Math.round(detail.detection.confidence * 100)}% confidence`}
-              </p>
-              {detail.automaticResponse?.action === 'kick' &&
-              detail.automaticResponse.outcome === 'failed' ? (
-                <p>Check Member history for an existing case before creating another.</p>
-              ) : null}
-              {detail.reviewClosure ? (
-                <p>
-                  Last review closed by{' '}
-                  <PersonLink guildId={item.guildId} userId={detail.reviewClosure.actorId} />,{' '}
-                  <Timestamp value={detail.reviewClosure.closedAt} />
-                </p>
-              ) : null}
-              <ul>
-                {detail.detection.reasons.map((reason, index) => (
-                  <li key={index}>
-                    <DetectionReason
-                      guildId={item.guildId}
-                      type={detail.detection.detectionType}
-                      reason={reason}
-                    />
-                  </li>
-                ))}
-              </ul>
-              {detail.detection.sourceMessageUrl &&
-                !item.links.some((link) => link.url === detail.detection.sourceMessageUrl) && (
-                  <a href={detail.detection.sourceMessageUrl} target="_blank" rel="noreferrer">
-                    <WorkspaceIcon name="open" size={15} /> Open detection in Discord
-                  </a>
-                )}
-            </section>
-            {decisions}
-          </>
-        ) : detail.kind === 'report_attention' ? (
+        );
+      case 'observed_alert':
+        return renderDetection(detail);
+      case 'report_attention':
+        return (
           <>
             {intakeStatus !== item.statusLabel && <p>{intakeStatus}</p>}
             <ReportIdentityReview guildId={item.guildId} review={detail.intake.identityReview} />
@@ -335,7 +355,9 @@ export function InboxReview({
               confirmedTargetId={detail.intake.targetUserId}
             />
           </>
-        ) : detail.kind === 'support_attention' ? (
+        );
+      case 'support_attention':
+        return (
           <>
             <Reply reply={detail.reply} guildId={item.guildId} />
             {decisions}
@@ -343,7 +365,9 @@ export function InboxReview({
               <CaseEvidenceReader detail={detail.caseData.detail} report={detail.caseData.report} />
             ) : null}
           </>
-        ) : (
+        );
+      default:
+        return (
           <section>
             <h2>Discord membership screening</h2>
             <dl>
@@ -363,8 +387,14 @@ export function InboxReview({
               </dd>
             </dl>
           </section>
-        )}
-      </div>
+        );
+    }
+  };
+  return (
+    <article className={layout.main}>
+      {!embedded && <BackToInbox guildId={item.guildId} returnHref={returnHref} />}
+      {renderHeader()}
+      <div className={styles.body}>{renderEvidence()}</div>
     </article>
   );
 }

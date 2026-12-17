@@ -1,3 +1,4 @@
+import { userActionContext } from '../../../packages/application/testing/userActionContext';
 import type { ActionContext } from '@drasil/application';
 import {
   CaptchaImageService,
@@ -13,12 +14,11 @@ import {
   type CaptchaChallenge,
 } from '../../repositories/types';
 
-const context: ActionContext = {
-  guildId: 'guild',
-  requestId: 'interaction',
+const context: ActionContext = userActionContext({
+  userId: 'member',
   source: 'discord_interaction',
-  actor: { kind: 'user', userId: 'member' },
-};
+  requestId: 'interaction',
+});
 const reference = { challengeId: 'challenge', generation: 1 };
 function harness(secret: string | undefined) {
   const now = new Date();

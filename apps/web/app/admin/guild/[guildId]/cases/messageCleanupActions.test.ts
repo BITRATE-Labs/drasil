@@ -116,6 +116,28 @@ function databaseClient(respond: (text: string, values: readonly unknown[]) => r
   return { query, release };
 }
 
+function queueExecution(job: typeof readyJob, record = caseRow) {
+  return databaseClient((text) => {
+    if (text.includes('where idempotency_key')) return [];
+    if (text.includes('from verification_events')) return [record];
+    if (text.includes('from message_deletion_jobs')) return [job];
+    if (text.includes('select id::text from moderation_action_requests')) return [];
+    if (text.includes('insert into moderation_action_requests')) {
+      return [{ id: REQUEST_ID, messageDeletionJobId: JOB_ID, status: 'queued' }];
+    }
+    return [];
+  });
+}
+
+function banWithCleanup() {
+  return banCaseUserWithMessageCleanup(
+    'guild-1',
+    CASE_ID,
+    initialInboxActionState,
+    cleanupForm({ mode: 'ban_with_cleanup' })
+  );
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.getCurrentAdminSession.mockResolvedValue({ userId: 'admin-1' });
@@ -274,16 +296,7 @@ describe('messageCleanupActions execution', () => {
 
   it('allows another current Administrator to execute a frozen case preview', async () => {
     mocks.getCurrentAdminSession.mockResolvedValue({ userId: 'admin-2' });
-    databaseClient((text) => {
-      if (text.includes('where idempotency_key')) return [];
-      if (text.includes('from verification_events')) return [caseRow];
-      if (text.includes('from message_deletion_jobs')) return [readyJob];
-      if (text.includes('select id::text from moderation_action_requests')) return [];
-      if (text.includes('insert into moderation_action_requests')) {
-        return [{ id: REQUEST_ID, messageDeletionJobId: JOB_ID, status: 'queued' }];
-      }
-      return [];
-    });
+    queueExecution(readyJob);
 
     const state = await executeCaseMessageCleanup(
       'guild-1',
@@ -310,12 +323,7 @@ describe('messageCleanupActions execution', () => {
       return [];
     });
 
-    const state = await banCaseUserWithMessageCleanup(
-      'guild-1',
-      CASE_ID,
-      initialInboxActionState,
-      cleanupForm({ mode: 'ban_with_cleanup' })
-    );
+    const state = await banWithCleanup();
 
     expect(state).toEqual({
       message: 'Moderator ban actions are disabled for this server.',
@@ -325,70 +333,30 @@ describe('messageCleanupActions execution', () => {
     expect(mocks.connect).toHaveBeenCalled();
   });
 
-  it('allows retrying a ready combined preview after its ban attempt failed', async () => {
-    const failedBanJob = {
-      ...readyJob,
-      ban_status: 'failed',
-      mode: 'ban_with_cleanup',
-    };
-    databaseClient((text) => {
-      if (text.includes('where idempotency_key')) return [];
-      if (text.includes('from verification_events')) return [caseRow];
-      if (text.includes('from message_deletion_jobs')) return [failedBanJob];
-      if (text.includes('select id::text from moderation_action_requests')) return [];
-      if (text.includes('insert into moderation_action_requests')) {
-        return [{ id: REQUEST_ID, messageDeletionJobId: JOB_ID, status: 'queued' }];
-      }
-      return [];
+  const retryCases = [
+    {
+      name: 'allows retrying a ready combined preview after its ban attempt failed',
+      job: { ban_status: 'failed' },
+      banEnabled: true,
+    },
+    {
+      name: 'allows retrying failed finalization after a completed ban and cleanup',
+      job: { ban_status: 'succeeded', case_finalization_status: 'failed', status: 'completed' },
+      banEnabled: false,
+    },
+  ];
+  for (const { name, job, banEnabled } of retryCases) {
+    it(name, async () => {
+      mocks.getServer.mockResolvedValue({ settings: { moderator_ban_action_enabled: banEnabled } });
+      queueExecution({ ...readyJob, mode: 'ban_with_cleanup', ...job });
+      const state = await banWithCleanup();
+      expect(state).toEqual({
+        message: 'Ban and message cleanup queued.',
+        requestId: REQUEST_ID,
+        status: 'queued',
+      });
     });
-
-    const state = await banCaseUserWithMessageCleanup(
-      'guild-1',
-      CASE_ID,
-      initialInboxActionState,
-      cleanupForm({ mode: 'ban_with_cleanup' })
-    );
-
-    expect(state).toEqual({
-      message: 'Ban and message cleanup queued.',
-      requestId: REQUEST_ID,
-      status: 'queued',
-    });
-  });
-
-  it('allows retrying failed finalization after a completed ban and cleanup', async () => {
-    mocks.getServer.mockResolvedValue({ settings: { moderator_ban_action_enabled: false } });
-    const finalizationRetryJob = {
-      ...readyJob,
-      ban_status: 'succeeded',
-      case_finalization_status: 'failed',
-      mode: 'ban_with_cleanup',
-      status: 'completed',
-    };
-    databaseClient((text) => {
-      if (text.includes('where idempotency_key')) return [];
-      if (text.includes('from verification_events')) return [caseRow];
-      if (text.includes('from message_deletion_jobs')) return [finalizationRetryJob];
-      if (text.includes('select id::text from moderation_action_requests')) return [];
-      if (text.includes('insert into moderation_action_requests')) {
-        return [{ id: REQUEST_ID, messageDeletionJobId: JOB_ID, status: 'queued' }];
-      }
-      return [];
-    });
-
-    const state = await banCaseUserWithMessageCleanup(
-      'guild-1',
-      CASE_ID,
-      initialInboxActionState,
-      cleanupForm({ mode: 'ban_with_cleanup' })
-    );
-
-    expect(state).toEqual({
-      message: 'Ban and message cleanup queued.',
-      requestId: REQUEST_ID,
-      status: 'queued',
-    });
-  });
+  }
 
   it('returns an existing completed execute receipt after fresh identity confirmation without rerunning execution eligibility', async () => {
     const { query } = databaseClient((text) => {
@@ -501,12 +469,7 @@ describe('messageCleanupActions execution', () => {
       return [];
     });
 
-    const state = await banCaseUserWithMessageCleanup(
-      'guild-1',
-      CASE_ID,
-      initialInboxActionState,
-      cleanupForm({ mode: 'ban_with_cleanup' })
-    );
+    const state = await banWithCleanup();
 
     expect(state).toEqual({
       message: 'Ban and message cleanup queued.',
@@ -582,28 +545,17 @@ it.each(['', '   ', 'x'.repeat(1001)])(
   }
 );
 it('continues the same completed job after the case ban was committed but finalization failed', async () => {
-  const { query } = databaseClient((text) => {
-    if (text.includes('from verification_events')) return [{ ...caseRow, status: 'banned' }];
-    if (text.includes('from message_deletion_jobs'))
-      return [
-        {
-          ...readyJob,
-          mode: 'ban_with_cleanup',
-          status: 'completed',
-          ban_status: 'succeeded',
-          case_finalization_status: 'failed',
-        },
-      ];
-    if (text.includes('insert into moderation_action_requests'))
-      return [{ id: REQUEST_ID, messageDeletionJobId: JOB_ID, status: 'queued' }];
-    return [];
-  });
-  const result = await banCaseUserWithMessageCleanup(
-    'guild-1',
-    CASE_ID,
-    initialInboxActionState,
-    cleanupForm({ mode: 'ban_with_cleanup' })
+  const { query } = queueExecution(
+    {
+      ...readyJob,
+      mode: 'ban_with_cleanup',
+      status: 'completed',
+      ban_status: 'succeeded',
+      case_finalization_status: 'failed',
+    },
+    { ...caseRow, status: 'banned' }
   );
+  const result = await banWithCleanup();
   expect(result.status).toBe('queued');
   const insert = query.mock.calls.find(([text]) =>
     text.includes('insert into moderation_action_requests')
