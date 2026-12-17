@@ -1,7 +1,7 @@
 import { DiscordApiError } from './discordApi';
 import { mapWithConcurrency } from './mapWithConcurrency';
 import { classifyReadFailure, recordReadDependency } from './readDiagnostics';
-import { withReadRequestContext } from './readRequestContext';
+import { withReadCorrelation, withReadRequestContext } from './readRequestContext';
 import type { AdminSession, DiscordTokenSession } from './session';
 import { createSetupDashboardService } from './setupDashboardService';
 import { verifyWorkspaceIdentity, type WorkspaceAccessResult } from './workspaceAccess';
@@ -77,11 +77,20 @@ async function readServers<T>(
 }
 
 /** Directory positions select candidates only. Every visit still checks live authority. */
-export async function loadAuthorizedInboxes<T>(
+export function loadAuthorizedInboxes<T>(
   session: AdminSession,
   token: DiscordTokenSession,
   read: (guildId: string) => Promise<T>,
   start = 0
+): Promise<AuthorizedInboxes<T>> {
+  return withReadCorrelation(() => loadPage(session, token, read, start));
+}
+
+async function loadPage<T>(
+  session: AdminSession,
+  token: DiscordTokenSession,
+  read: (guildId: string) => Promise<T>,
+  start: number
 ): Promise<AuthorizedInboxes<T>> {
   const deadline = inboxDeadline();
   const { signal, waitFor } = deadline;

@@ -85,6 +85,15 @@ export function ReviewQueue({
   const next = !showWaiting && rows[0];
   return (
     <TimestampClock>
+      {unavailable > 0 && (
+        <p role="alert" className={styles.notice}>
+          {unavailable} {unavailable === 1 ? 'server is' : 'servers are'} unavailable.{' '}
+          {nextStart !== undefined
+            ? 'Moving to the next group skips unavailable servers. '
+            : servers.length > 0 && 'Only checked servers are shown. '}
+          <a href={href}>{paged ? 'Retry this group' : 'Try again'}</a>
+        </p>
+      )}
       {paged && (
         <nav className={styles.pages} aria-label="Server groups">
           <span>Reviews are ranked within this group of servers.</span>
@@ -93,13 +102,6 @@ export function ReviewQueue({
         </nav>
       )}
       {later[0]?.timestamp && <DueNotice deadline={later[0].timestamp} href={href} />}
-      {unavailable > 0 && (
-        <p role="alert" className={styles.notice}>
-          {unavailable} {unavailable === 1 ? 'server is' : 'servers are'} unavailable.{' '}
-          {servers.length > 0 && 'Only checked servers are shown. '}
-          <a href={href}>Try again</a>
-        </p>
-      )}
       {servers.length === 0 ? (
         unavailable === 0 && (
           <p className={styles.notice}>

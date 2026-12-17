@@ -110,6 +110,48 @@ it('counts failed checks and failed data reads without exposing their servers or
   expect(read).not.toHaveBeenCalledWith(first);
 });
 
+it('correlates identity, directory and server reads without sharing recovery budgets or requests', async () => {
+  const log = vi.spyOn(console, 'info').mockImplementation(() => {});
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      Response.json([first, second].map((id) => ({ id, name: 'Server', permissions: '32' })))
+    )
+  );
+  const identities: string[] = [];
+  state.identity.mockImplementation(async () => {
+    identities.push(currentReadRequestContext()!.correlationId);
+    return { id: session.userId };
+  });
+  state.directory.mockImplementation(async (token: string, signal: AbortSignal) =>
+    (await fetchDiscordGuilds(token, signal)).map((guild) => candidate(guild.id))
+  );
+  const read = async () => {
+    const context = currentReadRequestContext()!;
+    return { id: context.correlationId, budget: context.startReadRecovery };
+  };
+  try {
+    const pages = await Promise.all([
+      loadAuthorizedInboxes(session, token, read),
+      loadAuthorizedInboxes(session, token, read),
+    ]);
+    expect(new Set(identities).size).toBe(2);
+    const directoryIds = log.mock.calls.map(([line]) => JSON.parse(line).correlationId);
+    expect(new Set(directoryIds)).toEqual(new Set(identities));
+    for (const [index, page] of pages.entries()) {
+      if (page.kind !== 'ready') throw new Error('Expected an inbox');
+      expect(page.servers.map(({ data }) => data.id)).toEqual([
+        identities[index],
+        identities[index],
+      ]);
+      expect(page.servers[0].data.budget).not.toBe(page.servers[1].data.budget);
+    }
+  } finally {
+    vi.unstubAllGlobals();
+    log.mockRestore();
+  }
+});
+
 it('records the failing read boundary without logging server or database details', async () => {
   const log = vi.spyOn(console, 'info').mockImplementation(() => {});
   try {

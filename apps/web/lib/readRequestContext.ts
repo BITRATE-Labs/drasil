@@ -28,6 +28,12 @@ export interface ReadRequestContext extends ReadRecoveryBudget {
 }
 
 const contexts = new AsyncLocalStorage<ReadRequestContext>();
+const correlations = new AsyncLocalStorage<string>();
+
+/** Group independent reads for diagnostics without sharing their recovery budgets. */
+export function withReadCorrelation<T>(work: () => Promise<T>): Promise<T> {
+  return correlations.run(randomUUID(), work);
+}
 
 export function currentReadRequestContext(): ReadRequestContext | undefined {
   return contexts.getStore();
@@ -40,7 +46,7 @@ export function withReadRequestContext<T>(
   return contexts.run(
     Object.freeze({
       ...createReadRecoveryBudget(options.now),
-      correlationId: randomUUID(),
+      correlationId: correlations.getStore() ?? randomUUID(),
       operation: options.operation,
       signal: options.signal ?? currentReadRequestContext()?.signal,
     }),

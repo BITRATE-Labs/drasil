@@ -168,6 +168,8 @@ test('a large directory can continue to the last server and return from its case
   try {
     await page.goto(inbox);
     await expect(page.locator(`a[href*="${harborCase}"]`)).toHaveCount(0);
+    const retry = page.getByRole('alert').getByRole('link', { name: 'Retry this group' });
+    await expect(retry).toHaveAttribute('href', inbox);
     await page.getByRole('link', { name: 'Next servers' }).click();
     await expect(page).toHaveURL(inbox + '?start=12');
     await expect(next(page)).toHaveAttribute('href', new RegExp(harborCase));
