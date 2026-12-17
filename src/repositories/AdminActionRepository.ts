@@ -1,7 +1,7 @@
 import { injectable, inject } from 'inversify';
 import { Prisma, PrismaClient, admin_action_type, verification_status } from '../db/prisma';
 import { TYPES } from '../di/symbols';
-import { RepositoryError } from './BaseRepository';
+import { handleRepositoryError } from './repositoryErrors';
 import { AdminAction, AdminActionCreate } from './types'; // Use local types
 
 export interface IAdminActionRepository {
@@ -23,24 +23,6 @@ export interface IAdminActionRepository {
 export class AdminActionRepository implements IAdminActionRepository {
   constructor(@inject(TYPES.PrismaClient) private prisma: PrismaClient) {}
 
-  /**
-   * Handle errors from Prisma operations
-   */
-  private handleError(error: unknown, operation: string): never {
-    console.error(`Repository error during ${operation}:`, error);
-
-    if (error instanceof Prisma.PrismaClientKnownRequestError) {
-      throw new RepositoryError(
-        `Database error during ${operation}: ${error.message} (Code: ${error.code})`,
-        error
-      );
-    } else if (error instanceof Error) {
-      throw new RepositoryError(`Unexpected error during ${operation}: ${error.message}`, error);
-    } else {
-      throw new RepositoryError(`Unknown error during ${operation}`, error);
-    }
-  }
-
   async findByUserAndServer(
     userId: string,
     serverId: string,
@@ -59,7 +41,7 @@ export class AdminActionRepository implements IAdminActionRepository {
       // findMany always returns an array, which is truthy. The `|| []` is unnecessary.
       return actions as AdminAction[];
     } catch (error) {
-      this.handleError(error, 'findByUserAndServer');
+      handleRepositoryError(error, 'findByUserAndServer');
     }
   }
 
@@ -77,7 +59,7 @@ export class AdminActionRepository implements IAdminActionRepository {
       // findMany always returns an array, which is truthy. The `|| []` is unnecessary.
       return actions as AdminAction[];
     } catch (error) {
-      this.handleError(error, 'findByAdmin');
+      handleRepositoryError(error, 'findByAdmin');
     }
   }
 
@@ -90,7 +72,7 @@ export class AdminActionRepository implements IAdminActionRepository {
       // findMany always returns an array, which is truthy. The `|| []` is unnecessary.
       return actions as AdminAction[];
     } catch (error) {
-      this.handleError(error, 'findByVerificationEvent');
+      handleRepositoryError(error, 'findByVerificationEvent');
     }
   }
 
@@ -146,7 +128,7 @@ export class AdminActionRepository implements IAdminActionRepository {
 
       return createdAction as AdminAction; // Cast needed if type differs
     } catch (error) {
-      this.handleError(error, 'createAction');
+      handleRepositoryError(error, 'createAction');
     }
   }
 

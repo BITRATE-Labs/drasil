@@ -59,6 +59,26 @@ export function fullRecordLink(detail: WorkspaceItemDetail): ModerationInboxLink
   }
 }
 
+function parseViewTiming(
+  freshness: string | null,
+  sort: string | null,
+  defaults: ModerationInboxViewControls
+) {
+  return {
+    freshness:
+      freshness === 'all' ||
+      freshness === 'stale' ||
+      freshness === 'fresh' ||
+      freshness === 'attention'
+        ? freshness
+        : defaults.freshness,
+    sortMode:
+      sort === 'priority' || sort === 'newest' || sort === 'oldest' || sort === 'stale'
+        ? sort
+        : defaults.sortMode,
+  };
+}
+
 export function parseInboxLocation(params: URLSearchParams): InboxLocation {
   const preset =
     moderationInboxSavedViews.find((view) => view.id === params.get('view')) ??
@@ -75,17 +95,9 @@ export function parseInboxLocation(params: URLSearchParams): InboxLocation {
     start: unified && starts.length === 1 ? parseInboxStart(starts[0]) : undefined,
     controls: {
       kind: kind === 'all' ? kind : parsedKind.success ? parsedKind.data : preset.controls.kind,
-      freshness:
-        freshness === 'all' ||
-        freshness === 'stale' ||
-        freshness === 'fresh' ||
-        freshness === 'attention'
-          ? freshness
-          : preset.controls.freshness,
-      sortMode:
-        sort === 'priority' || sort === 'newest' || sort === 'oldest' || sort === 'stale'
-          ? sort
-          : preset.controls.sortMode,
+
+      ...parseViewTiming(freshness, sort, preset.controls),
+
       searchQuery: params.get('q') ?? preset.controls.searchQuery,
     },
     selectedItemId,

@@ -4,19 +4,13 @@ import { createWebAuthority } from '../../application/adapters/authority';
 import { it, expect, vi } from 'vitest';
 import { createMcpAudit } from '../audit';
 import { createMcpReadTools } from './reads';
-import { createMcpQueries, querySchema, type McpQueryDependencies } from '../queries';
-import { accessFixture, guildId, principal } from '../queryTestFixtures';
+import { querySchema, type McpQueryDependencies } from '../queries';
+import { accessFixture, guildId, principal, repositoryQueries } from '../queryTestFixtures';
 it('audits final denied and successful query outcomes without changing authorized quota subjects', async () => {
   const { access, grant } = accessFixture();
   grant.selection = { mode: 'selected', guildIds: [guildId] };
   const read = vi.fn(async () => []);
-  const queries = createMcpQueries({
-    access,
-    repository: { read },
-    cursorSecret: 'test-cursor-secret-at-least-32-characters',
-    authorizeDiscordContent: async () => ({ kind: 'denied', reason: 'permission_denied' }),
-    messages: async () => [],
-  });
+  const queries = repositoryQueries(access, { read });
   const lines: string[] = [];
   const limit = vi.fn(async () => ({ kind: 'allowed' as const }));
   const cases = createMcpReadTools(
@@ -59,19 +53,13 @@ it('audits final denied and successful query outcomes without changing authorize
 });
 it('advertises strict named object schemas and binds the trusted principal to read handlers', async () => {
   const { access } = accessFixture();
-  const queries = createMcpQueries({
-    access,
-    repository: {
-      read: async (binding) => [
-        {
-          key: { id: 'case', timestamp: null },
-          value: { id: 'case', userId: binding.facts.userId },
-        },
-      ],
-    },
-    cursorSecret: 'test-cursor-secret-at-least-32-characters',
-    authorizeDiscordContent: async () => ({ kind: 'denied', reason: 'permission_denied' }),
-    messages: async () => [],
+  const queries = repositoryQueries(access, {
+    read: async (binding) => [
+      {
+        key: { id: 'case', timestamp: null },
+        value: { id: 'case', userId: binding.facts.userId },
+      },
+    ],
   });
   const tools = createMcpReadTools(queries);
   expect(tools.map((tool) => tool.toolName)).toEqual(
@@ -122,15 +110,9 @@ it('concurrent_read_failure_identifies_its_dependency', async () => {
       },
     });
     function tool(access: typeof allowedAccess, repository: McpQueryDependencies['repository']) {
-      return createMcpReadTools(
-        createMcpQueries({
-          access,
-          repository,
-          cursorSecret: 'test-cursor-secret-at-least-32-characters',
-          authorizeDiscordContent: async () => ({ kind: 'denied', reason: 'permission_denied' }),
-          messages: async () => [],
-        })
-      ).find((entry) => entry.id === 'list_cases')!;
+      return createMcpReadTools(repositoryQueries(access, repository)).find(
+        (entry) => entry.id === 'list_cases'
+      )!;
     }
     const provider = tool(providerAccess, { read: async () => [] });
     const database = tool(allowedAccess, {
@@ -243,16 +225,10 @@ it('preserves swallowed grant and authority failures when an observer throws', a
 it('preserves query results when the diagnostic sink throws', async () => {
   const { access } = accessFixture();
   const tool = createMcpReadTools(
-    createMcpQueries({
-      access,
-      repository: {
-        read: async () => {
-          throw Object.assign(new Error('SQL_SENTINEL'), { code: '08006' });
-        },
+    repositoryQueries(access, {
+      read: async () => {
+        throw Object.assign(new Error('SQL_SENTINEL'), { code: '08006' });
       },
-      cursorSecret: 'test-cursor-secret-at-least-32-characters',
-      authorizeDiscordContent: async () => ({ kind: 'denied', reason: 'permission_denied' }),
-      messages: async () => [],
     })
   ).find((entry) => entry.id === 'list_cases')!;
   const log = vi.spyOn(console, 'info').mockImplementation(() => {

@@ -15,6 +15,18 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
+async function authorizedMessageQueries() {
+  const { access } = accessFixture();
+  const binding = await access.authorizeRead(principal, { kind: 'cases', guildId });
+  return createMcpQueries({
+    access,
+    repository: createPostgresQueryRepository(),
+    cursorSecret: 'test-cursor-secret-at-least-32-characters',
+    authorizeDiscordContent: async () => binding,
+    messages: readDiscordMessages,
+  });
+}
+
 it('uses narrow fresh Discord paths, no caller URL, and keeps credentials out of content', async () => {
   vi.stubEnv('DRASIL_WEB_BOT_TOKEN', 'test-bot-token');
   vi.stubEnv('DISCORD_API_BASE_URL', 'https://discord.test/api/v10');
@@ -60,15 +72,7 @@ it('uses narrow fresh Discord paths, no caller URL, and keeps credentials out of
   await expect(fetchBotMessagePage('https://external.example', 25, null)).rejects.toThrow(
     'Invalid Discord ID'
   );
-  const { access } = accessFixture();
-  const binding = await access.authorizeRead(principal, { kind: 'cases', guildId });
-  const queries = createMcpQueries({
-    access,
-    repository: createPostgresQueryRepository(),
-    cursorSecret: 'test-cursor-secret-at-least-32-characters',
-    authorizeDiscordContent: async () => binding,
-    messages: readDiscordMessages,
-  });
+  const queries = await authorizedMessageQueries();
   const seen = [];
   let cursor: string | undefined;
   do {
@@ -96,15 +100,7 @@ it('uses narrow fresh Discord paths, no caller URL, and keeps credentials out of
   expect(fetched.every((path) => path.startsWith('/api/v10/channels/' + channelId))).toBe(true);
 });
 it('denies raw reads when messages disappear after visibility or a response belongs to another channel', async () => {
-  const { access } = accessFixture();
-  const binding = await access.authorizeRead(principal, { kind: 'cases', guildId });
-  const queries = createMcpQueries({
-    access,
-    repository: createPostgresQueryRepository(),
-    cursorSecret: 'test-cursor-secret-at-least-32-characters',
-    authorizeDiscordContent: async () => binding,
-    messages: readDiscordMessages,
-  });
+  const queries = await authorizedMessageQueries();
   vi.stubEnv('DRASIL_WEB_BOT_TOKEN', 'test-bot-token');
   vi.stubGlobal('fetch', async () => new Response('sensitive provider error', { status: 403 }));
   expect(

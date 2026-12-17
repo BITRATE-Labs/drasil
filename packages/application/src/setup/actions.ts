@@ -115,6 +115,32 @@ function resetFields(command: SetupCommand): SetupResetFields {
   return undefined;
 }
 
+function updatedAllowlist(
+  command: Extract<SetupCommand, { targetKind: unknown }>,
+  current: SetupConfigurationState | null
+): Record<
+  'case_role_lockdown_allowed_channel_ids' | 'case_role_lockdown_allowed_category_ids',
+  string[]
+> {
+  const key =
+    command.targetKind === 'channel'
+      ? 'case_role_lockdown_allowed_channel_ids'
+      : 'case_role_lockdown_allowed_category_ids';
+  const ids = new Set(current?.settings[key] ?? []);
+  if (command.kind === 'lockdown_allow_add') {
+    ids.add(command.targetId);
+  } else {
+    ids.delete(command.targetId);
+  }
+  return {
+    case_role_lockdown_allowed_channel_ids:
+      current?.settings.case_role_lockdown_allowed_channel_ids ?? [],
+    case_role_lockdown_allowed_category_ids:
+      current?.settings.case_role_lockdown_allowed_category_ids ?? [],
+    [key]: [...ids],
+  };
+}
+
 async function run(
   deps: SetupDependencies,
   context: ActionContext,
@@ -161,26 +187,10 @@ async function run(
       };
     case 'lockdown_allow_add':
     case 'lockdown_allow_remove': {
-      const key =
-        command.targetKind === 'channel'
-          ? 'case_role_lockdown_allowed_channel_ids'
-          : 'case_role_lockdown_allowed_category_ids';
-      const ids = new Set(current?.settings[key] ?? []);
-      if (command.kind === 'lockdown_allow_add') {
-        ids.add(command.targetId);
-      } else {
-        ids.delete(command.targetId);
-      }
       return {
         kind: command.kind,
         server: await deps.configuration.save(context, {
-          settings: {
-            case_role_lockdown_allowed_channel_ids:
-              current?.settings.case_role_lockdown_allowed_channel_ids ?? [],
-            case_role_lockdown_allowed_category_ids:
-              current?.settings.case_role_lockdown_allowed_category_ids ?? [],
-            [key]: [...ids],
-          },
+          settings: updatedAllowlist(command, current),
         }),
       };
     }

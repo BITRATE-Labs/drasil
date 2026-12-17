@@ -108,8 +108,9 @@ export async function executeRestrictionPlan(
       };
     }
   };
+
   // Recovery is observation only, including takeover with expired approval.
-  if (attempted()) {
+  const recover = async (): Promise<RestrictionApplyResult> => {
     for (const receipt of progress.receipts) {
       if (receipt.state !== 'started' && receipt.state !== 'unknown') continue;
       const effect = plan.effects[receipt.effectIndex];
@@ -126,42 +127,30 @@ export async function executeRestrictionPlan(
         return finish('fence_lost');
     }
     return finish('interrupted');
-  }
-  if (Date.parse(plan.expiresAt) <= deps.now().getTime()) return finish('expired');
-  const audit = await deps.auditStore.load(plan.auditRequestId, context.guildId);
-  if (!audit || audit.revision !== plan.auditRevision) return finish('stale_state');
-  const fixes = audit.fixes.filter((f) => plan.selectedFixIds.includes(f.id));
-  if (
-    fixes.length !== plan.selectedFixIds.length ||
-    fixes.some((f) => !f.selectable || f.kind === 'manual') ||
-    JSON.stringify(
-      normalizeRestrictionEffects(
-        plan.selectedFixIds.flatMap((id) => audit.fixes.find((f) => f.id === id)?.effects ?? [])
-      )
-    ) !== JSON.stringify(plan.effects) ||
-    audit.expiresAt !== plan.expiresAt
-  )
-    return finish('stale_state');
-  let expected = audit.facts;
-  if (restrictionMaterialFingerprint(expected, plan.effects) !== plan.materialStateFingerprint)
-    return finish('stale_state');
-  for (let index = 0; index < plan.effects.length; index++) {
-    if (!(await restrictionAuthorized(context, deps.authority))) return finish('authority_lost');
-    if (Date.parse(plan.expiresAt) <= deps.now().getTime()) return finish('expired');
-    let fresh;
-    try {
-      fresh = await deps.readFresh(context.guildId, fixes);
-    } catch {
-      return finish('precondition_changed');
-    }
+  };
+
+  const selectedFixes = (audit: RestrictionAudit): RestrictionAudit['fixes'] | null => {
+    const fixes = audit.fixes.filter((f) => plan.selectedFixIds.includes(f.id));
     if (
-      restrictionMaterialFingerprint(fresh, plan.effects) !==
-      restrictionMaterialFingerprint(expected, plan.effects)
+      fixes.length !== plan.selectedFixIds.length ||
+      fixes.some((f) => !f.selectable || f.kind === 'manual') ||
+      JSON.stringify(
+        normalizeRestrictionEffects(
+          plan.selectedFixIds.flatMap((id) => audit.fixes.find((f) => f.id === id)?.effects ?? [])
+        )
+      ) !== JSON.stringify(plan.effects) ||
+      audit.expiresAt !== plan.expiresAt
     )
-      return finish('stale_state');
-    if (Date.parse(plan.expiresAt) <= deps.now().getTime()) return finish('expired');
-    if (!(await restrictionAuthorized(context, deps.authority))) return finish('authority_lost');
-    if (!(await save(index, 'started', null, null))) return finish('fence_lost');
+      return null;
+    if (restrictionMaterialFingerprint(audit.facts, plan.effects) !== plan.materialStateFingerprint)
+      return null;
+    return fixes;
+  };
+
+  const applyEffect = async (
+    index: number
+  ): Promise<RestrictionApplyResult['stopReason'] | null> => {
+    if (!(await save(index, 'started', null, null))) return 'fence_lost';
     let failure: unknown;
     try {
       await deps.write(plan.effects[index]);
@@ -176,13 +165,54 @@ export async function executeRestrictionPlan(
           ? 'failed'
           : 'unknown';
     if (!(await save(index, state, observation, failure ? 'write_error' : null)))
-      return finish('fence_lost');
-    if (state !== 'applied') return finish(state === 'failed' ? 'write_failed' : 'unknown_outcome');
+      return 'fence_lost';
+    if (state !== 'applied') return state === 'failed' ? 'write_failed' : 'unknown_outcome';
     if (failure)
-      return finish(
-        failure instanceof RestrictionWriteRejected ? 'write_failed' : 'unknown_outcome'
-      );
-    expected = restrictionFactsAfter(expected, plan.effects[index]);
-  }
-  return finish('completed');
+      return failure instanceof RestrictionWriteRejected ? 'write_failed' : 'unknown_outcome';
+
+    return null;
+  };
+
+  const applySelectedEffects = async (
+    audit: RestrictionAudit,
+    fixes: NonNullable<ReturnType<typeof selectedFixes>>
+  ): Promise<RestrictionApplyResult> => {
+    let expected = audit.facts;
+    for (let index = 0; index < plan.effects.length; index++) {
+      if (!(await restrictionAuthorized(context, deps.authority))) return finish('authority_lost');
+      if (Date.parse(plan.expiresAt) <= deps.now().getTime()) return finish('expired');
+      let fresh;
+      try {
+        fresh = await deps.readFresh(context.guildId, fixes);
+      } catch {
+        return finish('precondition_changed');
+      }
+      if (
+        restrictionMaterialFingerprint(fresh, plan.effects) !==
+        restrictionMaterialFingerprint(expected, plan.effects)
+      )
+        return finish('stale_state');
+      if (Date.parse(plan.expiresAt) <= deps.now().getTime()) return finish('expired');
+      if (!(await restrictionAuthorized(context, deps.authority))) return finish('authority_lost');
+
+      const stop = await applyEffect(index);
+      if (stop) return finish(stop);
+
+      expected = restrictionFactsAfter(expected, plan.effects[index]);
+    }
+    return finish('completed');
+  };
+
+  const executeSelected = async (): Promise<RestrictionApplyResult> => {
+    if (Date.parse(plan.expiresAt) <= deps.now().getTime()) return finish('expired');
+    const audit = await deps.auditStore.load(plan.auditRequestId, context.guildId);
+    if (!audit || audit.revision !== plan.auditRevision) return finish('stale_state');
+
+    const fixes = selectedFixes(audit);
+    if (!fixes) return finish('stale_state');
+
+    return applySelectedEffects(audit, fixes);
+  };
+
+  return attempted() ? recover() : executeSelected();
 }

@@ -33,3 +33,11 @@ export function meetsConfidenceLevel(confidence: number, level: ConfidenceLevel)
       return false;
   }
 }
+
+export function clampConfidence(value: unknown, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return fallback;
+  }
+
+  return Math.min(Math.max(value, 0), 1);
+}

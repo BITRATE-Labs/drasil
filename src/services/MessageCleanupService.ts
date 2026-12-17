@@ -292,6 +292,28 @@ export class MessageCleanupService {
     }
   }
 
+  private collectSearchPage(
+    groups: NonNullable<GuildMessageSearchResponse['messages']>,
+    found: Map<string, MessageDeletionItemCreate>,
+    job: MessageDeletionJob,
+    start: Date,
+    end: Date,
+    previewedAt: Date
+  ): void {
+    for (const message of groups.flat()) {
+      const createdAt = new Date(message.timestamp);
+      if (
+        message.author.id === job.user_id &&
+        createdAt >= start &&
+        createdAt <= end &&
+        !found.has(message.id)
+      ) {
+        found.set(message.id, this.searchItem(message, previewedAt));
+        if (found.size === PREVIEW_LIMIT) break;
+      }
+    }
+  }
+
   private async search(
     job: MessageDeletionJob,
     start: Date,
@@ -324,22 +346,7 @@ export class MessageCleanupService {
       total = Math.max(total, response.total_results ?? 0);
       indexing ||= response.doing_deep_historical_index === true;
       const groups = response.messages ?? [];
-      for (const message of groups.flat()) {
-        const createdAt = new Date(message.timestamp);
-        if (
-          message.author.id === job.user_id &&
-          createdAt >= start &&
-          createdAt <= end &&
-          !found.has(message.id)
-        ) {
-          found.set(message.id, this.searchItem(message, previewedAt));
-          if (found.size === PREVIEW_LIMIT) break;
-        }
-      }
-      if (groups.length === 0) {
-        reachedEnd = true;
-        break;
-      }
+      this.collectSearchPage(groups, found, job, start, end, previewedAt);
       if (groups.length < SEARCH_PAGE_SIZE) {
         reachedEnd = true;
         break;

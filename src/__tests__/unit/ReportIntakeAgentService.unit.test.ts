@@ -1,165 +1,28 @@
-import type { ReportAnalysisOutcome, ReportIdentityExtraction } from '@drasil/application';
-import { Client, Collection } from 'discord.js';
+import { Collection, type Message } from 'discord.js';
 import { buildReportEvidenceBatch } from '../../utils/reportIntakeEvidence';
-import { ReportCandidateService } from '../../services/ReportCandidateService';
-import type { IReportIntakeService } from '../../services/ReportIntakeService';
-import type { IThreadManager } from '../../services/ThreadManager';
+
 import { createTracingRecorder } from '../fakes/recordingTracing';
 import { withObservation } from '../../observability/langfuse';
-import { GuildMember, Message, User } from 'discord.js';
-import { IConfigService } from '../../config/ConfigService';
-import {
-  InMemoryReportIntakeRepository,
-  InMemoryServerMemberRepository,
-  InMemoryServerRepository,
-  InMemoryUserRepository,
-} from '../fakes/inMemoryRepositories';
+
 import { ReportIntakeEvidenceKind, ReportIntakeStatus } from '../../repositories/types';
-import { IGPTService, ReportIntakeEvidenceExtraction } from '../../services/GPTService';
-import { IReportCandidateService, ReportCandidate } from '../../services/ReportCandidateService';
-import { ReportIntakeAgentService } from '../../services/ReportIntakeAgentService';
-import { ReportIntakeService } from '../../services/ReportIntakeService';
 
-const buildReporter = (): GuildMember =>
-  ({
-    id: 'reporter-1',
-    joinedAt: new Date('2025-01-01T00:00:00.000Z'),
-    guild: { id: 'guild-1' },
-    user: {
-      id: 'reporter-1',
-      username: 'reporter',
-      createdAt: new Date('2020-01-01T00:00:00.000Z'),
-    } as User,
-  }) as unknown as GuildMember;
+import { buildReporter, buildPrompt } from '../fakes/reportIntakeMessages';
+import { buildServices, stagedFixture, buildMessage } from './reportIntakeAgentTestHarness';
 
-const buildCandidate = (discordUserId = 'user-1'): ReportCandidate => ({
-  candidateId: `guild-1:${discordUserId}`,
-  discordUserId,
-  serverId: 'guild-1',
-  username: `target-${discordUserId}`,
-  globalName: null,
-  displayName: `Target ${discordUserId}`,
-  nickname: null,
-  avatarUrl: null,
-  matchReasons: ['intake evidence: explicit Discord ID or mention'],
-  confidence: 0.95,
-  ambiguityNotes: [],
-  platformBackedEvidence: ['intake evidence: explicit Discord ID or mention'],
-  confirmationRequired: false,
-});
-
-const buildPrompt = (id = 'prompt-1') => ({ id, edit: jest.fn().mockResolvedValue(undefined) });
-
-const buildMessage = (overrides: Record<string, unknown> = {}): Message =>
-  ({
-    id: 'message-1',
-    content: '',
-    channelId: 'thread-1',
-    guild: { id: 'guild-1' },
-    channel: {
-      id: 'thread-1',
-      isThread: jest.fn().mockReturnValue(true),
-      send: jest.fn().mockResolvedValue(buildPrompt()),
-    },
-    author: { id: 'reporter-1', bot: false },
-    attachments: {
-      map: jest.fn((callback: any) => [
-        callback({
-          id: 'attachment-1',
-          name: 'screenshot.png',
-          url: 'https://cdn.discordapp.com/screenshot.png',
-          proxyURL: 'https://media.discordapp.net/screenshot.png',
-          contentType: 'image/png',
-          size: 1234,
-        }),
-      ]),
-    },
-    ...overrides,
-  }) as unknown as Message;
-
+function openThread(intakeService: ReturnType<typeof buildServices>['intakeService']) {
+  return intakeService.openIntakeFromThread({
+    serverId: 'guild-1',
+    reporter: buildReporter(),
+    threadId: 'thread-1',
+    channelId: 'channel-1',
+  });
+}
 describe('ReportIntakeAgentService', () => {
-  function buildServices() {
-    const reportIntakeRepository = new InMemoryReportIntakeRepository();
-    const serverRepository = new InMemoryServerRepository();
-    const userRepository = new InMemoryUserRepository();
-    const serverMemberRepository = new InMemoryServerMemberRepository();
-    const configService = {
-      getServerConfig: jest.fn().mockResolvedValue({
-        settings: {
-          report_ai_triage_enabled: true,
-          report_ai_analyze_text: true,
-          report_ai_analyze_images: true,
-        },
-      }),
-    } as unknown as IConfigService;
-    const candidateService: jest.Mocked<IReportCandidateService> = {
-      resolveIdentity: jest.fn(),
-      extractCandidateSignals: jest.fn().mockReturnValue({
-        mentions: [],
-        explicitUserIds: ['user-1'],
-        messageLinks: [],
-      }),
-      resolvePlatformBackedCandidates: jest.fn().mockResolvedValue([]),
-      resolveCandidatesFromSignals: jest.fn().mockResolvedValue([buildCandidate()]),
-      searchMembersByName: jest.fn().mockResolvedValue([]),
-    };
-    const extraction: ReportIntakeEvidenceExtraction = {
-      visibleNames: [],
-      visibleUsernames: [],
-      visibleUserIds: ['user-1'],
-      visibleMessageLinks: [],
-      quotedMessageText: [],
-      platformHints: [],
-      abuseSignals: ['screenshot shows suspicious contact request'],
-      uncertainty: [],
-      confidence: 0.88,
-      analyzedImageCount: 1,
-      model: 'gpt-test',
-      promptVersion: 'report-intake-extraction-v1',
-      isFallback: false,
-    };
-    const gptService: jest.Mocked<Pick<IGPTService, 'extractReportIntakeEvidence'>> = {
-      extractReportIntakeEvidence: jest.fn().mockResolvedValue(extraction),
-    };
-    const intakeService = new ReportIntakeService(
-      reportIntakeRepository,
-      serverRepository,
-      userRepository,
-      serverMemberRepository,
-      configService,
-      candidateService,
-      {
-        retireReportConfirmationPrompts: jest.fn().mockResolvedValue(undefined),
-      } as unknown as IThreadManager
-    );
-    const agentService = new ReportIntakeAgentService(
-      reportIntakeRepository,
-      configService,
-      candidateService,
-      intakeService,
-      gptService as unknown as IGPTService
-    );
-
-    return {
-      agentService,
-      intakeService,
-      reportIntakeRepository,
-      candidateService,
-      gptService,
-      configService,
-    };
-  }
-
   it('does not run a legacy timer after staged intake is enabled', async () => {
     jest.useFakeTimers();
     try {
       const { agentService, intakeService, gptService, configService } = buildServices();
-      await intakeService.openIntakeFromThread({
-        serverId: 'guild-1',
-        reporter: buildReporter(),
-        threadId: 'thread-1',
-        channelId: 'channel-1',
-      });
+      await openThread(intakeService);
       const message = buildMessage();
       await intakeService.handleThreadMessage(message);
       agentService.scheduleAnalysisForThreadMessage(message);
@@ -204,12 +67,7 @@ describe('ReportIntakeAgentService', () => {
   it('analyzes screenshot-only evidence and asks the reporter for target confirmation', async () => {
     const { agentService, intakeService, reportIntakeRepository, candidateService, gptService } =
       buildServices();
-    const intake = await intakeService.openIntakeFromThread({
-      serverId: 'guild-1',
-      reporter: buildReporter(),
-      threadId: 'thread-1',
-      channelId: 'channel-1',
-    });
+    const intake = await openThread(intakeService);
     const message = buildMessage();
     await intakeService.handleThreadMessage(message);
 
@@ -248,12 +106,7 @@ describe('ReportIntakeAgentService', () => {
     async (isFallback) => {
       const { agentService, intakeService, reportIntakeRepository, candidateService, gptService } =
         buildServices();
-      const intake = await intakeService.openIntakeFromThread({
-        serverId: 'guild-1',
-        reporter: buildReporter(),
-        threadId: 'thread-1',
-        channelId: 'channel-1',
-      });
+      const intake = await openThread(intakeService);
       candidateService.resolveCandidatesFromSignals.mockResolvedValue([]);
       gptService.extractReportIntakeEvidence.mockResolvedValue({
         visibleNames: ['Example Person'],
@@ -300,12 +153,7 @@ describe('ReportIntakeAgentService', () => {
     async (mode) => {
       const { agentService, intakeService, reportIntakeRepository, candidateService } =
         buildServices();
-      const intake = await intakeService.openIntakeFromThread({
-        serverId: 'guild-1',
-        reporter: buildReporter(),
-        threadId: 'thread-1',
-        channelId: 'channel-1',
-      });
+      const intake = await openThread(intakeService);
       const message = buildMessage();
       await intakeService.handleThreadMessage(message);
       const recorder = createTracingRecorder();
@@ -353,12 +201,7 @@ describe('ReportIntakeAgentService', () => {
   it('traces only the latest debounce run and ends after deferred persistence', async () => {
     jest.useFakeTimers();
     const { agentService, intakeService, reportIntakeRepository, gptService } = buildServices();
-    const intake = await intakeService.openIntakeFromThread({
-      serverId: 'guild-1',
-      reporter: buildReporter(),
-      threadId: 'thread-1',
-      channelId: 'channel-1',
-    });
+    const intake = await openThread(intakeService);
     const message = buildMessage();
     await intakeService.handleThreadMessage(message);
     const recorder = createTracingRecorder();
@@ -424,12 +267,7 @@ describe('ReportIntakeAgentService', () => {
   });
   it('skips closed intakes without a trace or model call', async () => {
     const { agentService, intakeService, reportIntakeRepository, gptService } = buildServices();
-    const intake = await intakeService.openIntakeFromThread({
-      serverId: 'guild-1',
-      reporter: buildReporter(),
-      threadId: 'thread-1',
-      channelId: 'channel-1',
-    });
+    const intake = await openThread(intakeService);
     await reportIntakeRepository.update(intake.id, { status: ReportIntakeStatus.SUBMITTED });
     const recorder = createTracingRecorder();
     try {
@@ -484,12 +322,7 @@ describe('ReportIntakeAgentService', () => {
   });
   it('suppresses repeated confirmations and never replays a send when telemetry ending fails', async () => {
     const { agentService, intakeService, reportIntakeRepository } = buildServices();
-    const intake = await intakeService.openIntakeFromThread({
-      serverId: 'guild-1',
-      reporter: buildReporter(),
-      threadId: 'thread-1',
-      channelId: 'channel-1',
-    });
+    const intake = await openThread(intakeService);
     const message = buildMessage();
     await intakeService.handleThreadMessage(message);
     const recorder = createTracingRecorder();
@@ -521,7 +354,7 @@ describe('ReportIntakeAgentService', () => {
         confirmation_sent: false,
         persistence_completed: true,
       });
-      expect((await reportIntakeRepository.listEvidence(intake.id)).length).toBe(
+      expect(await reportIntakeRepository.listEvidence(intake.id)).toHaveLength(
         firstEvidence.length + 1
       );
       const confirmations = recorder.spans.filter((span) => span.name === 'send-confirmation');
@@ -540,127 +373,6 @@ describe('staged report intake investigation', () => {
     jest.setSystemTime(new Date('2026-11-03T00:00:00Z'));
   });
   afterEach(() => jest.useRealTimers());
-  async function stagedFixture(content = 'Target displayed name') {
-    const servers = new InMemoryServerRepository();
-    await servers.getOrCreateServer('guild-1');
-    await servers.updateSettings('guild-1', { report_intake_staged_enabled: true });
-    const repository = new InMemoryReportIntakeRepository(servers);
-    const intake = await repository.create({
-      serverId: 'guild-1',
-      reporterId: 'reporter-1',
-      threadId: 'thread-1',
-    });
-    const message = buildMessage({
-      content,
-      createdTimestamp: 1,
-      editedTimestamp: null,
-      guildId: 'guild-1',
-      attachments: new Collection(),
-    });
-    await repository.recordEvidenceBatch(buildReportEvidenceBatch(message, intake, 'upsert'));
-    const claim = (await repository.claimAnalysis(new Date(Date.now() + 15_000), 30_000))!;
-    const ref = {
-      evidenceId: 'evidence-1',
-      messageId: 'message-1',
-      sourceVersion: 1,
-      role: 'reporter' as const,
-      kind: 'text' as const,
-    };
-    const subject = {
-      subjectId: 'target',
-      role: 'target' as const,
-      readability: 'clear' as const,
-      sourceRefs: [ref],
-      userIds: [],
-      usernames: [],
-      displayNames: ['Target'],
-      messageLinks: [],
-      uncertainty: [],
-    };
-    const extracted: ReportIdentityExtraction = {
-      kind: 'extracted',
-      subjects: [subject],
-      contextLabels: [],
-      includedEvidenceIds: ['evidence-1'],
-      excludedEvidenceIds: [],
-    };
-    const gpt = { extractReportIdentity: jest.fn().mockResolvedValue(extracted) };
-    const candidate = {
-      candidateId: 'candidate',
-      discordUserId: '12345678901234567',
-      serverId: 'guild-1',
-      username: 'target',
-      globalName: null,
-      nickname: null,
-      displayName: 'Target',
-      avatarUrl: null,
-      sourceRefs: [ref],
-      matchedFields: ['displayName' as const],
-      subjectMatches: [
-        {
-          subjectId: subject.subjectId,
-          sourceRefs: [ref],
-          matchedFields: ['displayName' as const],
-        },
-      ],
-    };
-    const resolved: ReportAnalysisOutcome = {
-      kind: 'confirm',
-      candidate,
-      coverage: {
-        kind: 'complete',
-        scannedAt: new Date().toISOString(),
-        expiresAt: new Date(Date.now() + 300_000).toISOString(),
-        memberCount: 1,
-      },
-      includedEvidenceIds: ['evidence-1'],
-      excludedEvidenceIds: [],
-    };
-    const candidates = {
-      resolveIdentity: jest.fn().mockResolvedValue(resolved),
-      extractCandidateSignals: new ReportCandidateService().extractCandidateSignals,
-    };
-    const fetchMessage = jest.fn().mockResolvedValue(message);
-    const channel = {
-      id: 'thread-1',
-      guildId: 'guild-1',
-      isThread: () => true,
-      messages: { fetch: fetchMessage },
-    };
-    const guild = { id: 'guild-1', channels: { fetch: jest.fn().mockResolvedValue(channel) } };
-    const client = { guilds: { fetch: jest.fn().mockResolvedValue(guild) } };
-    const config = {
-      getServerConfig: jest
-        .fn()
-        .mockResolvedValue({ settings: { report_intake_staged_enabled: true } }),
-    };
-    const agent = new ReportIntakeAgentService(
-      repository,
-      config as unknown as IConfigService,
-      candidates as unknown as IReportCandidateService,
-      {} as IReportIntakeService,
-      gpt as unknown as IGPTService,
-      client as unknown as Client
-    );
-    const reserve = jest.fn().mockResolvedValue(true);
-    return {
-      repository,
-      intake,
-      claim,
-      ref,
-      subject,
-      extracted,
-      resolved,
-      gpt,
-      candidates,
-      fetchMessage,
-      message,
-      agent,
-      reserve,
-      config,
-      guild,
-    };
-  }
 
   it('extracts only the authorized saved source version before resolving identity', async () => {
     const f = await stagedFixture();

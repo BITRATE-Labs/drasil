@@ -21,6 +21,7 @@ import type {
   RestrictionRepairFence,
 } from '../../services/RoleQuarantineService';
 import type { IRestrictionAuditService } from '../../services/RestrictionAuditService';
+
 export interface BotRestrictionEffectDependencies {
   readonly client: Client;
   readonly configService: IConfigService;
@@ -30,6 +31,7 @@ export interface BotRestrictionEffectDependencies {
   readonly actorId: string;
   readonly repairFence: Omit<RestrictionRepairFence, 'caseRevision' | 'joinedAt'>;
 }
+
 type RolePermissionEffect = Extract<RestrictionEffect, { kind: 'set_role_permissions' }>;
 type OverwriteEffect = Extract<RestrictionEffect, { kind: 'edit_overwrite' }>;
 type UnsyncEffect = Extract<RestrictionEffect, { kind: 'unsync_channel' }>;
@@ -70,6 +72,37 @@ const matchesCaseRoles = (
   );
 };
 
+function matchesChannelInheritance(
+  facts: RestrictionFacts,
+  effect: UnsyncEffect,
+  desired: boolean
+): boolean {
+  const channel = facts.channels.find((c) => c.id === effect.channelId);
+  return (
+    !!channel?.metadataAvailable &&
+    channel.parentId === effect.parentId &&
+    (!desired || !channel.permissionsLocked) &&
+    overwrites(channel.overwrites) === overwrites(desired ? effect.desired : effect.expected)
+  );
+}
+
+function changedPermissions(
+  expected: OverwriteEffect['expected'],
+  desired: NonNullable<OverwriteEffect['desired']>
+): PermissionOverwriteOptions {
+  const options: PermissionOverwriteOptions = {};
+  const beforeAllow = BigInt(expected?.allow ?? '0'),
+    beforeDeny = BigInt(expected?.deny ?? '0');
+  const allow = BigInt(desired.allow),
+    deny = BigInt(desired.deny);
+  const mask = (beforeAllow ^ allow) | (beforeDeny ^ deny);
+  for (const [name, bit] of Object.entries(PermissionFlagsBits))
+    if ((mask & bit) !== 0n)
+      options[name as keyof PermissionOverwriteOptions] =
+        (allow & bit) !== 0n ? true : (deny & bit) !== 0n ? false : null;
+  return options;
+}
+
 const matches = (facts: RestrictionFacts, effect: RestrictionEffect, desired: boolean): boolean => {
   if (facts.guildId !== effect.guildId) return false;
   switch (effect.kind) {
@@ -83,15 +116,8 @@ const matches = (facts: RestrictionFacts, effect: RestrictionEffect, desired: bo
     }
     case 'edit_overwrite':
       return matchesOverwrite(facts, effect, desired);
-    case 'unsync_channel': {
-      const channel = facts.channels.find((c) => c.id === effect.channelId);
-      return (
-        !!channel?.metadataAvailable &&
-        channel.parentId === effect.parentId &&
-        (!desired || !channel.permissionsLocked) &&
-        overwrites(channel.overwrites) === overwrites(desired ? effect.desired : effect.expected)
-      );
-    }
+    case 'unsync_channel':
+      return matchesChannelInheritance(facts, effect, desired);
     case 'update_quarantine_policy': {
       const state = desired ? effect.desired : effect.expected;
       return (
@@ -104,6 +130,7 @@ const matches = (facts: RestrictionFacts, effect: RestrictionEffect, desired: bo
       return matchesCaseRoles(facts, effect, desired);
   }
 };
+
 /** Real effects only. Worker admission and receipts remain in the application executor. */
 export function createBotRestrictionEffects(deps: BotRestrictionEffectDependencies): {
   readFresh(guildId: string): Promise<RestrictionFacts>;
@@ -144,16 +171,7 @@ export function createBotRestrictionEffects(deps: BotRestrictionEffectDependenci
       if (current) await current.delete('Drasil selected restriction repair');
       return;
     }
-    const options: PermissionOverwriteOptions = {};
-    const beforeAllow = BigInt(effect.expected?.allow ?? '0'),
-      beforeDeny = BigInt(effect.expected?.deny ?? '0');
-    const allow = BigInt(effect.desired.allow),
-      deny = BigInt(effect.desired.deny);
-    const mask = (beforeAllow ^ allow) | (beforeDeny ^ deny);
-    for (const [name, bit] of Object.entries(PermissionFlagsBits))
-      if ((mask & bit) !== 0n)
-        options[name as keyof PermissionOverwriteOptions] =
-          (allow & bit) !== 0n ? true : (deny & bit) !== 0n ? false : null;
+    const options = changedPermissions(effect.expected, effect.desired);
     await deps.repairFence.assertOwner();
     await channel.permissionOverwrites.edit(effect.roleId, options, {
       type: OverwriteType.Role,

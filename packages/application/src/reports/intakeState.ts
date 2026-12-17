@@ -66,54 +66,69 @@ type ConfirmationState = Pick<
   ReportIntakeState,
   'promptMessageId' | 'promptToken' | 'candidateIds' | 'presentationRevision'
 >;
-function confirmationState(
+
+interface PromptFields {
+  prompt: unknown;
+  token: unknown;
+  candidates: unknown;
+  revision: unknown;
+}
+
+function adminConfirmation(
   metadata: Record<string, unknown>,
-  analysis: ReportAnalysisMetadata | null,
-  status: string
-): ConfirmationState {
-  const admin = status === 'needs_admin_confirmation' && !usesReporterRetryPrompt(metadata);
+  analysis: ReportAnalysisMetadata | null
+): PromptFields {
   const handoff = analysis?.handoff;
   const adminPrompt =
-    admin &&
     handoff &&
     handoff.state !== 'none' &&
     handoff.state !== 'pending' &&
     handoff.state !== 'resolved' &&
     typeof handoff.messageId === 'string' &&
     handoff.messageId === metadata.admin_review_prompt_message_id;
-  const promptId = admin
-    ? adminPrompt
-      ? handoff.messageId
-      : null
-    : metadata.last_confirmation_prompt_message_id;
-  const boundRevision = admin
-    ? metadata.admin_review_prompt_revision
-    : metadata.last_confirmation_prompt_revision;
+  const prompt = adminPrompt ? handoff.messageId : null;
   const outcome = analysis?.outcome;
-  const candidateIds = admin
-    ? outcome?.kind === 'admin_review'
-      ? outcome.candidates.map((candidate) => candidate.discordUserId)
-      : []
-    : metadata.last_confirmation_prompt_candidate_ids;
   return {
-    promptMessageId: typeof promptId === 'string' ? promptId : null,
-    promptToken: admin
-      ? typeof promptId === 'string'
-        ? promptId
-        : null
-      : typeof metadata.last_confirmation_prompt_token === 'string'
-        ? metadata.last_confirmation_prompt_token
-        : null,
-    candidateIds: Array.isArray(candidateIds)
-      ? candidateIds.filter((id): id is string => typeof id === 'string')
+    prompt,
+    token: prompt,
+    candidates:
+      outcome?.kind === 'admin_review'
+        ? outcome.candidates.map((candidate) => candidate.discordUserId)
+        : [],
+    revision: adminPrompt ? metadata.admin_review_prompt_revision : null,
+  };
+}
+function reporterConfirmation(metadata: Record<string, unknown>): PromptFields {
+  return {
+    prompt: metadata.last_confirmation_prompt_message_id,
+    token: metadata.last_confirmation_prompt_token,
+    candidates: metadata.last_confirmation_prompt_candidate_ids,
+    revision: metadata.last_confirmation_prompt_revision,
+  };
+}
+
+function confirmationState(
+  metadata: Record<string, unknown>,
+  analysis: ReportAnalysisMetadata | null,
+  status: string
+): ConfirmationState {
+  const admin = status === 'needs_admin_confirmation' && !usesReporterRetryPrompt(metadata);
+
+  const { prompt, token, candidates, revision } = admin
+    ? adminConfirmation(metadata, analysis)
+    : reporterConfirmation(metadata);
+  return {
+    promptMessageId: typeof prompt === 'string' ? prompt : null,
+    promptToken: typeof token === 'string' ? token : null,
+    candidateIds: Array.isArray(candidates)
+      ? candidates.filter((id): id is string => typeof id === 'string')
       : [],
     presentationRevision:
-      typeof boundRevision === 'number' &&
-      Number.isSafeInteger(boundRevision) &&
-      boundRevision >= 0 &&
-      (metadata.analysis === undefined || analysis !== null) &&
-      (!admin || adminPrompt)
-        ? boundRevision
+      typeof revision === 'number' &&
+      Number.isSafeInteger(revision) &&
+      revision >= 0 &&
+      (metadata.analysis === undefined || analysis !== null)
+        ? revision
         : null,
   };
 }

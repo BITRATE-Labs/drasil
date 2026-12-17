@@ -78,6 +78,56 @@ function createAdapter(
   };
 }
 
+function activeServer(overrides: Partial<SetupServerRecord> = {}): SetupServerRecord {
+  return {
+    ...inactiveServer,
+    is_active: true,
+    case_role_id: 'case-role-1',
+    admin_channel_id: 'admin-channel-1',
+    verification_channel_id: 'verification-channel-1',
+    ...overrides,
+  };
+}
+function configuredDashboard({
+  roles,
+  channels,
+}: Pick<DiscordGuildResources, 'roles' | 'channels'>) {
+  vi.mocked(fetchDiscordGuilds).mockResolvedValue([guild]);
+  vi.mocked(fetchGuildResources).mockResolvedValue({ ...resources, roles, channels });
+  const service = new SetupDashboardService(createAdapter(activeServer()));
+  return service.getDashboard('guild-1', 'access-token');
+}
+function caseRoles(permissions: string, botPosition = 3) {
+  return [
+    resources.roles[0],
+    {
+      ...resources.roles[1],
+      permissions: DISCORD_PERMISSIONS.Administrator.toString(),
+      position: botPosition,
+    },
+    { id: 'case-role-1', name: 'Case', permissions, position: 1, managed: false },
+  ];
+}
+function expectBlockedSetup(
+  result: Awaited<ReturnType<typeof configuredDashboard>>,
+  key: string,
+  detail: unknown
+) {
+  expect(result.dashboard.readiness).toBe('blocked');
+  expect(result.dashboard.checklist).toContainEqual(
+    expect.objectContaining({ key, status: 'error', detail })
+  );
+}
+function visibleToCaseRole(id: string, name: string) {
+  return {
+    id,
+    name,
+    type: 0,
+    permission_overwrites: [
+      { id: 'case-role-1', type: 0, allow: DISCORD_PERMISSIONS.ViewChannel.toString(), deny: '0' },
+    ],
+  };
+}
 describe('SetupDashboardService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -182,9 +232,7 @@ describe('SetupDashboardService', () => {
   });
 
   it('keeps configured setup ready while reporting every admin-channel privacy warning', async () => {
-    vi.mocked(fetchDiscordGuilds).mockResolvedValue([guild]);
-    vi.mocked(fetchGuildResources).mockResolvedValue({
-      ...resources,
+    const result = await configuredDashboard({
       roles: [
         {
           id: 'guild-1',
@@ -226,17 +274,6 @@ describe('SetupDashboardService', () => {
         { id: 'verification-channel-1', name: 'verification', type: 0 },
       ],
     });
-    const service = new SetupDashboardService(
-      createAdapter({
-        ...inactiveServer,
-        is_active: true,
-        case_role_id: 'case-role-1',
-        admin_channel_id: 'admin-channel-1',
-        verification_channel_id: 'verification-channel-1',
-      })
-    );
-
-    const result = await service.getDashboard('guild-1', 'access-token');
 
     expect(result.dashboard.readiness).toBe('ready');
     expect(
@@ -282,13 +319,7 @@ describe('SetupDashboardService', () => {
       ],
     });
     const service = new SetupDashboardService(
-      createAdapter({
-        ...inactiveServer,
-        is_active: true,
-        case_role_id: 'guild-1',
-        admin_channel_id: 'admin-channel-1',
-        verification_channel_id: 'verification-channel-1',
-      })
+      createAdapter(activeServer({ case_role_id: 'guild-1' }))
     );
 
     const result = await service.getDashboard('guild-1', 'access-token');
@@ -304,113 +335,29 @@ describe('SetupDashboardService', () => {
   });
 
   it('blocks a configured case role that grants server permissions', async () => {
-    vi.mocked(fetchDiscordGuilds).mockResolvedValue([guild]);
-    vi.mocked(fetchGuildResources).mockResolvedValue({
-      ...resources,
-      roles: [
-        resources.roles[0],
-        {
-          ...resources.roles[1],
-          permissions: DISCORD_PERMISSIONS.Administrator.toString(),
-          position: 3,
-        },
-        {
-          id: 'case-role-1',
-          name: 'Case',
-          permissions: DISCORD_PERMISSIONS.ManageRoles.toString(),
-          position: 1,
-          managed: false,
-        },
-      ],
+    const result = await configuredDashboard({
+      roles: caseRoles(DISCORD_PERMISSIONS.ManageRoles.toString()),
       channels: [
         { id: 'admin-channel-1', name: 'admin', type: 0 },
         { id: 'verification-channel-1', name: 'verification', type: 0 },
       ],
     });
-    const service = new SetupDashboardService(
-      createAdapter({
-        ...inactiveServer,
-        is_active: true,
-        case_role_id: 'case-role-1',
-        admin_channel_id: 'admin-channel-1',
-        verification_channel_id: 'verification-channel-1',
-      })
-    );
-
-    const result = await service.getDashboard('guild-1', 'access-token');
-
-    expect(result.dashboard.readiness).toBe('blocked');
-    expect(result.dashboard.checklist).toContainEqual(
-      expect.objectContaining({
-        key: 'case-role',
-        status: 'error',
-        detail: expect.stringContaining('grants server permissions'),
-      })
-    );
+    expectBlockedSetup(result, 'case-role', expect.stringContaining('grants server permissions'));
   });
 
   it('blocks a configured case role with access outside verification', async () => {
-    vi.mocked(fetchDiscordGuilds).mockResolvedValue([guild]);
-    vi.mocked(fetchGuildResources).mockResolvedValue({
-      ...resources,
-      roles: [
-        resources.roles[0],
-        {
-          ...resources.roles[1],
-          permissions: DISCORD_PERMISSIONS.Administrator.toString(),
-          position: 3,
-        },
-        { id: 'case-role-1', name: 'Case', permissions: '0', position: 1, managed: false },
-      ],
+    const result = await configuredDashboard({
+      roles: caseRoles('0'),
       channels: [
         { id: 'admin-channel-1', name: 'admin', type: 0 },
-        {
-          id: 'verification-channel-1',
-          name: 'verification',
-          type: 0,
-          permission_overwrites: [
-            {
-              id: 'case-role-1',
-              type: 0,
-              allow: DISCORD_PERMISSIONS.ViewChannel.toString(),
-              deny: '0',
-            },
-          ],
-        },
-        {
-          id: 'staff-channel-1',
-          name: 'staff',
-          type: 0,
-          permission_overwrites: [
-            {
-              id: 'case-role-1',
-              type: 0,
-              allow: DISCORD_PERMISSIONS.ViewChannel.toString(),
-              deny: '0',
-            },
-          ],
-        },
+        visibleToCaseRole('verification-channel-1', 'verification'),
+        visibleToCaseRole('staff-channel-1', 'staff'),
       ],
     });
-    const service = new SetupDashboardService(
-      createAdapter({
-        ...inactiveServer,
-        is_active: true,
-        case_role_id: 'case-role-1',
-        admin_channel_id: 'admin-channel-1',
-        verification_channel_id: 'verification-channel-1',
-      })
-    );
-
-    const result = await service.getDashboard('guild-1', 'access-token');
-
-    expect(result.dashboard.readiness).toBe('blocked');
-    expect(result.dashboard.checklist).toContainEqual(
-      expect.objectContaining({
-        key: 'case-role',
-        status: 'error',
-        detail: "@Case grants channel access outside Drasil's managed verification permissions.",
-      })
+    expectBlockedSetup(
+      result,
+      'case-role',
+      "@Case grants channel access outside Drasil's managed verification permissions."
     );
   });
 
@@ -434,14 +381,9 @@ describe('SetupDashboardService', () => {
       ],
     });
     const service = new SetupDashboardService(
-      createAdapter({
-        ...inactiveServer,
-        is_active: true,
-        case_role_id: 'case-role-1',
-        admin_channel_id: 'admin-channel-1',
-        verification_channel_id: 'verification-channel-1',
-        settings: { report_instructions_channel_id: 'report-channel-1' },
-      })
+      createAdapter(
+        activeServer({ settings: { report_instructions_channel_id: 'report-channel-1' } })
+      )
     );
 
     const result = await service.getDashboard('guild-1', 'access-token');
@@ -470,18 +412,8 @@ describe('SetupDashboardService', () => {
   ])(
     'does not report ready when the $label channel is not a standard text channel',
     async ({ invalidChannelId, invalidChannelType, checklistKey }) => {
-      vi.mocked(fetchDiscordGuilds).mockResolvedValue([guild]);
-      vi.mocked(fetchGuildResources).mockResolvedValue({
-        ...resources,
-        roles: [
-          resources.roles[0],
-          {
-            ...resources.roles[1],
-            permissions: DISCORD_PERMISSIONS.Administrator.toString(),
-            position: 2,
-          },
-          { id: 'case-role-1', name: 'Case', permissions: '0', position: 1, managed: false },
-        ],
+      const result = await configuredDashboard({
+        roles: caseRoles('0', 2),
         channels: [
           {
             id: 'admin-channel-1',
@@ -495,25 +427,10 @@ describe('SetupDashboardService', () => {
           },
         ],
       });
-      const service = new SetupDashboardService(
-        createAdapter({
-          ...inactiveServer,
-          is_active: true,
-          case_role_id: 'case-role-1',
-          admin_channel_id: 'admin-channel-1',
-          verification_channel_id: 'verification-channel-1',
-        })
-      );
-
-      const result = await service.getDashboard('guild-1', 'access-token');
-
-      expect(result.dashboard.readiness).toBe('blocked');
-      expect(result.dashboard.checklist).toContainEqual(
-        expect.objectContaining({
-          key: checklistKey,
-          status: 'error',
-          detail: expect.stringContaining('must be a standard text channel'),
-        })
+      expectBlockedSetup(
+        result,
+        checklistKey,
+        expect.stringContaining('must be a standard text channel')
       );
     }
   );

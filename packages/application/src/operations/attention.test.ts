@@ -1,3 +1,5 @@
+import { kickWithFailedNotification } from '../../testing/kickResponseFixture';
+import { userActionContext } from '../../testing/userActionContext';
 import {
   createAttentionActions,
   acknowledgeAutomaticResponseMetadata,
@@ -9,12 +11,12 @@ import {
 import type { ActionContext } from '../context';
 import type { AuthorityFacts } from '../authorization';
 
-const context: ActionContext = {
+const context: ActionContext = userActionContext({
+  userId: 'moderator-1',
+  source: 'discord_interaction',
   guildId: 'guild-1',
   requestId: 'direct-1',
-  source: 'discord_interaction',
-  actor: { kind: 'user', userId: 'moderator-1' },
-};
+});
 function arrange(): {
   actions: AttentionActions;
   items: Map<string, QueueAttentionItemRecord>;
@@ -312,14 +314,7 @@ it('restores only validated source metadata for a reserved cleanup row', () => {
 
 it('routes only validated automatic response attention to acknowledgement', async () => {
   const { actions, items, messageIds, deletedItemIds } = arrange();
-  const response = {
-    action: 'kick',
-    outcome: 'kicked',
-    updatedAt: '2026-11-11T00:00:00.000Z',
-    failures: [{ step: 'notification', code: 'notification_delivery_failed' }],
-    attention: 'required',
-    caseId: null,
-  };
+  const response = kickWithFailedNotification('kicked');
   items.set('response', {
     id: 'response',
     server_id: 'guild-1',

@@ -1,3 +1,4 @@
+import { acknowledgedReviewMetadata } from '../../reportIdentityFixtures';
 import { beforeAll, afterAll, beforeEach, afterEach, it, expect } from 'vitest';
 import { Pool, type PoolClient } from 'pg';
 import { createPostgresQueryRepository } from './queries';
@@ -271,46 +272,14 @@ it('paginates ascending evidence and scopes queue rows, report details and outco
 });
 
 it('projects stored handoff and candidates by authorized audience without leaking quarantined data', async () => {
-  const candidate = {
-    candidateId: 'candidate',
+  const metadata = acknowledgedReviewMetadata({
     discordUserId: otherUser,
     serverId: guildId,
-    username: 'candidate-handle',
-    globalName: 'Account display',
-    nickname: 'Server nickname',
-    displayName: 'Server nickname',
-    avatarUrl: null,
-    sourceRefs: [],
-    matchedFields: ['nickname'],
-    subjectMatches: [{ subjectId: 'subject', sourceRefs: [], matchedFields: ['nickname'] }],
-  };
-  const coverage = { kind: 'unavailable', reason: 'invalid_metadata' };
-  const metadata = {
-    analysis: {
-      schemaVersion: 1,
-      sources: {},
-      requestReservations: [],
-      coverage,
-      outcome: {
-        kind: 'admin_review',
-        reason: 'ambiguous',
-        candidates: [candidate],
-        coverage,
-        includedEvidenceIds: [],
-        excludedEvidenceIds: [],
-      },
-      handoff: {
-        state: 'acknowledged',
-        reason: 'no_match',
-        receipt: 'sent',
-        attempts: 0,
-        nextDueAt: null,
-        acknowledgedBy: principal.userId,
-        acknowledgedAt: '2026-11-03T00:00:00.000Z',
-      },
-    },
-    quarantined_metadata: { directory: 'PRIVATE_DIRECTORY', provider: 'PRIVATE_PROVIDER' },
-  };
+    acknowledgedBy: principal.userId,
+    coverage: { kind: 'unavailable', reason: 'invalid_metadata' },
+    quarantinedMetadata: { directory: 'PRIVATE_DIRECTORY', provider: 'PRIVATE_PROVIDER' },
+  });
+
   await client.query(
     "insert into report_intakes(id,server_id,reporter_id,status,evidence_revision,metadata,analysis_failure_code) values($1,$2,$3,'needs_admin_confirmation',3,$4,'invalid_metadata')",
     [id(1), guildId, principal.userId, JSON.stringify(metadata)]

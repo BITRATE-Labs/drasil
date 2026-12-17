@@ -43,6 +43,13 @@ export function buildCaseApplication(
   },
   authority?: AuthorityPort
 ): BotApplication {
+  const runtimeAuthority = (): AuthorityPort =>
+    authority ?? {
+      async loadFresh(guildId, userId) {
+        return { guildId, userId, present: true, owner: false, permissions: '8', roleIds: [] };
+      },
+    };
+
   const setupRuntime = createBotSetupRuntime(
     {
       ...deps,
@@ -54,11 +61,7 @@ export function buildCaseApplication(
         deps.productAnalyticsService ?? mock<BotSetupDependencies['productAnalyticsService']>(),
       actionRequests: mock<BotSetupDependencies['actionRequests']>(),
     },
-    authority ?? {
-      async loadFresh(guildId, userId) {
-        return { guildId, userId, present: true, owner: false, permissions: '8', roleIds: [] };
-      },
-    }
+    runtimeAuthority()
   );
   const caseConfirmations = createCaseConfirmationStore();
   const operationsRuntime = createBotOperationsRuntime(
@@ -72,11 +75,7 @@ export function buildCaseApplication(
         mock<BotOperationsDependencies['caseThreadClosureSweepService']>(),
       confirmations: caseConfirmations.confirmations,
     },
-    authority ?? {
-      async loadFresh(guildId, userId) {
-        return { guildId, userId, present: true, owner: false, permissions: '8', roleIds: [] };
-      },
-    }
+    runtimeAuthority()
   );
   const ports = createBotCaseDependencies({
     ...deps,
@@ -102,11 +101,7 @@ export function buildCaseApplication(
       } as never,
       confirmations: caseConfirmations.confirmations,
     },
-    authority ?? {
-      async loadFresh(guildId, userId) {
-        return { guildId, userId, present: true, owner: false, permissions: '8', roleIds: [] };
-      },
-    }
+    runtimeAuthority()
   );
   const quarantineRuntime = createBotQuarantineRuntime(
     {
@@ -118,11 +113,7 @@ export function buildCaseApplication(
         },
       } as never,
     },
-    authority ?? {
-      async loadFresh(guildId, userId) {
-        return { guildId, userId, present: true, owner: false, permissions: '8', roleIds: [] };
-      },
-    }
+    runtimeAuthority()
   );
   const captchaRuntime = createBotCaptchaRuntime(
     {
@@ -133,22 +124,11 @@ export function buildCaseApplication(
       actionRequests: {} as never,
       confirmations: caseConfirmations.confirmations,
     },
-    authority ?? {
-      async loadFresh(guildId, userId) {
-        return { guildId, userId, present: true, owner: false, permissions: '8', roleIds: [] };
-      },
-    }
+    runtimeAuthority()
   );
   return {
     setup: setupRuntime.actions,
-    caseReviews: createBotCaseReviews(
-      deps,
-      authority ?? {
-        async loadFresh(guildId, userId) {
-          return { guildId, userId, present: true, owner: false, permissions: '8', roleIds: [] };
-        },
-      }
-    ),
+    caseReviews: createBotCaseReviews(deps, runtimeAuthority()),
     setupRuntime,
     reports: buildReportActions({
       ...deps,
@@ -178,11 +158,7 @@ export function buildCaseApplication(
     detectionRuntime,
     cases: createCaseActions({
       ...ports,
-      authority: authority ?? {
-        async loadFresh(guildId, userId) {
-          return { guildId, userId, present: true, owner: false, permissions: '8', roleIds: [] };
-        },
-      },
+      authority: runtimeAuthority(),
     }),
     caseConfirmations,
     moderationForms: new ModerationReasonForms(),

@@ -18,6 +18,41 @@ export interface ReportAiAnalysisInput {
   attachments?: ReportAttachmentMetadata[];
 }
 
+type ReviewRecommendation = Pick<
+  ReportAIAnalysis,
+  'result' | 'recommendedAction' | 'confidence' | 'summary'
+>;
+
+function reviewRecommendation(
+  gptAnalysis: ReportAIAnalysis,
+  jevAnalysis: JevProfileAnalysis,
+  hasReportedMessageContent: boolean
+): ReviewRecommendation {
+  if (jevAnalysis.result !== 'SUSPICIOUS') return gptAnalysis;
+  if (!hasReportedMessageContent && gptAnalysis.result !== 'low_risk') return gptAnalysis;
+  const confidence = Math.max(
+    gptAnalysis.result === 'likely_abusive' ? gptAnalysis.confidence : 0,
+    jevAnalysis.suspiciousProbability ?? 0
+  );
+  if (!hasReportedMessageContent) {
+    return {
+      result: 'needs_review',
+      recommendedAction: 'manual_review',
+      confidence,
+      summary: 'Report allegation needs moderator review.',
+    };
+  }
+  return {
+    result: 'likely_abusive',
+    recommendedAction: 'open_case',
+    confidence,
+    summary:
+      gptAnalysis.result === 'low_risk'
+        ? 'Reported text was flagged for moderator review.'
+        : gptAnalysis.summary,
+  };
+}
+
 export class ReportAiAnalyzer {
   public constructor(
     private readonly serverRepository: IServerRepository,
@@ -121,26 +156,18 @@ export class ReportAiAnalyzer {
   ): ReportAIAnalysis {
     if (!jevAnalysis) return gptAnalysis;
     const jevFlagged = jevAnalysis.result === 'SUSPICIOUS';
-    const jevEscalates = jevFlagged && hasReportedMessageContent;
-    const allegationOnlyFlag =
-      jevFlagged && !hasReportedMessageContent && gptAnalysis.result === 'low_risk';
+    const recommendation = reviewRecommendation(
+      gptAnalysis,
+      jevAnalysis,
+      hasReportedMessageContent
+    );
     return {
       ...gptAnalysis,
       gptResult: gptAnalysis.isFallback ? undefined : gptAnalysis.result,
       gptSummary: gptAnalysis.isFallback ? undefined : gptAnalysis.summary,
       jevAnalysis,
-      result: jevEscalates
-        ? 'likely_abusive'
-        : allegationOnlyFlag
-          ? 'needs_review'
-          : gptAnalysis.result,
-      confidence:
-        jevEscalates || allegationOnlyFlag
-          ? Math.max(
-              gptAnalysis.result === 'likely_abusive' ? gptAnalysis.confidence : 0,
-              jevAnalysis.suspiciousProbability ?? 0
-            )
-          : gptAnalysis.confidence,
+      result: recommendation.result,
+      confidence: recommendation.confidence,
       reasonCodes: jevFlagged
         ? [
             ...new Set([
@@ -149,17 +176,8 @@ export class ReportAiAnalyzer {
             ]),
           ]
         : gptAnalysis.reasonCodes,
-      recommendedAction: jevEscalates
-        ? 'open_case'
-        : allegationOnlyFlag
-          ? 'manual_review'
-          : gptAnalysis.recommendedAction,
-      summary:
-        jevFlagged && gptAnalysis.result === 'low_risk'
-          ? hasReportedMessageContent
-            ? 'Reported text was flagged for moderator review.'
-            : 'Report allegation needs moderator review.'
-          : gptAnalysis.summary,
+      recommendedAction: recommendation.recommendedAction,
+      summary: recommendation.summary,
       isFallback: gptAnalysis.isFallback && jevAnalysis.result === 'UNAVAILABLE',
     };
   }

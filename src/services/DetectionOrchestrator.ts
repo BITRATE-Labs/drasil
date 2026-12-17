@@ -105,6 +105,28 @@ export interface IDetectionOrchestrator {
   ): Promise<DetectionResult>;
 }
 
+interface MessageScan {
+  serverId: string;
+  userId: string;
+  content: string;
+  profileData: UserProfileData | undefined;
+  options: DetectionMessageOptions;
+}
+
+interface InitialScore {
+  suspicionScore: number;
+  reasons: string[];
+  isNewAccount: boolean;
+  isNewServerMember: boolean;
+}
+
+interface ProviderVerdict {
+  gptAnalysis: GPTProfileAnalysis;
+  jevAnalysis: JevProfileAnalysis | undefined;
+  gptFlagged: boolean;
+  jevFlagged: boolean;
+}
+
 /**
  * DetectionOrchestrator - Handles incoming events, deciding if they're spam
  */
@@ -172,6 +194,7 @@ export class DetectionOrchestrator implements IDetectionOrchestrator {
       { detectionEventId: detectionResult.detectionEventId }
     );
   }
+
   /**
    * Ensures user and server entities exist in the database.
    * Necessary before creating a DetectionEvent due to foreign key constraints.
@@ -192,6 +215,282 @@ export class DetectionOrchestrator implements IDetectionOrchestrator {
       // Decide if we should throw or just log. Throwing might be safer.
       throw new Error('Failed to ensure prerequisite entities exist for detection event.');
     }
+  }
+
+  private async profileHistory(
+    serverId: string,
+    userId: string,
+    profileData?: UserProfileData
+  ): Promise<number> {
+    const allServerEvents = await withObservation('collect-context', 'retriever', () =>
+      this.detectionEventsRepository.findByServerAndUser(serverId, userId)
+    );
+    const countedEvents = allServerEvents.filter(
+      (event) => !isDetectionEventExcludedFromAccounting(event)
+    );
+    const falsePositiveEvents = allServerEvents.filter((event) =>
+      isDetectionEventMarkedFalsePositive(event)
+    );
+    const recentSuspiciousEvents = countedEvents.filter((event) =>
+      meetsConfidenceLevel(event.confidence, 'High')
+    );
+
+    if (profileData) {
+      profileData.pastDetectionCount = countedEvents.length;
+      profileData.pastFalsePositiveDetectionCount = falsePositiveEvents.length;
+      profileData.recentHighConfidenceDetectionCount = recentSuspiciousEvents.length;
+    }
+    return recentSuspiciousEvents.length;
+  }
+
+  private scoreMessage(
+    { serverId, userId, profileData, content }: MessageScan,
+    recentCount: number
+  ): InitialScore {
+    let suspicionScore = 0;
+    let reasons: string[] = [];
+
+    // If user has recent suspicious events, increase initial suspicion
+    if (recentCount > 0) {
+      suspicionScore += 0.4; // Start with 40% suspicion
+      reasons.push('Recent suspicious activity');
+    }
+
+    // Run heuristic checks on the message content
+    const heuristicResult = this.heuristicService.analyzeMessage(userId, content, serverId);
+
+    if (heuristicResult.result === 'SUSPICIOUS') {
+      suspicionScore += 0.5;
+      reasons = [...reasons, ...heuristicResult.reasons];
+    }
+    const isNewAccount = profileData?.accountCreatedAt
+      ? this.isNewAccount(profileData.accountCreatedAt)
+      : false;
+
+    const isNewServerMember = profileData?.joinedServerAt
+      ? this.isNewServerMember(profileData.joinedServerAt)
+      : false;
+
+    if (isNewAccount) {
+      suspicionScore += 0.2;
+      reasons.push('New Discord account');
+    }
+
+    if (isNewServerMember) {
+      suspicionScore += 0.1;
+      reasons.push('Recently joined server');
+    }
+    // TODO: We update this inline here but don't update the database? Is this a problem?
+    if (profileData) {
+      profileData.recentMessages = [...profileData.recentMessages, content];
+    }
+    return { suspicionScore, reasons, isNewAccount, isNewServerMember };
+  }
+
+  private modelTriggers(
+    { options, profileData }: MessageScan,
+    { isNewAccount, isNewServerMember, suspicionScore }: InitialScore
+  ): DetectionGptTriggerReason[] {
+    const gptTriggerReasons: DetectionGptTriggerReason[] = [];
+    if (options.forceGpt === true) {
+      gptTriggerReasons.push('first_recent_messages');
+    }
+    if (isNewAccount) {
+      gptTriggerReasons.push('new_account');
+    }
+    if (isNewServerMember) {
+      gptTriggerReasons.push('new_server_member');
+    }
+    if (suspicionScore >= this.BORDERLINE_LOWER && suspicionScore <= this.BORDERLINE_UPPER) {
+      gptTriggerReasons.push('borderline_score');
+    }
+
+    if (options.forceGpt === true && profileData === undefined) {
+      console.warn('forceGpt requested without profileData; skipping GPT analysis.');
+    }
+    return gptTriggerReasons;
+  }
+
+  private combineMessageVerdicts(
+    content: string,
+    profileData: UserProfileData,
+    score: InitialScore,
+    gptTriggerReasons: DetectionGptTriggerReason[],
+    { gptAnalysis, jevAnalysis, gptFlagged, jevFlagged }: ProviderVerdict
+  ): DetectionResult {
+    let { suspicionScore, reasons } = score;
+    if (gptFlagged) {
+      suspicionScore = Math.max(suspicionScore, gptAnalysis.confidence);
+      reasons = [...reasons, ...gptAnalysis.reasons];
+    } else if (!gptAnalysis.isFallback) {
+      suspicionScore = Math.max(0, suspicionScore - 0.3);
+      reasons.push('GPT analysis indicates user is likely legitimate');
+    } else {
+      reasons = [...reasons, ...gptAnalysis.reasons];
+    }
+
+    if (jevFlagged) {
+      reasons.push('Suspicious profile or message context');
+    }
+
+    return {
+      label: suspicionScore >= 0.5 || gptFlagged || jevFlagged ? 'SUSPICIOUS' : 'OK',
+      confidence: Math.max(
+        suspicionScore >= 0.5 ? this.toConfidence(suspicionScore) : 0,
+        gptFlagged && suspicionScore < 0.5 ? gptAnalysis.confidence : 0,
+        jevFlagged ? (jevAnalysis?.suspiciousProbability ?? 0) : 0
+      ),
+      reasons: reasons,
+      triggerSource: DetectionType.SUSPICIOUS_CONTENT,
+      triggerContent: content,
+      profileData: profileData,
+      gptAnalysis,
+      jevAnalysis,
+      gptTriggerReasons,
+    };
+  }
+
+  private async evaluateAdvertising(
+    { serverId, userId, content }: MessageScan,
+    result: DetectionResult,
+    scan: NonNullable<Awaited<ReturnType<typeof prepareAdvertising>>>,
+    observation: NonNullable<ReturnType<typeof separatePromotion>['observation']>,
+    fraud: boolean | undefined
+  ): Promise<void> {
+    result.advertising = await decidePitch(
+      scan,
+      observation,
+      result.label === 'OK' ? 'clear' : fraud ? 'fraud' : 'other'
+    );
+    if (result.label === 'OK' && result.advertising.outcome === 'staff') {
+      result.reasons = [result.advertising.reason];
+      const review = await this.detectionEventsRepository.create({
+        server_id: serverId,
+        user_id: userId,
+        detection_type: result.triggerSource,
+        confidence: 0,
+        reasons: result.reasons,
+        message_id: scan.evidence[0].ref.id,
+        channel_id: scan.evidence[0].ref.channelId,
+        metadata: withDetectionTestingMetadata({
+          advertising: result.advertising,
+          advertising_review_only: true,
+          excluded_from_accounting: true,
+          content: content.trim().slice(0, MESSAGE_CONTEXT_PREVIEW_MAX_LENGTH),
+        }),
+      });
+      result.detectionEventId = review.id;
+    }
+  }
+
+  private async analyzeMessageProfile(
+    input: MessageScan,
+    profileData: UserProfileData,
+    score: InitialScore,
+    gptTriggerReasons: DetectionGptTriggerReason[]
+  ): Promise<DetectionResult> {
+    const { serverId, userId, options, content } = input;
+    const scan = options.advertising
+      ? await prepareAdvertising(options.advertising, serverId, userId, content)
+      : undefined;
+    const providerProfile = scan ? advertisingProfile(profileData, scan) : profileData;
+    const [gptAnalysis, jevAnalysis] = await Promise.all([
+      scan?.prompt
+        ? this.gptService.analyzeProfile(providerProfile, scan.prompt)
+        : this.gptService.analyzeProfile(providerProfile),
+      scan?.prompt
+        ? this.jevService?.analyzeProfile(providerProfile, {
+            classifyCurrentPromotion: true,
+          })
+        : this.jevService?.analyzeProfile(providerProfile),
+    ]);
+
+    const { observation, fraud, gptFlagged, jevFlagged } = separatePromotion(
+      scan,
+      gptAnalysis,
+      jevAnalysis
+    );
+    const result = this.combineMessageVerdicts(content, profileData, score, gptTriggerReasons, {
+      gptAnalysis,
+      jevAnalysis,
+      gptFlagged,
+      jevFlagged,
+    });
+    if (scan && observation)
+      await this.evaluateAdvertising(input, result, scan, observation, fraud);
+    return result;
+  }
+
+  private heuristicVerdict(
+    { suspicionScore, reasons }: InitialScore,
+    content: string
+  ): DetectionResult {
+    return {
+      label: suspicionScore >= 0.5 ? 'SUSPICIOUS' : 'OK',
+      confidence: this.toConfidence(suspicionScore),
+      reasons: reasons,
+      triggerSource: DetectionType.SUSPICIOUS_CONTENT,
+      triggerContent: content,
+    };
+  }
+
+  private async persistSuspicious(
+    serverId: string,
+    userId: string,
+    result: DetectionResult,
+    profileData: UserProfileData | undefined
+  ): Promise<void> {
+    const { gptAnalysis, jevAnalysis } = result;
+    const createdEvent = await withObservation('persist-result', 'span', () =>
+      this.detectionEventsRepository.create({
+        server_id: serverId,
+        user_id: userId,
+        detection_type: result.triggerSource,
+        confidence: result.confidence,
+        reasons: result.reasons,
+        detected_at: new Date(),
+        metadata: withDetectionTestingMetadata({
+          ...(result.triggerSource === DetectionType.NEW_ACCOUNT
+            ? { join: true }
+            : { content: result.triggerContent }),
+          ...(result.advertising ? { advertising: result.advertising } : {}),
+          ...(gptAnalysis ? { gpt: this.createGptMetadata(gptAnalysis) } : {}),
+          ...(jevAnalysis ? { jev: this.createJevMetadata(jevAnalysis) } : {}),
+        }),
+      })
+    );
+
+    result.detectionEventId = createdEvent.id;
+    this.captureSuspiciousDetection(serverId, userId, result, gptAnalysis, profileData);
+  }
+
+  private async recordVerdict(
+    result: DetectionResult,
+    heuristicScore: number,
+    shouldUseGPT: boolean
+  ): Promise<void> {
+    const { gptAnalysis, jevAnalysis } = result;
+    await withObservation('combine-verdicts', 'span', async (): Promise<void> => {
+      recordObservation('span', {
+        output: {
+          verdict: result.label,
+          confidence: result.confidence,
+          heuristic_score: heuristicScore,
+          gpt_verdict: gptAnalysis?.result,
+          jev_verdict: jevAnalysis?.result,
+          gpt_reason_codes: gptAnalysis?.reasonCodes,
+          jev_reason_codes: jevAnalysis?.reasonCodes,
+        },
+      });
+    });
+    recordObservation('chain', {
+      output: {
+        verdict: result.label,
+        confidence: result.confidence,
+        detection_event_id: result.detectionEventId,
+      },
+      metadata: { model_eligible: shouldUseGPT },
+    });
   }
 
   /**
@@ -215,239 +514,27 @@ export class DetectionOrchestrator implements IDetectionOrchestrator {
       'chain',
       async (): Promise<DetectionResult> => {
         try {
-          // Add outer try block
-          // Ensure server and user exist before proceeding
           await this.ensureEntitiesExist(serverId, userId, profileData?.username); // Use optional chaining
-
-          const allServerEvents = await withObservation('collect-context', 'retriever', () =>
-            this.detectionEventsRepository.findByServerAndUser(serverId, userId)
-          );
-          const countedEvents = allServerEvents.filter(
-            (event) => !isDetectionEventExcludedFromAccounting(event)
-          );
-          const falsePositiveEvents = allServerEvents.filter((event) =>
-            isDetectionEventMarkedFalsePositive(event)
-          );
-          const recentSuspiciousEvents = countedEvents.filter((event) =>
-            meetsConfidenceLevel(event.confidence, 'High')
-          );
-
-          if (profileData) {
-            profileData.pastDetectionCount = countedEvents.length;
-            profileData.pastFalsePositiveDetectionCount = falsePositiveEvents.length;
-            profileData.recentHighConfidenceDetectionCount = recentSuspiciousEvents.length;
-          }
-
-          // Calculate initial suspicion score based on heuristics
-          let suspicionScore = 0;
-          let reasons: string[] = [];
-
-          // If user has recent suspicious events, increase initial suspicion
-          if (recentSuspiciousEvents.length > 0) {
-            suspicionScore += 0.4; // Start with 40% suspicion
-            reasons.push('Recent suspicious activity');
-          }
-
-          // Run heuristic checks on the message content
-          const heuristicResult = this.heuristicService.analyzeMessage(userId, content, serverId);
-
-          if (heuristicResult.result === 'SUSPICIOUS') {
-            suspicionScore += 0.5;
-            reasons = [...reasons, ...heuristicResult.reasons];
-          }
-
-          // Check if user is new (if profile data available)
-          // Check if profileData exists before accessing properties
-          const isNewAccount = profileData?.accountCreatedAt
-            ? this.isNewAccount(profileData.accountCreatedAt)
-            : false;
-
-          const isNewServerMember = profileData?.joinedServerAt
-            ? this.isNewServerMember(profileData.joinedServerAt)
-            : false;
-
-          if (isNewAccount) {
-            suspicionScore += 0.2;
-            reasons.push('New Discord account');
-          }
-
-          if (isNewServerMember) {
-            suspicionScore += 0.1;
-            reasons.push('Recently joined server');
-          }
-
-          // TODO: We update this inline here but don't update the database? Is this a problem?
-          if (profileData) {
-            profileData.recentMessages = [...profileData.recentMessages, content];
-          }
-
-          const gptTriggerReasons: DetectionGptTriggerReason[] = [];
-          if (options.forceGpt === true) {
-            gptTriggerReasons.push('first_recent_messages');
-          }
-          if (isNewAccount) {
-            gptTriggerReasons.push('new_account');
-          }
-          if (isNewServerMember) {
-            gptTriggerReasons.push('new_server_member');
-          }
-          if (suspicionScore >= this.BORDERLINE_LOWER && suspicionScore <= this.BORDERLINE_UPPER) {
-            gptTriggerReasons.push('borderline_score');
-          }
-
-          if (options.forceGpt === true && profileData === undefined) {
-            console.warn('forceGpt requested without profileData; skipping GPT analysis.');
-          }
-
+          const recentCount = await this.profileHistory(serverId, userId, profileData);
+          const input = { serverId, userId, profileData, content, options };
+          const score = this.scoreMessage(input, recentCount);
+          const gptTriggerReasons = this.modelTriggers(input, score);
           // Determine if we should use GPT
           // Use GPT if explicitly requested by the caller, if the user is new, or if the
           // suspicion score is borderline (not clearly OK or clearly SUSPICIOUS).
           const shouldUseGPT = gptTriggerReasons.length > 0 && profileData !== undefined;
-
-          const heuristicScore = suspicionScore;
-          let result: DetectionResult;
-          let gptAnalysis: GPTProfileAnalysis | undefined;
-          let jevAnalysis: JevProfileAnalysis | undefined;
-
-          if (shouldUseGPT) {
-            const scan = options.advertising
-              ? await prepareAdvertising(options.advertising, serverId, userId, content)
-              : undefined;
-            const providerProfile = scan ? advertisingProfile(profileData, scan) : profileData;
-            [gptAnalysis, jevAnalysis] = await Promise.all([
-              scan?.prompt
-                ? this.gptService.analyzeProfile(providerProfile, scan.prompt)
-                : this.gptService.analyzeProfile(providerProfile),
-              scan?.prompt
-                ? this.jevService?.analyzeProfile(providerProfile, {
-                    classifyCurrentPromotion: true,
-                  })
-                : this.jevService?.analyzeProfile(providerProfile),
-            ]);
-
-            const { observation, fraud, gptFlagged, jevFlagged } = separatePromotion(
-              scan,
-              gptAnalysis,
-              jevAnalysis
-            );
-            if (gptFlagged) {
-              suspicionScore = Math.max(suspicionScore, gptAnalysis.confidence);
-              reasons = [...reasons, ...gptAnalysis.reasons];
-            } else if (!gptAnalysis.isFallback) {
-              suspicionScore = Math.max(0, suspicionScore - 0.3);
-              reasons.push('GPT analysis indicates user is likely legitimate');
-            } else {
-              reasons = [...reasons, ...gptAnalysis.reasons];
-            }
-
-            if (jevFlagged) {
-              reasons.push('Suspicious profile or message context');
-            }
-
-            result = {
-              label: suspicionScore >= 0.5 || gptFlagged || jevFlagged ? 'SUSPICIOUS' : 'OK',
-              confidence: Math.max(
-                suspicionScore >= 0.5 ? this.toConfidence(suspicionScore) : 0,
-                gptFlagged && suspicionScore < 0.5 ? gptAnalysis.confidence : 0,
-                jevFlagged ? (jevAnalysis?.suspiciousProbability ?? 0) : 0
-              ),
-              reasons: reasons,
-              triggerSource: DetectionType.SUSPICIOUS_CONTENT,
-              triggerContent: content,
-              profileData: profileData,
-              gptAnalysis,
-              jevAnalysis,
-              gptTriggerReasons,
-            };
-            if (scan && observation) {
-              result.advertising = await decidePitch(
-                scan,
-                observation,
-                result.label === 'OK' ? 'clear' : fraud ? 'fraud' : 'other'
-              );
-              if (result.label === 'OK' && result.advertising.outcome === 'staff') {
-                result.reasons = [result.advertising.reason];
-                const review = await this.detectionEventsRepository.create({
-                  server_id: serverId,
-                  user_id: userId,
-                  detection_type: result.triggerSource,
-                  confidence: 0,
-                  reasons: result.reasons,
-                  message_id: scan.evidence[0].ref.id,
-                  channel_id: scan.evidence[0].ref.channelId,
-                  metadata: withDetectionTestingMetadata({
-                    advertising: result.advertising,
-                    advertising_review_only: true,
-                    excluded_from_accounting: true,
-                    content: content.trim().slice(0, MESSAGE_CONTEXT_PREVIEW_MAX_LENGTH),
-                  }),
-                });
-                result.detectionEventId = review.id;
-              }
-            }
-          } else {
-            result = {
-              label: suspicionScore >= 0.5 ? 'SUSPICIOUS' : 'OK',
-              confidence: this.toConfidence(suspicionScore),
-              reasons: reasons,
-              triggerSource: DetectionType.SUSPICIOUS_CONTENT,
-              triggerContent: content,
-            };
-          }
-
-          // Only persist detection events for suspicious results.
-          // (OK results would otherwise bloat the DB and inflate "flagged X times" counts.)
-          if (result.label === 'SUSPICIOUS') {
-            const createdEvent = await withObservation('persist-result', 'span', () =>
-              this.detectionEventsRepository.create({
-                server_id: serverId,
-                user_id: userId,
-                detection_type: result.triggerSource,
-                confidence: result.confidence,
-                reasons: result.reasons,
-                detected_at: new Date(),
-                // message_id and channel_id are not needed here; context is available later via event payload
-                metadata: withDetectionTestingMetadata({
-                  content: content,
-                  ...(result.advertising ? { advertising: result.advertising } : {}),
-                  ...(gptAnalysis ? { gpt: this.createGptMetadata(gptAnalysis) } : {}),
-                  ...(jevAnalysis ? { jev: this.createJevMetadata(jevAnalysis) } : {}),
-                }),
-              })
-            );
-
-            result.detectionEventId = createdEvent.id;
-            this.captureSuspiciousDetection(serverId, userId, result, gptAnalysis, profileData);
-          }
-          await withObservation('combine-verdicts', 'span', async (): Promise<void> => {
-            recordObservation('span', {
-              output: {
-                verdict: result.label,
-                confidence: result.confidence,
-                heuristic_score: heuristicScore,
-                gpt_verdict: gptAnalysis?.result,
-                jev_verdict: jevAnalysis?.result,
-                gpt_reason_codes: gptAnalysis?.reasonCodes,
-                jev_reason_codes: jevAnalysis?.reasonCodes,
-              },
-            });
-          });
-          recordObservation('chain', {
-            output: {
-              verdict: result.label,
-              confidence: result.confidence,
-              detection_event_id: result.detectionEventId,
-            },
-            metadata: { model_eligible: shouldUseGPT },
-          });
+          const result = shouldUseGPT
+            ? await this.analyzeMessageProfile(input, profileData, score, gptTriggerReasons)
+            : this.heuristicVerdict(score, content);
+          if (result.label === 'SUSPICIOUS')
+            await this.persistSuspicious(serverId, userId, result, profileData);
+          await this.recordVerdict(result, score.suspicionScore, shouldUseGPT);
           return result;
         } catch (error) {
-          // Add outer catch block
           console.error(
             `[DEBUG DetectionOrchestrator] detectMessage - ERROR for user ${userId}:`,
             error
           );
-          // Rethrow or handle appropriately - rethrowing ensures the caller knows about the failure
           throw error;
         }
       },
@@ -474,26 +561,8 @@ export class DetectionOrchestrator implements IDetectionOrchestrator {
       'chain',
       async (): Promise<DetectionResult> => {
         try {
-          // Add outer try block
-          // Ensure server and user exist before proceeding
           await this.ensureEntitiesExist(serverId, userId, profileData.username); // Use params
-
-          const allServerEvents = await withObservation('collect-context', 'retriever', () =>
-            this.detectionEventsRepository.findByServerAndUser(serverId, userId)
-          );
-          const countedEvents = allServerEvents.filter(
-            (event) => !isDetectionEventExcludedFromAccounting(event)
-          );
-          const falsePositiveEvents = allServerEvents.filter((event) =>
-            isDetectionEventMarkedFalsePositive(event)
-          );
-          const recentSuspiciousEvents = countedEvents.filter((event) =>
-            meetsConfidenceLevel(event.confidence, 'High')
-          );
-          profileData.pastDetectionCount = countedEvents.length;
-          profileData.pastFalsePositiveDetectionCount = falsePositiveEvents.length;
-          profileData.recentHighConfidenceDetectionCount = recentSuspiciousEvents.length;
-
+          await this.profileHistory(serverId, userId, profileData);
           // Use the analyzeProfile method from the interface
           const [gptAnalysis, jevAnalysis] = await Promise.all([
             this.gptService.analyzeProfile(profileData),
@@ -536,64 +605,15 @@ export class DetectionOrchestrator implements IDetectionOrchestrator {
             jevAnalysis,
           };
 
-          // Only persist detection events for suspicious results.
-          if (initialResult.label === 'SUSPICIOUS') {
-            const createdEvent = await withObservation('persist-result', 'span', () =>
-              this.detectionEventsRepository.create({
-                server_id: serverId,
-                user_id: userId,
-                detection_type: initialResult.triggerSource,
-                confidence: initialResult.confidence,
-                reasons: initialResult.reasons,
-                detected_at: new Date(),
-                // No message_id or channel_id for join events
-                metadata: withDetectionTestingMetadata({
-                  join: true,
-                  gpt: this.createGptMetadata(gptAnalysis),
-                  ...(jevAnalysis ? { jev: this.createJevMetadata(jevAnalysis) } : {}),
-                }),
-              })
-            );
-
-            initialResult.detectionEventId = createdEvent.id;
-            this.captureSuspiciousDetection(
-              serverId,
-              userId,
-              initialResult,
-              gptAnalysis,
-              profileData
-            );
-          }
-
-          await withObservation('combine-verdicts', 'span', async (): Promise<void> => {
-            recordObservation('span', {
-              output: {
-                verdict: initialResult.label,
-                confidence: initialResult.confidence,
-                heuristic_score: heuristicScore,
-                gpt_verdict: gptAnalysis.result,
-                jev_verdict: jevAnalysis?.result,
-                gpt_reason_codes: gptAnalysis.reasonCodes,
-                jev_reason_codes: jevAnalysis?.reasonCodes,
-              },
-            });
-          });
-          recordObservation('chain', {
-            output: {
-              verdict: initialResult.label,
-              confidence: initialResult.confidence,
-              detection_event_id: initialResult.detectionEventId,
-            },
-            metadata: { model_eligible: true },
-          });
+          if (initialResult.label === 'SUSPICIOUS')
+            await this.persistSuspicious(serverId, userId, initialResult, profileData);
+          await this.recordVerdict(initialResult, heuristicScore, true);
           return initialResult;
         } catch (error) {
-          // Add outer catch block
           console.error(
             `[DEBUG DetectionOrchestrator] detectNewJoin - ERROR for user ${userId}:`,
             error
           );
-          // Rethrow or handle appropriately
           throw error;
         }
       },

@@ -31,20 +31,24 @@ export interface BotQuarantineDependencies extends Pick<
   readonly accountQuarantineService: IAccountQuarantineService | null;
   readonly actionRequests: IModerationActionRequestRepository;
 }
+
 export interface BotQuarantineRuntime {
   readonly actions: QuarantineActions;
   readonly previews: ReturnType<typeof createQuarantinePreviewStore>;
   forRequest(request: ModerationActionRequest): QuarantineActions;
   forCommittedRequest(request: ModerationActionRequest): QuarantineActions;
 }
+
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
 }
+
 function arrayLength(value: unknown): number {
   return Array.isArray(value) ? value.length : 0;
 }
+
 function persistedBinding(
   request: ModerationActionRequest | null
 ): QuarantinePreviewBinding | null {
@@ -68,6 +72,49 @@ function persistedBinding(
     expiresAt: request.completed_at.getTime() + 10 * 60 * 1000,
   };
 }
+
+function ownsCommittedQuarantine(
+  request: ModerationActionRequest | null,
+  context: ActionContext,
+  input: QuarantineTarget
+): request is ModerationActionRequest {
+  return !(
+    !request ||
+    context.actor.kind !== 'user' ||
+    request.id !== context.requestId ||
+    request.server_id !== context.guildId ||
+    request.actor_id !== context.actor.userId ||
+    request.verification_event_id !== input.caseId ||
+    request.target_user_id !== input.targetUserId
+  );
+}
+
+function committedQuarantineReceipt(
+  state: VerificationEvent,
+  request: ModerationActionRequest
+): QuarantineExecutionResult | null {
+  const audit = record(record(state.metadata).account_quarantine);
+  if (audit.moderation_action_request_id !== request.id) return null;
+  const parked =
+    audit.result === 'contained' &&
+    state.attention_state === 'parked' &&
+    state.containment_status === 'contained';
+  const incomplete =
+    audit.result === 'incomplete' &&
+    state.attention_state === 'review_required' &&
+    state.containment_status === 'incomplete';
+  if (!parked && !incomplete) return null;
+  return {
+    status: parked ? 'parked' : 'incomplete',
+    containmentStatus: parked ? 'contained' : 'incomplete',
+    failedRoleRemovals: arrayLength(audit.failed_removals),
+    memberBypasses: arrayLength(audit.member_bypasses),
+    retainedRoles: arrayLength(audit.retained_roles),
+    lockdownChangesRequired: 0,
+    recovered: true,
+  };
+}
+
 export function createBotQuarantineRuntime(
   deps: BotQuarantineDependencies,
   authority: AuthorityPort = createBotAuthority(deps.client)
@@ -172,16 +219,7 @@ export function createBotQuarantineRuntime(
         };
       },
       async recoverCommitted(context, input): Promise<QuarantineExecutionResult | null> {
-        if (
-          !request ||
-          context.actor.kind !== 'user' ||
-          request.id !== context.requestId ||
-          request.server_id !== context.guildId ||
-          request.actor_id !== context.actor.userId ||
-          request.verification_event_id !== input.caseId ||
-          request.target_user_id !== input.targetUserId
-        )
-          return null;
+        if (!ownsCommittedQuarantine(request, context, input)) return null;
         const state = await deps.verificationEventRepository.findById(input.caseId);
         if (
           !state ||
@@ -191,26 +229,7 @@ export function createBotQuarantineRuntime(
           state.quarantine_attempt_id !== null
         )
           return null;
-        const audit = record(record(state.metadata).account_quarantine);
-        if (audit.moderation_action_request_id !== request.id) return null;
-        const parked =
-          audit.result === 'contained' &&
-          state.attention_state === 'parked' &&
-          state.containment_status === 'contained';
-        const incomplete =
-          audit.result === 'incomplete' &&
-          state.attention_state === 'review_required' &&
-          state.containment_status === 'incomplete';
-        if (!parked && !incomplete) return null;
-        return {
-          status: parked ? 'parked' : 'incomplete',
-          containmentStatus: parked ? 'contained' : 'incomplete',
-          failedRoleRemovals: arrayLength(audit.failed_removals),
-          memberBypasses: arrayLength(audit.member_bypasses),
-          retainedRoles: arrayLength(audit.retained_roles),
-          lockdownChangesRequired: 0,
-          recovered: true,
-        };
+        return committedQuarantineReceipt(state, request);
       },
     },
   });
@@ -245,6 +264,7 @@ export function createBotQuarantineRuntime(
     },
   };
 }
+
 export function requireQuarantineOutcome<T>(result: ActionResult<T>): T {
   if (result.kind === 'outcome') return result.outcome;
   const messages = {

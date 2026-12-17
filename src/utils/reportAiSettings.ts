@@ -134,6 +134,26 @@ export function selectEligibleReportImageAttachments(
     .slice(0, settings.maxImages);
 }
 
+export function isSupportedReportImageType(contentType: string): boolean {
+  return ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(contentType.toLowerCase());
+}
+
+function isReportAttachmentUrl(url: URL, attachmentId: string): boolean {
+  const path = url.pathname.split('/');
+  return !(
+    url.protocol !== 'https:' ||
+    url.username ||
+    url.password ||
+    url.port ||
+    !['cdn.discordapp.com', 'media.discordapp.net'].includes(url.hostname) ||
+    path.length !== 5 ||
+    path[1] !== 'attachments' ||
+    !path[2] ||
+    path[3] !== attachmentId ||
+    !path[4]
+  );
+}
+
 /** The caller must refresh through the original authorized Discord message, never this URL. */
 export function isCurrentReportImageSource(
   input: {
@@ -148,27 +168,12 @@ export function isCurrentReportImageSource(
     !Number.isSafeInteger(input.size) ||
     input.size < 0 ||
     input.size > maxImageBytes ||
-    !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(
-      input.contentType.toLowerCase()
-    )
+    !isSupportedReportImageType(input.contentType)
   )
     return false;
   try {
     const url = new URL(input.url);
-    const path = url.pathname.split('/');
-    if (
-      url.protocol !== 'https:' ||
-      url.username ||
-      url.password ||
-      url.port ||
-      !['cdn.discordapp.com', 'media.discordapp.net'].includes(url.hostname) ||
-      path.length !== 5 ||
-      path[1] !== 'attachments' ||
-      !path[2] ||
-      path[3] !== input.attachmentId ||
-      !path[4]
-    )
-      return false;
+    if (!isReportAttachmentUrl(url, input.attachmentId)) return false;
     const expires = url.searchParams.get('ex');
     return (
       expires === null ||

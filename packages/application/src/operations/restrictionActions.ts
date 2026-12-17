@@ -34,11 +34,11 @@ export async function restrictionAuthorized(
 }
 const sorted = <T extends { id: string }>(items: readonly T[]): T[] =>
   [...items].sort((a, b) => a.id.localeCompare(b.id));
-/** Freeze only selected targets and the roles/members that determine their access. */
-export function restrictionMaterialFingerprint(
+
+function effectScope(
   facts: RestrictionFacts,
   effects: readonly RestrictionEffect[]
-): string {
+): { roleIds: Set<string>; caseIds: Set<string>; channelIds: Set<string> } {
   const channelIds = new Set<string>();
   const caseIds = new Set<string>();
   const roleIds = new Set<string>([facts.guildId, ...(facts.caseRoleId ? [facts.caseRoleId] : [])]);
@@ -48,12 +48,40 @@ export function restrictionMaterialFingerprint(
     if ('caseId' in effect) caseIds.add(effect.caseId);
     if ('roleId' in effect) roleIds.add(effect.roleId);
   }
+
+  return { roleIds, caseIds, channelIds };
+}
+
+function includeSyncedChildren(
+  facts: RestrictionFacts,
+  effects: readonly RestrictionEffect[],
+  channelIds: Set<string>
+): void {
   // Category writes also change every currently synchronized child.
-  for (const effect of effects)
-    if (effect.kind === 'edit_overwrite')
-      for (const channel of facts.channels)
-        if (channel.parentId === effect.channelId && channel.permissionsLocked)
-          channelIds.add(channel.id);
+  const editedParents = new Set(
+    effects.filter((effect) => effect.kind === 'edit_overwrite').map((effect) => effect.channelId)
+  );
+  for (const channel of facts.channels)
+    if (
+      channel.parentId !== null &&
+      editedParents.has(channel.parentId) &&
+      channel.permissionsLocked
+    )
+      channelIds.add(channel.id);
+}
+
+function affectedTargets(
+  facts: RestrictionFacts,
+  effects: readonly RestrictionEffect[]
+): {
+  roleIds: Set<string>;
+  channelIds: Set<string>;
+  cases: RestrictionFacts['cases'];
+  channels: RestrictionFacts['channels'];
+} {
+  const { roleIds, caseIds, channelIds } = effectScope(facts, effects);
+  includeSyncedChildren(facts, effects, channelIds);
+
   const cases = facts.cases.filter((c) => caseIds.has(c.caseId));
   for (const item of cases) {
     for (const id of item.roleIds) roleIds.add(id);
@@ -63,6 +91,16 @@ export function restrictionMaterialFingerprint(
   for (const item of channels)
     for (const overwrite of item.overwrites)
       if (overwrite.type === 'role') roleIds.add(overwrite.id);
+  return { roleIds, channelIds, cases, channels };
+}
+
+/** Freeze only selected targets and the roles/members that determine their access. */
+export function restrictionMaterialFingerprint(
+  facts: RestrictionFacts,
+  effects: readonly RestrictionEffect[]
+): string {
+  const { roleIds, channelIds, cases, channels } = affectedTargets(facts, effects);
+
   const threadIds = new Set(cases.map((c) => c.threadId));
   const projection = {
     configurationAvailable: facts.configurationAvailable !== false,

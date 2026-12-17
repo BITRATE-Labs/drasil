@@ -431,13 +431,7 @@ describe('Discord read recovery', () => {
     expect(performance.now()).toBe(2000);
   });
 
-  it.each([
-    ['Retry-After is longest', { 'retry-after': '2', 'x-ratelimit-reset-after': '1' }, 2000],
-    ['reset header is longest', { 'retry-after': '1', 'x-ratelimit-reset-after': '2' }, 2000],
-    ['zero provider delay', { 'retry-after': '0' }, 0],
-    ['malformed date metadata', { 'retry-after': 'Fri, -1' }, 100],
-    ['unusable metadata', { 'retry-after': '-1', 'x-ratelimit-reset-after': 'Infinity' }, 100],
-  ])('handles HTTP 503 headers: %s', async (_name, headers, retryAt) => {
+  async function expectUnavailableRetry(headers: HeadersInit, retryAt: number) {
     const { deps, starts } = setup([
       async () => new Response(null, { status: 503, headers }),
       async () => ok(),
@@ -446,6 +440,16 @@ describe('Discord read recovery', () => {
       id: 'test-user',
     });
     expect(starts).toEqual([0, retryAt]);
+  }
+
+  it.each([
+    ['Retry-After is longest', { 'retry-after': '2', 'x-ratelimit-reset-after': '1' }, 2000],
+    ['reset header is longest', { 'retry-after': '1', 'x-ratelimit-reset-after': '2' }, 2000],
+    ['zero provider delay', { 'retry-after': '0' }, 0],
+    ['malformed date metadata', { 'retry-after': 'Fri, -1' }, 100],
+    ['unusable metadata', { 'retry-after': '-1', 'x-ratelimit-reset-after': 'Infinity' }, 100],
+  ])('handles HTTP 503 headers: %s', async (_name, headers, retryAt) => {
+    await expectUnavailableRetry(headers, retryAt);
   });
 
   it.each([
@@ -455,14 +459,7 @@ describe('Discord read recovery', () => {
   ])('honors HTTP-date Retry-After %s', async (retryAfter, retryAt) => {
     vi.stubEnv('TZ', 'Etc/GMT-2');
     vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 9, 23));
-    const { deps, starts } = setup([
-      async () => new Response(null, { status: 503, headers: { 'retry-after': retryAfter } }),
-      async () => ok(),
-    ]);
-    await expect(runTimers(fetchDiscordRead(url, {}, decode, deps))).resolves.toEqual({
-      id: 'test-user',
-    });
-    expect(starts).toEqual([0, retryAt]);
+    await expectUnavailableRetry({ 'retry-after': retryAfter }, retryAt);
   });
 
   it('applies the HTTP rolling-century rule to obsolete Retry-After dates', async () => {

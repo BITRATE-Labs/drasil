@@ -100,6 +100,24 @@ export function setupStoredChange(change: SetupPersistenceChange): SetupStoredCh
 export function normalizeHeuristicKeywords(values: readonly string[]): string[] {
   return [...new Set(values.map((value) => value.trim().toLowerCase()).filter(Boolean))];
 }
+
+function needsManualMode(
+  current: SetupServerRecord,
+  change: SetupStoredChange,
+  settings: Record<string, unknown>,
+  previousMethod: ReturnType<typeof getEffectiveCaptchaMethod>,
+  method: ReturnType<typeof getEffectiveCaptchaMethod>
+): boolean {
+  return (
+    'captcha_method' in (change.settings ?? {}) &&
+    method !== 'none' &&
+    (previousMethod === 'none' ||
+      (previousMethod !== method &&
+        !['manual', 'suspicious_join'].includes(String(current.settings.captcha_mode)))) &&
+    settings.captcha_mode !== 'suspicious_join'
+  );
+}
+
 function materializeCaptchaSettings(
   current: SetupServerRecord,
   change: SetupStoredChange
@@ -111,14 +129,8 @@ function materializeCaptchaSettings(
     const previousMethod = getEffectiveCaptchaMethod(current.settings);
     const method = getEffectiveCaptchaMethod({ ...current.settings, ...settings });
     settings.captcha_method = method;
-    if (
-      'captcha_method' in (change.settings ?? {}) &&
-      method !== 'none' &&
-      (previousMethod === 'none' ||
-        (previousMethod !== method &&
-          !['manual', 'suspicious_join'].includes(String(current.settings.captcha_mode)))) &&
-      settings.captcha_mode !== 'suspicious_join'
-    ) {
+
+    if (needsManualMode(current, change, settings, previousMethod, method)) {
       // A hidden retained preference must not reactivate automatic issuance.
       settings.captcha_mode = 'manual';
     }

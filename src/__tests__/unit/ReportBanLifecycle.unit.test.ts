@@ -1,21 +1,17 @@
 import { mock } from 'jest-mock-extended';
 import type { IProductAnalyticsService } from '../../services/ProductAnalyticsService';
 import type { ISetupDiagnosticsService } from '../../services/SetupDiagnosticsService';
-import type { IIntegrityAuditService } from '../../services/IntegrityAuditService';
-import type { ICaseThreadClosureSweepService } from '../../services/CaseThreadClosureSweepService';
-import { createBotApplication } from '../../application/createBotApplication';
+
 import { getReportBanAttemptToken } from '../../repositories/ModerationActionRequestRepository';
 import { NotificationManager } from '../../services/NotificationManager';
-import { EmbedBuilder, Client, Guild, GuildMember, User } from 'discord.js';
-import { SecurityActionService } from '../../services/SecurityActionService';
+import { EmbedBuilder, Client, User } from 'discord.js';
+
 import { UserModerationService } from '../../services/UserModerationService';
 import { AdminActionService } from '../../services/AdminActionService';
 import { ModerationOutcomeService } from '../../services/ModerationOutcomeService';
-import { ModerationActionRequestService } from '../../services/ModerationActionRequestService';
+
 import { ModerationEvidenceService } from '../../services/ModerationEvidenceService';
 import {
-  DetectionType,
-  ModerationActionRequestType,
   ReportIntakeStatus,
   VerificationStatus,
   CaseContainmentStatus,
@@ -31,6 +27,16 @@ import {
   InMemoryUserRepository,
   InMemoryVerificationEventRepository,
 } from '../fakes/inMemoryRepositories';
+import {
+  reportBanGuild,
+  reportBanQueueCleanup,
+  createReportSecurity,
+  queueReportBan,
+  reportBanExecution,
+  buildReportBanWorker,
+  expectReportBanGuardsReleased,
+  reportBanMember,
+} from '../fakes/reportBanScenario';
 
 async function fixture() {
   const detections = new InMemoryDetectionEventsRepository();
@@ -50,39 +56,13 @@ async function fixture() {
     tag: 'target#0001',
     createdTimestamp: 1,
   } as User;
-  const moderator = { id: 'moderator' } as User;
-  const ban = jest.fn().mockResolvedValue(undefined);
-  const banFetch = jest.fn().mockResolvedValue({ user });
-  const guild = {
-    id: 'guild',
-    roles: { fetch: jest.fn() },
-    bans: { create: ban, fetch: banFetch },
-    members: {
-      fetch: jest.fn(),
-      fetchMe: jest.fn().mockResolvedValue({ permissions: { has: () => true } }),
-    },
-  } as unknown as Guild;
+  const { moderator, ban, banFetch, guild } = reportBanGuild(user);
   const client = {
     guilds: { fetch: jest.fn().mockResolvedValue(guild) },
     users: { fetch: jest.fn().mockResolvedValue(moderator) },
     channels: { fetch: jest.fn() },
   } as unknown as Client;
-  const member = {
-    id: user.id,
-    guild,
-    user,
-    client: { users: { fetch: jest.fn().mockResolvedValue(user) } },
-    ban,
-  } as unknown as GuildMember;
-  (guild.members.fetch as jest.Mock).mockImplementation(async (id) =>
-    (typeof id === 'object' ? id.user : id) === moderator.id
-      ? {
-          id: moderator.id,
-          permissions: { has: () => true, bitfield: 8n },
-          roles: { cache: new Map() },
-        }
-      : member
-  );
+  const member = reportBanMember(guild, moderator, user, ban);
   const notifications = {
     markObservedDetectionActionTaken: jest.fn().mockResolvedValue(true),
     updateNotificationButtons: jest.fn().mockResolvedValue(undefined),
@@ -97,10 +77,7 @@ async function fixture() {
   };
   const roles = { assignCaseRole: jest.fn() };
   const queue = {
-    deleteObservedAlertMirror: jest.fn().mockResolvedValue(undefined),
-    deleteReportThreadAttention: jest.fn().mockResolvedValue(undefined),
-    deleteCaseMirror: jest.fn().mockResolvedValue(undefined),
-    deleteCaseAttention: jest.fn().mockResolvedValue(undefined),
+    ...reportBanQueueCleanup(),
   };
   const moderation = new UserModerationService(
     members,
@@ -115,93 +92,56 @@ async function fixture() {
   );
   const analytics = { captureUserEvent: jest.fn().mockResolvedValue(undefined) };
   const evidence = new ModerationEvidenceService(detections);
-  const security = new SecurityActionService(
-    notifications as never,
-    detections,
+  const security = createReportSecurity({
     members,
-    cases,
     users,
     servers,
     actions,
-    threads as never,
-    moderation,
-    client,
-    undefined,
-    analytics as never,
-    queue as never,
-    undefined,
-    undefined,
-    reports,
-    undefined,
-    undefined,
+    notifications,
+    threads,
+    analytics,
     evidence,
-    requests
-  );
-  const report = await reports.create({
-    serverId: guild.id,
-    reporterId: 'reporter',
-    confirmedTargetUserId: user.id,
-    status: ReportIntakeStatus.SUBMITTED,
-    metadata: { reporter_evidence: 'kept' },
-  });
-  const detection = await detections.create({
-    server_id: guild.id,
-    user_id: user.id,
-    detection_type: DetectionType.USER_REPORT,
-    confidence: 1,
-    metadata: { reportIntakeId: report.id },
-  });
-  const request = await requests.enqueue({
-    serverId: guild.id,
-    actorId: moderator.id,
-    actorSurface: 'web',
-    targetUserId: user.id,
-    reportIntakeId: report.id,
-    detectionEventId: detection.id,
-    actionType: ModerationActionRequestType.BAN_OBSERVED_DETECTION,
-    idempotencyKey: 'ban:report',
-    metadata: { reason: 'Confirmed spam' },
-  });
-  const execute = (byId = false) =>
-    byId
-      ? security.banObservedDetectionById(
-          guild,
-          user.id,
-          detection.id,
-          moderator,
-          'Confirmed spam',
-          request
-        )
-      : security.banObservedDetection(member, detection.id, moderator, 'Confirmed spam', request);
-  const config = {
-    getServerConfig: jest
-      .fn()
-      .mockResolvedValue({ settings: { moderator_ban_action_enabled: true } }),
-  };
-  const application = createBotApplication({
-    productAnalyticsService: mock<IProductAnalyticsService>(),
-    setupDiagnosticsService: mock<ISetupDiagnosticsService>(),
-    reportIntakeService: {} as any,
-    integrityAuditService: mock<IIntegrityAuditService>(),
-    caseThreadClosureSweepService: mock<ICaseThreadClosureSweepService>(),
-    messageDeletionJobs: {} as never,
-    messageCleanupService: {} as never,
-    captchaChallengeService: null,
-    threadManager: {} as any,
-    notificationManager: {} as any,
-    accountQuarantineService: null,
     client,
-    actionRequests: requests,
-    configService: config as never,
-    securityActionService: security,
-    userModerationService: moderation,
-    detectionEventsRepository: detections,
-    verificationEventRepository: cases,
-    roleGateService: null,
-    queueService: queue as never,
-    queueRepository: {} as never,
+    moderation,
+    cases,
+    queue,
+    detections,
+    reports,
+    requests,
   });
-  const worker = () => new ModerationActionRequestService(requests, application, {} as never);
+  const { report, detection, request } = await queueReportBan({
+    guild,
+    user,
+    moderator,
+    reports,
+    detections,
+    requests,
+    withReport: true,
+  });
+  const execute = reportBanExecution({
+    guild,
+    user,
+    moderator,
+    member,
+    security,
+    detection,
+    request,
+  });
+  const { worker } = buildReportBanWorker({
+    client,
+    requests,
+    security,
+    moderation,
+    detections,
+    cases,
+    queue,
+    adapters: {
+      productAnalyticsService: mock<IProductAnalyticsService>(),
+      setupDiagnosticsService: mock<ISetupDiagnosticsService>(),
+      threadManager: {} as any,
+      notificationManager: {} as any,
+    },
+  });
   return {
     analytics,
     detections,
@@ -327,12 +267,7 @@ describe('report-bound observed bans with real services', () => {
       .mockRejectedValueOnce(new Error('storage unavailable'));
     await expect(f.execute()).rejects.toThrow('storage unavailable');
     expect(f.ban).not.toHaveBeenCalled();
-    expect((await f.reports.findById(f.report.id))?.metadata).not.toHaveProperty(
-      'report_ban_operation_id'
-    );
-    expect((await f.detections.findById(f.detection.id))?.metadata).not.toHaveProperty(
-      'observed_action'
-    );
+    await expectReportBanGuardsReleased(f);
   });
 
   it.each(['closed', 'target', 'guild'])(
@@ -590,12 +525,7 @@ describe('report-bound observed bans with real services', () => {
     const f = await fixture();
     f.ban.mockRejectedValueOnce({ code: 50013, status: 403 });
     await expect(f.execute()).rejects.toMatchObject({ code: 50013 });
-    expect((await f.reports.findById(f.report.id))?.metadata).not.toHaveProperty(
-      'report_ban_operation_id'
-    );
-    expect((await f.detections.findById(f.detection.id))?.metadata).not.toHaveProperty(
-      'observed_action'
-    );
+    await expectReportBanGuardsReleased(f);
   });
 
   it('retries thread archival without sending its saved closeout notice again', async () => {

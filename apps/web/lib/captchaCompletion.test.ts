@@ -1,3 +1,4 @@
+import { turnstileCompletionFixture } from '../../../packages/application/testing/turnstileCompletionFixture';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 const runtime = vi.hoisted(() => ({
   pool: vi.fn(),
@@ -25,28 +26,7 @@ import {
   requeueCaptchaPassEffect,
 } from './captchaCompletion';
 
-const context = {
-  guildId: 'guild-1',
-  requestId: 'attempt',
-  source: 'captcha',
-  actor: { kind: 'user' as const, userId: 'user-1' },
-};
-const row = {
-  id: '00000000-0000-4000-8000-000000000002',
-  verification_event_id: '00000000-0000-4000-8000-000000000003',
-  server_id: 'guild-1',
-  user_id: 'user-1',
-  status: 'pending',
-  generation: 1,
-  case_revision_at_issue: 2,
-  expires_at: new Date(Date.now() + 60_000),
-  submission_count: 0,
-  case_status: 'pending',
-  case_kind: 'standard',
-  provider: 'turnstile',
-  method_revision: 0,
-  server_settings: { captcha_mode: 'manual' },
-};
+const { context, row } = turnstileCompletionFixture();
 const identity = {
   challengeId: row.id,
   generation: 1,

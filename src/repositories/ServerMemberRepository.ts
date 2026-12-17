@@ -3,7 +3,7 @@ import { injectable, inject } from 'inversify';
 import { Prisma, PrismaClient, verification_status } from '../db/prisma';
 import { ServerMember, VerificationStatus } from './types'; // Import VerificationStatus enum
 import { TYPES } from '../di/symbols';
-import { RepositoryError } from './BaseRepository'; // Keep using RepositoryError
+import { handleRepositoryError } from './repositoryErrors';
 
 export interface PendingScreeningEpisode {
   userId: string;
@@ -29,6 +29,32 @@ export interface CaseRoleApplicationCompletion {
   joinedAt: Date | null;
   startedAt: Date;
   moderatorId?: string;
+}
+
+// Order successful role work by setup start, never after a confirmed ban.
+function caseRoleStatusChangeTime(
+  input: CaseRoleApplicationCompletion,
+  operations: Array<{ metadata: Prisma.JsonObject }>
+): Date {
+  let statusChangedAt = input.startedAt;
+  for (const { metadata } of operations) {
+    if (metadata.report_ban_phase === 'preparing') continue;
+    const joinedAt = metadata.report_ban_membership_joined_at;
+    if (
+      input.joinedAt &&
+      typeof joinedAt === 'string' &&
+      Number.isFinite(Date.parse(joinedAt)) &&
+      Date.parse(joinedAt) !== input.joinedAt.getTime()
+    )
+      continue;
+    const confirmedAt =
+      typeof metadata.report_ban_confirmed_at === 'string'
+        ? Date.parse(metadata.report_ban_confirmed_at)
+        : NaN;
+    if (Number.isFinite(confirmedAt) && confirmedAt < statusChangedAt.getTime())
+      statusChangedAt = new Date(confirmedAt);
+  }
+  return statusChangedAt;
 }
 
 /**
@@ -111,24 +137,6 @@ export class ServerMemberRepository implements IServerMemberRepository {
   constructor(@inject(TYPES.PrismaClient) private prisma: PrismaClient) {}
 
   /**
-   * Handle errors from Prisma operations
-   */
-  private handleError(error: unknown, operation: string): never {
-    console.error(`Repository error during ${operation}:`, error);
-
-    if (error instanceof Prisma.PrismaClientKnownRequestError) {
-      throw new RepositoryError(
-        `Database error during ${operation}: ${error.message} (Code: ${error.code})`,
-        error
-      );
-    } else if (error instanceof Error) {
-      throw new RepositoryError(`Unexpected error during ${operation}: ${error.message}`, error);
-    } else {
-      throw new RepositoryError(`Unknown error during ${operation}`, error);
-    }
-  }
-
-  /**
    * Find a server member by server ID (guild_id) and user ID (discord_id)
    */
   async findByServerAndUser(serverId: string, userId: string): Promise<ServerMember | null> {
@@ -144,7 +152,7 @@ export class ServerMemberRepository implements IServerMemberRepository {
       });
       return member as ServerMember | null; // Cast needed if ServerMember type differs slightly
     } catch (error) {
-      this.handleError(error, 'findByServerAndUser');
+      handleRepositoryError(error, 'findByServerAndUser');
     }
   }
 
@@ -161,25 +169,7 @@ export class ServerMemberRepository implements IServerMemberRepository {
           AND action_type = 'ban_observed_detection'
           AND metadata->>'report_ban_phase' IN ('preparing', 'enforcement_started', 'discord_confirmed', 'reconciliation_required')
         ORDER BY id FOR UPDATE`;
-      // Order successful role work by setup start, never after a confirmed ban.
-      let statusChangedAt = input.startedAt;
-      for (const { metadata } of operations) {
-        if (metadata.report_ban_phase === 'preparing') continue;
-        const joinedAt = metadata.report_ban_membership_joined_at;
-        if (
-          input.joinedAt &&
-          typeof joinedAt === 'string' &&
-          Number.isFinite(Date.parse(joinedAt)) &&
-          Date.parse(joinedAt) !== input.joinedAt.getTime()
-        )
-          continue;
-        const confirmedAt =
-          typeof metadata.report_ban_confirmed_at === 'string'
-            ? Date.parse(metadata.report_ban_confirmed_at)
-            : NaN;
-        if (Number.isFinite(confirmedAt) && confirmedAt < statusChangedAt.getTime())
-          statusChangedAt = new Date(confirmedAt);
-      }
+      const statusChangedAt = caseRoleStatusChangeTime(input, operations);
       const cases = await transaction.$queryRaw<
         Array<{ status: string; quarantine_attempt_id: string | null }>
       >`
@@ -316,7 +306,7 @@ export class ServerMemberRepository implements IServerMemberRepository {
 
       return upserted as ServerMember; // Cast needed if ServerMember type differs slightly
     } catch (error) {
-      this.handleError(error, 'upsertMember');
+      handleRepositoryError(error, 'upsertMember');
     }
   }
 
@@ -350,7 +340,7 @@ export class ServerMemberRepository implements IServerMemberRepository {
       `;
       return rows[0] ?? null;
     } catch (error) {
-      this.handleError(error, 'markVerifiedIfNoPendingCase');
+      handleRepositoryError(error, 'markVerifiedIfNoPendingCase');
     }
   }
 
@@ -365,7 +355,7 @@ export class ServerMemberRepository implements IServerMemberRepository {
       // findMany always returns an array, which is truthy. The `|| []` is unnecessary.
       return members as ServerMember[];
     } catch (error) {
-      this.handleError(error, 'findByServer');
+      handleRepositoryError(error, 'findByServer');
     }
   }
 
@@ -380,7 +370,7 @@ export class ServerMemberRepository implements IServerMemberRepository {
       // findMany always returns an array, which is truthy. The `|| []` is unnecessary.
       return members as ServerMember[];
     } catch (error) {
-      this.handleError(error, 'findByUser');
+      handleRepositoryError(error, 'findByUser');
     }
   }
 
@@ -398,7 +388,7 @@ export class ServerMemberRepository implements IServerMemberRepository {
       // findMany always returns an array, which is truthy. The `|| []` is unnecessary.
       return members as ServerMember[];
     } catch (error) {
-      this.handleError(error, 'findCaseRoleActiveMembers');
+      handleRepositoryError(error, 'findCaseRoleActiveMembers');
     }
   }
 
@@ -419,7 +409,7 @@ export class ServerMemberRepository implements IServerMemberRepository {
       });
       return members as ServerMember[];
     } catch (error) {
-      this.handleError(error, 'findLongPendingDiscordMembers');
+      handleRepositoryError(error, 'findLongPendingDiscordMembers');
     }
   }
 
@@ -441,7 +431,7 @@ export class ServerMemberRepository implements IServerMemberRepository {
       });
       return members as ServerMember[];
     } catch (error) {
-      this.handleError(error, 'findLongPendingDiscordMembersNeedingDigest');
+      handleRepositoryError(error, 'findLongPendingDiscordMembersNeedingDigest');
     }
   }
 
@@ -472,7 +462,7 @@ export class ServerMemberRepository implements IServerMemberRepository {
       });
       return result.count;
     } catch (error) {
-      this.handleError(error, 'markDiscordMemberPendingDigestSent');
+      handleRepositoryError(error, 'markDiscordMemberPendingDigestSent');
     }
   }
 
@@ -502,7 +492,7 @@ export class ServerMemberRepository implements IServerMemberRepository {
         );
         return null;
       }
-      this.handleError(error, 'updateReputationScore');
+      handleRepositoryError(error, 'updateReputationScore');
     }
   }
 
@@ -543,7 +533,7 @@ export class ServerMemberRepository implements IServerMemberRepository {
         );
         return null;
       }
-      this.handleError(error, 'updateCaseRoleStatus');
+      handleRepositoryError(error, 'updateCaseRoleStatus');
     }
   }
 
@@ -575,7 +565,7 @@ export class ServerMemberRepository implements IServerMemberRepository {
         );
         return null;
       }
-      this.handleError(error, 'incrementMessageCount');
+      handleRepositoryError(error, 'incrementMessageCount');
     }
   }
 
@@ -656,7 +646,7 @@ export class ServerMemberRepository implements IServerMemberRepository {
         );
         return null;
       }
-      this.handleError(error, 'updateDiscordMemberPendingState');
+      handleRepositoryError(error, 'updateDiscordMemberPendingState');
     }
   }
 }

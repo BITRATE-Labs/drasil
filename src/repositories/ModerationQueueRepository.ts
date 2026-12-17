@@ -14,7 +14,7 @@ import { ownsPresentation } from './reportIntakeProcessing';
 import { injectable, inject } from 'inversify';
 import { Prisma, PrismaClient, moderation_queue_item_type } from '../db/prisma';
 import { TYPES } from '../di/symbols';
-import { RepositoryError } from './BaseRepository';
+import { handleRepositoryError } from './repositoryErrors';
 import {
   VerificationStatus,
   CaseAttentionState,
@@ -24,6 +24,8 @@ import {
   ReportPresentationClaim,
   ReportIntake,
 } from './types';
+
+type ReportDeliveryFailure = 'history_ambiguous' | 'history_incomplete' | null;
 
 export interface IModerationQueueRepository extends Pick<
   QueueAttentionRepository,
@@ -62,7 +64,7 @@ export interface IModerationQueueRepository extends Pick<
   upsert(data: ModerationQueueItemUpsert): Promise<ModerationQueueItem>;
   setReportDeliveryFailure(
     claim: ReportPresentationClaim,
-    reason: 'history_ambiguous' | 'history_incomplete' | null
+    reason: ReportDeliveryFailure
   ): Promise<void>;
   upsertIdentityReview(
     data: ModerationQueueItemUpsert,
@@ -87,31 +89,39 @@ export interface IModerationQueueRepository extends Pick<
   deleteById(id: string): Promise<ModerationQueueItem | null>;
 }
 
+/** Return null only when the delivery failure was the sole reason for the queue item. */
+function reportDeliveryMetadata(
+  existing: ModerationQueueItem,
+  reason: ReportDeliveryFailure
+): Prisma.JsonObject | null {
+  const prior = existing.metadata;
+  const metadata: Prisma.JsonObject = {
+    ...(prior && typeof prior === 'object' && !Array.isArray(prior) ? prior : {}),
+  };
+  if (reason) return { ...metadata, reporter_delivery_failure: reason };
+  const failureOnly = metadata.reporter_delivery_only === true;
+  delete metadata.reporter_delivery_failure;
+  delete metadata.reporter_delivery_only;
+  if (
+    failureOnly &&
+    !Object.keys(metadata).length &&
+    !existing.queue_message_id &&
+    !existing.last_source_message_id
+  )
+    return null;
+  return metadata;
+}
+
 @injectable()
 export class ModerationQueueRepository implements IModerationQueueRepository {
   constructor(@inject(TYPES.PrismaClient) private prisma: PrismaClient) {}
-
-  private handleError(error: unknown, operation: string): never {
-    console.error(`Repository error during ${operation}:`, error);
-
-    if (error instanceof Prisma.PrismaClientKnownRequestError) {
-      throw new RepositoryError(
-        `Database error during ${operation}: ${error.message} (Code: ${error.code})`,
-        error
-      );
-    }
-    if (error instanceof Error) {
-      throw new RepositoryError(`Unexpected error during ${operation}: ${error.message}`, error);
-    }
-    throw new RepositoryError(`Unknown error during ${operation}`, error);
-  }
 
   async findById(id: string): Promise<ModerationQueueItem | null> {
     try {
       const item = await this.prisma.moderation_queue_items.findUnique({ where: { id } });
       return item as ModerationQueueItem | null;
     } catch (error) {
-      this.handleError(error, 'findModerationQueueItemById');
+      handleRepositoryError(error, 'findModerationQueueItemById');
     }
   }
 
@@ -125,7 +135,7 @@ export class ModerationQueueRepository implements IModerationQueueRepository {
       });
       return item as ModerationQueueItem | null;
     } catch (error) {
-      this.handleError(error, 'findModerationQueueItemByCase');
+      handleRepositoryError(error, 'findModerationQueueItemByCase');
     }
   }
 
@@ -139,7 +149,7 @@ export class ModerationQueueRepository implements IModerationQueueRepository {
       });
       return items as ModerationQueueItem[];
     } catch (error) {
-      this.handleError(error, 'listModerationQueueItemsByCase');
+      handleRepositoryError(error, 'listModerationQueueItemsByCase');
     }
   }
 
@@ -150,7 +160,7 @@ export class ModerationQueueRepository implements IModerationQueueRepository {
       });
       return items as ModerationQueueItem[];
     } catch (error) {
-      this.handleError(error, 'listModerationQueueItemsByVerificationEvent');
+      handleRepositoryError(error, 'listModerationQueueItemsByVerificationEvent');
     }
   }
 
@@ -164,7 +174,7 @@ export class ModerationQueueRepository implements IModerationQueueRepository {
       });
       return item as ModerationQueueItem | null;
     } catch (error) {
-      this.handleError(error, 'findModerationQueueItemByObservedAlert');
+      handleRepositoryError(error, 'findModerationQueueItemByObservedAlert');
     }
   }
 
@@ -178,7 +188,7 @@ export class ModerationQueueRepository implements IModerationQueueRepository {
       });
       return items as ModerationQueueItem[];
     } catch (error) {
-      this.handleError(error, 'listModerationQueueItemsByObservedAlert');
+      handleRepositoryError(error, 'listModerationQueueItemsByObservedAlert');
     }
   }
 
@@ -189,7 +199,7 @@ export class ModerationQueueRepository implements IModerationQueueRepository {
       });
       return items as ModerationQueueItem[];
     } catch (error) {
-      this.handleError(error, 'listModerationQueueItemsByReportIntake');
+      handleRepositoryError(error, 'listModerationQueueItemsByReportIntake');
     }
   }
 
@@ -207,7 +217,7 @@ export class ModerationQueueRepository implements IModerationQueueRepository {
       });
       return item as ModerationQueueItem | null;
     } catch (error) {
-      this.handleError(error, 'findModerationQueueItemByPendingScreeningMember');
+      handleRepositoryError(error, 'findModerationQueueItemByPendingScreeningMember');
     }
   }
 
@@ -225,7 +235,7 @@ export class ModerationQueueRepository implements IModerationQueueRepository {
       });
       return item as ModerationQueueItem | null;
     } catch (error) {
-      this.handleError(error, 'findModerationQueueAttentionByThread');
+      handleRepositoryError(error, 'findModerationQueueAttentionByThread');
     }
   }
 
@@ -243,7 +253,7 @@ export class ModerationQueueRepository implements IModerationQueueRepository {
       });
       return item as ModerationQueueItem | null;
     } catch (error) {
-      this.handleError(error, 'findModerationQueueAttentionByVerificationEvent');
+      handleRepositoryError(error, 'findModerationQueueAttentionByVerificationEvent');
     }
   }
 
@@ -255,7 +265,7 @@ export class ModerationQueueRepository implements IModerationQueueRepository {
       });
       return items as ModerationQueueItem[];
     } catch (error) {
-      this.handleError(error, 'listModerationQueueItemsByServer');
+      handleRepositoryError(error, 'listModerationQueueItemsByServer');
     }
   }
 
@@ -273,13 +283,13 @@ export class ModerationQueueRepository implements IModerationQueueRepository {
       });
       return items as ModerationQueueItem[];
     } catch (error) {
-      this.handleError(error, 'listModerationQueueItemsByServerAndTypes');
+      handleRepositoryError(error, 'listModerationQueueItemsByServerAndTypes');
     }
   }
 
   async setReportDeliveryFailure(
     claim: ReportPresentationClaim,
-    reason: 'history_ambiguous' | 'history_incomplete' | null
+    reason: ReportDeliveryFailure
   ): Promise<void> {
     await this.prisma.$transaction(async (transaction) => {
       const rows = await transaction.$queryRaw<
@@ -293,24 +303,9 @@ export class ModerationQueueRepository implements IModerationQueueRepository {
         AND (report_intake_id=${intake.id}::uuid OR source_thread_id=${intake.thread_id})
         ORDER BY id LIMIT 1 FOR UPDATE`;
       const existing = items.at(0);
-      const prior = existing?.metadata;
-      const metadata: Prisma.JsonObject = {
-        ...(prior && typeof prior === 'object' && !Array.isArray(prior) ? prior : {}),
-      };
-      const failureOnly = metadata.reporter_delivery_only === true;
-      if (reason) metadata.reporter_delivery_failure = reason;
-      else {
-        delete metadata.reporter_delivery_failure;
-        delete metadata.reporter_delivery_only;
-      }
       if (existing) {
-        if (
-          !reason &&
-          failureOnly &&
-          !Object.keys(metadata).length &&
-          !existing.queue_message_id &&
-          !existing.last_source_message_id
-        )
+        const metadata = reportDeliveryMetadata(existing, reason);
+        if (metadata === null)
           await transaction.moderation_queue_items.delete({ where: { id: existing.id } });
         else
           await transaction.moderation_queue_items.update({
@@ -389,7 +384,7 @@ export class ModerationQueueRepository implements IModerationQueueRepository {
         })) as ModerationQueueItem;
       });
     } catch (error) {
-      this.handleError(error, 'upsertReportIdentityReview');
+      handleRepositoryError(error, 'upsertReportIdentityReview');
     }
   }
 
@@ -464,7 +459,7 @@ export class ModerationQueueRepository implements IModerationQueueRepository {
       const created = await this.prisma.moderation_queue_items.create({ data: writeData });
       return created as ModerationQueueItem;
     } catch (error) {
-      this.handleError(error, 'upsertModerationQueueItem');
+      handleRepositoryError(error, 'upsertModerationQueueItem');
     }
   }
 
@@ -481,7 +476,7 @@ export class ModerationQueueRepository implements IModerationQueueRepository {
           const rows = await transaction.$queryRaw<
             ReportIntake[]
           >`SELECT * FROM report_intakes WHERE id = ${claim.intake.id}::uuid FOR UPDATE`;
-          const intake = rows[0];
+          const intake = rows.at(0);
           if (!intake || !ownsPresentation(intake, claim, new Date())) return null;
           const updated = await transaction.moderation_queue_items.updateMany({
             where: {
@@ -516,7 +511,7 @@ export class ModerationQueueRepository implements IModerationQueueRepository {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
         return null;
       }
-      this.handleError(error, 'updateModerationQueueDiscordMessage');
+      handleRepositoryError(error, 'updateModerationQueueDiscordMessage');
     }
   }
 
@@ -684,7 +679,7 @@ export class ModerationQueueRepository implements IModerationQueueRepository {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
         return null;
       }
-      this.handleError(error, 'deleteModerationQueueItemById');
+      handleRepositoryError(error, 'deleteModerationQueueItemById');
     }
   }
 

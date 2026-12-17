@@ -1,698 +1,69 @@
-import { parseAttachment } from './reportEvidenceAttachment';
-import {
-  evaluateCasePolicy,
-  formatCaseActionFailures,
-  readAutomaticModerationResponse,
-  readCasePolicy,
-  type CaptchaIssuanceConfiguration,
-} from '@drasil/application';
-import {
-  caseDetailSchema,
-  caseSummarySchema,
-  getEffectiveCaptchaMethod,
-  sortCaseSummariesForQueue,
-  type CaptchaChallengeSummary,
-  type CaseAction,
-  type CaseDetail,
-  type CaseDetectionHistoryItem,
-  type CaseEvidenceItem,
-  type CaseMessageContextItem,
-  type CaseModerationOutcome,
-  type CasePresenceState,
-  type CaseSummary,
-  type CaseSurfaceLink,
-  type CaseUserIdentity,
-} from '@drasil/contracts';
+import { metadataToRecord, toIsoString } from './postgresValues';
+import { formatCaseActionFailures } from '@drasil/application';
+import { caseDetailSchema, sortCaseSummariesForQueue, type CaseSummary } from '@drasil/contracts';
 import { z } from 'zod';
 import { buildQueuedCaseCommand } from './application/caseCommands';
 import { createWebActionContext } from './application/context';
 import { submitQueuedAction } from './application/queuedSubmission';
-import { filterCaseKindActions } from './caseActionEligibility';
-import { discordDesktopUrl, discordMessageUrl } from './discordUrls';
-import type {
-  ModerationActionRequestQueueStatus,
-  ModerationActionRequestReceipt,
-} from './moderationActionRequestQueue';
 import { getPostgresPool } from './setupDataAdapter';
+import {
+  type ActiveCaseDataAdapter,
+  type CaseSummaryRow,
+  type WebCaseDetail,
+  readString,
+  type CaseEvidenceRow,
+  type DetectionHistoryRow,
+  type ModerationOutcomeRow,
+  type MessageContextRow,
+  type QueueCaseActionInput,
+  type CaseActionQueueResult,
+  resolveCaseActionQueueStatus,
+} from './activeCaseRows';
+import {
+  parseCaseSummaryRow,
+  resolveReportIntakeId,
+  parseEvidenceRow,
+  parseMessageContextRow,
+  parseDetectionHistoryRow,
+  parseModerationOutcomeRow,
+} from './activeCaseSummary';
 
-export type WebCaseAction = Extract<
-  CaseAction,
-  | 'verify_user'
-  | 'quarantine_compromised_account'
-  | 'kick_user'
-  | 'ban_user'
-  | 'ban_by_id'
-  | 'close_no_action'
-  | 'repair_thread'
-  | 'create_thread'
-  | 'sync_existing_ban'
-  | 'refresh_notification'
-  | 'reopen_case'
-  | 'challenge_user'
-  | 'retry_captcha'
-  | 'bypass_captcha'
->;
+export {
+  type WebCaseAction,
+  type CaseActionQueueStatus,
+  type CaseActionQueueResult,
+  type QueueCaseActionInput,
+  type ActiveCaseDataAdapter,
+  resolveCaseActionQueueStatus,
+} from './activeCaseRows';
+export { parseCaseSummaryRow, resolveReportIntakeId } from './activeCaseSummary';
 
-export type CaseActionQueueStatus =
-  'queued' | 'already_handled' | 'case_not_found' | 'not_allowed' | 'failed';
-
-export interface CaseActionQueueResult {
-  readonly receipt?: ModerationActionRequestReceipt;
-  readonly action: WebCaseAction;
-  readonly caseId: string;
-  readonly requestId: string | null;
-  readonly status: CaseActionQueueStatus;
+function matchesMemberDecision(input: QueueCaseActionInput, detail: WebCaseDetail) {
+  return (
+    input.expectedCaseRevision !== undefined &&
+    detail.caseRevision === input.expectedCaseRevision &&
+    detail.userId === input.expectedTargetUserId
+  );
 }
-
-type WebCaseDetail = CaseDetail & { readonly caseRevision?: number };
-
-export interface QueueCaseActionInput {
-  readonly expectedCaseRevision?: number;
-  readonly expectedTargetUserId?: string;
-  readonly action: WebCaseAction;
-  readonly adminId: string;
-  readonly attemptId?: string | null;
-  readonly caseId: string;
-  readonly expectedCaptchaConfiguration?: CaptchaIssuanceConfiguration;
-  readonly expectedCaptchaChallengeId?: string | null;
-  readonly expectedCaptchaGeneration?: number | null;
-  readonly expectedCaptchaMethod?: CaptchaChallengeSummary['method'] | null;
-  readonly expectedCaptchaMethodRevision?: number | null;
-  readonly guildId: string;
-  readonly quarantinePhase?: 'preview' | 'execute' | null;
-  readonly previewRequestId?: string | null;
-  readonly reason?: string | null;
+function matchesCaptchaAttempt(input: QueueCaseActionInput, detail: WebCaseDetail) {
+  const challenge = detail.captchaChallenge;
+  return (
+    Boolean(input.attemptId) &&
+    Boolean(input.expectedCaptchaChallengeId) &&
+    input.expectedCaptchaGeneration != null &&
+    challenge != null &&
+    challenge.id === input.expectedCaptchaChallengeId &&
+    challenge.generation === input.expectedCaptchaGeneration &&
+    (input.expectedCaptchaMethod == null || challenge.method === input.expectedCaptchaMethod) &&
+    (input.expectedCaptchaMethodRevision == null ||
+      challenge.methodRevision === input.expectedCaptchaMethodRevision)
+  );
 }
-
-export interface ActiveCaseDataAdapter {
-  canQueueCaseActions(): boolean;
-  listActiveCases(guildId: string): Promise<CaseSummary[]>;
-  listParkedCases(guildId: string): Promise<CaseSummary[]>;
-  listResolvedCases(guildId: string, limit?: number): Promise<CaseSummary[]>;
-  listCasesForMember(guildId: string, userId: string, limit?: number): Promise<CaseSummary[]>;
-  countResolvedCases(guildId: string): Promise<number>;
-  getCaseDetail(guildId: string, caseId: string): Promise<WebCaseDetail | null>;
-  queueCaseAction(input: QueueCaseActionInput): Promise<CaseActionQueueResult>;
+function deniedAction(input: QueueCaseActionInput): CaseActionQueueResult {
+  return { action: input.action, caseId: input.caseId, requestId: null, status: 'not_allowed' };
 }
-
-export function resolveCaseActionQueueStatus(
-  status: ModerationActionRequestQueueStatus
-): CaseActionQueueStatus {
-  if (status === 'completed') {
-    return 'already_handled';
-  }
-  return status === 'failed' ? 'failed' : 'queued';
-}
-
-interface CaseSummaryRow {
-  id: string;
-  server_id: string;
-  user_id: string;
-  detection_event_id: string | null;
-  thread_id: string | null;
-  private_evidence_thread_id: string | null;
-  notification_channel_id: string | null;
-  notification_message_id: string | null;
-  status: string;
-  case_kind?: 'standard' | 'compromised_account';
-  attention_state?: 'review_required' | 'parked';
-  containment_status?: 'not_applicable' | 'in_progress' | 'contained' | 'incomplete';
-  parked_at?: unknown;
-  parked_by?: string | null;
-  created_at: unknown;
-  updated_at: unknown;
-  notes: string | null;
-  metadata: unknown;
-  admin_channel_id: string | null;
-  server_settings?: unknown;
-  latest_detection_type: string | null;
-  latest_confidence: number | null;
-  latest_detection_at: unknown;
-  latest_detection_metadata: unknown;
-  opening_detection_metadata?: unknown;
-  source_channel_id: string | null;
-  source_message_id: string | null;
-  last_action_type: string | null;
-  resolved_by?: string | null;
-  last_actor_id?: string | null;
-  last_action_at: unknown;
-  latest_outcome_type: string | null;
-  latest_outcome_source: string | null;
-  user_username: string | null;
-  user_metadata: unknown;
-  member_user_id: string | null;
-  case_role_active?: boolean;
-  captcha_method?: 'turnstile' | 'discord_image' | null;
-  captcha_method_revision?: number | null;
-  captcha_id?: string | null;
-  captcha_status?: 'pending' | 'passed' | 'failed' | 'expired' | 'bypassed' | 'cancelled' | null;
-  captcha_request_source?: CaptchaChallengeSummary['requestSource'] | null;
-  captcha_pass_effect?: CaptchaChallengeSummary['passEffect'] | null;
-  captcha_generation?: number | null;
-  captcha_submission_count?: number | null;
-  captcha_expires_at?: unknown;
-  captcha_requested_at?: unknown;
-  captcha_delivered_at?: unknown;
-  captcha_delivery_error_code?: string | null;
-  captcha_passed_at?: unknown;
-  captcha_bypassed_at?: unknown;
-  captcha_bypassed_by?: string | null;
-  captcha_bypass_reason?: string | null;
-  captcha_history?: unknown;
-}
-
-interface DetectionHistoryRow {
-  id: string;
-  detection_type: string;
-  confidence: number;
-  detected_at: unknown;
-  reasons: string[] | null;
-}
-
-interface CaseEvidenceRow {
-  attachment_id: string | null;
-  id: string;
-  kind: string;
-  source_message_id: string | null;
-  source_channel_id: string | null;
-  content: string | null;
-  metadata: unknown;
-  created_at: unknown;
-}
-
-interface MessageContextRow {
-  id: string;
-  message_id: string;
-  channel_id: string | null;
-  content_preview: string;
-  created_at: unknown;
-}
-
-interface ModerationOutcomeRow {
-  id: string;
-  outcome_type: string;
-  source: string;
-  actor_id: string | null;
-  reason: string | null;
-  occurred_at: unknown;
-}
-
-const DEFAULT_STALE_HOURS = 24;
-
-type CaseSurfaceKind = CaseSurfaceLink['kind'];
-
-interface DiscordSurfaceInput {
-  readonly kind: CaseSurfaceKind;
-  readonly label: string;
-  readonly guildId: string;
-  readonly channelId: string;
-  readonly messageId?: string | null;
-}
-
-// A passed check alone is not an automatic decision. Staff can verify the same case later.
-function verificationSource(row: CaseSummaryRow): CaseSummary['verificationSource'] {
-  if (row.status !== 'verified') return;
-  if (row.resolved_by === 'drasil:captcha') return 'security_check';
-  if (
-    row.last_action_type === 'verify' &&
-    row.resolved_by &&
-    row.resolved_by === row.last_actor_id &&
-    /^\d{17,20}$/.test(row.resolved_by)
-  )
-    return 'moderator';
-}
-
-const ACTIONS_BY_PRESENCE_STATE: Partial<Record<CasePresenceState, CaseAction[]>> = {
-  banned: ['view_history', 'sync_existing_ban'],
-  kicked: ['view_history'],
-  left_or_removed: ['view_history', 'ban_by_id', 'close_no_action'],
-  unknown: ['view_history', 'ban_by_id', 'close_no_action'],
-};
-
-const PENDING_IN_SERVER_ACTIONS = [
-  ['view_history', 'verify_user', 'kick_user', 'ban_user', 'close_no_action'],
-  ['view_history', 'verify_user', 'kick_user', 'ban_user'],
-] as const satisfies readonly (readonly CaseAction[])[];
-
-const ACCOUNT_QUARANTINE_ACTIONS_BY_STATE = [
-  [[], ['quarantine_compromised_account']],
-  [[], []],
-] as const satisfies readonly (readonly (readonly CaseAction[])[])[];
-
-const THREAD_REPAIR_ACTIONS_BY_STATE = [
-  [['create_thread'], ['repair_thread']],
-  [[], []],
-] as const satisfies readonly (readonly (readonly CaseAction[])[])[];
 
 const uuidSchema = z.string().uuid();
-
-function toIsoString(value: unknown): string {
-  if (value instanceof Date) {
-    return value.toISOString();
-  }
-  if (typeof value === 'string') {
-    return new Date(value).toISOString();
-  }
-  return new Date(0).toISOString();
-}
-
-function toNullableIsoString(value: unknown): string | null {
-  if (!value) {
-    return null;
-  }
-  return toIsoString(value);
-}
-
-function metadataToRecord(metadata: unknown): Record<string, unknown> {
-  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
-    return {};
-  }
-  return metadata as Record<string, unknown>;
-}
-
-function readString(value: unknown): string | null {
-  return typeof value === 'string' && value ? value : null;
-}
-
-function readArrayLength(value: unknown): number {
-  return Array.isArray(value) ? value.length : 0;
-}
-
-function firstString(...values: Array<unknown>): string | null {
-  for (const value of values) {
-    const stringValue = readString(value);
-    if (stringValue) {
-      return stringValue;
-    }
-  }
-
-  return null;
-}
-
-function firstUrlString(...values: Array<unknown>): string | null {
-  const value = firstString(...values);
-  if (!value) {
-    return null;
-  }
-
-  try {
-    new URL(value);
-    return value;
-  } catch {
-    return null;
-  }
-}
-
-function readNestedRecord(record: Record<string, unknown>, key: string): Record<string, unknown> {
-  return metadataToRecord(record[key]);
-}
-
-function createDiscordSurface(input: DiscordSurfaceInput): CaseSurfaceLink {
-  const { kind, label, guildId, channelId, messageId = null } = input;
-  const url = discordMessageUrl(guildId, channelId, messageId);
-  const desktopUrl = discordDesktopUrl(guildId, channelId, messageId);
-
-  return {
-    kind,
-    label,
-    url,
-    desktopUrl,
-  };
-}
-
-function resolveUserIdentity(row: CaseSummaryRow): CaseUserIdentity {
-  const metadata = metadataToRecord(row.metadata);
-  const userMetadata = metadataToRecord(row.user_metadata);
-  const snapshot = readNestedRecord(metadata, 'user_snapshot');
-  const username = firstString(snapshot.username, userMetadata.username, row.user_username);
-  const globalName = firstString(
-    snapshot.global_name,
-    snapshot.globalName,
-    userMetadata.global_name,
-    userMetadata.globalName
-  );
-  const nickname = firstString(snapshot.nickname, userMetadata.nickname);
-  const displayName = firstString(
-    snapshot.display_name,
-    snapshot.displayName,
-    snapshot.server_display_name,
-    snapshot.serverDisplayName,
-    nickname
-  );
-  const avatarUrl = firstUrlString(
-    snapshot.avatar_url,
-    snapshot.avatarUrl,
-    userMetadata.avatar_url,
-    userMetadata.avatarUrl
-  );
-  const displayLabel = firstString(
-    displayName,
-    nickname,
-    globalName,
-    username,
-    snapshot.tag,
-    row.user_id
-  );
-
-  return {
-    id: row.user_id,
-    username,
-    globalName,
-    nickname,
-    displayName,
-    avatarUrl,
-    displayLabel: displayLabel ?? row.user_id,
-  };
-}
-
-function createChannelSurface(
-  kind: CaseSurfaceKind,
-  label: string,
-  guildId: string,
-  channelId: string | null
-): CaseSurfaceLink | null {
-  return channelId ? createDiscordSurface({ kind, label, guildId, channelId }) : null;
-}
-
-function createMessageSurface(
-  kind: CaseSurfaceKind,
-  label: string,
-  guildId: string,
-  channelId: string | null,
-  messageId: string | null
-): CaseSurfaceLink | null {
-  return channelId && messageId
-    ? createDiscordSurface({ kind, label, guildId, channelId, messageId })
-    : null;
-}
-
-function buildSurfaces(row: CaseSummaryRow): CaseSurfaceLink[] {
-  const metadata = metadataToRecord(row.metadata);
-  const notificationChannelId = row.notification_channel_id ?? row.admin_channel_id;
-  const reportIntakeThreadId = readString(metadata.report_intake_thread_id);
-  const sourceChannelId = readString(metadata.source_channel_id) ?? row.source_channel_id;
-  const sourceMessageId = readString(metadata.source_message_id) ?? row.source_message_id;
-  const surfaces = [
-    createMessageSurface(
-      'admin_notification',
-      'Admin notification',
-      row.server_id,
-      notificationChannelId,
-      row.notification_message_id
-    ),
-    createChannelSurface(
-      'admin_evidence_thread',
-      'Admin evidence',
-      row.server_id,
-      row.private_evidence_thread_id
-    ),
-    createChannelSurface(
-      'verification_thread',
-      'Verification thread',
-      row.server_id,
-      row.thread_id
-    ),
-    createChannelSurface(
-      'report_intake_thread',
-      'Report intake',
-      row.server_id,
-      reportIntakeThreadId
-    ),
-    createMessageSurface(
-      'source_message',
-      'Source message',
-      row.server_id,
-      sourceChannelId,
-      sourceMessageId
-    ),
-  ];
-  return surfaces.filter((surface): surface is CaseSurfaceLink => surface !== null);
-}
-
-function resolvePresenceState(row: CaseSummaryRow): CasePresenceState {
-  const metadata = metadataToRecord(row.metadata);
-  if (row.latest_outcome_type === 'banned') {
-    return 'banned';
-  }
-  if (row.latest_outcome_type === 'kicked') {
-    return 'kicked';
-  }
-  if (
-    row.latest_outcome_type === 'member_left' ||
-    metadata.membership_state === 'left_or_removed'
-  ) {
-    return 'left_or_removed';
-  }
-  if (!row.member_user_id) {
-    return 'unknown';
-  }
-  return 'in_server';
-}
-
-function resolveAllowedActions(
-  row: CaseSummaryRow,
-  presenceState: CasePresenceState
-): CaseAction[] {
-  if (row.status !== 'pending') {
-    const actions: CaseAction[] =
-      presenceState === 'in_server' ? ['view_history', 'reopen_case'] : ['view_history'];
-    return appendCaptchaActions(row, appendRefreshNotificationAction(row, actions), presenceState);
-  }
-
-  if (row.attention_state === 'parked') {
-    const actions: CaseAction[] =
-      presenceState === 'in_server'
-        ? ['view_history', 'verify_user', 'kick_user', 'ban_user']
-        : ['view_history', 'ban_by_id'];
-    return appendRefreshNotificationAction(row, actions);
-  }
-
-  const presenceActions = ACTIONS_BY_PRESENCE_STATE[presenceState];
-  if (presenceActions) {
-    return appendCaptchaActions(
-      row,
-      appendRefreshNotificationAction(row, resolveCaseKindActions(row, presenceActions)),
-      presenceState
-    );
-  }
-
-  const parkedIndex = 0;
-  const quarantineEnabledIndex = Number(
-    metadataToRecord(row.server_settings).account_quarantine_enabled === true
-  ) as 0 | 1;
-  const actions = resolveCaseKindActions(row, [
-    ...PENDING_IN_SERVER_ACTIONS[parkedIndex],
-    ...ACCOUNT_QUARANTINE_ACTIONS_BY_STATE[parkedIndex][quarantineEnabledIndex],
-  ]);
-  const actionsWithNotification = appendRefreshNotificationAction(row, actions);
-  const threadPresentIndex = Number(Boolean(row.thread_id)) as 0 | 1;
-  actionsWithNotification.push(...THREAD_REPAIR_ACTIONS_BY_STATE[parkedIndex][threadPresentIndex]);
-  return appendCaptchaActions(row, actionsWithNotification, presenceState);
-}
-
-function resolveCaseKindActions(row: CaseSummaryRow, actions: readonly CaseAction[]): CaseAction[] {
-  return filterCaseKindActions({ caseKind: row.case_kind }, actions);
-}
-
-function appendRefreshNotificationAction(
-  row: CaseSummaryRow,
-  actions: readonly CaseAction[]
-): CaseAction[] {
-  const actionList = [...actions];
-  if (row.notification_message_id && !actionList.includes('refresh_notification')) {
-    actionList.push('refresh_notification');
-  }
-  return actionList;
-}
-
-export function parseCaseSummaryRow(row: CaseSummaryRow, now = new Date()): CaseSummary {
-  const updatedAt = new Date(toIsoString(row.updated_at));
-  const staleHours = Math.max(0, Math.floor((now.getTime() - updatedAt.getTime()) / 3_600_000));
-  const presenceState = resolvePresenceState(row);
-  const policy = readCasePolicy(metadataToRecord(row.server_settings));
-  const response = readAutomaticModerationResponse(row.metadata);
-  const quarantine = readNestedRecord(metadataToRecord(row.metadata), 'account_quarantine');
-  const quarantineEffects =
-    row.case_kind === 'compromised_account'
-      ? {
-          removedRoleCount: readArrayLength(quarantine.removed_role_ids),
-          retainedRoleCount: readArrayLength(quarantine.retained_roles),
-          failedRoleCount: readArrayLength(quarantine.failed_removals),
-          memberBypassCount: readArrayLength(quarantine.member_bypasses),
-        }
-      : null;
-
-  return caseSummarySchema.parse({
-    id: row.id,
-    status: row.status,
-    verificationSource: verificationSource(row),
-    guildId: row.server_id,
-    userId: row.user_id,
-    userIdentity: resolveUserIdentity(row),
-    createdAt: toIsoString(row.created_at),
-    updatedAt: updatedAt.toISOString(),
-    caseKind: row.case_kind ?? 'standard',
-    attentionState: row.attention_state ?? 'review_required',
-    containmentStatus: row.containment_status ?? 'not_applicable',
-    parkedAt: toNullableIsoString(row.parked_at),
-    parkedBy: row.parked_by ?? null,
-    quarantineEffects,
-    stale: staleHours >= DEFAULT_STALE_HOURS,
-    staleHours,
-    presenceState,
-    confidence: row.latest_confidence,
-    latestDetectionType: row.latest_detection_type,
-    latestDetectionAt: toNullableIsoString(row.latest_detection_at),
-    lastActionType: row.last_action_type,
-    lastActionAt: toNullableIsoString(row.last_action_at),
-    surfaces: buildSurfaces(row),
-    allowedActions: resolveAllowedActions(row, presenceState).filter((action) => {
-      if (action === 'kick_user' && response?.action === 'kick' && response.outcome !== 'failed')
-        return false;
-      if (action === 'ban_user' || action === 'ban_by_id')
-        return (
-          evaluateCasePolicy({ kind: 'ban_case_user', reason: null }, policy) !== 'policy_disabled'
-        );
-      if (action === 'kick_user')
-        return (
-          evaluateCasePolicy({ kind: 'kick_case_user', reason: null }, policy) !== 'policy_disabled'
-        );
-      return true;
-    }),
-    captchaChallenge: row.captcha_status
-      ? {
-          id: row.captcha_id,
-          method: row.captcha_method ?? 'turnstile',
-          methodRevision: row.captcha_method_revision ?? 0,
-          status: row.captcha_status,
-          requestSource: row.captcha_request_source,
-          passEffect: row.captcha_pass_effect,
-          generation: row.captcha_generation,
-          submissionCount: row.captcha_submission_count,
-          expiresAt: toIsoString(row.captcha_expires_at),
-          requestedAt: toIsoString(row.captcha_requested_at),
-          deliveredAt: toNullableIsoString(row.captcha_delivered_at),
-          deliveryErrorCode: row.captcha_delivery_error_code,
-          passedAt: toNullableIsoString(row.captcha_passed_at),
-          bypassedAt: toNullableIsoString(row.captcha_bypassed_at),
-          bypassedBy: row.captcha_bypassed_by,
-          bypassReason: row.captcha_bypass_reason,
-          history: row.captcha_history ?? [],
-        }
-      : null,
-  });
-}
-
-function appendCaptchaBypassAction(row: CaseSummaryRow, actions: CaseAction[]): CaseAction[] {
-  if (
-    row.captcha_status === 'pending' ||
-    row.captcha_status === 'failed' ||
-    row.captcha_status === 'expired'
-  ) {
-    actions.push('bypass_captcha');
-  }
-  return actions;
-}
-
-function appendCaptchaActions(
-  row: CaseSummaryRow,
-  actions: CaseAction[],
-  presenceState: CasePresenceState
-): CaseAction[] {
-  if (row.case_kind === 'compromised_account' || row.status !== 'pending') {
-    return actions;
-  }
-  const settings = metadataToRecord(row.server_settings);
-  const mode = getEffectiveCaptchaMethod(settings) === 'none' ? 'off' : settings.captcha_mode;
-  if (mode !== 'manual' && mode !== 'suspicious_join') {
-    return appendCaptchaBypassAction(row, actions);
-  }
-  if (presenceState !== 'in_server') {
-    return appendCaptchaBypassAction(row, actions);
-  }
-  if (!row.captcha_status) {
-    actions.push('challenge_user');
-    return actions;
-  }
-  if (row.captcha_status === 'pending') {
-    if (row.captcha_delivery_error_code) {
-      actions.push('retry_captcha');
-    }
-    actions.push('bypass_captcha');
-    return actions;
-  }
-  if (row.captcha_status === 'failed' || row.captcha_status === 'expired') {
-    actions.push('retry_captcha', 'bypass_captcha');
-    return actions;
-  }
-  if (row.captcha_status === 'bypassed') {
-    actions.push('retry_captcha');
-  } else if (row.captcha_status === 'cancelled') {
-    actions.push('retry_captcha');
-  }
-  return actions;
-}
-
-function parseDetectionHistoryRow(row: DetectionHistoryRow): CaseDetectionHistoryItem {
-  return {
-    id: row.id,
-    detectionType: row.detection_type,
-    confidence: row.confidence,
-    detectedAt: toNullableIsoString(row.detected_at),
-    reasons: row.reasons ?? [],
-  };
-}
-
-function parseEvidenceRow(row: CaseEvidenceRow, guildId: string): CaseEvidenceItem {
-  return {
-    attachment: parseAttachment(row),
-    id: row.id,
-    kind: row.kind,
-    content: row.content,
-    createdAt: toNullableIsoString(row.created_at),
-    url:
-      row.source_channel_id && row.source_message_id
-        ? discordMessageUrl(guildId, row.source_channel_id, row.source_message_id)
-        : null,
-  };
-}
-
-function parseMessageContextRow(
-  row: MessageContextRow,
-  guildId: string,
-  sourceMessageId: string | null
-): CaseMessageContextItem {
-  return {
-    id: row.id,
-    messageId: row.message_id,
-    channelId: row.channel_id,
-    contentPreview: row.content_preview,
-    createdAt: toIsoString(row.created_at),
-    url: row.channel_id ? discordMessageUrl(guildId, row.channel_id, row.message_id) : null,
-    isSource: row.message_id === sourceMessageId,
-  };
-}
-
-function parseModerationOutcomeRow(row: ModerationOutcomeRow): CaseModerationOutcome {
-  return {
-    id: row.id,
-    outcomeType: row.outcome_type,
-    source: row.source,
-    actorId: row.actor_id,
-    reason: row.reason,
-    occurredAt: toNullableIsoString(row.occurred_at),
-  };
-}
-
-export function resolveReportIntakeId(
-  openingDetectionMetadata: unknown,
-  latestDetectionMetadata: unknown
-): string | null {
-  return (
-    readString(metadataToRecord(openingDetectionMetadata).reportIntakeId) ??
-    readString(metadataToRecord(latestDetectionMetadata).reportIntakeId)
-  );
-}
 
 const SUMMARY_QUERY = `
   select
@@ -976,62 +347,22 @@ export class PostgresActiveCaseDataAdapter implements ActiveCaseDataAdapter {
     }
     const memberDecision =
       input.action === 'ban_user' || input.action === 'ban_by_id' || input.action === 'kick_user';
-    if (
-      !detail.allowedActions.includes(input.action) ||
-      (memberDecision &&
-        (input.expectedCaseRevision === undefined ||
-          detail.caseRevision !== input.expectedCaseRevision ||
-          detail.userId !== input.expectedTargetUserId))
-    ) {
-      return { action: input.action, caseId: input.caseId, requestId: null, status: 'not_allowed' };
-    }
 
+    if (!detail.allowedActions.includes(input.action)) return deniedAction(input);
+    if (memberDecision && !matchesMemberDecision(input, detail)) return deniedAction(input);
     if (
       input.action === 'quarantine_compromised_account' &&
-      input.quarantinePhase !== 'preview' &&
-      input.quarantinePhase !== 'execute'
-    ) {
-      return { action: input.action, caseId: input.caseId, requestId: null, status: 'not_allowed' };
-    }
-    if (
-      input.action === 'quarantine_compromised_account' &&
-      input.quarantinePhase === 'preview' &&
-      !input.attemptId
-    ) {
-      return { action: input.action, caseId: input.caseId, requestId: null, status: 'not_allowed' };
-    }
-    if (
-      input.action === 'quarantine_compromised_account' &&
-      input.quarantinePhase === 'execute' &&
-      !(await this.isValidAccountQuarantinePreview(input, detail.userId))
-    ) {
-      return { action: input.action, caseId: input.caseId, requestId: null, status: 'not_allowed' };
-    }
+      !(await this.canQueueQuarantine(input, detail.userId))
+    )
+      return deniedAction(input);
     if (
       (input.action === 'retry_captcha' || input.action === 'bypass_captcha') &&
-      !input.attemptId
-    ) {
-      return { action: input.action, caseId: input.caseId, requestId: null, status: 'not_allowed' };
-    }
-    if (
-      (input.action === 'retry_captcha' || input.action === 'bypass_captcha') &&
-      (!input.expectedCaptchaChallengeId ||
-        input.expectedCaptchaGeneration === null ||
-        input.expectedCaptchaGeneration === undefined ||
-        detail.captchaChallenge?.id !== input.expectedCaptchaChallengeId ||
-        detail.captchaChallenge.generation !== input.expectedCaptchaGeneration ||
-        (input.expectedCaptchaMethod != null &&
-          detail.captchaChallenge.method !== input.expectedCaptchaMethod) ||
-        (input.expectedCaptchaMethodRevision != null &&
-          detail.captchaChallenge.methodRevision !== input.expectedCaptchaMethodRevision))
-    ) {
-      return { action: input.action, caseId: input.caseId, requestId: null, status: 'not_allowed' };
-    }
-
+      !matchesCaptchaAttempt(input, detail)
+    )
+      return deniedAction(input);
     const result = buildQueuedCaseCommand(input, detail.userId);
-    if (result.kind === 'denied') {
-      return { action: input.action, caseId: input.caseId, requestId: null, status: 'not_allowed' };
-    }
+    if (result.kind === 'denied') return deniedAction(input);
+
     const receipt = await submitQueuedAction({
       context: createWebActionContext({
         guildId: input.guildId,
@@ -1050,6 +381,16 @@ export class PostgresActiveCaseDataAdapter implements ActiveCaseDataAdapter {
       receipt,
       status: resolveCaseActionQueueStatus(receipt.status),
     };
+  }
+
+  private async canQueueQuarantine(
+    input: QueueCaseActionInput,
+    targetUserId: string
+  ): Promise<boolean> {
+    if (input.quarantinePhase === 'preview') return Boolean(input.attemptId);
+    if (input.quarantinePhase === 'execute')
+      return this.isValidAccountQuarantinePreview(input, targetUserId);
+    return false;
   }
 
   private async isValidAccountQuarantinePreview(

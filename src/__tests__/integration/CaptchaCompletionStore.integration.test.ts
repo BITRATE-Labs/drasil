@@ -1,28 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { Pool } from 'pg';
+import { Pool, type PoolClient } from 'pg';
 import {
   createCaptchaCompletionStore,
   persistSetupChange,
   type DelegationDatabase,
 } from '../../../packages/application/src/postgres';
-import type {
-  ActionContext,
-  CaptchaBoundAttemptInput,
-  CaptchaCompletionInput,
-} from '../../../packages/application/src';
-import { CaptchaChallengeRepository } from '../../repositories/CaptchaChallengeRepository';
-import { DetectionEventsRepository } from '../../repositories/DetectionEventsRepository';
+import type { ActionContext, CaptchaCompletionInput } from '../../../packages/application/src';
 import { ServerRepository } from '../../repositories/ServerRepository';
-import { UserRepository } from '../../repositories/UserRepository';
-import { VerificationEventRepository } from '../../repositories/VerificationEventRepository';
-import {
-  CaptchaProvider,
-  CaptchaChallengePassEffect,
-  CaptchaChallengeRequestSource,
-  DetectionType,
-  VerificationStatus,
-} from '../../repositories/types';
-import { getPrismaClient } from '../testDb';
+import { CaptchaProvider } from '../../repositories/types';
+import { captchaDatabase, pendingCaptcha, startAttempt } from './captchaCompletionTestHarness';
 import { ownedTestDatabase } from '../../../scripts/owned-test-database.js';
 
 const describeIntegration = process.env.JEST_INTEGRATION === '1' ? describe : describe.skip;
@@ -30,83 +16,30 @@ describeIntegration('CaptchaCompletionStore (integration)', () => {
   let pool: Pool;
   let database: DelegationDatabase;
   const statements: string[] = [];
-  let observeQuery = (text: string): void => {
+  const recordQuery = (text: string): void => {
     statements.push(text);
   };
+  let observeQuery = recordQuery;
+
+  function waitForQuery(...clauses: string[]) {
+    return new Promise<void>((resolve) => {
+      observeQuery = (sql) => {
+        if (clauses.every((clause) => sql.includes(clause))) resolve();
+      };
+    });
+  }
   let store: ReturnType<typeof createCaptchaCompletionStore>;
   beforeAll(() => {
     pool = new Pool({ connectionString: ownedTestDatabase() });
-    database = {
-      async query(text, values) {
-        return pool.query(text, values ? [...values] : undefined);
-      },
-      async transaction(operation) {
-        const client = await pool.connect();
-        try {
-          await client.query('begin');
-          await client.query("set local lock_timeout = '3s'");
-          const result = await operation({
-            async query(text, values) {
-              observeQuery(text);
-              return client.query(text, values ? [...values] : undefined);
-            },
-          });
-          await client.query('commit');
-          return result;
-        } catch (error) {
-          await client.query('rollback');
-          throw error;
-        } finally {
-          client.release();
-        }
-      },
-    };
+    database = captchaDatabase(pool, (text) => observeQuery(text));
     store = createCaptchaCompletionStore(database);
   });
   afterAll(async () => {
     await pool.end();
   });
   async function fixture(provider: 'turnstile' | 'discord_image' = 'discord_image') {
-    const prisma = getPrismaClient();
-    const guildId = `guild-${randomUUID()}`;
-    const userId = `user-${randomUUID()}`;
-    const servers = new ServerRepository(prisma);
-    await servers.getOrCreateServer(guildId);
-    await prisma.servers.update({
-      where: { guild_id: guildId },
-      data: {
-        settings: { captcha_mode: 'manual', captcha_method: provider, captcha_method_revision: 0 },
-      },
-    });
-    await new UserRepository(prisma).getOrCreateUser(userId, 'captcha-target');
-    const detection = await new DetectionEventsRepository(prisma).create({
-      server_id: guildId,
-      user_id: userId,
-      detection_type: DetectionType.NEW_ACCOUNT,
-      confidence: 0.9,
-      reasons: ['New account'],
-      detected_at: new Date(),
-    });
-    const verification = await new VerificationEventRepository(prisma).createFromDetection(
-      detection.id,
-      guildId,
-      userId,
-      VerificationStatus.PENDING
-    );
-    const challenge = await new CaptchaChallengeRepository(prisma).create({
-      verificationEventId: verification.id,
-      serverId: guildId,
-      userId,
-      provider:
-        provider === 'discord_image' ? CaptchaProvider.DISCORD_IMAGE : CaptchaProvider.TURNSTILE,
-      methodRevision: 0,
-      requestSource: CaptchaChallengeRequestSource.MODERATOR,
-      passEffect: CaptchaChallengePassEffect.EVIDENCE_ONLY,
-      caseRevision: verification.case_revision,
-      tokenHash: randomUUID(),
-      expiresAt: new Date(Date.now() + 60_000),
-      requestedBy: 'moderator',
-    });
+    const pending = await pendingCaptcha(provider);
+    const { prisma, challenge } = pending;
     const imageIssuance = {
       keyVersion: 'a'.repeat(64),
       answerDigest: Buffer.alloc(32, 7).toString('hex'),
@@ -121,52 +54,14 @@ describeIntegration('CaptchaCompletionStore (integration)', () => {
           key_version: imageIssuance.keyVersion,
         },
       });
-    const context: ActionContext = {
-      guildId,
-      requestId: randomUUID(),
-      source: 'captcha',
-      actor: { kind: 'user', userId },
-    };
-    const input: CaptchaBoundAttemptInput = {
-      challengeId: challenge.id,
-      generation: 1,
-      idempotencyKey: `discord-image:${randomUUID()}`,
-      provider,
-    };
-    return { prisma, guildId, userId, challenge, context, input, imageIssuance };
-  }
-  async function start(
-    f: Awaited<ReturnType<typeof fixture>>,
-    state: 'passed' | 'invalid' | 'provider_error' = 'passed'
-  ): Promise<CaptchaCompletionInput> {
-    const result = await store.beginAttempt(f.context, {
-      ...f.input,
-      idempotencyKey: `discord-image:${randomUUID()}`,
-    });
-    expect(result.state).toBe('ready');
-    if (!result.attemptId) throw new Error('Attempt was not created');
-    return {
-      challengeId: f.challenge.id,
-      generation: 1,
-      ...(f.input.provider === 'discord_image'
-        ? { provider: 'discord_image', imageIssuance: f.imageIssuance }
-        : { provider: 'turnstile' }),
-      attemptId: result.attemptId,
-      validation: {
-        state,
-        success: state === 'provider_error' ? null : state === 'passed',
-        action: null,
-        hostname: null,
-        errorCodes: [],
-      },
-    };
+    return { ...pending, imageIssuance };
   }
   it.each(['turnstile', 'discord_image'] as const)(
     'queues one existing pass receipt for simultaneous %s passes and duplicate deliveries',
     async (provider) => {
       const f = await fixture(provider);
-      const first = await start(f);
-      const second = await start(f);
+      const first = await startAttempt(store, f);
+      const second = await startAttempt(store, f);
       const outcomes = await Promise.all([
         store.completeAttempt(f.context, first),
         store.completeAttempt(f.context, second),
@@ -243,13 +138,13 @@ describeIntegration('CaptchaCompletionStore (integration)', () => {
   );
   it('fails on the fifth invalid answer and leaves provider errors uncounted', async () => {
     const f = await fixture();
-    expect(await store.completeAttempt(f.context, await start(f, 'provider_error'))).toBe(
-      'provider_error'
-    );
+    expect(
+      await store.completeAttempt(f.context, await startAttempt(store, f, 'provider_error'))
+    ).toBe('provider_error');
     for (let index = 0; index < 5; index++)
-      expect(await store.completeAttempt(f.context, await start(f, 'invalid'))).toEqual(
-        index === 4 ? 'failed' : { state: 'invalid', remainingAttempts: 4 - index }
-      );
+      expect(
+        await store.completeAttempt(f.context, await startAttempt(store, f, 'invalid'))
+      ).toEqual(index === 4 ? 'failed' : { state: 'invalid', remainingAttempts: 4 - index });
     expect(
       await f.prisma.captcha_challenges.findUnique({ where: { id: f.challenge.id } })
     ).toMatchObject({ status: 'failed', submission_count: 5 });
@@ -261,7 +156,7 @@ describeIntegration('CaptchaCompletionStore (integration)', () => {
   });
   it('rejects wrong actor, server, provider and generation without exposing another result', async () => {
     const f = await fixture();
-    const completion = await start(f);
+    const completion = await startAttempt(store, f);
     for (const context of [
       { ...f.context, guildId: 'wrong-server' },
       { ...f.context, actor: { kind: 'user' as const, userId: 'wrong-user' } },
@@ -301,7 +196,7 @@ describeIntegration('CaptchaCompletionStore (integration)', () => {
     'rereads %s after provider work and consumes no submission for stale input',
     async (change) => {
       const f = await fixture();
-      const completion = await start(f, 'invalid');
+      const completion = await startAttempt(store, f, 'invalid');
       if (change === 'expiry')
         await f.prisma.captcha_challenges.update({
           where: { id: f.challenge.id },
@@ -346,7 +241,7 @@ describeIntegration('CaptchaCompletionStore (integration)', () => {
   );
   it('records a pass against issued evidence while leaving changed case resolution to the queue fence', async () => {
     const f = await fixture();
-    const completion = await start(f);
+    const completion = await startAttempt(store, f);
     await f.prisma.verification_events.update({
       where: { id: f.challenge.verification_event_id },
       data: { case_revision: { increment: 1 } },
@@ -361,7 +256,7 @@ describeIntegration('CaptchaCompletionStore (integration)', () => {
   });
   it('does not disclose an earlier completed generation after replacement', async () => {
     const f = await fixture();
-    const completion = await start(f);
+    const completion = await startAttempt(store, f);
     expect(await store.completeAttempt(f.context, completion)).toBe('passed');
     await f.prisma.captcha_challenges.update({
       where: { id: f.challenge.id },
@@ -376,7 +271,9 @@ describeIntegration('CaptchaCompletionStore (integration)', () => {
   }
   async function useTwoSubmissions(f: Awaited<ReturnType<typeof fixture>>): Promise<void> {
     for (let index = 0; index < 2; index++)
-      expect(await store.completeAttempt(f.context, await start(f, 'invalid'))).toEqual({
+      expect(
+        await store.completeAttempt(f.context, await startAttempt(store, f, 'invalid'))
+      ).toEqual({
         state: 'invalid',
         remainingAttempts: 4 - index,
       });
@@ -424,8 +321,8 @@ describeIntegration('CaptchaCompletionStore (integration)', () => {
     async (provider) => {
       const f = await fixture(provider);
       await useTwoSubmissions(f);
-      const first = await start(f);
-      const second = await start(f, 'invalid');
+      const first = await startAttempt(store, f);
+      const second = await startAttempt(store, f, 'invalid');
       await lowerSubmissionCap(f);
       const outcomes = await Promise.all([
         store.completeAttempt(f.context, first),
@@ -461,7 +358,7 @@ describeIntegration('CaptchaCompletionStore (integration)', () => {
     async (operation) => {
       const f = await fixture();
       await useTwoSubmissions(f);
-      const completion = await start(f);
+      const completion = await startAttempt(store, f);
       await lowerSubmissionCap(f);
       const failing = createCaptchaCompletionStore({
         ...database,
@@ -514,7 +411,7 @@ describeIntegration('CaptchaCompletionStore (integration)', () => {
     async (fence) => {
       const f = await fixture();
       await useTwoSubmissions(f);
-      const completion = await start(f);
+      const completion = await startAttempt(store, f);
       await lowerSubmissionCap(f);
       if (fence === 'expiry')
         await f.prisma.captcha_challenges.update({
@@ -559,23 +456,31 @@ describeIntegration('CaptchaCompletionStore (integration)', () => {
       ).toBe(0);
     }
   );
+  async function beginBlockedCompletion(
+    f: Awaited<ReturnType<typeof fixture>>,
+    completion: CaptchaCompletionInput,
+    blocker: PoolClient
+  ) {
+    await blocker.query('begin');
+    await blocker.query('select guild_id from servers where guild_id=$1 for update', [f.guildId]);
+    const waiting = waitForQuery('from servers', 'for update');
+    const pending = store.completeAttempt(f.context, completion);
+    await waiting;
+    return { pending };
+  }
+  async function releaseBlocker(blocker: PoolClient) {
+    observeQuery = recordQuery;
+    await blocker.query('rollback');
+    blocker.release();
+  }
+
   it('rereads a lowered cap committed while completion waits on the server lock', async () => {
     const f = await fixture();
     await useTwoSubmissions(f);
-    const completion = await start(f);
+    const completion = await startAttempt(store, f);
     const blocker = await pool.connect();
     try {
-      await blocker.query('begin');
-      await blocker.query('select guild_id from servers where guild_id=$1 for update', [f.guildId]);
-      let reached: () => void = () => undefined;
-      const waiting = new Promise<void>((resolve) => {
-        reached = resolve;
-      });
-      observeQuery = (sql) => {
-        if (sql.includes('from servers') && sql.includes('for update')) reached();
-      };
-      const pending = store.completeAttempt(f.context, completion);
-      await waiting;
+      const { pending } = await beginBlockedCompletion(f, completion, blocker);
       await persistSetupChange(
         { query: (text, values) => blocker.query(text, values ? [...values] : undefined) },
         f.guildId,
@@ -588,16 +493,12 @@ describeIntegration('CaptchaCompletionStore (integration)', () => {
       ).toMatchObject({ status: 'failed', submission_count: 2 });
       await expectOneLimitReceipt(f);
     } finally {
-      observeQuery = (text) => {
-        statements.push(text);
-      };
-      await blocker.query('rollback');
-      blocker.release();
+      await releaseBlocker(blocker);
     }
   });
   it('rolls back pass acceptance and private material cleanup if queue insertion fails', async () => {
     const f = await fixture();
-    const completion = await start(f);
+    const completion = await startAttempt(store, f);
     const failing = createCaptchaCompletionStore({
       ...database,
       transaction(operation) {
@@ -649,7 +550,7 @@ describeIntegration('CaptchaCompletionStore (integration)', () => {
   });
   it('requeues only a bound passed generation using the original durable receipt', async () => {
     const f = await fixture();
-    await store.completeAttempt(f.context, await start(f));
+    await store.completeAttempt(f.context, await startAttempt(store, f));
     const context: ActionContext = {
       ...f.context,
       actor: { kind: 'system', purpose: 'captcha_pass' },
@@ -690,13 +591,7 @@ describeIntegration('CaptchaCompletionStore (integration)', () => {
           where: { id: f.challenge.id },
           data: { expires_at: expiresAt },
         });
-        let reached: () => void = () => undefined;
-        const waiting = new Promise<void>((resolve) => {
-          reached = resolve;
-        });
-        observeQuery = (sql) => {
-          if (sql.includes('pg_advisory_xact_lock')) reached();
-        };
+        const waiting = waitForQuery('pg_advisory_xact_lock');
         const pending =
           operation === 'begin'
             ? store.beginAttempt(context, f.input)
@@ -715,9 +610,7 @@ describeIntegration('CaptchaCompletionStore (integration)', () => {
           })
         ).toBe(0);
       } finally {
-        observeQuery = (text) => {
-          statements.push(text);
-        };
+        observeQuery = recordQuery;
         await blocker.query('rollback');
         blocker.release();
       }
@@ -741,20 +634,10 @@ describeIntegration('CaptchaCompletionStore (integration)', () => {
   });
   it('waits behind a method update and rereads policy without deadlocking', async () => {
     const f = await fixture();
-    const completion = await start(f);
+    const completion = await startAttempt(store, f);
     const blocker = await pool.connect();
     try {
-      await blocker.query('begin');
-      await blocker.query('select guild_id from servers where guild_id=$1 for update', [f.guildId]);
-      let reached: () => void = () => undefined;
-      const waiting = new Promise<void>((resolve) => {
-        reached = resolve;
-      });
-      observeQuery = (sql) => {
-        if (sql.includes('from servers') && sql.includes('for update')) reached();
-      };
-      const pending = store.completeAttempt(f.context, completion);
-      await waiting;
+      const { pending } = await beginBlockedCompletion(f, completion, blocker);
       await blocker.query(
         'update servers set settings=settings||\'{"captcha_method":"turnstile","captcha_method_revision":1}\'::jsonb where guild_id=$1',
         [f.guildId]
@@ -768,11 +651,7 @@ describeIntegration('CaptchaCompletionStore (integration)', () => {
       await blocker.query('commit');
       expect(await pending).toBe('stale');
     } finally {
-      observeQuery = (text) => {
-        statements.push(text);
-      };
-      await blocker.query('rollback');
-      blocker.release();
+      await releaseBlocker(blocker);
     }
   });
   it.each(['turnstile', 'discord_image'] as const)(
@@ -780,8 +659,8 @@ describeIntegration('CaptchaCompletionStore (integration)', () => {
     async (provider) => {
       const f = await fixture(provider);
       await useTwoSubmissions(f);
-      const first = await start(f, 'invalid');
-      const competing = await start(f, 'invalid');
+      const first = await startAttempt(store, f, 'invalid');
+      const competing = await startAttempt(store, f, 'invalid');
       let competingResult: Awaited<ReturnType<typeof store.completeAttempt>> | undefined;
       const pausedAfterCommit = createCaptchaCompletionStore({
         ...database,
@@ -836,7 +715,7 @@ describeIntegration('CaptchaCompletionStore (integration)', () => {
     'withholds a duplicate %s invalid allowance after capping or expiry without charging again',
     async (provider) => {
       const f = await fixture(provider);
-      const completion = await start(f, 'invalid');
+      const completion = await startAttempt(store, f, 'invalid');
       expect(await store.completeAttempt(f.context, completion)).toEqual({
         state: 'invalid',
         remainingAttempts: 4,

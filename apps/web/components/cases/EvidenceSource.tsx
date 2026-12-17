@@ -23,6 +23,31 @@ interface EvidenceSourceProps {
   readonly inReport?: boolean;
 }
 
+function renderSourceLinks(
+  source: EvidenceSourceGroup,
+  onOpenConversation: EvidenceSourceProps['onOpenConversation']
+) {
+  return (
+    (source.url || onOpenConversation) && (
+      <div className={styles.sourceLinks}>
+        {source.kind === 'saved_source' &&
+        source.messageId &&
+        source.channelId &&
+        onOpenConversation ? (
+          <button type="button" onClick={onOpenConversation}>
+            <WorkspaceIcon name="message" size={14} /> View conversation
+          </button>
+        ) : null}
+        {source.url ? (
+          <a href={source.url} target="_blank" rel="noreferrer">
+            <WorkspaceIcon name="open" size={14} /> View in Discord
+            <span className={styles.srOnly}> in a new tab</span>
+          </a>
+        ) : null}
+      </div>
+    )
+  );
+}
 export function EvidenceSource({
   guildId,
   member,
@@ -35,24 +60,7 @@ export function EvidenceSource({
   const label = sourceLabel(source);
   const single = inReport && source.records.length === 1;
   const Heading = inReport ? 'h2' : 'h3';
-  const links = (source.url || onOpenConversation) && (
-    <div className={styles.sourceLinks}>
-      {source.kind === 'saved_source' &&
-      source.messageId &&
-      source.channelId &&
-      onOpenConversation ? (
-        <button type="button" onClick={onOpenConversation}>
-          <WorkspaceIcon name="message" size={14} /> View conversation
-        </button>
-      ) : null}
-      {source.url ? (
-        <a href={source.url} target="_blank" rel="noreferrer">
-          <WorkspaceIcon name="open" size={14} /> View in Discord
-          <span className={styles.srOnly}> in a new tab</span>
-        </a>
-      ) : null}
-    </div>
-  );
+  const links = renderSourceLinks(source, onOpenConversation);
   return (
     <section
       aria-label={

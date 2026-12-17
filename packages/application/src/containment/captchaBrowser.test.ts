@@ -1,11 +1,11 @@
+import { userActionContext } from '../../testing/userActionContext';
 import { createCaptchaBrowserActions, type CaptchaBrowserDependencies } from './captchaBrowser';
 import type { ActionContext } from '../context';
-const context: ActionContext = {
-  guildId: 'guild',
-  requestId: 'attempt',
+const context: ActionContext = userActionContext({
+  userId: 'target',
   source: 'captcha',
-  actor: { kind: 'user', userId: 'target' },
-};
+  requestId: 'attempt',
+});
 const ref = { challengeId: 'challenge', generation: 1, idempotencyKey: 'attempt' };
 test('provider_budget_and_identity_mismatch_keep_current_outcomes', async () => {
   let mismatchState = '';

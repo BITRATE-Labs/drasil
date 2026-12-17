@@ -88,6 +88,67 @@ export function ActionConfirmation({
       return;
     onConfirm(new FormData(event.currentTarget, button));
   }
+
+  const renderTarget = () =>
+    singleMember ? (
+      <p id={`${id}-context`} className={styles.memberContext}>
+        <strong>
+          {namedMember ? <bdi>{targetLabel}</bdi> : <>Member ID {singleMember.userId}</>}
+        </strong>
+        <span>{namedServer ? <bdi>{singleMember.guildName}</bdi> : <>Server ID {guildId}</>}</span>
+      </p>
+    ) : (
+      <p id={`${id}-context`}>
+        {targetLabel}
+        <br />
+        Server ID {guildId}
+      </p>
+    );
+
+  const renderIdentifiers = () =>
+    singleMember && (
+      <details className={styles.identifiers} key={open ? 'open' : 'closed'}>
+        <summary>Account details</summary>
+        {namedMember && (
+          <span>
+            Member ID <code>{singleMember.userId}</code>
+          </span>
+        )}
+        {namedServer && (
+          <span>
+            Server ID <code>{guildId}</code>
+          </span>
+        )}
+        <span>
+          {singleMember.recordLabel} ID <code>{singleMember.recordId}</code>
+        </span>
+      </details>
+    );
+
+  const renderActions = () => (
+    <div className={styles.buttons}>
+      <ActionButton ref={cancel} onClick={onCancel}>
+        Cancel
+      </ActionButton>
+      {singleMember ? (
+        <ActionButton
+          ref={submitButton}
+          type="submit"
+          name="confirmAction"
+          value="on"
+          tone={singleMember.tone}
+          disabled={blocked}
+        >
+          {actionLabel}
+        </ActionButton>
+      ) : (
+        <ActionButton type="submit" disabled={blocked}>
+          {submitLabel ?? `Confirm ${actionLabel}`}
+        </ActionButton>
+      )}
+    </div>
+  );
+
   return (
     <dialog
       ref={dialog}
@@ -101,22 +162,7 @@ export function ActionConfirmation({
     >
       <form onSubmit={submit}>
         <h2 id={`${id}-title`}>{actionLabel}</h2>
-        {singleMember ? (
-          <p id={`${id}-context`} className={styles.memberContext}>
-            <strong>
-              {namedMember ? <bdi>{targetLabel}</bdi> : <>Member ID {singleMember.userId}</>}
-            </strong>
-            <span>
-              {namedServer ? <bdi>{singleMember.guildName}</bdi> : <>Server ID {guildId}</>}
-            </span>
-          </p>
-        ) : (
-          <p id={`${id}-context`}>
-            {targetLabel}
-            <br />
-            Server ID {guildId}
-          </p>
-        )}
+        {renderTarget()}
         <p id={`${id}-description`}>{description}</p>
         <label className={styles.field}>
           <span>Reason{reasonRequired ? ' (required)' : singleMember ? ' (optional)' : ''}</span>
@@ -131,51 +177,14 @@ export function ActionConfirmation({
             onChange={(event) => onReasonChange(event.target.value)}
           />
         </label>
-        {singleMember && (
-          <details className={styles.identifiers} key={open ? 'open' : 'closed'}>
-            <summary>Account details</summary>
-            {namedMember && (
-              <span>
-                Member ID <code>{singleMember.userId}</code>
-              </span>
-            )}
-            {namedServer && (
-              <span>
-                Server ID <code>{guildId}</code>
-              </span>
-            )}
-            <span>
-              {singleMember.recordLabel} ID <code>{singleMember.recordId}</code>
-            </span>
-          </details>
-        )}
+        {renderIdentifiers()}
         {!singleMember ? (
           <label className={styles.confirm}>
             <input ref={confirmation} type="checkbox" name="confirmAction" required />
             <span>{acknowledgement ?? `Confirm ${actionLabel}`}</span>
           </label>
         ) : null}
-        <div className={styles.buttons}>
-          <ActionButton ref={cancel} onClick={onCancel}>
-            Cancel
-          </ActionButton>
-          {singleMember ? (
-            <ActionButton
-              ref={submitButton}
-              type="submit"
-              name="confirmAction"
-              value="on"
-              tone={singleMember.tone}
-              disabled={blocked}
-            >
-              {actionLabel}
-            </ActionButton>
-          ) : (
-            <ActionButton type="submit" disabled={blocked}>
-              {submitLabel ?? `Confirm ${actionLabel}`}
-            </ActionButton>
-          )}
-        </div>
+        {renderActions()}
       </form>
     </dialog>
   );

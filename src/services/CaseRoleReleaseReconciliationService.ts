@@ -20,7 +20,11 @@ import {
   isCaseTerminalActionAttempt,
   isCaptchaPresentationAttempt,
 } from '../utils/caseRoleRelease';
-import { CaseRoleLockdownAuditContext, ICaseRoleLockdownService } from './CaseRoleLockdownService';
+import {
+  hasNoMemberBypasses,
+  CaseRoleLockdownAuditContext,
+  ICaseRoleLockdownService,
+} from './CaseRoleLockdownService';
 import { IModerationQueueService } from './ModerationQueueService';
 import { INotificationManager } from './NotificationManager';
 import { IRoleManager } from './RoleManager';
@@ -276,6 +280,21 @@ export class CaseRoleReleaseReconciliationService implements ICaseRoleReleaseRec
     }
   }
 
+  private async notifyIncompleteRestoration(
+    snapshot: RoleQuarantineSnapshot,
+    verificationEvent: VerificationEvent
+  ): Promise<void> {
+    if (!this.roleRestorationAlertedSnapshotIds.has(snapshot.id)) {
+      const notified = await this.notificationManager.notifyAccountQuarantineAttention(
+        verificationEvent,
+        'role_restoration_incomplete'
+      );
+      if (notified) {
+        this.roleRestorationAlertedSnapshotIds.add(snapshot.id);
+      }
+    }
+  }
+
   private async reconcileCompletedRoleRestoration(snapshot: RoleQuarantineSnapshot): Promise<void> {
     if (!snapshot.verification_event_id) {
       return;
@@ -331,27 +350,11 @@ export class CaseRoleReleaseReconciliationService implements ICaseRoleReleaseRec
         return;
       }
     } catch (error) {
-      if (!this.roleRestorationAlertedSnapshotIds.has(snapshot.id)) {
-        const notified = await this.notificationManager.notifyAccountQuarantineAttention(
-          verificationEvent,
-          'role_restoration_incomplete'
-        );
-        if (notified) {
-          this.roleRestorationAlertedSnapshotIds.add(snapshot.id);
-        }
-      }
+      await this.notifyIncompleteRestoration(snapshot, verificationEvent);
       throw error;
     }
 
-    if (!this.roleRestorationAlertedSnapshotIds.has(snapshot.id)) {
-      const notified = await this.notificationManager.notifyAccountQuarantineAttention(
-        verificationEvent,
-        'role_restoration_incomplete'
-      );
-      if (notified) {
-        this.roleRestorationAlertedSnapshotIds.add(snapshot.id);
-      }
-    }
+    await this.notifyIncompleteRestoration(snapshot, verificationEvent);
   }
 
   private async reconcileParkedContainment(now: Date): Promise<void> {
@@ -418,10 +421,7 @@ export class CaseRoleReleaseReconciliationService implements ICaseRoleReleaseRec
         lockdown.errorCount === 0 &&
         lockdown.plannedActions.length === 0 &&
         !blockingWarning &&
-        memberAudit.bypasses.length === 0 &&
-        memberAudit.retainedPrivilegedRoleIds.length === 0 &&
-        memberAudit.retainedAdministratorRoleIds.length === 0 &&
-        memberAudit.unremovablePrivilegeReasons.length === 0;
+        hasNoMemberBypasses(memberAudit);
       detail = containmentReady
         ? 'Live containment audit passed.'
         : `Live containment audit found drift: recovery thread ready=${recoveryThreadReady}, case role present=${caseRolePresent}, lockdown errors=${lockdown.errorCount}, planned actions=${lockdown.plannedActions.length}, bypasses=${memberAudit.bypasses.length}, privileged roles=${memberAudit.retainedPrivilegedRoleIds.length}, unremovable privileges=${memberAudit.unremovablePrivilegeReasons.length}.`;

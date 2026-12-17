@@ -331,6 +331,53 @@ export class CommandHandler implements ICommandHandler {
     }
   }
 
+  private async handleConfigGroup(
+    interaction: ChatInputCommandInteraction,
+    guild: NonNullable<ChatInputCommandInteraction['guild']>,
+    group: string | null
+  ): Promise<boolean> {
+    switch (group) {
+      case 'lockdown':
+        await this.lockdownConfigCommandHandler.handleLockdownConfigCommand(interaction, guild);
+        return true;
+      case 'role-quarantine':
+        await this.configSubcommandHandler.handleRoleQuarantineConfigCommand(interaction, guild.id);
+        return true;
+      case 'role-gate':
+        await this.configSubcommandHandler.handleRoleGateConfigCommand(interaction, guild.id);
+        return true;
+      case 'heuristic':
+        await this.configSubcommandHandler.handleHeuristicConfigCommand(interaction, guild.id);
+        return true;
+      case 'detection':
+        await this.configSubcommandHandler.handleDetectionConfigCommand(interaction, guild.id);
+        return true;
+      case 'case-staff':
+        await this.configSubcommandHandler.handleCaseStaffConfigCommand(interaction, guild.id);
+        return true;
+      case 'case-review':
+        await this.configSubcommandHandler.handleCaseReviewConfigCommand(interaction, guild.id);
+        return true;
+      case 'case-queue':
+        await this.configSubcommandHandler.handleCaseQueueConfigCommand(interaction, guild.id);
+        return true;
+      case 'manual-intake':
+        await this.configSubcommandHandler.handleManualIntakeConfigCommand(interaction, guild.id);
+        return true;
+      case 'report':
+        await this.configSubcommandHandler.handleReportConfigCommand(interaction, guild.id);
+        return true;
+      case 'analytics':
+        await this.configSubcommandHandler.handleAnalyticsConfigCommand(interaction, guild.id);
+        return true;
+      case 'verification':
+        await this.configSubcommandHandler.handleVerificationConfigCommand(interaction, guild.id);
+        return true;
+      default:
+        return false;
+    }
+  }
+
   /**
    * Handle the /config command to update server configuration
    * @param interaction The slash command interaction
@@ -354,66 +401,7 @@ export class CommandHandler implements ICommandHandler {
     }
 
     const subcommandGroup = interaction.options.getSubcommandGroup(false);
-    if (subcommandGroup === 'lockdown') {
-      await this.lockdownConfigCommandHandler.handleLockdownConfigCommand(interaction, guild);
-      return;
-    }
-
-    if (subcommandGroup === 'role-quarantine') {
-      await this.configSubcommandHandler.handleRoleQuarantineConfigCommand(interaction, guild.id);
-      return;
-    }
-
-    if (subcommandGroup === 'role-gate') {
-      await this.configSubcommandHandler.handleRoleGateConfigCommand(interaction, guild.id);
-      return;
-    }
-
-    if (subcommandGroup === 'heuristic') {
-      await this.configSubcommandHandler.handleHeuristicConfigCommand(interaction, guild.id);
-      return;
-    }
-
-    if (subcommandGroup === 'detection') {
-      await this.configSubcommandHandler.handleDetectionConfigCommand(interaction, guild.id);
-      return;
-    }
-
-    if (subcommandGroup === 'case-staff') {
-      await this.configSubcommandHandler.handleCaseStaffConfigCommand(interaction, guild.id);
-      return;
-    }
-
-    if (subcommandGroup === 'case-review') {
-      await this.configSubcommandHandler.handleCaseReviewConfigCommand(interaction, guild.id);
-      return;
-    }
-
-    if (subcommandGroup === 'case-queue') {
-      await this.configSubcommandHandler.handleCaseQueueConfigCommand(interaction, guild.id);
-      return;
-    }
-
-    if (subcommandGroup === 'manual-intake') {
-      await this.configSubcommandHandler.handleManualIntakeConfigCommand(interaction, guild.id);
-      return;
-    }
-
-    if (subcommandGroup === 'report') {
-      await this.configSubcommandHandler.handleReportConfigCommand(interaction, guild.id);
-      return;
-    }
-
-    if (subcommandGroup === 'analytics') {
-      await this.configSubcommandHandler.handleAnalyticsConfigCommand(interaction, guild.id);
-      return;
-    }
-
-    if (subcommandGroup === 'verification') {
-      await this.configSubcommandHandler.handleVerificationConfigCommand(interaction, guild.id);
-      return;
-    }
-
+    if (await this.handleConfigGroup(interaction, guild, subcommandGroup)) return;
     const subcommand = interaction.options.getSubcommand(false);
     if (subcommand === 'setup') {
       await this.setupCommandHandler.handleConfigSetupCommand(interaction, guild);

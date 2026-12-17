@@ -6,33 +6,10 @@ import { fixtureCaseDetails } from '@/lib/caseFixtures';
 import type { CaseWorkspaceData } from '@/lib/moderationWorkspaceTypes';
 import type { WorkspaceMutation } from '@/lib/workspaceActionTypes';
 import { BrowserSecurityPanel } from './BrowserSecurityPanel';
+import { securityCheckFixture } from './BrowserSecurityPanel.fixtures';
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh() {} }) }));
-export const challenge: CaptchaChallengeSummary = {
-  id: '11111111-1111-4111-8111-111111111111',
-  method: 'turnstile',
-  methodRevision: 2,
-  generation: 2,
-  status: 'pending',
-  requestSource: 'moderator',
-  passEffect: 'evidence_only',
-  requestedAt: '2026-10-25T11:00:00Z',
-  deliveredAt: '2026-10-25T11:01:00Z',
-  deliveryErrorCode: null,
-  expiresAt: '2026-10-25T12:00:00Z',
-  submissionCount: 3,
-  passedAt: null,
-  bypassedAt: null,
-  bypassedBy: null,
-  bypassReason: null,
-};
-const policy: CaseWorkspaceData['policy'] = {
-  allowedActions: ['challenge_user', 'retry_captcha', 'bypass_captcha'],
-  canQueueCaseActions: true,
-  canOpenReportCases: false,
-  canManageCleanup: false,
-  kickReasonRequired: true,
-  banReasonRequired: true,
-};
+const { challenge, policy } = securityCheckFixture('pending', 3);
+export { challenge };
 const submit: WorkspaceMutation = async () => ({ kind: 'failed', message: 'unused' });
 function render(
   captchaChallenge: CaptchaChallengeSummary | null,

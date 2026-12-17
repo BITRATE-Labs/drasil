@@ -1,9 +1,14 @@
+import {
+  addRestrictionFindings,
+  addLiveUserFetchFindings,
+  type FetchResult,
+  type LiveUserState,
+  buildCaseFinding,
+  queueWarning,
+} from './integrityFindings';
 import { IRestrictionAuditService } from './RestrictionAuditService';
-import type {
-  IntegrityAuditFindingSeverity,
-  IntegrityAuditFinding,
-  IntegrityAuditReport,
-} from '@drasil/application';
+import type { IntegrityAuditFinding, IntegrityAuditReport } from '@drasil/application';
+
 export type {
   IntegrityAuditFindingSeverity,
   IntegrityAuditFinding,
@@ -69,33 +74,11 @@ export interface IIntegrityAuditService {
   auditGuild(guild: Guild, options?: IntegrityAuditOptions): Promise<IntegrityAuditReport>;
 }
 
-interface FetchFound<T> {
-  readonly status: 'found';
-  readonly value: T;
-}
-
-interface FetchMissing {
-  readonly status: 'missing';
-}
-
-interface FetchFailed {
-  readonly status: 'failed';
-  readonly detail: string;
-}
-
-type FetchResult<T> = FetchFound<T> | FetchMissing | FetchFailed;
-
 interface MessageFetchableChannel {
   readonly id: string;
   readonly messages: {
     fetch(messageId: string): Promise<unknown>;
   };
-}
-
-interface LiveUserState {
-  readonly userId: string;
-  readonly member: FetchResult<GuildMember>;
-  readonly ban: FetchResult<GuildBan>;
 }
 
 @injectable()
@@ -132,39 +115,10 @@ export class IntegrityAuditService implements IIntegrityAuditService {
       (this.includesCaseChecks(scope) || this.includesCaseRoleChecks(scope))
         ? await this.restrictionAuditService.auditGuild(guild.id)
         : undefined;
-    if (restrictionAudit) {
-      for (const assessment of [
-        restrictionAudit.setup,
-        ...restrictionAudit.cases.filter((c) => !options.userId || c.userId === options.userId),
-      ]) {
-        for (const finding of assessment.findings)
-          findings.push({
-            severity: finding.kind === 'limitation' ? 'warning' : 'error',
-            code: `restriction_${finding.code}`,
-            subject: finding.channelId ?? 'restriction scope',
-            detail: `Restriction audit: ${finding.code.replace(/_/g, ' ')}.`,
-            ...(finding.userId ? { userId: finding.userId } : {}),
-            ...('caseId' in assessment && typeof assessment.caseId === 'string'
-              ? { verificationEventId: assessment.caseId }
-              : {}),
-          });
-      }
-      if (
-        restrictionAudit.coverage.some(
-          (c) => c.area !== 'parent_content' && c.state !== 'complete'
-        ) &&
-        !findings.some((f) => f.code === 'restriction_metadata_unavailable')
-      )
-        findings.push({
-          severity: 'error',
-          code: 'restriction_metadata_unavailable',
-          subject: 'restriction scope',
-          detail: 'Required restriction metadata is unavailable.',
-        });
-    }
+    if (restrictionAudit) addRestrictionFindings(restrictionAudit, options.userId, findings);
     const liveUsers = await this.inspectLiveUsers(guild, this.collectUserIds(candidates, scope));
     const caseRoleMemberIds = this.collectCaseRoleMemberIds(candidates.caseRoleMembers);
-    this.addLiveUserFetchFindings(liveUsers, findings);
+    addLiveUserFetchFindings(liveUsers, findings);
 
     if (this.includesCaseChecks(scope)) {
       await this.auditPendingCases(
@@ -251,7 +205,7 @@ export class IntegrityAuditService implements IIntegrityAuditService {
       }
       if (verificationEvent.containment_status !== CaseContainmentStatus.CONTAINED) {
         findings.push(
-          this.buildCaseFinding(
+          buildCaseFinding(
             'error',
             'parked_quarantine_not_contained',
             verificationEvent,
@@ -261,7 +215,7 @@ export class IntegrityAuditService implements IIntegrityAuditService {
       }
       if (!activeSnapshotCaseIds.has(verificationEvent.id)) {
         findings.push(
-          this.buildCaseFinding(
+          buildCaseFinding(
             'error',
             'parked_quarantine_snapshot_missing',
             verificationEvent,
@@ -277,7 +231,7 @@ export class IntegrityAuditService implements IIntegrityAuditService {
         !liveMember.value.roles.cache.has(effectiveCaseRoleId)
       ) {
         findings.push(
-          this.buildCaseFinding(
+          buildCaseFinding(
             'error',
             'parked_quarantine_case_role_missing',
             verificationEvent,
@@ -287,7 +241,7 @@ export class IntegrityAuditService implements IIntegrityAuditService {
       }
       if (mirroredCaseIds.has(verificationEvent.id)) {
         findings.push(
-          this.buildCaseFinding(
+          buildCaseFinding(
             'warning',
             'parked_quarantine_case_mirror_stale',
             verificationEvent,
@@ -311,7 +265,7 @@ export class IntegrityAuditService implements IIntegrityAuditService {
 
       if (liveUser?.ban.status === 'found') {
         findings.push(
-          this.buildCaseFinding(
+          buildCaseFinding(
             'error',
             'pending_case_user_banned',
             verificationEvent,
@@ -322,7 +276,7 @@ export class IntegrityAuditService implements IIntegrityAuditService {
 
       if (liveUser?.member.status === 'missing') {
         findings.push(
-          this.buildCaseFinding(
+          buildCaseFinding(
             'warning',
             'pending_case_member_missing',
             verificationEvent,
@@ -339,7 +293,7 @@ export class IntegrityAuditService implements IIntegrityAuditService {
         !liveUser.member.value.roles.cache.has(caseRoleId)
       ) {
         findings.push(
-          this.buildCaseFinding(
+          buildCaseFinding(
             'warning',
             'pending_case_role_missing',
             verificationEvent,
@@ -364,7 +318,7 @@ export class IntegrityAuditService implements IIntegrityAuditService {
         !this.hasExpectedAdminAction(verificationEvent)
       ) {
         findings.push(
-          this.buildCaseFinding(
+          buildCaseFinding(
             'error',
             'resolved_case_missing_admin_action',
             verificationEvent,
@@ -378,7 +332,7 @@ export class IntegrityAuditService implements IIntegrityAuditService {
         !this.hasExpectedOutcome(verificationEvent)
       ) {
         findings.push(
-          this.buildCaseFinding(
+          buildCaseFinding(
             'error',
             'resolved_case_missing_moderation_outcome',
             verificationEvent,
@@ -394,7 +348,7 @@ export class IntegrityAuditService implements IIntegrityAuditService {
         liveUser?.ban.status === 'missing'
       ) {
         findings.push(
-          this.buildCaseFinding(
+          buildCaseFinding(
             'warning',
             'banned_case_not_in_ban_list',
             verificationEvent,
@@ -485,62 +439,50 @@ export class IntegrityAuditService implements IIntegrityAuditService {
   ): Promise<void> {
     for (const item of items) {
       if (configuredQueueChannelId && item.queue_channel_id !== configuredQueueChannelId) {
-        findings.push({
-          severity: 'warning',
-          code: 'queue_item_wrong_channel',
-          subject: `queue item ${item.id}`,
-          detail:
-            'Queue item points at a channel other than the configured moderation queue channel.',
-          userId: item.user_id,
-          verificationEventId: item.verification_event_id ?? undefined,
-        });
+        findings.push(
+          queueWarning(
+            item,
+            'queue_item_wrong_channel',
+            'Queue item points at a channel other than the configured moderation queue channel.'
+          )
+        );
       }
 
       if (
         item.item_type === ModerationQueueItemType.CASE_MIRROR &&
         item.verification_event_status !== VerificationStatus.PENDING
       ) {
-        findings.push({
-          severity: 'warning',
-          code: 'queue_case_mirror_not_pending',
-          subject: `queue item ${item.id}`,
-          detail: `Case mirror references a ${item.verification_event_status ?? 'missing'} verification event.`,
-          userId: item.user_id,
-          verificationEventId: item.verification_event_id ?? undefined,
-        });
+        findings.push(
+          queueWarning(
+            item,
+            'queue_case_mirror_not_pending',
+            `Case mirror references a ${item.verification_event_status ?? 'missing'} verification event.`
+          )
+        );
       }
 
       if (!item.queue_channel_id || !item.queue_message_id) {
-        findings.push({
-          severity: 'warning',
-          code: 'queue_item_missing_message_pointer',
-          subject: `queue item ${item.id}`,
-          detail: 'Queue item does not have both queue_channel_id and queue_message_id recorded.',
-          userId: item.user_id,
-          verificationEventId: item.verification_event_id ?? undefined,
-        });
+        findings.push(
+          queueWarning(
+            item,
+            'queue_item_missing_message_pointer',
+            'Queue item does not have both queue_channel_id and queue_message_id recorded.'
+          )
+        );
         continue;
       }
 
       const message = await this.fetchMessage(item.queue_channel_id, item.queue_message_id);
       if (message.status === 'missing') {
-        findings.push({
-          severity: 'warning',
-          code: 'queue_message_missing',
-          subject: `queue item ${item.id}`,
-          detail: 'Stored queue message was not found in Discord.',
-          userId: item.user_id,
-          verificationEventId: item.verification_event_id ?? undefined,
-        });
+        findings.push(
+          queueWarning(
+            item,
+            'queue_message_missing',
+            'Stored queue message was not found in Discord.'
+          )
+        );
       } else if (message.status === 'failed') {
-        findings.push({
-          severity: 'warning',
-          code: 'queue_message_fetch_failed',
-          subject: `queue item ${item.id}`,
-          detail: message.detail,
-          userId: item.user_id,
-          verificationEventId: item.verification_event_id ?? undefined,
-        });
+        findings.push(queueWarning(item, 'queue_message_fetch_failed', message.detail));
       }
     }
   }
@@ -551,7 +493,7 @@ export class IntegrityAuditService implements IIntegrityAuditService {
   ): Promise<void> {
     if (!verificationEvent.thread_id) {
       findings.push(
-        this.buildCaseFinding(
+        buildCaseFinding(
           'warning',
           'pending_case_thread_missing',
           verificationEvent,
@@ -564,7 +506,7 @@ export class IntegrityAuditService implements IIntegrityAuditService {
     const thread = await this.fetchChannel(verificationEvent.thread_id);
     if (thread.status === 'missing') {
       findings.push(
-        this.buildCaseFinding(
+        buildCaseFinding(
           'warning',
           'pending_case_thread_not_found',
           verificationEvent,
@@ -573,7 +515,7 @@ export class IntegrityAuditService implements IIntegrityAuditService {
       );
     } else if (thread.status === 'failed') {
       findings.push(
-        this.buildCaseFinding(
+        buildCaseFinding(
           'warning',
           'pending_case_thread_fetch_failed',
           verificationEvent,
@@ -589,7 +531,7 @@ export class IntegrityAuditService implements IIntegrityAuditService {
   ): Promise<void> {
     if (!verificationEvent.notification_channel_id || !verificationEvent.notification_message_id) {
       findings.push(
-        this.buildCaseFinding(
+        buildCaseFinding(
           'warning',
           'pending_case_notification_pointer_missing',
           verificationEvent,
@@ -605,7 +547,7 @@ export class IntegrityAuditService implements IIntegrityAuditService {
     );
     if (message.status === 'missing') {
       findings.push(
-        this.buildCaseFinding(
+        buildCaseFinding(
           'warning',
           'pending_case_notification_not_found',
           verificationEvent,
@@ -614,7 +556,7 @@ export class IntegrityAuditService implements IIntegrityAuditService {
       );
     } else if (message.status === 'failed') {
       findings.push(
-        this.buildCaseFinding(
+        buildCaseFinding(
           'warning',
           'pending_case_notification_fetch_failed',
           verificationEvent,
@@ -743,48 +685,6 @@ export class IntegrityAuditService implements IIntegrityAuditService {
       typeof messages === 'object' &&
       typeof (messages as { fetch?: unknown }).fetch === 'function'
     );
-  }
-
-  private addLiveUserFetchFindings(
-    liveUsers: Map<string, LiveUserState>,
-    findings: IntegrityAuditFinding[]
-  ): void {
-    for (const [userId, liveUser] of liveUsers) {
-      if (liveUser.member.status === 'failed') {
-        findings.push({
-          severity: 'warning',
-          code: 'member_fetch_failed',
-          subject: `member ${userId}`,
-          detail: liveUser.member.detail,
-          userId,
-        });
-      }
-      if (liveUser.ban.status === 'failed') {
-        findings.push({
-          severity: 'warning',
-          code: 'ban_fetch_failed',
-          subject: `member ${userId}`,
-          detail: liveUser.ban.detail,
-          userId,
-        });
-      }
-    }
-  }
-
-  private buildCaseFinding(
-    severity: IntegrityAuditFindingSeverity,
-    code: string,
-    verificationEvent: IntegrityAuditVerificationEvent,
-    detail: string
-  ): IntegrityAuditFinding {
-    return {
-      severity,
-      code,
-      subject: `case ${verificationEvent.id}`,
-      detail,
-      userId: verificationEvent.user_id,
-      verificationEventId: verificationEvent.id,
-    };
   }
 
   private requiresAdminAction(verificationEvent: IntegrityAuditVerificationEvent): boolean {

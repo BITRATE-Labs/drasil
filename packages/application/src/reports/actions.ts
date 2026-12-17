@@ -1,4 +1,12 @@
-import { isRetryableReportSubmission } from './intakeState';
+import {
+  type IntakeCommand,
+  type CloseCommand,
+  type CandidateCommand,
+  validateClosure,
+  validatePrompt,
+  validateCandidate,
+  needsStaffCheck,
+} from './intakeValidation';
 import {
   hasAuthority,
   hasStaffAuthority,
@@ -53,6 +61,7 @@ export type ReportOutcome =
 export interface ReportActions {
   execute(context: ActionContext, command: ReportCommand): Promise<ActionResult<ReportOutcome>>;
 }
+
 export function createReportActions(deps: ReportDependencies): ReportActions {
   async function staff(context: ActionContext, currentFacts?: AuthorityFacts): Promise<boolean> {
     if (context.actor.kind !== 'user') return false;
@@ -146,99 +155,70 @@ export function createReportActions(deps: ReportDependencies): ReportActions {
       },
     };
   }
-  async function intakeAction(
+
+  async function closeIntake(
     context: ActionContext,
-    command: Extract<ReportCommand, { intakeId: string }>
+    command: CloseCommand,
+    intake: ReportIntakeState,
+    isStaff: boolean
   ): Promise<ActionResult<ReportOutcome>> {
-    const intake = await deps.intakes.load(command.intakeId);
-    if (!intake || intake.guildId !== context.guildId)
-      return { kind: 'denied', code: 'binding_mismatch' };
-    const isReporter = context.actor.kind === 'user' && intake.reporterId === context.actor.userId;
-    const resolvesSubmission =
-      command.kind === 'close_report_intake' && command.closeMode?.kind === 'resolve_submission';
-    const resolvesReview =
-      command.kind === 'close_report_intake' && command.closeMode?.kind === 'resolve_review';
-    const isStaff =
-      (!isReporter ||
-        resolvesReview ||
-        resolvesSubmission ||
-        (command.kind !== 'close_report_intake' && intake.status === 'needs_admin_confirmation')) &&
-      (await staff(context));
-    if (!isReporter && !isStaff) return { kind: 'denied', code: 'permission_denied' };
-    if (command.kind === 'close_report_intake') {
-      if (command.closeMode?.kind === 'resolve_submission') {
-        if (!isStaff || context.source !== 'discord_interaction')
-          return { kind: 'denied', code: 'permission_denied' };
-        if (
-          !intake.submission ||
-          intake.submission.token !== command.closeMode.token ||
-          !intake.confirmedTargetUserId ||
-          command.expectedEvidenceRevision !== intake.evidenceRevision
-        )
-          return { kind: 'denied', code: 'stale_state' };
-      }
-      if (resolvesReview) {
-        if (!isStaff) return { kind: 'denied', code: 'permission_denied' };
-        if (
-          intake.status !== 'needs_admin_confirmation' ||
-          intake.confirmedTargetUserId ||
-          command.expectedEvidenceRevision !== intake.evidenceRevision ||
-          intake.presentationRevision !== intake.evidenceRevision ||
-          !command.promptMessageId ||
-          command.promptMessageId !== intake.promptMessageId
-        )
-          return { kind: 'denied', code: 'stale_state' };
-      }
-      if (intake.claimed)
-        return {
-          kind: 'outcome',
-          outcome: {
-            kind: command.kind,
-            status: 'busy',
-            intake,
-            result: {
-              closed: false,
-              message: 'A report action is already in progress. Please try again later.',
-            },
-          },
-        };
-      const thread = await deps.threads.prepareClose(context, intake);
-      const result = await deps.intakes.close(context, intake, isStaff, command);
-      const claimed = !result.closed && (await deps.intakes.load(intake.id))?.claimed === true;
-      const closed = result.closed ? await thread.finish(result) : null;
+    const denied = validateClosure(context, command, intake, isStaff);
+    if (denied) return denied;
+    if (intake.claimed)
       return {
         kind: 'outcome',
         outcome: {
           kind: command.kind,
-          status: result.closed ? 'closed' : claimed ? 'busy' : 'not_closed',
-          result: {
-            ...result,
-            ...(closed ? { message: closed.message } : {}),
-          },
+          status: 'busy',
           intake,
-          ...(closed ? { archived: closed.archived } : {}),
+          result: {
+            closed: false,
+            message: 'A report action is already in progress. Please try again later.',
+          },
         },
       };
-    }
+    const thread = await deps.threads.prepareClose(context, intake);
+    const result = await deps.intakes.close(context, intake, isStaff, command);
+    const claimed = !result.closed && (await deps.intakes.load(intake.id))?.claimed === true;
+    const closed = result.closed ? await thread.finish(result) : null;
+    return {
+      kind: 'outcome',
+      outcome: {
+        kind: command.kind,
+        status: result.closed ? 'closed' : claimed ? 'busy' : 'not_closed',
+        result: {
+          ...result,
+          ...(closed ? { message: closed.message } : {}),
+        },
+        intake,
+        ...(closed ? { archived: closed.archived } : {}),
+      },
+    };
+  }
+
+  async function confirmFreshTarget(
+    context: ActionContext,
+    command: Extract<ReportCommand, { kind: 'confirm_intake_candidate' }>,
+    isStaff: boolean
+  ): Promise<ActionResult<ReportOutcome>> {
+    const target = await deps.authority.loadFresh(context.guildId, command.targetUserId);
     if (
-      command.kind === 'confirm_intake_candidate' &&
-      command.promptToken !== undefined &&
-      command.promptToken !== intake.promptToken
+      !target?.present ||
+      target.guildId !== context.guildId ||
+      target.userId !== command.targetUserId
     )
       return { kind: 'denied', code: 'stale_state' };
-    const retry =
-      command.kind === 'confirm_intake_candidate' &&
-      isRetryableReportSubmission(intake) &&
-      command.targetUserId === intake.confirmedTargetUserId;
-    if (intake.threadId !== command.threadId) return { kind: 'denied', code: 'binding_mismatch' };
-    if (
-      (intake.status !== 'needs_reporter_confirmation' &&
-        !(isStaff && intake.status === 'needs_admin_confirmation') &&
-        !retry) ||
-      (intake.confirmedTargetUserId && !retry) ||
-      intake.promptMessageId !== command.promptMessageId
-    )
-      return { kind: 'denied', code: 'confirmation_required' };
+    return confirm(context, command, isStaff);
+  }
+
+  async function decideCandidate(
+    context: ActionContext,
+    command: CandidateCommand,
+    intake: ReportIntakeState,
+    isStaff: boolean
+  ): Promise<ActionResult<ReportOutcome>> {
+    const invalid = validatePrompt(command, intake, isStaff);
+    if (invalid) return invalid;
     if (
       intake.staged &&
       (command.expectedEvidenceRevision !== intake.evidenceRevision ||
@@ -246,22 +226,8 @@ export function createReportActions(deps: ReportDependencies): ReportActions {
     )
       return { kind: 'denied', code: 'stale_state' };
     if (context.actor.kind !== 'user') return { kind: 'denied', code: 'permission_denied' };
-    if (command.kind === 'confirm_intake_candidate') {
-      if (
-        command.targetUserId === intake.reporterId ||
-        command.targetUserId === context.actor.userId
-      )
-        return { kind: 'denied', code: 'permission_denied' };
-      if (
-        !(isStaff && intake.status === 'needs_admin_confirmation') &&
-        !intake.candidateIds.includes(command.targetUserId)
-      )
-        return { kind: 'denied', code: 'confirmation_required' };
-    } else if (
-      intake.status !== 'needs_reporter_confirmation' ||
-      intake.promptToken !== command.promptToken
-    )
-      return { kind: 'denied', code: 'confirmation_required' };
+    const denied = validateCandidate(context.actor.userId, command, intake, isStaff);
+    if (denied) return denied;
     const actor = await deps.authority.loadFresh(context.guildId, context.actor.userId);
     if (
       !actor?.present ||
@@ -271,16 +237,8 @@ export function createReportActions(deps: ReportDependencies): ReportActions {
       return { kind: 'denied', code: 'actor_unavailable' };
     if (isStaff && !(await staff(context, actor)))
       return { kind: 'denied', code: 'permission_denied' };
-    if (command.kind === 'confirm_intake_candidate') {
-      const target = await deps.authority.loadFresh(context.guildId, command.targetUserId);
-      if (
-        !target?.present ||
-        target.guildId !== context.guildId ||
-        target.userId !== command.targetUserId
-      )
-        return { kind: 'denied', code: 'stale_state' };
-      return confirm(context, command, isStaff);
-    }
+    if (command.kind === 'confirm_intake_candidate')
+      return confirmFreshTarget(context, command, isStaff);
     const result = await deps.intakes.reject(context, command, isStaff);
     return {
       kind: 'outcome',
@@ -291,6 +249,45 @@ export function createReportActions(deps: ReportDependencies): ReportActions {
       },
     };
   }
+
+  async function intakeAction(
+    context: ActionContext,
+    command: IntakeCommand
+  ): Promise<ActionResult<ReportOutcome>> {
+    const intake = await deps.intakes.load(command.intakeId);
+    if (!intake || intake.guildId !== context.guildId)
+      return { kind: 'denied', code: 'binding_mismatch' };
+    const isReporter = context.actor.kind === 'user' && intake.reporterId === context.actor.userId;
+    const isStaff = needsStaffCheck(command, intake, isReporter) && (await staff(context));
+    if (!isReporter && !isStaff) return { kind: 'denied', code: 'permission_denied' };
+
+    if (command.kind === 'close_report_intake')
+      return closeIntake(context, command, intake, isStaff);
+    return decideCandidate(context, command, intake, isStaff);
+  }
+
+  async function submit(
+    context: ActionContext,
+    command: Extract<ReportCommand, { kind: 'submit_user_report' | 'submit_message_report' }>,
+    actorId: string
+  ): Promise<ActionResult<ReportOutcome>> {
+    if (command.targetUserId === actorId) return { kind: 'denied', code: 'permission_denied' };
+    if (
+      context.guildId !== '0' &&
+      (await deps.settings.loadFresh(context.guildId)).reasonRequired &&
+      !command.reason?.trim()
+    )
+      return { kind: 'denied', code: 'reason_required' };
+    if (command.kind === 'submit_user_report') {
+      const result = await deps.submissions.user(context, command);
+      if (result.status === 'failed') throw result.error;
+      return { kind: 'outcome', outcome: { kind: command.kind, status: result.status, result } };
+    }
+    const result = await deps.submissions.message(context, command);
+    if (result.status === 'failed') throw result.error;
+    return { kind: 'outcome', outcome: { kind: command.kind, status: result.status, result } };
+  }
+
   return {
     async execute(context, input): Promise<ActionResult<ReportOutcome>> {
       const parsed = reportCommandSchema.safeParse(input);
@@ -306,22 +303,7 @@ export function createReportActions(deps: ReportDependencies): ReportActions {
       }
       if (command.kind === 'start_report_intake')
         return { kind: 'outcome', outcome: await start(context, command.channelId) };
-      if (command.targetUserId === context.actor.userId)
-        return { kind: 'denied', code: 'permission_denied' };
-      if (
-        context.guildId !== '0' &&
-        (await deps.settings.loadFresh(context.guildId)).reasonRequired &&
-        !command.reason?.trim()
-      )
-        return { kind: 'denied', code: 'reason_required' };
-      if (command.kind === 'submit_user_report') {
-        const result = await deps.submissions.user(context, command);
-        if (result.status === 'failed') throw result.error;
-        return { kind: 'outcome', outcome: { kind: command.kind, status: result.status, result } };
-      }
-      const result = await deps.submissions.message(context, command);
-      if (result.status === 'failed') throw result.error;
-      return { kind: 'outcome', outcome: { kind: command.kind, status: result.status, result } };
+      return submit(context, command, context.actor.userId);
     },
   };
 }

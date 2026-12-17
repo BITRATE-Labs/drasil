@@ -1,6 +1,27 @@
 import { ChannelType, PermissionFlagsBits } from 'discord.js';
 import { SetupDiagnosticsService } from '../../services/SetupDiagnosticsService';
 
+function configuredServer(settings: Record<string, unknown> = {}) {
+  return {
+    getServerConfig: jest.fn().mockResolvedValue({
+      guild_id: 'guild-1',
+      case_role_id: 'role-1',
+      admin_channel_id: 'admin-channel-1',
+      verification_channel_id: 'verification-channel-1',
+      settings,
+    }),
+  } as unknown as ConstructorParameters<typeof SetupDiagnosticsService>[0];
+}
+function newSetupCandidate(reportInstructionsChannelId: string | null = null) {
+  return {
+    caseRoleId: null,
+    willCreateCaseRole: true,
+    adminChannelId: 'admin-channel-1',
+    verificationChannelId: null,
+    willCreateVerificationChannel: true,
+    reportInstructionsChannelId,
+  };
+}
 describe('SetupDiagnosticsService (unit)', () => {
   const defaultChannelHas = (permission: bigint): boolean => typeof permission === 'bigint';
 
@@ -56,17 +77,49 @@ describe('SetupDiagnosticsService (unit)', () => {
     };
   };
 
+  function validateNewCandidate(
+    guild: Parameters<SetupDiagnosticsService['validateSetupCandidate']>[0],
+    reportChannelId: string | null = null
+  ) {
+    const config = { getServerConfig: jest.fn() } as unknown as ConstructorParameters<
+      typeof SetupDiagnosticsService
+    >[0];
+    return new SetupDiagnosticsService(config).validateSetupCandidate(
+      guild,
+      newSetupCandidate(reportChannelId)
+    );
+  }
+
+  function validateWithMissingPermission(denied: bigint) {
+    const { guild } = buildConfiguredGuild({ channelHas: (permission) => permission !== denied });
+    return new SetupDiagnosticsService(configuredServer()).validateGuildSetup(guild);
+  }
+
+  function caseRoleOverwrite(id: string, bitfield: bigint) {
+    return [
+      id,
+      { id, permissionOverwrites: { cache: new Map([['role-1', { allow: { bitfield } }]]) } },
+    ] as const;
+  }
+
+  function viewOverwrite(id: string, type: 0 | 1 = 0) {
+    return [id, { id, type, allow: { bitfield: PermissionFlagsBits.ViewChannel } }] as const;
+  }
+
+  function validateReportChannel(
+    { guild, channel }: ReturnType<typeof buildConfiguredGuild>,
+    permissionsFor: typeof channel.permissionsFor
+  ) {
+    const reportChannel = { ...channel, id: 'report-channel-1', permissionsFor };
+    guild.channels.fetch.mockImplementation((channelId: string) =>
+      Promise.resolve(channelId === 'report-channel-1' ? reportChannel : channel)
+    );
+    return validateNewCandidate(guild, reportChannel.id);
+  }
+
   it('passes when configured role, channels, hierarchy, and permissions are valid', async () => {
     const { guild } = buildConfiguredGuild();
-    const configService = {
-      getServerConfig: jest.fn().mockResolvedValue({
-        guild_id: 'guild-1',
-        case_role_id: 'role-1',
-        admin_channel_id: 'admin-channel-1',
-        verification_channel_id: 'verification-channel-1',
-        settings: {},
-      }),
-    } as any;
+    const configService = configuredServer();
     const service = new SetupDiagnosticsService(configService);
 
     const report = await service.validateGuildSetup(guild);
@@ -113,15 +166,7 @@ describe('SetupDiagnosticsService (unit)', () => {
       channelHas: (permission) => permission !== PermissionFlagsBits.SendMessages,
     });
     botMember.roles.highest.comparePositionTo.mockReturnValue(0);
-    const configService = {
-      getServerConfig: jest.fn().mockResolvedValue({
-        guild_id: 'guild-1',
-        case_role_id: 'role-1',
-        admin_channel_id: 'admin-channel-1',
-        verification_channel_id: 'verification-channel-1',
-        settings: {},
-      }),
-    } as any;
+    const configService = configuredServer();
     const service = new SetupDiagnosticsService(configService);
 
     const report = await service.validateGuildSetup(guild);
@@ -139,15 +184,7 @@ describe('SetupDiagnosticsService (unit)', () => {
   it('blocks an existing case role that grants server permissions', async () => {
     const { guild, caseRole } = buildConfiguredGuild();
     caseRole.permissions.bitfield = PermissionFlagsBits.Administrator;
-    const configService = {
-      getServerConfig: jest.fn().mockResolvedValue({
-        guild_id: 'guild-1',
-        case_role_id: 'role-1',
-        admin_channel_id: 'admin-channel-1',
-        verification_channel_id: 'verification-channel-1',
-        settings: {},
-      }),
-    } as any;
+    const configService = configuredServer();
     const service = new SetupDiagnosticsService(configService);
 
     const report = await service.validateGuildSetup(guild);
@@ -161,34 +198,10 @@ describe('SetupDiagnosticsService (unit)', () => {
   it('rejects a case role with allow overwrites outside the verification channel', async () => {
     const { guild } = buildConfiguredGuild();
     guild.channels.cache = new Map([
-      [
-        'verification-channel-1',
-        {
-          id: 'verification-channel-1',
-          permissionOverwrites: {
-            cache: new Map([['role-1', { allow: { bitfield: PermissionFlagsBits.ViewChannel } }]]),
-          },
-        },
-      ],
-      [
-        'staff-channel-1',
-        {
-          id: 'staff-channel-1',
-          permissionOverwrites: {
-            cache: new Map([['role-1', { allow: { bitfield: PermissionFlagsBits.ViewChannel } }]]),
-          },
-        },
-      ],
+      caseRoleOverwrite('verification-channel-1', PermissionFlagsBits.ViewChannel),
+      caseRoleOverwrite('staff-channel-1', PermissionFlagsBits.ViewChannel),
     ]);
-    const configService = {
-      getServerConfig: jest.fn().mockResolvedValue({
-        guild_id: 'guild-1',
-        case_role_id: 'role-1',
-        admin_channel_id: 'admin-channel-1',
-        verification_channel_id: 'verification-channel-1',
-        settings: {},
-      }),
-    } as any;
+    const configService = configuredServer();
     const service = new SetupDiagnosticsService(configService);
 
     const report = await service.validateGuildSetup(guild);
@@ -204,34 +217,12 @@ describe('SetupDiagnosticsService (unit)', () => {
   it('rejects unmanaged case-role allows in the selected verification channel', async () => {
     const { guild } = buildConfiguredGuild();
     guild.channels.cache = new Map([
-      [
+      caseRoleOverwrite(
         'verification-channel-1',
-        {
-          id: 'verification-channel-1',
-          permissionOverwrites: {
-            cache: new Map([
-              [
-                'role-1',
-                {
-                  allow: {
-                    bitfield: PermissionFlagsBits.ViewChannel | PermissionFlagsBits.ManageChannels,
-                  },
-                },
-              ],
-            ]),
-          },
-        },
-      ],
+        PermissionFlagsBits.ViewChannel | PermissionFlagsBits.ManageChannels
+      ),
     ]);
-    const configService = {
-      getServerConfig: jest.fn().mockResolvedValue({
-        guild_id: 'guild-1',
-        case_role_id: 'role-1',
-        admin_channel_id: 'admin-channel-1',
-        verification_channel_id: 'verification-channel-1',
-        settings: {},
-      }),
-    } as any;
+    const configService = configuredServer();
 
     const report = await new SetupDiagnosticsService(configService).validateGuildSetup(guild);
 
@@ -266,16 +257,7 @@ describe('SetupDiagnosticsService (unit)', () => {
           memberOrRole === botMember || permission === PermissionFlagsBits.ViewChannel
       ),
     }));
-    const service = new SetupDiagnosticsService({ getServerConfig: jest.fn() } as any);
-
-    const report = await service.validateSetupCandidate(guild, {
-      caseRoleId: null,
-      willCreateCaseRole: true,
-      adminChannelId: 'admin-channel-1',
-      verificationChannelId: null,
-      willCreateVerificationChannel: true,
-      reportInstructionsChannelId: null,
-    });
+    const report = await validateNewCandidate(guild);
 
     expect(report.issues).toContainEqual({
       severity: 'warning',
@@ -288,16 +270,7 @@ describe('SetupDiagnosticsService (unit)', () => {
 
   it('warns specifically when an admin channel is visible to a non-moderator role', async () => {
     const { guild, channel } = buildConfiguredGuild();
-    channel.permissionOverwrites.cache = new Map([
-      [
-        'ordinary-role',
-        {
-          id: 'ordinary-role',
-          type: 0,
-          allow: { bitfield: PermissionFlagsBits.ViewChannel },
-        },
-      ],
-    ]);
+    channel.permissionOverwrites.cache = new Map([viewOverwrite('ordinary-role')]);
     guild.roles.fetch.mockImplementation((roleId: string) =>
       Promise.resolve(
         roleId === 'ordinary-role'
@@ -309,16 +282,7 @@ describe('SetupDiagnosticsService (unit)', () => {
             }
       )
     );
-    const service = new SetupDiagnosticsService({ getServerConfig: jest.fn() } as any);
-
-    const report = await service.validateSetupCandidate(guild, {
-      caseRoleId: null,
-      willCreateCaseRole: true,
-      adminChannelId: 'admin-channel-1',
-      verificationChannelId: null,
-      willCreateVerificationChannel: true,
-      reportInstructionsChannelId: null,
-    });
+    const report = await validateNewCandidate(guild);
 
     expect(report.issues).toContainEqual({
       severity: 'warning',
@@ -331,31 +295,13 @@ describe('SetupDiagnosticsService (unit)', () => {
 
   it('warns for a non-moderator role shared with the bot', async () => {
     const { guild, channel } = buildConfiguredGuild();
-    channel.permissionOverwrites.cache = new Map([
-      [
-        'bot-role',
-        {
-          id: 'bot-role',
-          type: 0,
-          allow: { bitfield: PermissionFlagsBits.ViewChannel },
-        },
-      ],
-    ]);
+    channel.permissionOverwrites.cache = new Map([viewOverwrite('bot-role')]);
     guild.roles.fetch.mockResolvedValue({
       id: 'bot-role',
       managed: false,
       permissions: { has: jest.fn(() => false) },
     });
-    const service = new SetupDiagnosticsService({ getServerConfig: jest.fn() } as any);
-
-    const report = await service.validateSetupCandidate(guild, {
-      caseRoleId: null,
-      willCreateCaseRole: true,
-      adminChannelId: 'admin-channel-1',
-      verificationChannelId: null,
-      willCreateVerificationChannel: true,
-      reportInstructionsChannelId: null,
-    });
+    const report = await validateNewCandidate(guild);
 
     expect(report.issues).toContainEqual({
       severity: 'warning',
@@ -369,44 +315,14 @@ describe('SetupDiagnosticsService (unit)', () => {
   it('warns specifically for direct member access and reports every broad visibility grant', async () => {
     const { guild, channel } = buildConfiguredGuild();
     channel.permissionOverwrites.cache = new Map([
-      [
-        'member-1',
-        {
-          id: 'member-1',
-          type: 1,
-          allow: { bitfield: PermissionFlagsBits.ViewChannel },
-        },
-      ],
-      [
-        'ordinary-role-1',
-        {
-          id: 'ordinary-role-1',
-          type: 0,
-          allow: { bitfield: PermissionFlagsBits.ViewChannel },
-        },
-      ],
-      [
-        'ordinary-role-2',
-        {
-          id: 'ordinary-role-2',
-          type: 0,
-          allow: { bitfield: PermissionFlagsBits.ViewChannel },
-        },
-      ],
+      viewOverwrite('member-1', 1),
+      viewOverwrite('ordinary-role-1'),
+      viewOverwrite('ordinary-role-2'),
     ]);
     guild.roles.fetch.mockImplementation((roleId: string) =>
       Promise.resolve({ id: roleId, managed: false, permissions: { has: jest.fn(() => false) } })
     );
-    const service = new SetupDiagnosticsService({ getServerConfig: jest.fn() } as any);
-
-    const report = await service.validateSetupCandidate(guild, {
-      caseRoleId: null,
-      willCreateCaseRole: true,
-      adminChannelId: 'admin-channel-1',
-      verificationChannelId: null,
-      willCreateVerificationChannel: true,
-      reportInstructionsChannelId: null,
-    });
+    const report = await validateNewCandidate(guild);
 
     expect(
       report.issues.filter((issue) => issue.code === 'admin-channel-non-moderator-view')
@@ -432,31 +348,13 @@ describe('SetupDiagnosticsService (unit)', () => {
 
   it('allows an admin channel overwrite for the bot managed role', async () => {
     const { guild, channel } = buildConfiguredGuild();
-    channel.permissionOverwrites.cache = new Map([
-      [
-        'bot-role',
-        {
-          id: 'bot-role',
-          type: 0,
-          allow: { bitfield: PermissionFlagsBits.ViewChannel },
-        },
-      ],
-    ]);
+    channel.permissionOverwrites.cache = new Map([viewOverwrite('bot-role')]);
     guild.roles.fetch.mockResolvedValue({
       id: 'bot-role',
       managed: true,
       permissions: { has: jest.fn(() => false) },
     });
-    const service = new SetupDiagnosticsService({ getServerConfig: jest.fn() } as any);
-
-    const report = await service.validateSetupCandidate(guild, {
-      caseRoleId: null,
-      willCreateCaseRole: true,
-      adminChannelId: 'admin-channel-1',
-      verificationChannelId: null,
-      willCreateVerificationChannel: true,
-      reportInstructionsChannelId: null,
-    });
+    const report = await validateNewCandidate(guild);
 
     expect(report.issues.map((issue) => issue.code)).not.toContain(
       'admin-channel-non-moderator-view'
@@ -464,21 +362,7 @@ describe('SetupDiagnosticsService (unit)', () => {
   });
 
   it('requires thread-send permission in configured verification channels', async () => {
-    const { guild } = buildConfiguredGuild({
-      channelHas: (permission) => permission !== PermissionFlagsBits.SendMessagesInThreads,
-    });
-    const configService = {
-      getServerConfig: jest.fn().mockResolvedValue({
-        guild_id: 'guild-1',
-        case_role_id: 'role-1',
-        admin_channel_id: 'admin-channel-1',
-        verification_channel_id: 'verification-channel-1',
-        settings: {},
-      }),
-    } as any;
-    const service = new SetupDiagnosticsService(configService);
-
-    const report = await service.validateGuildSetup(guild);
+    const report = await validateWithMissingPermission(PermissionFlagsBits.SendMessagesInThreads);
 
     expect(report.issues.map((issue) => issue.code)).toContain(
       'verification-channel-send-messages-in-threads'
@@ -490,15 +374,7 @@ describe('SetupDiagnosticsService (unit)', () => {
     const { guild } = buildConfiguredGuild({
       channelHas: (permission) => permission !== PermissionFlagsBits.SendMessagesInThreads,
     });
-    const configService = {
-      getServerConfig: jest.fn().mockResolvedValue({
-        guild_id: 'guild-1',
-        case_role_id: 'role-1',
-        admin_channel_id: 'admin-channel-1',
-        verification_channel_id: 'verification-channel-1',
-        settings: { report_instructions_channel_id: 'report-channel-1' },
-      }),
-    } as any;
+    const configService = configuredServer({ report_instructions_channel_id: 'report-channel-1' });
     const service = new SetupDiagnosticsService(configService);
 
     const report = await service.validateGuildSetup(guild);
@@ -512,15 +388,7 @@ describe('SetupDiagnosticsService (unit)', () => {
     const { guild } = buildConfiguredGuild({
       channelHas: (permission) => permission !== PermissionFlagsBits.SendMessages,
     });
-    const configService = {
-      getServerConfig: jest.fn().mockResolvedValue({
-        guild_id: 'guild-1',
-        case_role_id: 'role-1',
-        admin_channel_id: 'admin-channel-1',
-        verification_channel_id: 'verification-channel-1',
-        settings: { report_instructions_channel_id: 'report-channel-1' },
-      }),
-    } as any;
+    const configService = configuredServer({ report_instructions_channel_id: 'report-channel-1' });
     const service = new SetupDiagnosticsService(configService);
 
     const report = await service.validateGuildSetup(guild);
@@ -536,15 +404,9 @@ describe('SetupDiagnosticsService (unit)', () => {
       const { guild } = buildConfiguredGuild({
         channelHas: (permission) => permission !== PermissionFlagsBits.ReadMessageHistory,
       });
-      const configService = {
-        getServerConfig: jest.fn().mockResolvedValue({
-          guild_id: 'guild-1',
-          case_role_id: 'role-1',
-          admin_channel_id: 'admin-channel-1',
-          verification_channel_id: 'verification-channel-1',
-          settings: { report_instructions_channel_id: 'report-channel-1' },
-        }),
-      } as any;
+      const configService = configuredServer({
+        report_instructions_channel_id: 'report-channel-1',
+      });
       const service = new SetupDiagnosticsService(configService);
       const report =
         mode === 'configured'
@@ -590,21 +452,7 @@ describe('SetupDiagnosticsService (unit)', () => {
   });
 
   it('requires read message history in configured verification channels', async () => {
-    const { guild } = buildConfiguredGuild({
-      channelHas: (permission) => permission !== PermissionFlagsBits.ReadMessageHistory,
-    });
-    const configService = {
-      getServerConfig: jest.fn().mockResolvedValue({
-        guild_id: 'guild-1',
-        case_role_id: 'role-1',
-        admin_channel_id: 'admin-channel-1',
-        verification_channel_id: 'verification-channel-1',
-        settings: {},
-      }),
-    } as any;
-    const service = new SetupDiagnosticsService(configService);
-
-    const report = await service.validateGuildSetup(guild);
+    const report = await validateWithMissingPermission(PermissionFlagsBits.ReadMessageHistory);
 
     expect(report.issues.map((issue) => issue.code)).toContain(
       'verification-channel-read-message-history'
@@ -669,46 +517,20 @@ describe('SetupDiagnosticsService (unit)', () => {
 
   it('validates setup candidates that create the case role and verification channel', async () => {
     const { guild } = buildConfiguredGuild();
-    const configService = {
-      getServerConfig: jest.fn(),
-    } as any;
-    const service = new SetupDiagnosticsService(configService);
-
-    const report = await service.validateSetupCandidate(guild, {
-      caseRoleId: null,
-      willCreateCaseRole: true,
-      adminChannelId: 'admin-channel-1',
-      verificationChannelId: null,
-      willCreateVerificationChannel: true,
-      reportInstructionsChannelId: null,
-    });
+    const report = await validateNewCandidate(guild);
 
     expect(report.errorCount).toBe(0);
     expect(report.warningCount).toBe(0);
   });
 
   it('does not block a setup candidate on optional report channel permissions', async () => {
-    const { guild, channel } = buildConfiguredGuild();
-    const reportChannel = {
-      ...channel,
-      id: 'report-channel-1',
-      permissionsFor: jest.fn().mockReturnValue({
+    const configured = buildConfiguredGuild();
+    const report = await validateReportChannel(
+      configured,
+      jest.fn().mockReturnValue({
         has: jest.fn((permission: bigint) => permission !== PermissionFlagsBits.SendMessages),
-      }),
-    };
-    guild.channels.fetch.mockImplementation((channelId: string) =>
-      Promise.resolve(channelId === 'report-channel-1' ? reportChannel : channel)
+      })
     );
-    const service = new SetupDiagnosticsService({ getServerConfig: jest.fn() } as any);
-
-    const report = await service.validateSetupCandidate(guild, {
-      caseRoleId: null,
-      willCreateCaseRole: true,
-      adminChannelId: 'admin-channel-1',
-      verificationChannelId: null,
-      willCreateVerificationChannel: true,
-      reportInstructionsChannelId: 'report-channel-1',
-    });
 
     expect(report.errorCount).toBe(0);
     expect(
@@ -717,30 +539,16 @@ describe('SetupDiagnosticsService (unit)', () => {
   });
 
   it('rejects a report instructions channel that members cannot view', async () => {
-    const { guild, channel, botMember } = buildConfiguredGuild();
-    const reportChannel = {
-      ...channel,
-      id: 'report-channel-1',
-      permissionsFor: jest.fn((memberOrRole: unknown) => ({
+    const configured = buildConfiguredGuild();
+    const report = await validateReportChannel(
+      configured,
+      jest.fn((memberOrRole: unknown) => ({
         has: jest.fn(
           (permission: bigint) =>
-            memberOrRole === botMember || permission !== PermissionFlagsBits.ViewChannel
+            memberOrRole === configured.botMember || permission !== PermissionFlagsBits.ViewChannel
         ),
-      })),
-    };
-    guild.channels.fetch.mockImplementation((channelId: string) =>
-      Promise.resolve(channelId === 'report-channel-1' ? reportChannel : channel)
+      }))
     );
-    const service = new SetupDiagnosticsService({ getServerConfig: jest.fn() } as any);
-
-    const report = await service.validateSetupCandidate(guild, {
-      caseRoleId: null,
-      willCreateCaseRole: true,
-      adminChannelId: 'admin-channel-1',
-      verificationChannelId: null,
-      willCreateVerificationChannel: true,
-      reportInstructionsChannelId: 'report-channel-1',
-    });
 
     expect(
       report.issues.find((issue) => issue.code === 'report-instructions-channel-public-view')
@@ -755,19 +563,7 @@ describe('SetupDiagnosticsService (unit)', () => {
         permission !== PermissionFlagsBits.Administrator &&
         permission !== PermissionFlagsBits.ManageChannels
     );
-    const configService = {
-      getServerConfig: jest.fn(),
-    } as any;
-    const service = new SetupDiagnosticsService(configService);
-
-    const report = await service.validateSetupCandidate(guild, {
-      caseRoleId: null,
-      willCreateCaseRole: true,
-      adminChannelId: 'admin-channel-1',
-      verificationChannelId: null,
-      willCreateVerificationChannel: true,
-      reportInstructionsChannelId: null,
-    });
+    const report = await validateNewCandidate(guild);
 
     expect(report.errorCount).toBe(1);
     expect(report.issues.map((issue) => issue.code)).toContain(

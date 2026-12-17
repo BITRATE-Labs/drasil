@@ -53,24 +53,44 @@ function buildQuarantineCommand(
   };
 }
 
+function buildChallengeCommand(
+  input: QueueCaseActionInput,
+  userId: string
+): ActionResult<QueuedCommand> {
+  const binding = { caseId: input.caseId, targetUserId: userId };
+  return {
+    kind: 'outcome',
+    outcome: {
+      kind: 'request_captcha_challenge',
+      ...binding,
+      ...(input.expectedCaptchaConfiguration
+        ? { expectedConfiguration: input.expectedCaptchaConfiguration }
+        : {}),
+    },
+  };
+}
+function buildDestructiveCommand(
+  kind: 'kick_case_user' | 'ban_case_user' | 'ban_case_user_by_id',
+  input: QueueCaseActionInput,
+  userId: string
+): ActionResult<QueuedCommand> {
+  const binding = { caseId: input.caseId, targetUserId: userId };
+  return {
+    kind: 'outcome',
+    outcome: { kind, ...binding, reason: input.reason ?? null, detectionEventId: null },
+  };
+}
+
 export function buildQueuedCaseCommand(
   input: QueueCaseActionInput,
   userId: string
 ): ActionResult<QueuedCommand> {
   const binding = { caseId: input.caseId, targetUserId: userId };
-  const destructive = { ...binding, reason: input.reason ?? null, detectionEventId: null };
+
   switch (input.action) {
     case 'challenge_user':
-      return {
-        kind: 'outcome',
-        outcome: {
-          kind: 'request_captcha_challenge',
-          ...binding,
-          ...(input.expectedCaptchaConfiguration
-            ? { expectedConfiguration: input.expectedCaptchaConfiguration }
-            : {}),
-        },
-      };
+      return buildChallengeCommand(input, userId);
+
     case 'retry_captcha':
     case 'bypass_captcha':
       return buildRepeatedCaptchaCommand({ ...input, action: input.action }, userId);
@@ -80,12 +100,14 @@ export function buildQueuedCaseCommand(
       return { kind: 'outcome', outcome: { kind: 'verify_case_user', ...binding } };
     case 'close_no_action':
       return { kind: 'outcome', outcome: { kind: 'close_case_no_action', ...binding } };
+
     case 'kick_user':
-      return { kind: 'outcome', outcome: { kind: 'kick_case_user', ...destructive } };
+      return buildDestructiveCommand('kick_case_user', input, userId);
     case 'ban_user':
-      return { kind: 'outcome', outcome: { kind: 'ban_case_user', ...destructive } };
+      return buildDestructiveCommand('ban_case_user', input, userId);
     case 'ban_by_id':
-      return { kind: 'outcome', outcome: { kind: 'ban_case_user_by_id', ...destructive } };
+      return buildDestructiveCommand('ban_case_user_by_id', input, userId);
+
     case 'create_thread':
     case 'repair_thread':
       return {

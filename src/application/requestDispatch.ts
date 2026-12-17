@@ -12,6 +12,7 @@ import {
   type CaptchaOutcome,
   type CaseCommand,
   type CaseOutcome,
+  type ExpectedCaseRevision,
   type DecodedQueuedAction,
 } from '@drasil/application';
 import { dispatchQuarantineAction, type QueuedQuarantineOutcome } from './quarantineDispatch';
@@ -97,11 +98,13 @@ export type QueuedRequestRuntime = Pick<
   | 'quarantineRuntime'
   | 'detectionRuntime'
 >;
+
 export interface QueuedDispatchInput {
   readonly runtime: QueuedRequestRuntime;
   readonly action: DecodedQueuedAction;
   readonly request: ModerationActionRequest;
 }
+
 export type QueuedHandler = (input: QueuedDispatchInput) => () => Promise<QueuedActionOutcome>;
 
 function handler<K extends QueuedCommand['kind'], Actions>(
@@ -122,6 +125,7 @@ function handler<K extends QueuedCommand['kind'], Actions>(
     return () => execute(actions, action.context, command, request);
   };
 }
+
 export const queuedActionHandlers = {
   update_settings: handler(
     'update_settings',
@@ -371,13 +375,12 @@ export function prepareQueuedAction(
 ): () => Promise<QueuedActionOutcome> {
   return queuedActionHandlers[input.action.command.kind](input);
 }
-async function dispatchCaseAction(
-  actions: QueuedRequestRuntime['cases'],
+
+function expectedWebCase(
   context: ActionContext,
   command: CaseCommand,
   request: ModerationActionRequest
-): Promise<QueuedActionOutcome> {
-  let expectedCase;
+): ExpectedCaseRevision | undefined {
   if (
     context.source === 'web' &&
     (command.kind === 'ban_case_user' ||
@@ -392,8 +395,18 @@ async function dispatchCaseAction(
         : null;
     if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0)
       throw new CaseActionDeniedError('stale_state');
-    expectedCase = { caseId: command.caseId, revision };
+    return { caseId: command.caseId, revision };
   }
+  return undefined;
+}
+
+async function dispatchCaseAction(
+  actions: QueuedRequestRuntime['cases'],
+  context: ActionContext,
+  command: CaseCommand,
+  request: ModerationActionRequest
+): Promise<QueuedActionOutcome> {
+  const expectedCase = expectedWebCase(context, command, request);
   const outcome = requireCaseOutcome(
     expectedCase
       ? await actions.execute(context, command, expectedCase)
@@ -434,6 +447,7 @@ async function dispatchCaseAction(
     }
   }
 }
+
 function projectBoundReceipt(
   command: CaseCommand,
   outcome: Exclude<

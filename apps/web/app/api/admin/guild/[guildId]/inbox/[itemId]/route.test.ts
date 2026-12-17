@@ -1,4 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
+import { workspaceDetailSamples } from '@/lib/workspaceItemDetailFixtures';
 import { NextRequest } from 'next/server';
 import { ReadDependencyUnavailableError } from '@drasil/application';
 const state = vi.hoisted(() => ({
@@ -167,76 +168,21 @@ it('rejects invalid composed JSON without raw metadata', async () => {
   expect(await response.text()).not.toContain('private');
 });
 
-import { fixtureCaseDetails } from '@/lib/caseFixtures';
-import { fixtureReportDetail } from '@/lib/reportFixtures';
-import { fixtureModerationInboxItems } from '@/lib/inboxFixtures';
-const policy = {
-  allowedActions: [],
-  canQueueCaseActions: false,
-  canOpenReportCases: false,
-  canManageCleanup: false,
-  kickReasonRequired: false,
-  banReasonRequired: false,
-};
-const item = fixtureModerationInboxItems()[0];
-const report = fixtureReportDetail('report-1');
-const reply = { kind: 'unavailable', sourceUrl: null };
-it.each([
-  {
-    kind: 'case',
-    data: {
-      detail: fixtureCaseDetails[0],
-      report: null,
-      membership: null,
-      requests: [],
-      cleanup: null,
+const { item, policy, branches } = workspaceDetailSamples('complete reasons');
+it.each(branches)(
+  'returns a validated $kind read with no shared cache or raw metadata',
+  async (branch) => {
+    state.detail.mockResolvedValue({
+      ...branch,
+      item: { ...item, kind: branch.kind },
       policy,
-      loadedAt: '2026-10-25T00:00:00.000Z',
-    },
-  },
-  { kind: 'submitted_report', report, requests: [] },
-  {
-    kind: 'observed_alert',
-    detection: {
-      id: 'det',
-      detectionType: 'suspicious_content',
-      confidence: 0.8,
-      detectedAt: '2026-10-21T14:40:00.000Z',
-      reasons: ['complete reasons'],
-      latestCaseId: null,
-      accounting: {
-        excluded: false,
-        scope: null,
-        reason: null,
-        excludedBy: null,
-        excludedAt: null,
-      },
-      observedAction: null,
-      observedActionAt: null,
-      observedActionBy: null,
-      sourceChannelId: null,
-      sourceMessageId: null,
-      sourceMessageUrl: null,
-    },
-    requests: [],
-  },
-  { kind: 'report_attention', intake: { ...report, status: 'collecting_evidence' }, reply },
-  { kind: 'support_attention', subtype: 'quarantine_breach', caseData: null, reply },
-  {
-    kind: 'pending_screening',
-    screening: { pendingSince: null, thresholdDays: null, lastCheckedAt: null },
-  },
-])('returns a validated $kind read with no shared cache or raw metadata', async (branch) => {
-  state.detail.mockResolvedValue({
-    ...branch,
-    item: { ...item, kind: branch.kind },
-    policy,
-    metadata: { private: true },
-  });
-  const response = await request();
-  expect(response.status).toBe(200);
-  expect(response.headers.get('Cache-Control')).toBe('private, no-store');
-  const body = await response.json();
-  expect(body.kind).toBe(branch.kind);
-  expect(body).not.toHaveProperty('metadata');
-});
+      metadata: { private: true },
+    });
+    const response = await request();
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+    const body = await response.json();
+    expect(body.kind).toBe(branch.kind);
+    expect(body).not.toHaveProperty('metadata');
+  }
+);

@@ -25,6 +25,7 @@ import {
 } from '@drasil/application';
 import { Pool } from 'pg';
 import { createWebDelegationDatabase } from '../../../apps/web/lib/mcp/adapters/database';
+import { principalFromGrant, singleGuildConnection } from '../fakes/delegatedGuildDirectory';
 jest.mock('../../../apps/web/lib/setupDataAdapter', () => ({ getPostgresPool: jest.fn() }));
 const integration = process.env.JEST_INTEGRATION === '1' ? describe : describe.skip;
 integration('MCP report durable choices', () => {
@@ -53,19 +54,10 @@ integration('MCP report durable choices', () => {
     await pool.query("insert into servers(guild_id) values('guild')");
     await pool.query("insert into users(discord_id) values ('target')");
     store = createDelegationStore(createWebDelegationDatabase(pool));
-    const grant = await store.createConnection({
-      userId: 'actor',
-      clientId: 'client',
-      selection: { mode: 'selected', guildIds: ['guild'] },
-      scopes: ['drasil:read', 'drasil:moderate'],
-    });
-    principal = {
-      userId: grant.userId,
-      clientId: grant.clientId,
-      connectionId: grant.connectionId,
-      grantVersion: grant.version,
-      scopes: grant.scopes,
-    };
+    const grant = await store.createConnection(
+      singleGuildConnection(['drasil:read', 'drasil:moderate'])
+    );
+    principal = principalFromGrant(grant);
   });
   function terminal(): IntentResolver {
     return {

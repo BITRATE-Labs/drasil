@@ -7,6 +7,36 @@ import {
 } from './caseFixtures';
 import { fixtureReportDetails } from './reportFixtures';
 
+function fixtureMembership(latestCase: (typeof fixtureCaseDetails)[number] | undefined) {
+  return {
+    joinDate: latestCase?.createdAt ?? null,
+    lastMessageAt: latestCase?.latestDetectionAt ?? null,
+    messageCount: latestCase?.messageContext.length ?? null,
+    verificationStatus: latestCase?.presenceState === 'banned' ? 'banned' : null,
+    caseRoleActive: latestCase?.presenceState === 'in_server' ? true : false,
+    screeningPending: false,
+  };
+}
+
+function fixtureIdentity(
+  userId: string,
+  details: (typeof fixtureCaseDetails)[number] | undefined,
+  summary: ReturnType<typeof fixtureCaseSummaries>[number] | undefined
+) {
+  return (
+    details?.userIdentity ??
+    summary?.userIdentity ?? {
+      id: userId,
+      username: null,
+      globalName: null,
+      nickname: null,
+      displayName: null,
+      avatarUrl: null,
+      displayLabel: userId,
+    }
+  );
+}
+
 export function fixtureMemberProfile(guildId: string, userId: string): MemberProfile | null {
   const cases = [...fixtureCaseSummaries(), ...fixtureResolvedCaseSummaries()].filter(
     (item) => item.guildId === guildId && item.userId === userId
@@ -72,31 +102,18 @@ export function fixtureMemberProfile(guildId: string, userId: string): MemberPro
     return null;
   }
 
-  const identity = detailCases[0]?.userIdentity ??
-    cases[0]?.userIdentity ?? {
-      id: userId,
-      username: null,
-      globalName: null,
-      nickname: null,
-      displayName: null,
-      avatarUrl: null,
-      displayLabel: userId,
-    };
   const latestCase = detailCases[0];
 
   return memberProfileSchema.parse({
     guildId,
     userId,
-    identity,
+
+    identity: fixtureIdentity(userId, latestCase, cases[0]),
+
     presenceState: latestCase?.presenceState ?? cases[0]?.presenceState ?? 'unknown',
-    membership: {
-      joinDate: latestCase?.createdAt ?? null,
-      lastMessageAt: latestCase?.latestDetectionAt ?? null,
-      messageCount: latestCase?.messageContext.length ?? null,
-      verificationStatus: latestCase?.presenceState === 'banned' ? 'banned' : null,
-      caseRoleActive: latestCase?.presenceState === 'in_server' ? true : false,
-      screeningPending: false,
-    },
+
+    membership: fixtureMembership(latestCase),
+
     cases,
     detections: detailCases.flatMap((item) => {
       const sourceContext = item.messageContext.find((message) => message.isSource);

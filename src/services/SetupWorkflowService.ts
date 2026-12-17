@@ -212,11 +212,39 @@ export class SetupWorkflowService {
     };
   }
 
-  private async prepareVerificationChannel(
+  private async restorePreviousChannel(
     input: CompleteSetupWorkflowInput,
-    guildId: string,
+    previousVerificationChannelId: string | undefined | null,
     setupArtifacts: SetupArtifacts
-  ): Promise<VerificationChannelPreparationResult> {
+  ): Promise<boolean> {
+    const capture = (snapshot: VerificationPermissionSnapshot): number =>
+      setupArtifacts.permissionSnapshots.push(snapshot);
+    if (input.previousPermissionSyncState) {
+      if (!this.notificationManager.restoreVerificationChannelManagedPermissions) return false;
+      return this.notificationManager.restoreVerificationChannelManagedPermissions(
+        input.guild,
+        input.previousPermissionSyncState,
+        capture
+      );
+    }
+    if (
+      !previousVerificationChannelId ||
+      !input.previousCaseRoleId ||
+      !this.notificationManager.restoreLegacyVerificationChannelPermissions
+    )
+      return false;
+    return this.notificationManager.restoreLegacyVerificationChannelPermissions(
+      input.guild,
+      previousVerificationChannelId,
+      input.previousCaseRoleId,
+      capture
+    );
+  }
+
+  private async setupChannel(
+    input: CompleteSetupWorkflowInput,
+    setupArtifacts: SetupArtifacts
+  ): Promise<string | null> {
     const onChannelCreated = async (
       channelId: string,
       state?: VerificationChannelPermissionSyncState
@@ -237,6 +265,51 @@ export class SetupWorkflowService {
         await input.persistPermissionSyncState(state, input.previousPermissionSyncState);
       }
     };
+    if (input.verificationBinding) {
+      return this.notificationManager.setupVerificationChannel(
+        input.guild,
+        input.caseRole.id,
+        false,
+        onChannelCreated,
+        input.candidateVerificationChannelId ?? undefined,
+        onPermissionsUpdated,
+        undefined,
+        input.verificationBinding
+      );
+    }
+    if (!input.candidateVerificationChannelId) {
+      return this.notificationManager.setupVerificationChannel(
+        input.guild,
+        input.caseRole.id,
+        false,
+        onChannelCreated
+      );
+    }
+    if (typeof this.notificationManager.restoreVerificationChannelPermissions === 'function') {
+      return this.notificationManager.setupVerificationChannel(
+        input.guild,
+        input.caseRole.id,
+        false,
+        onChannelCreated,
+        input.candidateVerificationChannelId,
+        onPermissionsUpdated,
+        input.candidatePermissionSyncState ?? input.previousPermissionSyncState
+      );
+    }
+    return this.notificationManager.setupVerificationChannel(
+      input.guild,
+      input.caseRole.id,
+      false,
+      onChannelCreated,
+      input.candidateVerificationChannelId
+    );
+  }
+
+  private async prepareVerificationChannel(
+    input: CompleteSetupWorkflowInput,
+    guildId: string,
+    setupArtifacts: SetupArtifacts
+  ): Promise<VerificationChannelPreparationResult> {
     const previousVerificationChannelId =
       input.previousPermissionSyncState?.channel_id ?? input.previousVerificationChannelId;
     const replacingVerificationChannel = Boolean(
@@ -245,24 +318,11 @@ export class SetupWorkflowService {
       input.candidateVerificationChannelId !== previousVerificationChannelId
     );
     if (replacingVerificationChannel) {
-      const restored = input.previousPermissionSyncState
-        ? this.notificationManager.restoreVerificationChannelManagedPermissions
-          ? await this.notificationManager.restoreVerificationChannelManagedPermissions(
-              input.guild,
-              input.previousPermissionSyncState,
-              (snapshot) => setupArtifacts.permissionSnapshots.push(snapshot)
-            )
-          : false
-        : previousVerificationChannelId &&
-            input.previousCaseRoleId &&
-            this.notificationManager.restoreLegacyVerificationChannelPermissions
-          ? await this.notificationManager.restoreLegacyVerificationChannelPermissions(
-              input.guild,
-              previousVerificationChannelId,
-              input.previousCaseRoleId,
-              (snapshot) => setupArtifacts.permissionSnapshots.push(snapshot)
-            )
-          : false;
+      const restored = await this.restorePreviousChannel(
+        input,
+        previousVerificationChannelId,
+        setupArtifacts
+      );
       if (!restored) {
         const setupFailureDetail = await this.rollbackCreatedArtifacts(
           input.guild,
@@ -283,41 +343,7 @@ export class SetupWorkflowService {
       }
     }
 
-    const verificationChannelId = input.verificationBinding
-      ? await this.notificationManager.setupVerificationChannel(
-          input.guild,
-          input.caseRole.id,
-          false,
-          onChannelCreated,
-          input.candidateVerificationChannelId ?? undefined,
-          onPermissionsUpdated,
-          undefined,
-          input.verificationBinding
-        )
-      : input.candidateVerificationChannelId
-        ? typeof this.notificationManager.restoreVerificationChannelPermissions === 'function'
-          ? await this.notificationManager.setupVerificationChannel(
-              input.guild,
-              input.caseRole.id,
-              false,
-              onChannelCreated,
-              input.candidateVerificationChannelId,
-              onPermissionsUpdated,
-              input.candidatePermissionSyncState ?? input.previousPermissionSyncState
-            )
-          : await this.notificationManager.setupVerificationChannel(
-              input.guild,
-              input.caseRole.id,
-              false,
-              onChannelCreated,
-              input.candidateVerificationChannelId
-            )
-        : await this.notificationManager.setupVerificationChannel(
-            input.guild,
-            input.caseRole.id,
-            false,
-            onChannelCreated
-          );
+    const verificationChannelId = await this.setupChannel(input, setupArtifacts);
 
     if (!verificationChannelId) {
       const setupFailureDetail = await this.rollbackCreatedArtifacts(

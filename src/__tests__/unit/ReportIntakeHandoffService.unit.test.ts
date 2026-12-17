@@ -23,6 +23,7 @@ import {
 import type { IModerationQueueService } from '../../services/ModerationQueueService';
 import type { IReportIntakeService } from '../../services/ReportIntakeService';
 import type { IThreadManager } from '../../services/ThreadManager';
+import { confirmedAnalysis, adminReview } from '../fakes/reportIntakeAnalysis';
 
 async function fixture(
   reason: 'no_match' | (typeof reportHandoffReasonSchema.options)[number] = 'no_match'
@@ -31,14 +32,7 @@ async function fixture(
   await servers.getOrCreateServer('guild');
   await servers.updateSettings('guild', { report_intake_staged_enabled: true });
   const repository = new InMemoryReportIntakeRepository(servers);
-  const outcome: ReportAnalysisOutcome = {
-    kind: 'admin_review',
-    reason,
-    candidates: [],
-    coverage: { kind: 'unavailable', reason: 'transport' },
-    includedEvidenceIds: [],
-    excludedEvidenceIds: [],
-  };
+  const outcome: ReportAnalysisOutcome = adminReview(reason);
   const intake = await repository.create({
     serverId: 'guild',
     reporterId: 'reporter',
@@ -118,6 +112,28 @@ async function fixture(
     client,
     servers,
   };
+}
+
+type HandoffFixture = Awaited<ReturnType<typeof fixture>>;
+
+function stagedPresenter(f: HandoffFixture, config: IConfigService = mock<IConfigService>()) {
+  return new ReportIntakePresentationService(
+    f.repository,
+    f.client as unknown as Client,
+    config,
+    mock<IModerationQueueRepository>()
+  );
+}
+
+function stagedHandoff(f: HandoffFixture, presenter = stagedPresenter(f)) {
+  return new ReportIntakeHandoffService(
+    f.repository,
+    f.queue as unknown as IModerationQueueService,
+    f.client as unknown as Client,
+    f.intakeService as unknown as IReportIntakeService,
+    f.threads as unknown as IThreadManager,
+    presenter
+  );
 }
 
 describe('saved report handoff', () => {
@@ -263,25 +279,16 @@ describe('saved report handoff', () => {
     const { service, repository, intake, client } = await fixture();
     const { metadata, analysis } = processingMetadata(intake);
     analysis.handoff = { state: 'none' };
-    analysis.outcome = {
-      kind: 'confirm',
-      candidate: {
-        candidateId: 'candidate',
-        discordUserId: 'target',
-        serverId: 'guild',
-        username: 'target',
-        globalName: null,
-        nickname: null,
-        displayName: null,
-        avatarUrl: null,
-        matchedFields: ['username'],
-        sourceRefs: [],
-        subjectMatches: [{ subjectId: 'target', sourceRefs: [], matchedFields: ['username'] }],
-      },
-      coverage: { kind: 'not_required', reason: 'validated_anchor' },
-      includedEvidenceIds: [],
-      excludedEvidenceIds: [],
-    };
+    analysis.outcome = confirmedAnalysis({
+      candidateId: 'candidate',
+      discordUserId: 'target',
+      serverId: 'guild',
+      username: 'target',
+      globalName: null,
+      nickname: null,
+      displayName: null,
+      avatarUrl: null,
+    });
     await repository.update(intake.id, {
       status: ReportIntakeStatus.NEEDS_REPORTER_CONFIRMATION,
       metadata: { ...metadata, analysis },
@@ -299,20 +306,7 @@ it('delivers staff review before one shared receipt and persists receipt complet
   await f.repository.update(f.intake.id, {
     metadata: { ...(f.intake.metadata as object), workflow: 'staged' },
   });
-  const presenter = new ReportIntakePresentationService(
-    f.repository,
-    f.client as unknown as Client,
-    mock<IConfigService>(),
-    mock<IModerationQueueRepository>()
-  );
-  const service = new ReportIntakeHandoffService(
-    f.repository,
-    f.queue as unknown as IModerationQueueService,
-    f.client as unknown as Client,
-    f.intakeService as unknown as IReportIntakeService,
-    f.threads as unknown as IThreadManager,
-    presenter
-  );
+  const service = stagedHandoff(f);
   await service.publishOutcome(f.intake.id);
   expect(f.queue.upsertReportIdentityReview).toHaveBeenCalledTimes(1);
   expect(f.channel.send).toHaveBeenCalledTimes(1);
@@ -345,20 +339,7 @@ it('does not claim moderators have the report when staff delivery fails', async 
     metadata: { ...(f.intake.metadata as object), workflow: 'staged' },
   });
   f.queue.upsertReportIdentityReview.mockRejectedValue(new Error('Forbidden'));
-  const presenter = new ReportIntakePresentationService(
-    f.repository,
-    f.client as unknown as Client,
-    mock<IConfigService>(),
-    mock<IModerationQueueRepository>()
-  );
-  const service = new ReportIntakeHandoffService(
-    f.repository,
-    f.queue as unknown as IModerationQueueService,
-    f.client as unknown as Client,
-    f.intakeService as unknown as IReportIntakeService,
-    f.threads as unknown as IThreadManager,
-    presenter
-  );
+  const service = stagedHandoff(f);
   await service.publishOutcome(f.intake.id);
   expect(f.channel.send).toHaveBeenCalledTimes(1);
   expect(JSON.stringify(f.channel.send.mock.calls)).toContain('Close report');
@@ -392,20 +373,7 @@ it.each(['not_dispatched', 'unknown'])(
     config.getServerConfig.mockResolvedValue({
       settings: { report_intake_staged_enabled: true },
     } as Awaited<ReturnType<IConfigService['getServerConfig']>>);
-    const presenter = new ReportIntakePresentationService(
-      f.repository,
-      f.client as unknown as Client,
-      config,
-      mock<IModerationQueueRepository>()
-    );
-    const service = new ReportIntakeHandoffService(
-      f.repository,
-      f.queue as unknown as IModerationQueueService,
-      f.client as unknown as Client,
-      f.intakeService as unknown as IReportIntakeService,
-      f.threads as unknown as IThreadManager,
-      presenter
-    );
+    const service = stagedHandoff(f, stagedPresenter(f, config));
     await service.publishOutcome(f.intake.id);
     expect(f.channel.send).toHaveBeenCalledTimes(1);
     const payload = JSON.stringify(f.channel.send.mock.calls[0]);
@@ -445,12 +413,7 @@ it.each([true, false])(
     const before = (await f.repository.findById(f.intake.id))!;
     await f.servers.updateSettings('guild', { report_intake_staged_enabled: false });
     const config = mock<IConfigService>();
-    const presenter = new ReportIntakePresentationService(
-      f.repository,
-      f.client as unknown as Client,
-      config,
-      mock<IModerationQueueRepository>()
-    );
+    const presenter = stagedPresenter(f, config);
     const render = jest.spyOn(presenter, 'presentClaim');
     const reconcile = jest.spyOn(presenter, 'reconcile');
     const claim = jest.spyOn(f.repository, 'claimPendingPresentation');
@@ -463,14 +426,7 @@ it.each([true, false])(
     expect((await f.repository.findById(f.intake.id))?.metadata).toEqual(before.metadata);
     reconcile.mockClear();
     config.getServerConfig.mockClear();
-    const service = new ReportIntakeHandoffService(
-      f.repository,
-      f.queue as unknown as IModerationQueueService,
-      f.client as unknown as Client,
-      f.intakeService as unknown as IReportIntakeService,
-      f.threads as unknown as IThreadManager,
-      presenter
-    );
+    const service = stagedHandoff(f, presenter);
     if (!delivered)
       f.queue.upsertReportIdentityReview.mockRejectedValue(new Error('Staff delivery unavailable'));
     await service.publishOutcome(f.intake.id);
@@ -581,20 +537,7 @@ it('keeps staff reconciliation claimable when the reporter thread is missing', a
       reporter_presentation: { threadMissing: true, nextDueAt: null },
     },
   });
-  const presenter = new ReportIntakePresentationService(
-    f.repository,
-    f.client as unknown as Client,
-    mock<IConfigService>(),
-    mock<IModerationQueueRepository>()
-  );
-  const configured = new ReportIntakeHandoffService(
-    f.repository,
-    f.queue as unknown as IModerationQueueService,
-    f.client as unknown as Client,
-    f.intakeService as unknown as IReportIntakeService,
-    f.threads as unknown as IThreadManager,
-    presenter
-  );
+  const configured = stagedHandoff(f);
   await configured.publishOutcome(f.intake.id);
   expect((await f.repository.findById(f.intake.id))!.metadata).toMatchObject({
     reporter_presentation: { nextDueAt: null, threadMissing: true },

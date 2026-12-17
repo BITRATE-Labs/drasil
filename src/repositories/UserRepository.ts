@@ -2,7 +2,7 @@ import { injectable, inject } from 'inversify';
 import { Prisma, PrismaClient } from '../db/prisma';
 import { User } from './types'; // Keep existing domain types
 import { TYPES } from '../di/symbols';
-import { RepositoryError } from './BaseRepository'; // Keep using RepositoryError
+import { handleRepositoryError } from './repositoryErrors';
 
 /**
  * Interface for UserRepository (Remains the same)
@@ -28,24 +28,6 @@ export class UserRepository implements IUserRepository {
   constructor(@inject(TYPES.PrismaClient) private prisma: PrismaClient) {}
 
   /**
-   * Handle errors from Prisma operations
-   */
-  private handleError(error: unknown, operation: string): never {
-    console.error(`Repository error during ${operation}:`, error);
-
-    if (error instanceof Prisma.PrismaClientKnownRequestError) {
-      throw new RepositoryError(
-        `Database error during ${operation}: ${error.message} (Code: ${error.code})`,
-        error
-      );
-    } else if (error instanceof Error) {
-      throw new RepositoryError(`Unexpected error during ${operation}: ${error.message}`, error);
-    } else {
-      throw new RepositoryError(`Unknown error during ${operation}`, error);
-    }
-  }
-
-  /**
    * Find a user by ID (which is the discord_id)
    */
   async findById(id: string): Promise<User | null> {
@@ -63,7 +45,7 @@ export class UserRepository implements IUserRepository {
       });
       return user as User | null; // Cast needed if User type differs slightly
     } catch (error) {
-      this.handleError(error, 'findByDiscordId');
+      handleRepositoryError(error, 'findByDiscordId');
     }
   }
 
@@ -102,7 +84,7 @@ export class UserRepository implements IUserRepository {
 
       return upserted as User; // Cast needed if User type differs slightly
     } catch (error) {
-      this.handleError(error, 'upsertByDiscordId');
+      handleRepositoryError(error, 'upsertByDiscordId');
     }
   }
 
@@ -124,7 +106,7 @@ export class UserRepository implements IUserRepository {
         console.warn(`Attempted to update reputation for non-existent user: ${discordId}`);
         return null;
       }
-      this.handleError(error, 'updateReputationScore');
+      handleRepositoryError(error, 'updateReputationScore');
     }
   }
 
@@ -143,7 +125,7 @@ export class UserRepository implements IUserRepository {
       // findMany always returns an array, which is truthy. The `|| []` is unnecessary.
       return users as User[];
     } catch (error) {
-      this.handleError(error, 'findByReputationBelow');
+      handleRepositoryError(error, 'findByReputationBelow');
     }
   }
 
@@ -172,7 +154,7 @@ export class UserRepository implements IUserRepository {
         console.warn(`Attempted to increment flag count for non-existent user: ${discordId}`);
         return null;
       }
-      this.handleError(error, 'incrementSuspiciousServerCount');
+      handleRepositoryError(error, 'incrementSuspiciousServerCount');
     }
   }
 
@@ -203,7 +185,7 @@ export class UserRepository implements IUserRepository {
       return updatedUser as User | null; // Cast needed if User type differs slightly
     } catch (error) {
       // P2025 is handled by the initial findByDiscordId check
-      this.handleError(error, 'decrementSuspiciousServerCount');
+      handleRepositoryError(error, 'decrementSuspiciousServerCount');
     }
   }
 
@@ -235,7 +217,7 @@ export class UserRepository implements IUserRepository {
       return updatedUser as User | null; // Cast needed if User type differs slightly
     } catch (error) {
       // P2025 is handled by the initial findByDiscordId check
-      this.handleError(error, 'setFirstFlagged');
+      handleRepositoryError(error, 'setFirstFlagged');
     }
   }
 
@@ -255,7 +237,7 @@ export class UserRepository implements IUserRepository {
       // findMany always returns an array, which is truthy. The `|| []` is unnecessary.
       return users as User[];
     } catch (error) {
-      this.handleError(error, 'findUsersFlaggedInMultipleServers');
+      handleRepositoryError(error, 'findUsersFlaggedInMultipleServers');
     }
   }
 
@@ -305,7 +287,7 @@ export class UserRepository implements IUserRepository {
         return newUser as User;
       }
     } catch (error) {
-      this.handleError(error, 'getOrCreateUser');
+      handleRepositoryError(error, 'getOrCreateUser');
     }
   }
 }

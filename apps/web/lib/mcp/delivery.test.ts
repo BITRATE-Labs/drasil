@@ -1,13 +1,20 @@
+import { userActionContext } from '../../../../packages/application/testing/userActionContext';
 import { describe, it, expect, vi } from 'vitest';
 import { createMcpDirectExecutor, withinMcpDeadline } from './delivery';
 import { projectExecution, projectHumanOutcome, type ExecutionRecord } from '@drasil/application';
 
-const context = {
-  guildId: 'guild',
-  requestId: 'execution',
-  source: 'mcp',
-  actor: { kind: 'user' as const, userId: 'actor' },
-};
+const context = userActionContext({ userId: 'actor', source: 'mcp', requestId: 'execution' });
+
+function receiptActor() {
+  return {
+    userId: 'actor',
+    clientId: 'client',
+    connectionId: 'connection',
+    grantVersion: 1,
+    scopes: ['drasil:read'] as const,
+  };
+}
+
 describe('MCP direct delivery', () => {
   it('runs attention directly and preserves each result without actor provenance', async () => {
     const acknowledge = vi.fn(async (_context, { itemId }) => ({
@@ -83,13 +90,7 @@ it('returns an owned queued receipt within five seconds and stops polling after 
   const { waitForMcpReceipt } = await import('./delivery');
   vi.useFakeTimers();
   try {
-    const actor = {
-      userId: 'actor',
-      clientId: 'client',
-      connectionId: 'connection',
-      grantVersion: 1,
-      scopes: ['drasil:read'] as const,
-    };
+    const actor = receiptActor();
     const queued = { state: 'queued' as const, executionId: 'execution', retryAfterMs: 2000 };
     const status = vi.fn(async () => queued);
     const pending = waitForMcpReceipt({ status }, actor, queued);
@@ -107,13 +108,7 @@ it('returns a completed own receipt early and bounds an unavailable status read'
   const { waitForMcpReceipt } = await import('./delivery');
   vi.useFakeTimers();
   try {
-    const actor = {
-      userId: 'actor',
-      clientId: 'client',
-      connectionId: 'connection',
-      grantVersion: 1,
-      scopes: ['drasil:read'] as const,
-    };
+    const actor = receiptActor();
     const queued = { state: 'queued' as const, executionId: 'execution' };
     const done = { state: 'partial' as const, executionId: 'execution' };
     const work = waitForMcpReceipt({ status: async () => done }, actor, queued);
@@ -162,13 +157,7 @@ describe.each(['queued', 'running'] as const)(
       const { waitForMcpReceipt } = await import('./delivery');
       vi.useFakeTimers();
       try {
-        const actor = {
-          userId: 'actor',
-          clientId: 'client',
-          connectionId: 'connection',
-          grantVersion: 1,
-          scopes: ['drasil:read'] as const,
-        };
+        const actor = receiptActor();
         const initial = { state: 'queued' as const, executionId: 'execution' };
         const owned = { state, executionId: 'execution', requestId: 'request', retryAfterMs: 2000 };
         const status = vi
@@ -193,13 +182,7 @@ it('returns a terminal worker denial bound to the accepted execution', async () 
   const { waitForMcpReceipt } = await import('./delivery');
   vi.useFakeTimers();
   try {
-    const actor = {
-      userId: 'actor',
-      clientId: 'client',
-      connectionId: 'connection',
-      grantVersion: 1,
-      scopes: ['drasil:read'] as const,
-    };
+    const actor = receiptActor();
     const command = { kind: 'clear_moderation_queue' as const };
     const execution: ExecutionRecord = {
       ...actor,

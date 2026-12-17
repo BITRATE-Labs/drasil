@@ -150,25 +150,36 @@ export interface CaptchaActions {
   execute(context: ActionContext, command: CaptchaCommand): Promise<ActionResult<CaptchaOutcome>>;
 }
 export function createCaptchaActions(deps: CaptchaDependencies): CaptchaActions {
+  async function checkModerator(
+    context: ActionContext,
+    command: CaptchaModeratorCommand
+  ): Promise<ActionResult<CaptchaOutcome> | null> {
+    if (context.actor.kind !== 'user') return { kind: 'denied', code: 'permission_denied' };
+    const recovered = await deps.workflows.recoverCommitted(context, command);
+    if (recovered) return { kind: 'outcome', outcome: recovered };
+    const denied = await authorizeCaptchaModerator(context, deps.authority);
+    if (denied) return { kind: 'denied', code: denied };
+    if (command.kind === 'bypass_captcha_challenge' && !command.reason.trim())
+      return { kind: 'denied', code: 'reason_required' };
+    if (!(await deps.confirmations.verify(context, command)))
+      return { kind: 'denied', code: 'confirmation_required' };
+    return null;
+  }
+
+  function permitsEffect(context: ActionContext, command: CaptchaSystemCommand): boolean {
+    const purpose = command.kind === 'apply_captcha_pass' ? 'captcha_pass' : 'captcha_attention';
+    return context.actor.kind === 'system' && context.actor.purpose === purpose;
+  }
+
   return {
     async execute(context, command): Promise<ActionResult<CaptchaOutcome>> {
       const system =
         command.kind === 'apply_captcha_pass' || command.kind === 'notify_captcha_attention';
       if (system) {
-        const purpose =
-          command.kind === 'apply_captcha_pass' ? 'captcha_pass' : 'captcha_attention';
-        if (context.actor.kind !== 'system' || context.actor.purpose !== purpose)
-          return { kind: 'denied', code: 'permission_denied' };
+        if (!permitsEffect(context, command)) return { kind: 'denied', code: 'permission_denied' };
       } else {
-        if (context.actor.kind !== 'user') return { kind: 'denied', code: 'permission_denied' };
-        const recovered = await deps.workflows.recoverCommitted(context, command);
-        if (recovered) return { kind: 'outcome', outcome: recovered };
-        const denied = await authorizeCaptchaModerator(context, deps.authority);
-        if (denied) return { kind: 'denied', code: denied };
-        if (command.kind === 'bypass_captcha_challenge' && !command.reason.trim())
-          return { kind: 'denied', code: 'reason_required' };
-        if (!(await deps.confirmations.verify(context, command)))
-          return { kind: 'denied', code: 'confirmation_required' };
+        const result = await checkModerator(context, command);
+        if (result) return result;
       }
       if (command.kind === 'notify_captcha_attention')
         return { kind: 'outcome', outcome: await deps.workflows.notifyAttention(context, command) };
@@ -204,6 +215,22 @@ async function authorizeCaptchaModerator(
     return 'binding_mismatch';
   return hasAuthority(facts, MODERATION_PERMISSIONS) ? null : 'permission_denied';
 }
+
+function checkExpectedChallenge(
+  command: CaptchaModeratorCommand,
+  state: CaptchaState
+): ActionDenialCode | null {
+  if (state.status !== 'pending' || state.caseKind !== 'standard') return 'stale_state';
+  if (
+    'expectedChallengeId' in command &&
+    (!state.challenge ||
+      state.challenge.id !== command.expectedChallengeId ||
+      state.challenge.generation !== command.expectedGeneration)
+  )
+    return 'stale_state';
+  return null;
+}
+
 function checkCaptchaBinding(
   context: ActionContext,
   command: CaptchaCommand,
@@ -228,13 +255,6 @@ function checkCaptchaBinding(
       return 'stale_state';
     return null; // The pass workflow also resumes committed resolution after the case becomes terminal.
   }
-  if (state.status !== 'pending' || state.caseKind !== 'standard') return 'stale_state';
-  if (
-    'expectedChallengeId' in command &&
-    (!state.challenge ||
-      state.challenge.id !== command.expectedChallengeId ||
-      state.challenge.generation !== command.expectedGeneration)
-  )
-    return 'stale_state';
-  return null;
+
+  return checkExpectedChallenge(command, state);
 }

@@ -1,3 +1,4 @@
+import { userActionContext } from '../../../packages/application/testing/userActionContext';
 import { InboxQueue } from '@/components/inbox/InboxQueue';
 import type { ActionContext } from '@drasil/application';
 import { createElement } from 'react';
@@ -26,12 +27,12 @@ vi.mock('./discordApi', async (importOriginal) => ({
   fetchDiscordGuildRoles: async () => [{ id: 'guild-1', permissions: discord.permissions }],
   deleteBotMessage: discord.deleteBotMessage,
 }));
-const context: ActionContext = {
+const context: ActionContext = userActionContext({
+  userId: 'admin-1',
+  source: 'web',
   guildId: 'guild-1',
   requestId: 'request-1',
-  source: 'web',
-  actor: { kind: 'user', userId: 'admin-1' },
-};
+});
 beforeEach(() => {
   discord.permissions = '32';
 });

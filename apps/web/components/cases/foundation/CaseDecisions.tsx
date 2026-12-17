@@ -75,6 +75,76 @@ export function CaseDecisions({
       receipt.current?.focus({ preventScroll: true });
     }
   }, [request]);
+
+  const renderConfirmation = () =>
+    confirmation && !blocked ? (
+      <form
+        ref={form}
+        className={styles.confirmation}
+        aria-labelledby={`${id}-heading`}
+        onSubmit={(event) => {
+          event.preventDefault();
+          onAction(confirmation, reason.trim());
+          setConfirmation(null);
+        }}
+      >
+        <h3
+          ref={heading}
+          tabIndex={-1}
+          id={`${id}-heading`}
+          aria-describedby={`${id}-context ${id}-effect`}
+        >
+          {decisionLabels[confirmation]}?
+        </h3>
+        <p id={`${id}-context`} className={styles.confirmationContext}>
+          <strong>{detail.userIdentity.displayLabel}</strong>
+          <span>{detail.userId}</span>
+          <span>{detail.id}</span>
+        </p>
+        <p id={`${id}-effect`}>{effects[confirmation].text}</p>
+        {confirmation === 'kick_user' || confirmation === 'ban_user' ? (
+          <label className={styles.reason}>
+            Reason{' '}
+            <span className={styles.muted} aria-hidden="true">
+              Optional
+            </span>
+            <textarea value={reason} onChange={(event) => setReason(event.target.value)} rows={3} />
+          </label>
+        ) : null}
+        <div className={styles.actions}>
+          <ActionButton
+            onClick={() => {
+              setConfirmation(null);
+              trigger.current?.focus();
+            }}
+          >
+            Cancel
+          </ActionButton>
+          <ActionButton type="submit" tone={effects[confirmation].tone}>
+            {decisionLabels[confirmation]}
+          </ActionButton>
+        </div>
+      </form>
+    ) : null;
+
+  const renderReceipt = () =>
+    label ? (
+      <div
+        ref={receipt}
+        tabIndex={-1}
+        className={styles.request}
+        role={request.kind === 'settled' && request.result.status === 'failed' ? 'alert' : 'status'}
+      >
+        <h3>{label}</h3>
+        {request.kind === 'settled' && request.result.message ? (
+          <p>{request.result.message}</p>
+        ) : null}
+        {request.kind === 'settled' && request.result.requestId ? (
+          <p className={styles.muted}>Request {request.result.requestId}</p>
+        ) : null}
+      </div>
+    ) : null;
+
   return (
     <section
       className={`${styles.decisions} ${presentation === 'bar' ? styles.decisionBar : ''}`}
@@ -103,77 +173,8 @@ export function CaseDecisions({
             </ActionButton>
           ))}
       </div>
-      {confirmation && !blocked ? (
-        <form
-          ref={form}
-          className={styles.confirmation}
-          aria-labelledby={`${id}-heading`}
-          onSubmit={(event) => {
-            event.preventDefault();
-            onAction(confirmation, reason.trim());
-            setConfirmation(null);
-          }}
-        >
-          <h3
-            ref={heading}
-            tabIndex={-1}
-            id={`${id}-heading`}
-            aria-describedby={`${id}-context ${id}-effect`}
-          >
-            {decisionLabels[confirmation]}?
-          </h3>
-          <p id={`${id}-context`} className={styles.confirmationContext}>
-            <strong>{detail.userIdentity.displayLabel}</strong>
-            <span>{detail.userId}</span>
-            <span>{detail.id}</span>
-          </p>
-          <p id={`${id}-effect`}>{effects[confirmation].text}</p>
-          {confirmation === 'kick_user' || confirmation === 'ban_user' ? (
-            <label className={styles.reason}>
-              Reason{' '}
-              <span className={styles.muted} aria-hidden="true">
-                Optional
-              </span>
-              <textarea
-                value={reason}
-                onChange={(event) => setReason(event.target.value)}
-                rows={3}
-              />
-            </label>
-          ) : null}
-          <div className={styles.actions}>
-            <ActionButton
-              onClick={() => {
-                setConfirmation(null);
-                trigger.current?.focus();
-              }}
-            >
-              Cancel
-            </ActionButton>
-            <ActionButton type="submit" tone={effects[confirmation].tone}>
-              {decisionLabels[confirmation]}
-            </ActionButton>
-          </div>
-        </form>
-      ) : null}
-      {label ? (
-        <div
-          ref={receipt}
-          tabIndex={-1}
-          className={styles.request}
-          role={
-            request.kind === 'settled' && request.result.status === 'failed' ? 'alert' : 'status'
-          }
-        >
-          <h3>{label}</h3>
-          {request.kind === 'settled' && request.result.message ? (
-            <p>{request.result.message}</p>
-          ) : null}
-          {request.kind === 'settled' && request.result.requestId ? (
-            <p className={styles.muted}>Request {request.result.requestId}</p>
-          ) : null}
-        </div>
-      ) : null}
+      {renderConfirmation()}
+      {renderReceipt()}
     </section>
   );
 }

@@ -1,3 +1,4 @@
+import { userActionContext } from '../../../packages/application/testing/userActionContext';
 import { facts, role } from '../../../packages/application/src/operations/restrictionTestData';
 import { assessRestrictionFacts } from '@drasil/application';
 import { beforeEach, expect, test, vi } from 'vitest';
@@ -13,12 +14,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('./setupDataAdapter', () => ({ getPostgresPool: () => ({ query: mocks.query }) }));
 const queue = mocks.query;
-const context = {
-  guildId: 'guild',
-  requestId: 'submission-1',
-  source: 'web',
-  actor: { kind: 'user' as const, userId: 'admin' },
-};
+const context = userActionContext({ userId: 'admin', source: 'web', requestId: 'submission-1' });
 const commands = [
   { kind: 'sync_moderation_queue' },
   { kind: 'clear_moderation_queue' },

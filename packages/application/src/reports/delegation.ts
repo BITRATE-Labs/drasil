@@ -33,6 +33,25 @@ export interface IntakeChoiceDependencies {
   readonly authority: AuthorityPort;
   readonly staffRoles: { loadRoleIds(guildId: string): Promise<readonly string[]> };
 }
+
+async function verifyIntakeActor(
+  principal: Pick<DelegatedPrincipal, 'userId'>,
+  guildId: string,
+  intake: ReportIntakeState,
+  deps: IntakeChoiceDependencies
+): Promise<boolean> {
+  const facts = await deps.authority.loadFresh(guildId, principal.userId);
+  if (!facts?.present || facts.guildId !== guildId || facts.userId !== principal.userId)
+    throw new ActionDeniedError('permission_denied');
+  const isStaff =
+    hasAuthority(facts, MODERATION_PERMISSIONS) ||
+    hasStaffAuthority(facts, await deps.staffRoles.loadRoleIds(guildId));
+  const adminReview = intake.status === 'needs_admin_confirmation';
+  if ((intake.reporterId !== principal.userId || adminReview) && !isStaff)
+    throw new ActionDeniedError('permission_denied');
+  return adminReview;
+}
+
 export async function prepareIntakeChoice(
   principal: Pick<DelegatedPrincipal, 'userId'>,
   guildId: string,
@@ -43,15 +62,9 @@ export async function prepareIntakeChoice(
   if (!intake || intake.id !== intakeId || intake.guildId !== guildId)
     throw new ActionDeniedError('binding_mismatch');
   const { evidenceRevision, presentationRevision, staged, ...legacy } = intake;
-  const facts = await deps.authority.loadFresh(guildId, principal.userId);
-  if (!facts?.present || facts.guildId !== guildId || facts.userId !== principal.userId)
-    throw new ActionDeniedError('permission_denied');
-  const isStaff =
-    hasAuthority(facts, MODERATION_PERMISSIONS) ||
-    hasStaffAuthority(facts, await deps.staffRoles.loadRoleIds(guildId));
-  const adminReview = intake.status === 'needs_admin_confirmation';
-  if ((intake.reporterId !== principal.userId || adminReview) && !isStaff)
-    throw new ActionDeniedError('permission_denied');
+
+  const adminReview = await verifyIntakeActor(principal, guildId, intake, deps);
+
   if (
     intake.claimed ||
     (intake.status !== 'needs_reporter_confirmation' && !adminReview) ||

@@ -29,7 +29,21 @@ export function EvidenceSourceStatus({ source }: { source?: ReportEvidenceItem['
   ].filter(Boolean);
   return facts.length ? <span className={styles.sourceState}>{facts.join(' · ')}</span> : null;
 }
-export function EvidenceContent({
+function candidateIsConfirmed(
+  item: EvidenceContentProps['item'],
+  candidateId: string | null,
+  memberId: string | null,
+  confirmedTargetId: string | null
+) {
+  // The evidence text names an account. The linked report establishes who was confirmed.
+  return (
+    candidateId !== null &&
+    candidateId === confirmedTargetId &&
+    candidateId === memberId &&
+    item.source?.versionState !== 'superseded'
+  );
+}
+function renderEvidenceText({
   item,
   guildId,
   memberId,
@@ -39,67 +53,75 @@ export function EvidenceContent({
   const { kind, content, attachment } = item;
   const confirmation = kind === 'candidate_confirmation';
   const candidateId = confirmation && content ? parseMemberId(content) : null;
-  // The evidence text names an account. The linked report establishes who was confirmed.
-  const confirmed =
-    candidateId !== null &&
-    candidateId === confirmedTargetId &&
-    candidateId === memberId &&
-    item.source?.versionState !== 'superseded';
+  if (candidateId) {
+    const confirmed = candidateIsConfirmed(item, candidateId, memberId, confirmedTargetId);
+    return (
+      <p className={styles.outcome}>
+        {!confirmed && 'The report references '}
+        <PersonLink
+          guildId={guildId}
+          userId={candidateId}
+          label={candidateId === memberId ? memberName : null}
+        />
+        {confirmed ? ' was confirmed as the reported member.' : '.'}
+      </p>
+    );
+  }
+  if (confirmation && content === 'rejected')
+    return <p className={styles.outcome}>The proposed member match was rejected.</p>;
+  if (content)
+    return (
+      <DiscordQuote
+        guildId={guildId}
+        text={content}
+        member={memberId ? { id: memberId, displayLabel: memberName } : undefined}
+      />
+    );
+  if (!attachment && kind !== 'screenshot') return <p>No text was saved for this record.</p>;
+  return null;
+}
+function renderAttachment({ kind, attachment }: EvidenceContentProps['item']) {
   const screenshot = kind === 'screenshot';
+  if (!attachment && !screenshot) return null;
   const url = discordAttachmentUrl(attachment?.url);
   const file = attachment?.name;
   return (
+    <div className={styles.file}>
+      {url ? (
+        <a href={url} target="_blank" rel="noreferrer">
+          <WorkspaceIcon name={screenshot ? 'image' : 'open'} size={16} />
+          {screenshot ? 'Open screenshot' : 'Open attachment'}
+          {file && (
+            <>
+              {' '}
+              · <bdi>{file}</bdi>
+            </>
+          )}
+          <WorkspaceIcon name="jump" size={14} />
+          <span className={styles.srOnly}> in a new tab</span>
+        </a>
+      ) : (
+        <span>
+          {file && (
+            <>
+              <bdi>{file}</bdi> ·{' '}
+            </>
+          )}
+          {screenshot ? 'Screenshot' : 'Attachment'}{' '}
+          {attachment?.linkExpired ? 'link expired.' : 'link unavailable.'}
+        </span>
+      )}
+    </div>
+  );
+}
+
+export function EvidenceContent(props: EvidenceContentProps) {
+  const { item } = props;
+  return (
     <>
       <EvidenceSourceStatus source={item.source} />
-      {candidateId ? (
-        <p className={styles.outcome}>
-          {!confirmed && 'The report references '}
-          <PersonLink
-            guildId={guildId}
-            userId={candidateId}
-            label={candidateId === memberId ? memberName : null}
-          />
-          {confirmed ? ' was confirmed as the reported member.' : '.'}
-        </p>
-      ) : confirmation && content === 'rejected' ? (
-        <p className={styles.outcome}>The proposed member match was rejected.</p>
-      ) : content ? (
-        <DiscordQuote
-          guildId={guildId}
-          text={content}
-          member={memberId ? { id: memberId, displayLabel: memberName } : undefined}
-        />
-      ) : !attachment && !screenshot ? (
-        <p>No text was saved for this record.</p>
-      ) : null}
-      {attachment || screenshot ? (
-        <div className={styles.file}>
-          {url ? (
-            <a href={url} target="_blank" rel="noreferrer">
-              <WorkspaceIcon name={screenshot ? 'image' : 'open'} size={16} />
-              {screenshot ? 'Open screenshot' : 'Open attachment'}
-              {file && (
-                <>
-                  {' '}
-                  · <bdi>{file}</bdi>
-                </>
-              )}
-              <WorkspaceIcon name="jump" size={14} />
-              <span className={styles.srOnly}> in a new tab</span>
-            </a>
-          ) : (
-            <span>
-              {file && (
-                <>
-                  <bdi>{file}</bdi> ·{' '}
-                </>
-              )}
-              {screenshot ? 'Screenshot' : 'Attachment'}{' '}
-              {attachment?.linkExpired ? 'link expired.' : 'link unavailable.'}
-            </span>
-          )}
-        </div>
-      ) : null}
+      {renderEvidenceText(props)}
+      {renderAttachment(item)}
     </>
   );
 }

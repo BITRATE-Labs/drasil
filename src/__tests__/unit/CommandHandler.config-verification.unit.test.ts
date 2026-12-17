@@ -9,36 +9,32 @@ import {
   VERIFICATION_AI_THREAD_ANALYSIS_ENABLED_SETTING_KEY,
   VERIFICATION_AI_THREAD_ANALYSIS_MESSAGE_LIMIT_SETTING_KEY,
 } from '../../utils/verificationThreadAnalysisSettings';
-import { buildHandler, configurationResponseMocks } from './commandHandlerTestHarness';
+import { buildHandler, configurationCommand, adminGuild } from './commandHandlerTestHarness';
+import { type ServerSettings } from '../../repositories/types';
+
+async function runVerificationReset(
+  command: 'prompt-reset' | 'context-reset',
+  settings: ServerSettings
+) {
+  const getServerConfig = jest.fn().mockResolvedValue({ settings });
+  const updateSetupIfUnchanged = jest.fn().mockResolvedValue({ settings: {} });
+  const { handler, configService } = buildHandler({ getServerConfig, updateSetupIfUnchanged });
+  const guild = adminGuild();
+  const interaction = configurationCommand(guild, 'verification', command);
+  await handler.handleSlashCommand(interaction);
+  return { configService, interaction };
+}
 
 describe('CommandHandler verification config commands (unit)', () => {
   it('handles /config verification prompt-set with escaped newlines', async () => {
     const updateServerSettings = jest.fn().mockResolvedValue({ settings: {} });
     const { handler, configService } = buildHandler({ updateServerSettings });
 
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue({
-          permissions: {
-            has: jest.fn().mockReturnValue(true),
-          },
-        }),
-      },
-    } as any;
+    const guild = adminGuild() as any;
 
-    const interaction = {
-      commandName: 'config',
-      user: { id: 'admin-1' },
-      guild,
-      options: {
-        getSubcommandGroup: jest.fn().mockReturnValue('verification'),
-        getSubcommand: jest.fn().mockReturnValue('prompt-set'),
-        getString: jest.fn().mockReturnValue('Welcome {user_mention}\\nIn {server_name}'),
-      },
-      reply: jest.fn().mockResolvedValue(undefined),
-      ...configurationResponseMocks(),
-    } as any;
+    const interaction = configurationCommand(guild, 'verification', 'prompt-set', {
+      getString: jest.fn().mockReturnValue('Welcome {user_mention}\\nIn {server_name}'),
+    });
 
     await handler.handleSlashCommand(interaction);
 
@@ -53,16 +49,7 @@ describe('CommandHandler verification config commands (unit)', () => {
   it('does not rethrow if an analytics command reply failure also prevents the error reply', async () => {
     const { handler } = buildHandler();
     const consoleWarnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue({
-          permissions: {
-            has: jest.fn().mockReturnValue(true),
-          },
-        }),
-      },
-    } as any;
+    const guild = adminGuild() as any;
     const interaction = {
       commandName: 'config',
       user: { id: 'admin-1' },
@@ -98,28 +85,9 @@ describe('CommandHandler verification config commands (unit)', () => {
     });
     const { handler, configService } = buildHandler({ getServerConfig });
 
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue({
-          permissions: {
-            has: jest.fn().mockReturnValue(true),
-          },
-        }),
-      },
-    } as any;
+    const guild = adminGuild() as any;
 
-    const interaction = {
-      commandName: 'config',
-      user: { id: 'admin-1' },
-      guild,
-      options: {
-        getSubcommandGroup: jest.fn().mockReturnValue('verification'),
-        getSubcommand: jest.fn().mockReturnValue('prompt-view'),
-      },
-      reply: jest.fn().mockResolvedValue(undefined),
-      ...configurationResponseMocks(),
-    } as any;
+    const interaction = configurationCommand(guild, 'verification', 'prompt-view');
 
     await handler.handleSlashCommand(interaction);
 
@@ -135,39 +103,9 @@ describe('CommandHandler verification config commands (unit)', () => {
   });
 
   it('handles /config verification prompt-reset', async () => {
-    const getServerConfig = jest.fn().mockResolvedValue({
-      settings: {
-        [VERIFICATION_PROMPT_TEMPLATE_SETTING_KEY]: 'custom',
-      },
+    const { configService, interaction } = await runVerificationReset('prompt-reset', {
+      [VERIFICATION_PROMPT_TEMPLATE_SETTING_KEY]: 'custom',
     });
-    const updateSetupIfUnchanged = jest.fn().mockResolvedValue({ settings: {} });
-    const { handler, configService } = buildHandler({ getServerConfig, updateSetupIfUnchanged });
-
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue({
-          permissions: {
-            has: jest.fn().mockReturnValue(true),
-          },
-        }),
-      },
-    } as any;
-
-    const interaction = {
-      commandName: 'config',
-      user: { id: 'admin-1' },
-      guild,
-      options: {
-        getSubcommandGroup: jest.fn().mockReturnValue('verification'),
-        getSubcommand: jest.fn().mockReturnValue('prompt-reset'),
-      },
-      reply: jest.fn().mockResolvedValue(undefined),
-      ...configurationResponseMocks(),
-    } as any;
-
-    await handler.handleSlashCommand(interaction);
-
     expect(configService.updateSetupIfUnchanged).toHaveBeenCalledWith(
       'guild-1',
       undefined,
@@ -188,34 +126,16 @@ describe('CommandHandler verification config commands (unit)', () => {
     });
     const { handler, configService } = buildHandler({ updateServerSettings });
 
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue({
-          permissions: {
-            has: jest.fn().mockReturnValue(true),
-          },
-        }),
-      },
-    } as any;
+    const guild = adminGuild() as any;
 
-    const interaction = {
-      commandName: 'config',
-      user: { id: 'admin-1' },
-      guild,
-      options: {
-        getSubcommandGroup: jest.fn().mockReturnValue('verification'),
-        getSubcommand: jest.fn().mockReturnValue('context-set'),
-        getString: jest.fn((name: string) => {
-          if (name === 'server-about') return 'A speedrunning guild';
-          if (name === 'verification-context') return 'Legitimate members often mention splits';
-          if (name === 'expected-topics') return 'doom, quake';
-          return null;
-        }),
-      },
-      reply: jest.fn().mockResolvedValue(undefined),
-      ...configurationResponseMocks(),
-    } as any;
+    const interaction = configurationCommand(guild, 'verification', 'context-set', {
+      getString: jest.fn((name: string) => {
+        if (name === 'server-about') return 'A speedrunning guild';
+        if (name === 'verification-context') return 'Legitimate members often mention splits';
+        if (name === 'expected-topics') return 'doom, quake';
+        return null;
+      }),
+    });
 
     await handler.handleSlashCommand(interaction);
 
@@ -241,28 +161,9 @@ describe('CommandHandler verification config commands (unit)', () => {
     });
     const { handler } = buildHandler({ getServerConfig });
 
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue({
-          permissions: {
-            has: jest.fn().mockReturnValue(true),
-          },
-        }),
-      },
-    } as any;
+    const guild = adminGuild() as any;
 
-    const interaction = {
-      commandName: 'config',
-      user: { id: 'admin-1' },
-      guild,
-      options: {
-        getSubcommandGroup: jest.fn().mockReturnValue('verification'),
-        getSubcommand: jest.fn().mockReturnValue('context-view'),
-      },
-      reply: jest.fn().mockResolvedValue(undefined),
-      ...configurationResponseMocks(),
-    } as any;
+    const interaction = configurationCommand(guild, 'verification', 'context-view');
 
     await handler.handleSlashCommand(interaction);
 
@@ -274,71 +175,27 @@ describe('CommandHandler verification config commands (unit)', () => {
     expect(reply.allowedMentions).toEqual({ parse: [] });
   });
 
-  it('rejects /config verification context-set with no values', async () => {
-    const { handler, configService } = buildHandler();
-
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue({
-          permissions: {
-            has: jest.fn().mockReturnValue(true),
-          },
-        }),
-      },
-    } as any;
-
-    const interaction = {
-      commandName: 'config',
-      user: { id: 'admin-1' },
-      guild,
-      options: {
-        getSubcommandGroup: jest.fn().mockReturnValue('verification'),
-        getSubcommand: jest.fn().mockReturnValue('context-set'),
-        getString: jest.fn().mockReturnValue(null),
-      },
-      reply: jest.fn().mockResolvedValue(undefined),
-      ...configurationResponseMocks(),
-    } as any;
-
-    await handler.handleSlashCommand(interaction);
-
-    expect(configService.updateServerSettings).not.toHaveBeenCalled();
-    expect(interaction.reply).toHaveBeenCalledWith({
-      content: 'Provide at least one server context field to update.',
-      flags: MessageFlags.Ephemeral,
-    });
-  });
-
-  it('rejects /config verification context-set when expected-topics contains only delimiters', async () => {
-    const { handler, configService } = buildHandler();
-
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue({
-          permissions: {
-            has: jest.fn().mockReturnValue(true),
-          },
-        }),
-      },
-    } as any;
-
-    const interaction = {
-      commandName: 'config',
-      user: { id: 'admin-1' },
-      guild,
-      options: {
-        getSubcommandGroup: jest.fn().mockReturnValue('verification'),
-        getSubcommand: jest.fn().mockReturnValue('context-set'),
-        getString: jest.fn((name: string) => {
+  it.each([
+    {
+      name: 'rejects /config verification context-set with no values',
+      buildReader: () => jest.fn().mockReturnValue(null),
+    },
+    {
+      name: 'rejects /config verification context-set when expected-topics contains only delimiters',
+      buildReader: () =>
+        jest.fn((name: string) => {
           if (name === 'expected-topics') return ',,\n,  ,';
           return null;
         }),
-      },
-      reply: jest.fn().mockResolvedValue(undefined),
-      ...configurationResponseMocks(),
-    } as any;
+    },
+  ] as const)('$name', async ({ buildReader }) => {
+    const { handler, configService } = buildHandler();
+
+    const guild = adminGuild() as any;
+
+    const interaction = configurationCommand(guild, 'verification', 'context-set', {
+      getString: buildReader(),
+    });
 
     await handler.handleSlashCommand(interaction);
 
@@ -350,41 +207,11 @@ describe('CommandHandler verification config commands (unit)', () => {
   });
 
   it('handles /config verification context-reset', async () => {
-    const getServerConfig = jest.fn().mockResolvedValue({
-      settings: {
-        [SERVER_ABOUT_SETTING_KEY]: 'old about',
-        [VERIFICATION_CONTEXT_SETTING_KEY]: 'old context',
-        [EXPECTED_TOPICS_SETTING_KEY]: ['doom'],
-      },
+    const { configService, interaction } = await runVerificationReset('context-reset', {
+      [SERVER_ABOUT_SETTING_KEY]: 'old about',
+      [VERIFICATION_CONTEXT_SETTING_KEY]: 'old context',
+      [EXPECTED_TOPICS_SETTING_KEY]: ['doom'],
     });
-    const updateSetupIfUnchanged = jest.fn().mockResolvedValue({ settings: {} });
-    const { handler, configService } = buildHandler({ getServerConfig, updateSetupIfUnchanged });
-
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue({
-          permissions: {
-            has: jest.fn().mockReturnValue(true),
-          },
-        }),
-      },
-    } as any;
-
-    const interaction = {
-      commandName: 'config',
-      user: { id: 'admin-1' },
-      guild,
-      options: {
-        getSubcommandGroup: jest.fn().mockReturnValue('verification'),
-        getSubcommand: jest.fn().mockReturnValue('context-reset'),
-      },
-      reply: jest.fn().mockResolvedValue(undefined),
-      ...configurationResponseMocks(),
-    } as any;
-
-    await handler.handleSlashCommand(interaction);
-
     expect(configService.updateSetupIfUnchanged).toHaveBeenCalledWith(
       'guild-1',
       undefined,
@@ -398,45 +225,39 @@ describe('CommandHandler verification config commands (unit)', () => {
     });
   });
 
-  it('handles /config verification analysis-enable', async () => {
+  it.each([
+    {
+      name: 'handles /config verification analysis-enable',
+      command: 'analysis-enable',
+      enabled: true,
+      reply: 'Enabled verification reply AI analysis',
+    },
+    {
+      name: 'handles /config verification analysis-disable',
+      command: 'analysis-disable',
+      enabled: false,
+      reply: 'Disabled verification reply AI analysis',
+    },
+  ] as const)('$name', async ({ command, enabled, reply }) => {
     const updateServerSettings = jest.fn().mockResolvedValue({
       settings: {
-        verification_ai_thread_analysis_enabled: true,
+        verification_ai_thread_analysis_enabled: enabled,
         verification_ai_thread_analysis_message_limit: 3,
       },
     });
     const { handler, configService } = buildHandler({ updateServerSettings });
 
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue({
-          permissions: {
-            has: jest.fn().mockReturnValue(true),
-          },
-        }),
-      },
-    } as any;
+    const guild = adminGuild() as any;
 
-    const interaction = {
-      commandName: 'config',
-      user: { id: 'admin-1' },
-      guild,
-      options: {
-        getSubcommandGroup: jest.fn().mockReturnValue('verification'),
-        getSubcommand: jest.fn().mockReturnValue('analysis-enable'),
-      },
-      reply: jest.fn().mockResolvedValue(undefined),
-      ...configurationResponseMocks(),
-    } as any;
+    const interaction = configurationCommand(guild, 'verification', command);
 
     await handler.handleSlashCommand(interaction);
 
     expect(configService.updateServerSettings).toHaveBeenCalledWith('guild-1', {
-      [VERIFICATION_AI_THREAD_ANALYSIS_ENABLED_SETTING_KEY]: true,
+      [VERIFICATION_AI_THREAD_ANALYSIS_ENABLED_SETTING_KEY]: enabled,
     });
     expect(interaction.editReply).toHaveBeenCalledWith({
-      content: expect.stringContaining('Enabled verification reply AI analysis'),
+      content: expect.stringContaining(reply),
     });
   });
 
@@ -449,28 +270,9 @@ describe('CommandHandler verification config commands (unit)', () => {
     });
     const { handler, configService } = buildHandler({ getServerConfig });
 
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue({
-          permissions: {
-            has: jest.fn().mockReturnValue(true),
-          },
-        }),
-      },
-    } as any;
+    const guild = adminGuild() as any;
 
-    const interaction = {
-      commandName: 'config',
-      user: { id: 'admin-1' },
-      guild,
-      options: {
-        getSubcommandGroup: jest.fn().mockReturnValue('verification'),
-        getSubcommand: jest.fn().mockReturnValue('analysis-view'),
-      },
-      reply: jest.fn().mockResolvedValue(undefined),
-      ...configurationResponseMocks(),
-    } as any;
+    const interaction = configurationCommand(guild, 'verification', 'analysis-view');
 
     await handler.handleSlashCommand(interaction);
 
@@ -485,48 +287,6 @@ describe('CommandHandler verification config commands (unit)', () => {
     });
   });
 
-  it('handles /config verification analysis-disable', async () => {
-    const updateServerSettings = jest.fn().mockResolvedValue({
-      settings: {
-        verification_ai_thread_analysis_enabled: false,
-        verification_ai_thread_analysis_message_limit: 3,
-      },
-    });
-    const { handler, configService } = buildHandler({ updateServerSettings });
-
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue({
-          permissions: {
-            has: jest.fn().mockReturnValue(true),
-          },
-        }),
-      },
-    } as any;
-
-    const interaction = {
-      commandName: 'config',
-      user: { id: 'admin-1' },
-      guild,
-      options: {
-        getSubcommandGroup: jest.fn().mockReturnValue('verification'),
-        getSubcommand: jest.fn().mockReturnValue('analysis-disable'),
-      },
-      reply: jest.fn().mockResolvedValue(undefined),
-      ...configurationResponseMocks(),
-    } as any;
-
-    await handler.handleSlashCommand(interaction);
-
-    expect(configService.updateServerSettings).toHaveBeenCalledWith('guild-1', {
-      [VERIFICATION_AI_THREAD_ANALYSIS_ENABLED_SETTING_KEY]: false,
-    });
-    expect(interaction.editReply).toHaveBeenCalledWith({
-      content: expect.stringContaining('Disabled verification reply AI analysis'),
-    });
-  });
-
   it('handles /config verification analysis-set-limit', async () => {
     const updateServerSettings = jest.fn().mockResolvedValue({
       settings: {
@@ -536,29 +296,11 @@ describe('CommandHandler verification config commands (unit)', () => {
     });
     const { handler, configService } = buildHandler({ updateServerSettings });
 
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue({
-          permissions: {
-            has: jest.fn().mockReturnValue(true),
-          },
-        }),
-      },
-    } as any;
+    const guild = adminGuild() as any;
 
-    const interaction = {
-      commandName: 'config',
-      user: { id: 'admin-1' },
-      guild,
-      options: {
-        getSubcommandGroup: jest.fn().mockReturnValue('verification'),
-        getSubcommand: jest.fn().mockReturnValue('analysis-set-limit'),
-        getInteger: jest.fn().mockReturnValue(5),
-      },
-      reply: jest.fn().mockResolvedValue(undefined),
-      ...configurationResponseMocks(),
-    } as any;
+    const interaction = configurationCommand(guild, 'verification', 'analysis-set-limit', {
+      getInteger: jest.fn().mockReturnValue(5),
+    });
 
     await handler.handleSlashCommand(interaction);
 

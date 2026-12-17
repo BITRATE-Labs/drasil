@@ -348,20 +348,20 @@ function isRestrictedTrapCase(
   );
 }
 
-export async function reviewTrapCheck(
-  tx: Prisma.TransactionClient,
+interface TrapCheckConfiguration {
+  gate: ReturnType<typeof getRoleGateSettings>;
+  check: ReturnType<typeof getCaptchaSettings>;
+  binding: TrapCheckBinding;
+}
+
+function bindTrapCheck(
   target: TrapCheckTarget,
-  expected?: TrapCheckBinding
-): Promise<TrapCheckReview> {
-  if (target.caseRevision !== 0) return unavailable;
-  if (!(await lockTrapCheck(tx, target))) return unavailable;
-  const state = await loadPublishedProtocol(createBotQueryClient(tx), target.serverId);
-  const active = currentProtocol(state);
-  if (active.rule.trap === 'manual') return unavailable;
-  const row = await readEvidence(tx, target);
-  if (!row || typeof row.revision !== 'number') return unavailable;
+  row: TrapEvidence,
+  restore: boolean
+): TrapCheckConfiguration | null {
+  if (typeof row.revision !== 'number') return null;
   const settings = serverSettingsSchema.safeParse(row.settings);
-  if (!settings.success) return unavailable;
+  if (!settings.success) return null;
   const gate = getRoleGateSettings(settings.data);
   const check = getCaptchaSettings(settings.data);
   if (
@@ -369,7 +369,7 @@ export async function reviewTrapCheck(
     !gate.honeypotRoleId ||
     (settings.data.member_access_role_id != null && !gate.memberAccessRoleId)
   )
-    return unavailable;
+    return null;
   const binding: TrapCheckBinding = {
     serverId: target.serverId,
     userId: target.userId,
@@ -387,21 +387,46 @@ export async function reviewTrapCheck(
     snapshotId: row.snapshot_id,
     method: check.method,
     methodRevision: check.methodRevision,
-    passEffect:
-      active.rule.trap === 'restore'
-        ? CaptchaChallengePassEffect.VERIFY_TRAP_ONLY
-        : CaptchaChallengePassEffect.EVIDENCE_ONLY,
+    passEffect: restore
+      ? CaptchaChallengePassEffect.VERIFY_TRAP_ONLY
+      : CaptchaChallengePassEffect.EVIDENCE_ONLY,
   };
-  if (expected && !isDeepStrictEqual(binding, expected)) return unavailable;
+  return { binding, gate, check };
+}
+
+function hasExpectedRelease(
+  target: TrapCheckTarget,
+  binding: TrapCheckBinding,
+  row: TrapEvidence
+): boolean {
   const marker =
     target.phase === 'pass' && target.releaseAttemptId
       ? trapReleaseMarker(binding, target.challengeId, target.generation, target.releaseAttemptId)
       : null;
-  if (!isDeepStrictEqual(row.release, marker)) return unavailable;
+  return isDeepStrictEqual(row.release, marker);
+}
+
+export async function reviewTrapCheck(
+  tx: Prisma.TransactionClient,
+  target: TrapCheckTarget,
+  expected?: TrapCheckBinding
+): Promise<TrapCheckReview> {
+  if (target.caseRevision !== 0) return unavailable;
+  if (!(await lockTrapCheck(tx, target))) return unavailable;
+  const state = await loadPublishedProtocol(createBotQueryClient(tx), target.serverId);
+  const active = currentProtocol(state);
+  if (active.rule.trap === 'manual') return unavailable;
+  const row = await readEvidence(tx, target);
+  if (!row) return unavailable;
+  const config = bindTrapCheck(target, row, active.rule.trap === 'restore');
+  if (!config) return unavailable;
+  const { gate, check, binding } = config;
+  if (expected && !isDeepStrictEqual(binding, expected)) return unavailable;
+  if (!hasExpectedRelease(target, binding, row)) return unavailable;
   const generationCurrent = await generationMatches(tx, target, binding);
   const decision = evaluateTrapRole(state, {
     guildId: target.serverId,
-    revision: row.revision,
+    revision: binding.revision,
     identityCurrent: row.identity_current,
     evidenceCurrent: generationCurrent,
     trapRoleCase: isRestrictedTrapCase(gate, row, target.serverId),

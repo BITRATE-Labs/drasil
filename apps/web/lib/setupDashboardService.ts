@@ -237,6 +237,54 @@ function isChannelVisibleToEveryone(
   return hasPermission(channelPermissions, DISCORD_PERMISSIONS.ViewChannel);
 }
 
+function directMemberGrant(
+  channelName: string,
+  roles: readonly DiscordRole[],
+  id: string
+): AdminChannelGrant {
+  const botRole = roles.find((role) => role.managed && role.tags?.bot_id === id);
+  return {
+    key: `member-${id}`,
+    channelName,
+    kind: 'member',
+    id: id,
+    name: botRole ? `Bot with ${formatRoleName(botRole)}` : null,
+    detail:
+      `${channelName} grants View Channel directly to member ${id}. ` +
+      'That member may be able to see moderation alerts and evidence. Review the channel or its category permissions if that access is not intentional.',
+  };
+}
+function roleGrant(
+  channelName: string,
+  roles: readonly DiscordRole[],
+  botRoleIds: ReadonlySet<string>,
+  id: string
+): AdminChannelGrant | null {
+  const role = roles.find((candidate) => candidate.id === id);
+  if (botRoleIds.has(id) && role?.managed) {
+    return null;
+  }
+  if (
+    !role ||
+    !ADMIN_CHANNEL_STAFF_PERMISSIONS.some((permission) =>
+      hasPermission(parsePermissions(role.permissions), permission)
+    )
+  ) {
+    const roleLabel = role ? formatRoleName(role) : `role ${id}`;
+    return {
+      key: `role-${id}`,
+      channelName,
+      kind: 'role',
+      id: id,
+      name: role ? roleLabel : null,
+      detail:
+        `${channelName} grants View Channel to ${roleLabel}, which has no recognized moderator permissions. ` +
+        'Members with that role may be able to see moderation alerts and evidence. Review the channel or its category permissions if that access is not intentional.',
+    };
+  }
+  return null;
+}
+
 export function getAdminChannelVisibilityWarnings(
   channel: DiscordChannel,
   roles: readonly DiscordRole[],
@@ -266,45 +314,16 @@ export function getAdminChannelVisibilityWarnings(
     }
     if (overwrite.type === 1) {
       if (overwrite.id !== botUserId) {
-        const botRole = roles.find((role) => role.managed && role.tags?.bot_id === overwrite.id);
-        warnings.push({
-          key: `member-${overwrite.id}`,
-          channelName,
-          kind: 'member',
-          id: overwrite.id,
-          name: botRole ? `Bot with ${formatRoleName(botRole)}` : null,
-          detail:
-            `${formatChannelName(channel)} grants View Channel directly to member ${overwrite.id}. ` +
-            'That member may be able to see moderation alerts and evidence. Review the channel or its category permissions if that access is not intentional.',
-        });
+        warnings.push(directMemberGrant(channelName, roles, overwrite.id));
       }
       continue;
     }
     if (overwrite.id === guildId) {
       continue;
     }
-    const role = roles.find((candidate) => candidate.id === overwrite.id);
-    if (botRoleIdSet.has(overwrite.id) && role?.managed) {
-      continue;
-    }
-    if (
-      !role ||
-      !ADMIN_CHANNEL_STAFF_PERMISSIONS.some((permission) =>
-        hasPermission(parsePermissions(role.permissions), permission)
-      )
-    ) {
-      const roleLabel = role ? formatRoleName(role) : `role ${overwrite.id}`;
-      warnings.push({
-        key: `role-${overwrite.id}`,
-        channelName,
-        kind: 'role',
-        id: overwrite.id,
-        name: role ? roleLabel : null,
-        detail:
-          `${formatChannelName(channel)} grants View Channel to ${roleLabel}, which has no recognized moderator permissions. ` +
-          'Members with that role may be able to see moderation alerts and evidence. Review the channel or its category permissions if that access is not intentional.',
-      });
-    }
+
+    const grant = roleGrant(channelName, roles, botRoleIdSet, overwrite.id);
+    if (grant) warnings.push(grant);
   }
 
   return warnings;
@@ -452,49 +471,14 @@ function addGuildPermissionChecklistItems(args: GuildPermissionChecklistArgs) {
   );
 }
 
-function buildChecklist(args: BuildChecklistArgs) {
-  const checklist: SetupChecklistItem[] = [];
-  const { guild, server, resources } = args;
-
-  checklist.push(
-    server
-      ? item(
-          'server-config',
-          'Server configuration',
-          'ok',
-          'A Drasil configuration exists for this guild.'
-        )
-      : item(
-          'server-config',
-          'Server configuration',
-          'warning',
-          'No persisted configuration exists yet. Saving this page will create one.'
-        )
-  );
-
-  if (!resources) {
-    checklist.push(
-      item(
-        'bot-installed',
-        'Bot installation',
-        'error',
-        args.resourcesError ?? 'Drasil could not load live guild diagnostics with the bot token.'
-      )
-    );
-    return { checklist, adminChannelWarnings: [] };
-  }
-
-  checklist.push(item('bot-installed', 'Bot installation', 'ok', 'Drasil can access this guild.'));
-
-  const botRoleIds = resources.botMember.roles;
-  const guildPermissions = computeGuildPermissions({
-    guildId: guild.id,
-    roles: resources.roles,
-    memberRoleIds: botRoleIds,
-  });
-
-  addGuildPermissionChecklistItems({ checklist, guildPermissions });
-
+interface ChecklistContext {
+  checklist: SetupChecklistItem[];
+  resources: DiscordGuildResources;
+  guild: BuildChecklistArgs['guild'];
+  server: BuildChecklistArgs['server'];
+  botRoleIds: readonly string[];
+}
+function addCaseRoleCheck({ checklist, server, resources, guild, botRoleIds }: ChecklistContext) {
   const caseRole = findRole(resources.roles, server?.case_role_id);
   const highestBotRolePosition = Math.max(
     -1,
@@ -560,7 +544,8 @@ function buildChecklist(args: BuildChecklistArgs) {
       item('case-role', 'Case role', 'ok', `${formatRoleName(caseRole)} can be assigned by Drasil.`)
     );
   }
-
+}
+function addChannelChecks({ checklist, server, resources, guild, botRoleIds }: ChecklistContext) {
   const adminChannel = findChannel(resources.channels, server?.admin_channel_id);
   const verificationChannel = findChannel(resources.channels, server?.verification_channel_id);
   const reportChannel = findChannel(
@@ -656,7 +641,9 @@ function buildChecklist(args: BuildChecklistArgs) {
           'Observe-only alerts will use the admin channel unless configured separately.'
         )
   );
-
+  return adminChannelWarnings;
+}
+function addReportChecks({ checklist, server, resources }: ChecklistContext) {
   const responderRoleIds = server?.settings.case_responder_role_ids ?? [];
   const missingResponderRoles = responderRoleIds.filter(
     (roleId) => !findRole(resources.roles, roleId)
@@ -695,6 +682,55 @@ function buildChecklist(args: BuildChecklistArgs) {
           `Report AI authority is capped at ${aiAction}.`
         )
   );
+}
+
+function buildChecklist(args: BuildChecklistArgs) {
+  const checklist: SetupChecklistItem[] = [];
+  const { guild, server, resources } = args;
+
+  checklist.push(
+    server
+      ? item(
+          'server-config',
+          'Server configuration',
+          'ok',
+          'A Drasil configuration exists for this guild.'
+        )
+      : item(
+          'server-config',
+          'Server configuration',
+          'warning',
+          'No persisted configuration exists yet. Saving this page will create one.'
+        )
+  );
+
+  if (!resources) {
+    checklist.push(
+      item(
+        'bot-installed',
+        'Bot installation',
+        'error',
+        args.resourcesError ?? 'Drasil could not load live guild diagnostics with the bot token.'
+      )
+    );
+    return { checklist, adminChannelWarnings: [] };
+  }
+
+  checklist.push(item('bot-installed', 'Bot installation', 'ok', 'Drasil can access this guild.'));
+
+  const botRoleIds = resources.botMember.roles;
+  const guildPermissions = computeGuildPermissions({
+    guildId: guild.id,
+    roles: resources.roles,
+    memberRoleIds: botRoleIds,
+  });
+
+  addGuildPermissionChecklistItems({ checklist, guildPermissions });
+
+  const context = { checklist, server, resources, guild, botRoleIds };
+  addCaseRoleCheck(context);
+  const adminChannelWarnings = addChannelChecks(context);
+  addReportChecks(context);
 
   return { checklist, adminChannelWarnings };
 }

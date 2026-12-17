@@ -72,6 +72,14 @@ export class RoleManager implements IRoleManager {
     ) {
       throw new Error('Case role is missing, unassignable, or grants guild permissions.');
     }
+    await this.assertCaseRoleChannels(member, roleId, guard);
+  }
+
+  private async assertCaseRoleChannels(
+    member: GuildMember,
+    roleId: string,
+    guard?: CaseRoleChannelGuard
+  ): Promise<void> {
     const unsafeAllows = [
       PermissionFlagsBits.Administrator,
       PermissionFlagsBits.ManageGuild,

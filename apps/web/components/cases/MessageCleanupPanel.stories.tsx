@@ -95,6 +95,58 @@ function Interaction({ scenario = 'ready' }: { readonly scenario?: Scenario }) {
   const [readCount, setReadCount] = useState(0);
   const count = useRef(0);
   useEffect(() => {
+    const updateReceipt = (change: string, request: ModerationActionRequestSummary) => {
+      if (change === 'unrelated')
+        setRequests([
+          {
+            ...request,
+            id: 'other-request',
+            cleanupIntentToken: 'other-intent',
+            messageDeletionJobId: 'other-job',
+          },
+        ]);
+      if (change === 'same-job-other-intent')
+        setRequests([
+          {
+            ...request,
+            id: 'other-intent-request',
+            cleanupIntentToken: 'other-intent',
+          },
+        ]);
+      if (change === 'recover') setRequests([request]);
+      if (change === 'failed')
+        setRequests([
+          {
+            ...request,
+            status: 'failed',
+            lastError: 'Discord rejected message deletion.',
+            updatedAt: new Date().toISOString(),
+          },
+        ]);
+      if (change === 'finish') {
+        setRequests([
+          {
+            ...request,
+            status: 'failed',
+            lastError: 'Case finalization failed.',
+            updatedAt: new Date().toISOString(),
+          },
+        ]);
+        setJob((previous) =>
+          validated({
+            ...previous,
+            status: 'completed',
+            banStatus: 'succeeded',
+            caseFinalizationStatus: 'failed',
+            outcomes: { ...previous.outcomes, deletedCount: 1 },
+          })
+        );
+      }
+      if (change === 'finalized') {
+        setRequests([{ ...request, status: 'completed', updatedAt: new Date().toISOString() }]);
+        setJob((previous) => validated({ ...previous, caseFinalizationStatus: 'succeeded' }));
+      }
+    };
     const listener = (event: Event) => {
       const change = (event as CustomEvent<string>).detail;
       if (change === 'count')
@@ -128,58 +180,7 @@ function Interaction({ scenario = 'ready' }: { readonly scenario?: Scenario }) {
         setLoadedAt(new Date().toISOString());
       }
       if (change === 'permission') setCanManage(false);
-      if (change === 'unrelated' && lastRequest.current)
-        setRequests([
-          {
-            ...lastRequest.current,
-            id: 'other-request',
-            cleanupIntentToken: 'other-intent',
-            messageDeletionJobId: 'other-job',
-          },
-        ]);
-      if (change === 'same-job-other-intent' && lastRequest.current)
-        setRequests([
-          {
-            ...lastRequest.current,
-            id: 'other-intent-request',
-            cleanupIntentToken: 'other-intent',
-          },
-        ]);
-      if (change === 'recover' && lastRequest.current) setRequests([lastRequest.current]);
-      if (change === 'failed' && lastRequest.current)
-        setRequests([
-          {
-            ...lastRequest.current,
-            status: 'failed',
-            lastError: 'Discord rejected message deletion.',
-            updatedAt: new Date().toISOString(),
-          },
-        ]);
-      if (change === 'finish' && lastRequest.current) {
-        setRequests([
-          {
-            ...lastRequest.current,
-            status: 'failed',
-            lastError: 'Case finalization failed.',
-            updatedAt: new Date().toISOString(),
-          },
-        ]);
-        setJob((previous) =>
-          validated({
-            ...previous,
-            status: 'completed',
-            banStatus: 'succeeded',
-            caseFinalizationStatus: 'failed',
-            outcomes: { ...previous.outcomes, deletedCount: 1 },
-          })
-        );
-      }
-      if (change === 'finalized' && lastRequest.current) {
-        setRequests([
-          { ...lastRequest.current, status: 'completed', updatedAt: new Date().toISOString() },
-        ]);
-        setJob((previous) => validated({ ...previous, caseFinalizationStatus: 'succeeded' }));
-      }
+      if (lastRequest.current) updateReceipt(change, lastRequest.current);
     };
     window.addEventListener('fixture:cleanup', listener);
     return () => window.removeEventListener('fixture:cleanup', listener);

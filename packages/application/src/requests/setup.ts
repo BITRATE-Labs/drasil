@@ -5,19 +5,43 @@ import {
   type QueuedSetupCommand,
 } from '../setup/commands';
 import type { QueuedRow } from './decode';
-import type { EnqueueInput } from './receipt';
+import { requestTarget, type EnqueueInput } from './receipt';
+
+function verificationSetup(
+  context: ActionContext,
+  command: Extract<QueuedSetupCommand, { kind: 'complete_setup_verification' }>,
+  base: ReturnType<typeof requestTarget>
+): EnqueueInput {
+  return {
+    ...base,
+    idempotencyKey: `${context.source}:setup:complete_setup_verification:${context.guildId}:${command.submissionId ?? context.requestId}`,
+    metadata: {
+      admin_channel_id: command.adminChannelId,
+      ...(command.caseRoleId !== undefined ? { case_role_id: command.caseRoleId } : {}),
+      ...(command.caseRoleName ? { case_role_name: command.caseRoleName } : {}),
+      ...(command.onboardingWizard
+        ? { detection_response_mode: command.detectionResponseMode ?? null }
+        : command.detectionResponseMode
+          ? { detection_response_mode: command.detectionResponseMode }
+          : {}),
+      report_instructions_channel_id: command.reportInstructionsChannelId ?? null,
+      requested_surface: context.source,
+      onboarding_wizard: command.onboardingWizard,
+      setup_action: command.kind,
+      ...(command.submissionId ? { submission_id: command.submissionId } : {}),
+      verification_channel_id: command.verificationChannelId ?? null,
+    },
+  };
+}
+
 export function encodeSetupAction(
   context: ActionContext,
   command: QueuedSetupCommand
 ): EnqueueInput {
   if (context.actor.kind !== 'user') throw new Error('Setup submission requires a user actor.');
-  const base = {
-    actionType: command.kind,
-    actorId: context.actor.userId,
-    actorSurface: context.source,
-    serverId: context.guildId,
-    targetUserId: null,
-  };
+
+  const base = requestTarget(context, context.actor.userId, command.kind, null);
+
   if (
     context.source === 'mcp' ||
     (command.kind !== 'upsert_report_instructions' &&
@@ -47,27 +71,25 @@ export function encodeSetupAction(
           : {}),
       },
     };
-  return {
-    ...base,
-    idempotencyKey: `${context.source}:setup:complete_setup_verification:${context.guildId}:${command.submissionId ?? context.requestId}`,
-    metadata: {
-      admin_channel_id: command.adminChannelId,
-      ...(command.caseRoleId !== undefined ? { case_role_id: command.caseRoleId } : {}),
-      ...(command.caseRoleName ? { case_role_name: command.caseRoleName } : {}),
-      ...(command.onboardingWizard
-        ? { detection_response_mode: command.detectionResponseMode ?? null }
-        : command.detectionResponseMode
-          ? { detection_response_mode: command.detectionResponseMode }
-          : {}),
-      report_instructions_channel_id: command.reportInstructionsChannelId ?? null,
-      requested_surface: context.source,
-      onboarding_wizard: command.onboardingWizard,
-      setup_action: command.kind,
-      ...(command.submissionId ? { submission_id: command.submissionId } : {}),
-      verification_channel_id: command.verificationChannelId ?? null,
-    },
-  };
+
+  return verificationSetup(context, command, base);
 }
+
+function decodeInstructions(row: QueuedRow, metadata: Record<string, unknown>): QueuedSetupCommand {
+  return queuedSetupCommandSchema.parse({
+    kind: row.action_type,
+    channelId: metadata.channel_id,
+    repost: metadata.repost === true,
+    ...(metadata.repost === true
+      ? {
+          expectedMessageId: metadata.expected_message_id ?? null,
+          expectedChannelId: metadata.expected_channel_id ?? null,
+          submissionId: row.id,
+        }
+      : {}),
+  });
+}
+
 export function decodeSetupCommand(row: QueuedRow): QueuedSetupCommand | null {
   const metadata = row.metadata ?? {};
   if (metadata.setup_command !== undefined) {
@@ -76,19 +98,8 @@ export function decodeSetupCommand(row: QueuedRow): QueuedSetupCommand | null {
       throw new Error('Setup command binding mismatch.');
     return command;
   }
-  if (row.action_type === 'upsert_report_instructions')
-    return queuedSetupCommandSchema.parse({
-      kind: row.action_type,
-      channelId: metadata.channel_id,
-      repost: metadata.repost === true,
-      ...(metadata.repost === true
-        ? {
-            expectedMessageId: metadata.expected_message_id ?? null,
-            expectedChannelId: metadata.expected_channel_id ?? null,
-            submissionId: row.id,
-          }
-        : {}),
-    });
+  if (row.action_type === 'upsert_report_instructions') return decodeInstructions(row, metadata);
+
   if (row.action_type !== 'complete_setup_verification') return null;
   return queuedSetupCommandSchema.parse({
     kind: row.action_type,

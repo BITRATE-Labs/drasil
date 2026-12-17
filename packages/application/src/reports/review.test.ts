@@ -1,3 +1,4 @@
+import { userActionContext } from '../../testing/userActionContext';
 import {
   createReportReviewActions,
   type ActionContext,
@@ -7,12 +8,12 @@ import {
   type ReportCaseOpenResult,
 } from '../index';
 
-const context: ActionContext = {
+const context: ActionContext = userActionContext({
+  userId: 'moderator-1',
+  source: 'web',
   guildId: 'guild-1',
   requestId: 'request-1',
-  source: 'web',
-  actor: { kind: 'user', userId: 'moderator-1' },
-};
+});
 const staff: AuthorityFacts = {
   guildId: 'guild-1',
   userId: 'moderator-1',

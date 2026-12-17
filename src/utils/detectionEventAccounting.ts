@@ -1,3 +1,4 @@
+import { metadataToRecord } from './metadataRecord';
 import { AdminActionType } from '../repositories/types';
 
 export const DETECTION_ACCOUNTING_EXCLUDED_METADATA_KEY = 'excluded_from_accounting';
@@ -167,14 +168,6 @@ export function formatDetectionAccountingStatus(event: DetectionAccountingInput)
   const scope = status.scope ? `${status.scope} ` : '';
   const reason = status.reason ? ` (${status.reason})` : '';
   return `excluded from ${scope}future accounting${reason}`;
-}
-
-function metadataToRecord(metadata: unknown): Record<string, unknown> {
-  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
-    return {};
-  }
-
-  return { ...metadata } as Record<string, unknown>;
 }
 
 function stringValue(value: unknown): string | undefined {

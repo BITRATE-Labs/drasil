@@ -45,6 +45,21 @@ export function decodeCaptchaCommand(row: QueuedRow): CaptchaCommand | null {
       : { reason: metadata.reason }),
   });
 }
+
+function captchaEffectKey(
+  command: Extract<CaptchaCommand, { kind: 'apply_captcha_pass' | 'notify_captcha_attention' }>
+): string {
+  return command.kind === 'apply_captcha_pass'
+    ? `captcha:apply:${command.challengeId}:${command.generation}`
+    : `captcha:${command.reason === 'cancelled' || command.reason === 'bypassed' ? 'presentation' : 'attention'}:${command.challengeId}:${command.generation}:${command.reason.replace(/_/g, '-')}`;
+}
+
+const moderationAction = {
+  request_captcha_challenge: 'challenge_user',
+  retry_captcha_challenge: 'retry_captcha',
+  bypass_captcha_challenge: 'bypass_captcha',
+} as const;
+
 export function encodeCaptchaAction(context: ActionContext, command: CaptchaCommand): EnqueueInput {
   const base = {
     actionType: command.kind,
@@ -57,14 +72,11 @@ export function encodeCaptchaAction(context: ActionContext, command: CaptchaComm
     const purpose = command.kind === 'apply_captcha_pass' ? 'captcha_pass' : 'captcha_attention';
     if (context.actor.kind !== 'system' || context.actor.purpose !== purpose)
       throw new Error('CAPTCHA effects require an internal bound context.');
-    const key =
-      command.kind === 'apply_captcha_pass'
-        ? `captcha:apply:${command.challengeId}:${command.generation}`
-        : `captcha:${command.reason === 'cancelled' || command.reason === 'bypassed' ? 'presentation' : 'attention'}:${command.challengeId}:${command.generation}:${command.reason.replace(/_/g, '-')}`;
+
     return {
       ...base,
       actorId: 'drasil:captcha',
-      idempotencyKey: key,
+      idempotencyKey: captchaEffectKey(command),
       metadata: {
         challenge_id: command.challengeId,
         generation: command.generation,
@@ -75,12 +87,9 @@ export function encodeCaptchaAction(context: ActionContext, command: CaptchaComm
     };
   }
   if (context.actor.kind !== 'user') throw new Error('CAPTCHA moderation requires a user actor.');
-  const action =
-    command.kind === 'request_captcha_challenge'
-      ? 'challenge_user'
-      : command.kind === 'retry_captcha_challenge'
-        ? 'retry_captcha'
-        : 'bypass_captcha';
+
+  const action = moderationAction[command.kind];
+
   return {
     ...base,
     actorId: context.actor.userId,

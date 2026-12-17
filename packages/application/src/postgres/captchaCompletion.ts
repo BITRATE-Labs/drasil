@@ -456,6 +456,90 @@ export function createCaptchaCompletionStore(database: DelegationDatabase): Capt
     );
   }
 
+  function duplicateAttempt(
+    attempt: CaptchaAttemptRow | null,
+    context: ActionContext,
+    input: CaptchaBoundAttemptInput,
+    challenge: CaptchaPublicChallenge
+  ): CaptchaAttemptStart {
+    if (
+      !attempt ||
+      attempt.captcha_challenge_id !== input.challengeId ||
+      attempt.generation !== input.generation ||
+      attempt.discord_user_id !== actorId(context)
+    )
+      return { state: 'unavailable' };
+    return {
+      state: 'duplicate',
+      attemptId: attempt.id,
+      previousState: attempt.validation_state,
+      challenge,
+    };
+  }
+  function validateAttempt(
+    context: ActionContext,
+    input: CaptchaBoundAttemptInput,
+    challenge: CaptchaChallengeRow,
+    publicChallenge: CaptchaPublicChallenge
+  ): CaptchaAttemptStart | null {
+    if (
+      context.actor.kind !== 'user' ||
+      context.guildId !== challenge.server_id ||
+      actorId(context) !== challenge.user_id
+    ) {
+      return { state: 'identity_mismatch', challenge: publicChallenge };
+    }
+    if (
+      input.provider !== challenge.provider ||
+      input.challengeId !== challenge.id ||
+      input.generation !== challenge.generation ||
+      publicChallenge.status !== 'pending'
+    ) {
+      return { state: 'stale', challenge: publicChallenge };
+    }
+    return null;
+  }
+  async function staleAttempt(client: DelegationQueryClient, attemptId: string): Promise<void> {
+    await client.query(
+      `update captcha_challenge_attempts
+         set validation_state = 'stale', validated_at = now()
+         where id = $1::uuid and validation_state = 'started'`,
+      [attemptId]
+    );
+  }
+  async function invalidSubmission(
+    client: DelegationQueryClient,
+    row: CaptchaChallengeRow
+  ): Promise<CaptchaStoredAttemptCompletion> {
+    const nextSubmissionCount = row.submission_count + 1;
+    const maxSubmissions = readCaptchaMaxSubmissions(row.server_settings);
+    const failed = nextSubmissionCount >= maxSubmissions;
+    await client.query(
+      `update captcha_challenges
+         set submission_count = $2,
+             status = case when $3 then 'failed'::captcha_challenge_status else status end,
+             updated_at = now()
+         where id = $1::uuid and generation = $4 and status = 'pending'`,
+      [row.id, nextSubmissionCount, failed, row.generation]
+    );
+    if (failed) {
+      await insertModerationActionRequestWithReceipt(
+        client,
+        encodeCaptchaEffect(row.server_id, {
+          kind: 'notify_captcha_attention',
+          caseId: row.verification_event_id,
+          targetUserId: row.user_id,
+          challengeId: row.id,
+          generation: row.generation,
+          reason: 'submission_limit',
+        })
+      );
+    }
+    return failed
+      ? 'failed'
+      : { state: 'invalid', remainingAttempts: maxSubmissions - nextSubmissionCount };
+  }
+
   async function recordIdentityMismatchTransaction(
     context: ActionContext,
     input: CaptchaBoundAttemptInput
@@ -507,36 +591,14 @@ export function createCaptchaCompletionStore(database: DelegationDatabase): Capt
         return { state: 'unavailable' };
       }
       const publicChallenge = toPublicChallenge(challenge);
-      if (
-        context.actor.kind !== 'user' ||
-        context.guildId !== challenge.server_id ||
-        actorId(context) !== challenge.user_id
-      ) {
-        return { state: 'identity_mismatch', challenge: publicChallenge };
-      }
-      if (
-        input.provider !== challenge.provider ||
-        input.challengeId !== challenge.id ||
-        input.generation !== challenge.generation ||
-        publicChallenge.status !== 'pending'
-      ) {
-        return { state: 'stale', challenge: publicChallenge };
-      }
+
+      const invalid = validateAttempt(context, input, challenge, publicChallenge);
+      if (invalid) return invalid;
+
       const existing = await findAttemptByIdempotencyKey(client, input.idempotencyKey);
-      if (existing) {
-        if (
-          existing.captcha_challenge_id !== challenge.id ||
-          existing.generation !== input.generation ||
-          existing.discord_user_id !== actorId(context)
-        )
-          return { state: 'unavailable' };
-        return {
-          state: 'duplicate',
-          attemptId: existing.id,
-          previousState: existing.validation_state,
-          challenge: publicChallenge,
-        };
-      }
+
+      if (existing) return duplicateAttempt(existing, context, input, publicChallenge);
+
       await lockCaptchaAttemptUser(client, actorId(context));
       await lockCaptchaProviderBudget(client);
       const limits = await readAttemptLimits(client, challenge, actorId(context));
@@ -550,12 +612,13 @@ export function createCaptchaCompletionStore(database: DelegationDatabase): Capt
         await failExhaustedGeneration(client, challenge);
         return { state: 'stale', challenge: { ...publicChallenge, status: 'failed' } };
       }
-      if (limits.recentUserCount >= CAPTCHA_ATTEMPT_RATE_LIMIT) {
+
+      if (
+        limits.recentUserCount >= CAPTCHA_ATTEMPT_RATE_LIMIT ||
+        limits.recentServiceCount >= CAPTCHA_SERVICE_ATTEMPT_RATE_LIMIT
+      )
         return { state: 'rate_limited', challenge: publicChallenge };
-      }
-      if (limits.recentServiceCount >= CAPTCHA_SERVICE_ATTEMPT_RATE_LIMIT) {
-        return { state: 'rate_limited', challenge: publicChallenge };
-      }
+
       const attempt = await insertAttempt(client, {
         challenge,
         discordUserId: actorId(context),
@@ -564,32 +627,43 @@ export function createCaptchaCompletionStore(database: DelegationDatabase): Capt
       });
       if (!attempt) {
         const duplicate = await findAttemptByIdempotencyKey(client, input.idempotencyKey);
-        if (
-          !duplicate ||
-          duplicate.captcha_challenge_id !== challenge.id ||
-          duplicate.generation !== input.generation ||
-          duplicate.discord_user_id !== actorId(context)
-        )
-          return { state: 'unavailable' };
-        return {
-          state: 'duplicate',
-          attemptId: duplicate.id,
-          previousState: duplicate.validation_state,
-          challenge: publicChallenge,
-        };
+
+        return duplicateAttempt(duplicate, context, input, publicChallenge);
       }
       if (limits.generationCount + 1 >= CAPTCHA_CHALLENGE_ATTEMPT_LIMIT) {
-        await client.query(
-          `update captcha_challenge_attempts
-         set validation_state = 'stale', validated_at = now()
-         where id = $1::uuid and validation_state = 'started'`,
-          [attempt.id]
-        );
+        await staleAttempt(client, attempt.id);
+
         await failExhaustedGeneration(client, challenge);
         return { state: 'stale', challenge: { ...publicChallenge, status: 'failed' } };
       }
       return { state: 'ready', attemptId: attempt.id, challenge: publicChallenge };
     });
+  }
+
+  function storeValidation(
+    client: DelegationQueryClient,
+    input: CaptchaCompletionInput
+  ): ReturnType<DelegationQueryClient['query']> {
+    return client.query(
+      `update captcha_challenge_attempts
+       set validation_state = $2::captcha_attempt_validation_state,
+           consumes_submission = $3,
+           provider_success = $4,
+           provider_action = $5,
+           provider_hostname = $6,
+           provider_error_codes = $7::text[],
+           validated_at = now()
+       where id = $1::uuid and validation_state = 'started'`,
+      [
+        input.attemptId,
+        input.validation.state,
+        input.validation.state === 'invalid',
+        input.validation.success,
+        input.validation.action?.slice(0, 100) ?? null,
+        input.validation.hostname?.slice(0, 255) ?? null,
+        [...input.validation.errorCodes].slice(0, 12),
+      ]
+    );
   }
 
   async function completeAttemptTransaction(
@@ -613,70 +687,20 @@ export function createCaptchaCompletionStore(database: DelegationDatabase): Capt
       const nativeIssuanceMatches = await currentImageIssuanceMatches(client, row, input);
       const stale = !nativeIssuanceMatches || completionIsStale(row, attempt);
       if (stale || submissionLimitReached(row)) {
-        await client.query(
-          `update captcha_challenge_attempts
-         set validation_state = 'stale', validated_at = now()
-         where id = $1::uuid and validation_state = 'started'`,
-          [input.attemptId]
-        );
+        await staleAttempt(client, input.attemptId);
+
         if (stale) return 'stale';
         await failExhaustedGeneration(client, row);
         return 'failed';
       }
 
-      await client.query(
-        `update captcha_challenge_attempts
-       set validation_state = $2::captcha_attempt_validation_state,
-           consumes_submission = $3,
-           provider_success = $4,
-           provider_action = $5,
-           provider_hostname = $6,
-           provider_error_codes = $7::text[],
-           validated_at = now()
-       where id = $1::uuid and validation_state = 'started'`,
-        [
-          input.attemptId,
-          input.validation.state,
-          input.validation.state === 'invalid',
-          input.validation.success,
-          input.validation.action?.slice(0, 100) ?? null,
-          input.validation.hostname?.slice(0, 255) ?? null,
-          [...input.validation.errorCodes].slice(0, 12),
-        ]
-      );
+      await storeValidation(client, input);
 
       if (input.validation.state === 'provider_error') {
         return 'provider_error';
       }
-      if (input.validation.state === 'invalid') {
-        const nextSubmissionCount = row.submission_count + 1;
-        const maxSubmissions = readCaptchaMaxSubmissions(row.server_settings);
-        const failed = nextSubmissionCount >= maxSubmissions;
-        await client.query(
-          `update captcha_challenges
-         set submission_count = $2,
-             status = case when $3 then 'failed'::captcha_challenge_status else status end,
-             updated_at = now()
-         where id = $1::uuid and generation = $4 and status = 'pending'`,
-          [row.id, nextSubmissionCount, failed, row.generation]
-        );
-        if (failed) {
-          await insertModerationActionRequestWithReceipt(
-            client,
-            encodeCaptchaEffect(row.server_id, {
-              kind: 'notify_captcha_attention',
-              caseId: row.verification_event_id,
-              targetUserId: row.user_id,
-              challengeId: row.id,
-              generation: row.generation,
-              reason: 'submission_limit',
-            })
-          );
-        }
-        return failed
-          ? 'failed'
-          : { state: 'invalid', remainingAttempts: maxSubmissions - nextSubmissionCount };
-      }
+
+      if (input.validation.state === 'invalid') return invalidSubmission(client, row);
 
       const passed = await client.query<{ id: string }>(
         `update captcha_challenges

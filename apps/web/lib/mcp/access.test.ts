@@ -1,20 +1,10 @@
+import { grantFor, principal as readPrincipal } from './queryTestFixtures';
 import { describe, expect, it, vi } from 'vitest';
 import { createWebDelegatedAccess, withAuthorizedRead } from './access';
-import type { ConnectionGrant, DelegatedPrincipal } from '@drasil/application';
-const principal: DelegatedPrincipal = {
-  userId: 'user',
-  clientId: 'client',
-  connectionId: 'connection',
-  grantVersion: 1,
-  scopes: ['drasil:read'],
-};
-const grant: ConnectionGrant = {
-  ...principal,
-  version: 1,
-  selection: { mode: 'all_eligible' },
-  createdAt: new Date(),
-  revokedAt: null,
-};
+const principal = { ...readPrincipal, userId: 'user' };
+
+const grant = grantFor(principal);
+
 it('never queries resources after a Discord refresh failure or role removal', async () => {
   const loadFresh = vi.fn().mockRejectedValueOnce(new Error('unavailable')).mockResolvedValue({
     userId: 'user',
@@ -115,8 +105,8 @@ it('expires discovery hints after 60 seconds and always refreshes the persisted 
   });
 });
 
-it('passes the authorized guild and reporter binding to a resource query', async () => {
-  const access = createWebDelegatedAccess({
+function memberAccess(permissions: string) {
+  return createWebDelegatedAccess({
     store: { findConnection: async () => grant },
     authority: {
       loadFresh: async (guildId) => ({
@@ -124,7 +114,7 @@ it('passes the authorized guild and reporter binding to a resource query', async
         guildId,
         present: true,
         owner: false,
-        permissions: '4',
+        permissions,
         roleIds: [],
       }),
     },
@@ -134,6 +124,10 @@ it('passes the authorized guild and reporter binding to a resource query', async
       listActive: async () => ({ guildIds: [], nextCursor: null }),
     },
   });
+}
+
+it('passes the authorized guild and reporter binding to a resource query', async () => {
+  const access = memberAccess('4');
   const result = await withAuthorizedRead(
     access,
     principal,
@@ -144,24 +138,7 @@ it('passes the authorized guild and reporter binding to a resource query', async
 });
 
 it('binds member projections to an authorized workflow and prevents unauthorized variants reaching queries', async () => {
-  const access = createWebDelegatedAccess({
-    store: { findConnection: async () => grant },
-    authority: {
-      loadFresh: async (guildId) => ({
-        userId: principal.userId,
-        guildId,
-        present: true,
-        owner: false,
-        permissions: '32',
-        roleIds: [],
-      }),
-    },
-    staffRoles: { loadRoleIds: async () => [] },
-    guilds: {
-      isActive: async () => true,
-      listActive: async () => ({ guildIds: [], nextCursor: null }),
-    },
-  });
+  const access = memberAccess('32');
   const read = vi.fn(async (binding) => binding);
   const denied = {
     kind: 'member_context' as const,

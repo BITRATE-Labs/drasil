@@ -282,6 +282,20 @@ class ProtocolReview {
     return this.save(draft);
   }
 
+  private verifiedDraft(row: ProposalRow): ProtocolDraft {
+    const draft = protocolDraftSchema.parse(row.draft);
+    if (
+      row.expected_revision !== this.current.revision ||
+      draft.expectedRevision !== this.current.revision ||
+      draft.guildId !== this.scope.guildId ||
+      (!row.as_admin && draft.authorId !== row.reviewer_id) ||
+      row.review_digest !== this.digest(draft)
+    )
+      changed();
+
+    return draft;
+  }
+
   private async load(
     id: string,
     stage: 'draft' | 'suggestion' | 'rehearsal'
@@ -305,15 +319,9 @@ class ProtocolReview {
         : row.reviewer_id !== this.actor.userId || row.as_admin !== this.admin
     )
       denied();
-    const draft = protocolDraftSchema.parse(row.draft);
-    if (
-      row.expected_revision !== this.current.revision ||
-      draft.expectedRevision !== this.current.revision ||
-      draft.guildId !== this.scope.guildId ||
-      (!row.as_admin && draft.authorId !== row.reviewer_id) ||
-      row.review_digest !== this.digest(draft)
-    )
-      changed();
+
+    const draft = this.verifiedDraft(row);
+
     if ((stage === 'draft') !== (row.rehearsal === null)) changed();
     return { row, draft };
   }

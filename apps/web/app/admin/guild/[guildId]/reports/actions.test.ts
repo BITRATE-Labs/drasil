@@ -87,35 +87,32 @@ beforeEach(() => {
   m.queue.mockResolvedValue({ rows: [{ id: 'request-1', status: 'queued' }] });
 });
 describe('confirmed report ban', () => {
+  function submitReportBan(data = form()) {
+    return submitWorkspaceReportAction(
+      { guildId: 'guild-1', reportId: 'report-1', action: 'ban_user' },
+      data
+    );
+  }
+
   it('rejects an authorized actor switch before report ban submission', async () => {
     const data = form();
     m.session.mockResolvedValue({ userId: 'admin-2' });
-    expect(
-      await submitWorkspaceReportAction(
-        { guildId: 'guild-1', reportId: 'report-1', action: 'ban_user' },
-        data
-      )
-    ).toMatchObject({ kind: 'failed', message: expect.stringContaining('Review') });
+    expect(await submitReportBan(data)).toMatchObject({
+      kind: 'failed',
+      message: expect.stringContaining('Review'),
+    });
     expect(m.queue).not.toHaveBeenCalled();
   });
   it('rejects a forged decision even when the report and session remain eligible', async () => {
-    expect(
-      await submitWorkspaceReportAction(
-        { guildId: 'guild-1', reportId: 'report-1', action: 'ban_user' },
-        form({ decisionProof: 'edited' })
-      )
-    ).toMatchObject({ kind: 'failed' });
+    expect(await submitReportBan(form({ decisionProof: 'edited' }))).toMatchObject({
+      kind: 'failed',
+    });
     expect(m.queue).not.toHaveBeenCalled();
   });
   it('reloads the report and queues its server-side target with a receipt', async () => {
     const data = form();
     data.set('targetUserId', 'attacker');
-    expect(
-      await submitWorkspaceReportAction(
-        { guildId: 'guild-1', reportId: 'report-1', action: 'ban_user' },
-        data
-      )
-    ).toMatchObject({
+    expect(await submitReportBan(data)).toMatchObject({
       kind: 'request',
       receipt: { status: 'queued', id: 'request-1' },
     });
@@ -143,12 +140,7 @@ describe('confirmed report ban', () => {
   });
   it.each(['', '   '])('queues an empty optional reason without defaulting %j', async (reason) => {
     m.server.mockResolvedValue({ settings: { moderator_ban_action_requires_reason: false } });
-    expect(
-      await submitWorkspaceReportAction(
-        { guildId: 'guild-1', reportId: 'report-1', action: 'ban_user' },
-        form({ reason })
-      )
-    ).toMatchObject({
+    expect(await submitReportBan(form({ reason }))).toMatchObject({
       kind: 'request',
       receipt: { status: 'queued', id: 'request-1' },
     });
@@ -159,12 +151,7 @@ describe('confirmed report ban', () => {
   it.each([{ confirmAction: '' }, { reason: '' }, { confirmedTargetUserId: 'changed' }])(
     'rejects invalid confirmation %j',
     async (changes) => {
-      expect(
-        await submitWorkspaceReportAction(
-          { guildId: 'guild-1', reportId: 'report-1', action: 'ban_user' },
-          form(changes)
-        )
-      ).toMatchObject({
+      expect(await submitReportBan(form(changes))).toMatchObject({
         kind: 'failed',
       });
       expect(m.queue).not.toHaveBeenCalled();
@@ -176,54 +163,31 @@ describe('confirmed report ban', () => {
     { status: 'submitted', allowedActions: [] },
   ])('rejects a stale or busy report %j', async (detail) => {
     m.detail.mockResolvedValue(detail);
-    expect(
-      await submitWorkspaceReportAction(
-        { guildId: 'guild-1', reportId: 'report-1', action: 'ban_user' },
-        form()
-      )
-    ).toMatchObject({
+    expect(await submitReportBan()).toMatchObject({
       kind: 'failed',
     });
     expect(m.queue).not.toHaveBeenCalled();
   });
   it('returns to the same report after authentication', async () => {
     m.session.mockResolvedValue(null);
-    await expect(
-      submitWorkspaceReportAction(
-        { guildId: 'guild-1', reportId: 'report-1', action: 'ban_user' },
-        form()
-      )
-    ).rejects.toThrow('/api/auth/discord?returnTo=%2Fadmin%2Fguild%2Fguild-1%2Freports%2Freport-1');
+    await expect(submitReportBan()).rejects.toThrow(
+      '/api/auth/discord?returnTo=%2Fadmin%2Fguild%2Fguild-1%2Freports%2Freport-1'
+    );
   });
   it('requires Ban Members independently of guild management', async () => {
     m.guild.mockResolvedValue({ id: 'guild-1', owner: false, permissions: '32' });
-    expect(
-      await submitWorkspaceReportAction(
-        { guildId: 'guild-1', reportId: 'report-1', action: 'ban_user' },
-        form()
-      )
-    ).toMatchObject({
+    expect(await submitReportBan()).toMatchObject({
       kind: 'failed',
     });
     expect(m.queue).not.toHaveBeenCalled();
   });
   it('allows recovery after queue failure', async () => {
     m.queue.mockRejectedValueOnce(new Error('Queue unavailable'));
-    expect(
-      await submitWorkspaceReportAction(
-        { guildId: 'guild-1', reportId: 'report-1', action: 'ban_user' },
-        form()
-      )
-    ).toMatchObject({
+    expect(await submitReportBan()).toMatchObject({
       kind: 'failed',
       message: 'Queue unavailable',
     });
-    expect(
-      await submitWorkspaceReportAction(
-        { guildId: 'guild-1', reportId: 'report-1', action: 'ban_user' },
-        form()
-      )
-    ).toMatchObject({
+    expect(await submitReportBan()).toMatchObject({
       kind: 'request',
       receipt: { status: 'queued' },
     });
@@ -236,10 +200,7 @@ describe('confirmed report ban', () => {
       if (kind === 'bot-permission')
         m.resources.mockResolvedValue({ botMember: { roles: [] }, roles: [] });
       expect(
-        await submitWorkspaceReportAction(
-          { guildId: 'guild-1', reportId: 'report-1', action: 'ban_user' },
-          form(kind === 'long-reason' ? { reason: 'x'.repeat(501) } : {})
-        )
+        await submitReportBan(form(kind === 'long-reason' ? { reason: 'x'.repeat(501) } : {}))
       ).toMatchObject({ kind: 'failed' });
       expect(m.queue).not.toHaveBeenCalled();
     }

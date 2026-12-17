@@ -16,26 +16,42 @@ export const mutationMethods = {
   'apps/web/lib/mcp/tools/approvals.ts': ['createApprovalTools'],
   'apps/web/lib/mcp/endpoint.ts': ['handleMcpRequest'],
   'src/controllers/InteractionHandler.ts': [
-    'handleQueueAcknowledgeButtonInteraction',
-    'handleCurrentCaseReview',
+    'handleButtonInteraction',
+    'handleStringSelectMenuInteraction',
+    'handleModalSubmit',
+  ],
+  'src/controllers/interactions/buttonRouter.ts': ['handleQueueAcknowledgeButtonInteraction'],
+  'src/controllers/interactions/caseReviews.ts': ['handleCurrentCaseReview'],
+  'src/controllers/interactions/captcha.ts': [
     'executeCaptchaAction',
-    'executeConfirmedAdminAction',
+    'handleCaptchaBypassModalSubmit',
+  ],
+  'src/controllers/interactions/confirmedActions.ts': ['executeConfirmedAdminAction'],
+  'src/controllers/interactions/applicationActions.ts': [
     'executeDetectionAction',
     'executeConfirmedCaseAction',
-    'handleRepairActiveCaseButton',
+  ],
+  'src/controllers/interactions/caseActions.ts': [
+    'handleRepairThreadButton',
     'handleSyncAlreadyBannedButton',
     'handleCloseNoActionButton',
     'handleVerifyButton',
-    'handleThreadButton',
     'handleReopenButton',
-    'handleModerationActionConfirmationModalSubmit',
     'handleOpenCaseContextModalSubmit',
+  ],
+  'src/controllers/interactions/moderationForms.ts': [
+    'handleModerationActionConfirmationModalSubmit',
     'handleVerificationBanModalSubmit',
-    'handleAccountQuarantineModalSubmit',
     'handleVerificationKickModalSubmit',
-    'handleObservedButtonInteraction',
     'handleObservedKickModalSubmit',
     'handleObservedBanModalSubmit',
+  ],
+  'src/controllers/interactions/quarantine.ts': ['handleAccountQuarantineModalSubmit'],
+  'src/controllers/interactions/observedActions.ts': [
+    'handleObservedButtonInteraction',
+    'openObservedCase',
+    'dismissObservedDetection',
+    'undoObservedDismissal',
   ],
   'src/controllers/CaseCommandHandler.ts': [
     'handleCaseUserCommand',
@@ -53,8 +69,6 @@ export const mutationMethods = {
   ],
   'src/controllers/CommandHandler.ts': ['handleConfigCommand'],
   'src/controllers/ConfigSubcommandHandler.ts': [
-    'executeSetup',
-    'executeQueueOperation',
     'handleRoleGateConfigCommand',
     'handleRoleQuarantineConfigCommand',
     'handleCaseQueueConfigCommand',
@@ -64,6 +78,32 @@ export const mutationMethods = {
     'handleCaseReviewConfigCommand',
     'handleReportConfigCommand',
     'handleAnalyticsConfigCommand',
+    'handleVerificationConfigCommand',
+    'handleHeuristicConfigCommand',
+  ],
+  'src/controllers/configuration/setup.ts': [
+    'executeSetup',
+    'executeQueueOperation',
+    'updateSettings',
+    'updateHeuristics',
+    'resetHeuristics',
+  ],
+  'src/controllers/configuration/rolePolicy.ts': [
+    'handleRoleGateConfigCommand',
+    'handleRoleQuarantineConfigCommand',
+    'handleManualIntakeConfigCommand',
+  ],
+  'src/controllers/configuration/caseManagement.ts': [
+    'handleCaseQueueConfigCommand',
+    'handleCaseStaffConfigCommand',
+    'handleCaseReviewConfigCommand',
+  ],
+  'src/controllers/configuration/detection.ts': ['handleDetectionConfigCommand'],
+  'src/controllers/configuration/reporting.ts': [
+    'handleReportConfigCommand',
+    'handleAnalyticsConfigCommand',
+  ],
+  'src/controllers/configuration/verification.ts': [
     'handleVerificationConfigCommand',
     'handleHeuristicConfigCommand',
   ],
@@ -78,8 +118,23 @@ export const mutationMethods = {
     'handleReportIntakeReject',
     'handleReportMessageModalSubmit',
     'handleReportUserModalSubmit',
-    'closeReportIntake',
-    'executeReport',
+    'handleReportIntakeAdminAction',
+    'handleReportIntakeReviewModal',
+  ],
+  'src/controllers/reportInteractions/closeout.ts': ['closeReportIntake'],
+  'src/controllers/reportInteractions/responses.ts': ['executeReport'],
+  'src/controllers/reportInteractions/confirmations.ts': [
+    'handleReportIntakeConfirm',
+    'handleReportIntakeReject',
+  ],
+  'src/controllers/reportInteractions/submissions.ts': [
+    'handleReportUserInitiate',
+    'handleReportMessageModalSubmit',
+    'handleReportUserModalSubmit',
+  ],
+  'src/controllers/reportInteractions/adminActions.ts': [
+    'handleReportIntakeAdminAction',
+    'handleReportIntakeReviewModal',
   ],
   'src/controllers/SetupCommandHandler.ts': [
     'handleSetupVerificationCommand',
@@ -104,7 +159,7 @@ export const mutationMethods = {
   ],
 };
 const workflowOwners =
-  /\/(?:UserModerationService|SecurityActionService|ReportSubmissionService|ReportIntakeService|ReportReviewService|ReportInstructionsManager|RoleGateService|AccountQuarantineService|CaptchaChallengeService|CaseMessageCleanupService|MessageCleanupService|CaseThreadClosureSweepService|CaseRoleLockdownService|IntegrityAuditService|SetupWorkflowService|SetupProvisioningService|ConfigService|ModerationQueueService)\.ts$|\/src\/repositories\/[^/]+\.ts$/;
+  /\/(?:UserModerationService|SecurityActionService|ReportSubmissionService|ReportIntakeService|ReportReviewService|ReportInstructionsManager|RoleGateService|AccountQuarantineService|CaptchaChallengeService|CaseMessageCleanupService|MessageCleanupService|CaseThreadClosureSweepService|CaseRoleLockdownService|IntegrityAuditService|SetupWorkflowService|SetupProvisioningService|ConfigService|ModerationQueueService)\.ts$|\/src\/repositories\/(?:[^/]+\/)*[^/]+\.ts$|\/src\/services\/(?:securityActions|userModeration|moderationQueue|reportIntake)\/[^/]+\.ts$/;
 const readMethods = /^(?:get|find|list|count|build|format|is|has|can|parse|load)/;
 const presentationMethods = new Set(['sendReportConfirmation', 'sendReportInstructions']);
 const normalize = (value) => value.split(path.sep).join('/');
@@ -167,6 +222,32 @@ function isActionUi(file) {
     /^apps\/web\/(?:lib\/mcp\/(?:server|tools\/[^/]+)\.ts|app\/api\/mcp\/route\.ts)$/.test(file)
   );
 }
+function isForbiddenMutation(owner, name) {
+  // Persisting a typed command is a transport boundary, not enforcement.
+  const enqueue = owner.endsWith('/ModerationActionRequestRepository.ts') && name === 'enqueue';
+  const preview =
+    (owner.endsWith('/RoleGateService.ts') && name === 'previewResolution') ||
+    (owner.endsWith('/ReportInstructionsManager.ts') && name === 'readRepostBinding');
+  return (
+    !enqueue &&
+    !preview &&
+    workflowOwners.test(owner) &&
+    !readMethods.test(name) &&
+    !presentationMethods.has(name)
+  );
+}
+// Configuration commands are callbacks passed to a shared error-handling factory.
+function mutationBody(node) {
+  if (ts.isVariableDeclaration(node)) {
+    const init = node.initializer;
+    if (
+      init &&
+      (ts.isCallExpression(init) || ts.isArrowFunction(init) || ts.isFunctionExpression(init))
+    )
+      return init;
+  }
+  return node.body;
+}
 function inspectDependencies(root, errors) {
   const names = [
     'src/controllers',
@@ -215,27 +296,22 @@ function inspectDependencies(root, errors) {
     errors.push(
       `${file}:${node.getSourceFile().getLineAndCharacterOfPosition(node.getStart()).line + 1}: ${message}`
     );
-  for (const file of program.getSourceFiles()) {
-    const relative = normalize(path.relative(root, file.fileName));
-    if (relative.startsWith('..') || file.isDeclarationFile || relative.includes('node_modules/'))
-      continue;
-    if (isActionUi(relative)) {
-      for (const statement of file.statements) {
-        if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) continue;
-        if (statement.isTypeOnly || statement.importClause?.isTypeOnly) continue;
-        const specifier = statement.moduleSpecifier?.text ?? '';
-        const direct =
-          /(?:^|\/)(?:services|workflows)\//.test(specifier) ||
-          /(?:[Ww]orkflow|[Rr]eportReviewService)$/.test(specifier);
-        let owned = direct;
-        walk(statement, (node) => {
-          if (ts.isIdentifier(node) && ownsWorkflow(resolvedSymbol(node))) owned = true;
-        });
-        if (owned) report(relative, statement, 'forbidden direct workflow import in action UI');
-      }
+  function inspectActionImports(file, relative) {
+    for (const statement of file.statements) {
+      if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) continue;
+      if (statement.isTypeOnly || statement.importClause?.isTypeOnly) continue;
+      const specifier = statement.moduleSpecifier?.text ?? '';
+      const direct =
+        /(?:^|\/)(?:services|workflows)\//.test(specifier) ||
+        /(?:[Ww]orkflow|[Rr]eportReviewService)$/.test(specifier);
+      let owned = direct;
+      walk(statement, (node) => {
+        if (ts.isIdentifier(node) && ownsWorkflow(resolvedSymbol(node))) owned = true;
+      });
+      if (owned) report(relative, statement, 'forbidden direct workflow import in action UI');
     }
-    const methods = mutationMethods[relative];
-    if (!methods) continue;
+  }
+  function inspectMutations(file, relative, methods) {
     const visited = new Set();
     function inspect(body) {
       if (visited.has(body)) return;
@@ -250,35 +326,22 @@ function inspectDependencies(root, errors) {
         for (const declaration of origins) {
           const owner = normalize(declaration.getSourceFile().fileName);
           const name = declaration.name?.getText() ?? target.getText();
-          // Persisting a typed command is a transport boundary, not enforcement.
-          const enqueue =
-            owner.endsWith('/ModerationActionRequestRepository.ts') && name === 'enqueue';
-          const preview =
-            (owner.endsWith('/RoleGateService.ts') && name === 'previewResolution') ||
-            (owner.endsWith('/ReportInstructionsManager.ts') && name === 'readRepostBinding');
-          if (
-            !enqueue &&
-            !preview &&
-            workflowOwners.test(owner) &&
-            !readMethods.test(name) &&
-            !presentationMethods.has(name)
-          )
+          if (isForbiddenMutation(owner, name))
             report(relative, node, `forbidden direct workflow call ${name}`);
-          if (declaration.getSourceFile() === file && declaration.body) inspect(declaration.body);
-          if (
-            ts.isVariableDeclaration(declaration) &&
-            declaration.initializer &&
-            declaration.getSourceFile() === file
-          )
-            inspect(declaration.initializer);
+          if (declaration.getSourceFile() !== file) continue;
+          const local = ts.isVariableDeclaration(declaration)
+            ? declaration.initializer
+            : declaration.body;
+          if (local) inspect(local);
         }
       });
     }
     const found = new Set();
     walk(file, (node) => {
-      if (node.body && node.name && methods.includes(node.name.getText())) {
+      const body = mutationBody(node);
+      if (body && node.name && methods.includes(node.name.getText())) {
         found.add(node.name.getText());
-        inspect(node.body);
+        inspect(body);
       }
     });
     if (fs.existsSync(path.join(root, 'package.json'))) {
@@ -286,6 +349,14 @@ function inspectDependencies(root, errors) {
         if (!found.has(method))
           errors.push(`${relative}: inventoried mutation ${method} is missing`);
     }
+  }
+  for (const file of program.getSourceFiles()) {
+    const relative = normalize(path.relative(root, file.fileName));
+    if (relative.startsWith('..') || file.isDeclarationFile || relative.includes('node_modules/'))
+      continue;
+    if (isActionUi(relative)) inspectActionImports(file, relative);
+    const methods = mutationMethods[relative];
+    if (methods) inspectMutations(file, relative, methods);
   }
   // Follow core's runtime import/export graph, including aliases/re-exports.
   const visited = new Set();
@@ -326,15 +397,8 @@ function inspectDependencies(root, errors) {
   }
   core(path.join(root, 'packages/application/src/index.ts'));
 }
-export function checkActionBoundary(root) {
-  const errors = [];
-  const schema = fs.readFileSync(path.join(root, 'prisma/schema.prisma'), 'utf8');
-  const body = schema.match(/enum moderation_action_request_type\s*\{([^}]+)\}/)?.[1];
-  if (!body) throw new Error('Missing moderation_action_request_type enum');
-  const kinds = body
-    .split('\n')
-    .map((line) => line.replace(/\/\/.*$/, '').trim())
-    .filter(Boolean);
+
+function checkQueuedKinds(root, kinds, errors) {
   const codecs = registryKeys(
     root,
     'packages/application/src/requests/commands.ts',
@@ -347,6 +411,9 @@ export function checkActionBoundary(root) {
   }
   for (const kind of new Set([...codecs, ...handlers]))
     if (!kinds.includes(kind)) errors.push(`${kind}: registry kind is absent from schema enum`);
+}
+
+function checkCallerInventory(root, kinds, errors) {
   const inventory = fs.readFileSync(
     path.join(root, 'docs/dev/action-boundary-inventory.md'),
     'utf8'
@@ -361,6 +428,10 @@ export function checkActionBoundary(root) {
       errors.push('Caller checklist contains an unmigrated row');
   for (const kind of kinds)
     if (!inventory.includes('`' + kind + '`')) errors.push(`${kind}: missing caller checklist row`);
+  checkSetupFieldCoverage(root, inventory, errors);
+}
+
+function checkSetupFieldCoverage(root, inventory, errors) {
   const settingsPath = 'packages/application/src/setup/settings.ts';
   if (fs.existsSync(path.join(root, settingsPath))) {
     walk(source(root, settingsPath), (node) => {
@@ -383,9 +454,23 @@ export function checkActionBoundary(root) {
       });
     });
   }
+}
+
+export function checkActionBoundary(root) {
+  const errors = [];
+  const schema = fs.readFileSync(path.join(root, 'prisma/schema.prisma'), 'utf8');
+  const body = schema.match(/enum moderation_action_request_type\s*\{([^}]+)\}/)?.[1];
+  if (!body) throw new Error('Missing moderation_action_request_type enum');
+  const kinds = body
+    .split('\n')
+    .map((line) => line.replace(/\/\/.*$/, '').trim())
+    .filter(Boolean);
+  checkQueuedKinds(root, kinds, errors);
+  checkCallerInventory(root, kinds, errors);
   inspectDependencies(root, errors);
   return { errors, kinds: kinds.length };
 }
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const result = checkActionBoundary(path.resolve(process.argv[2] ?? '.'));

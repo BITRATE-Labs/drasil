@@ -162,17 +162,19 @@ it.each(['channel', 'thread'] as const)(
   }
 );
 
+function channelWithExemptMemberAllow(): ReturnType<typeof channel> {
+  return channel({
+    overwrites: [
+      { id: 'case', type: 'role', allow: '0', deny: '1024' },
+      { id: 'member', type: 'role', allow: '1024', deny: '0' },
+    ],
+  });
+}
+
 it('repairs a winning ordinary exemption with unchecked future policy, not redundant default denies', () => {
   const input = facts({
     exemptRoleIds: ['member'],
-    channels: [
-      channel({
-        overwrites: [
-          { id: 'case', type: 'role', allow: '0', deny: '1024' },
-          { id: 'member', type: 'role', allow: '1024', deny: '0' },
-        ],
-      }),
-    ],
+    channels: [channelWithExemptMemberAllow()],
   });
   const fixes = proposeRestrictionFixes(input, assessRestrictionFacts(input));
   const policy = fixes.find((f) => f.effects.some((e) => e.kind === 'update_quarantine_policy'));
@@ -227,14 +229,7 @@ it.each([
 it('groups exemption policy with separately disclosed safe current removals and fixes the winning allow', () => {
   const input = facts({
     exemptRoleIds: ['member'],
-    channels: [
-      channel({
-        overwrites: [
-          { id: 'case', type: 'role', allow: '0', deny: '1024' },
-          { id: 'member', type: 'role', allow: '1024', deny: '0' },
-        ],
-      }),
-    ],
+    channels: [channelWithExemptMemberAllow()],
     cases: [caseFact({ roleIds: ['case', 'member'] })],
   });
   const fix = proposeRestrictionFixes(input, assessRestrictionFacts(input)).find(
@@ -260,14 +255,7 @@ it.each(['staff', 'managed', 'intake', 'policy'])(
         ...facts().roles.filter((r) => r.id !== 'member'),
         role({ permissions: kind === 'staff' ? '8' : '0', managed: kind === 'managed' }),
       ],
-      channels: [
-        channel({
-          overwrites: [
-            { id: 'case', type: 'role', allow: '0', deny: '1024' },
-            { id: 'member', type: 'role', allow: '1024', deny: '0' },
-          ],
-        }),
-      ],
+      channels: [channelWithExemptMemberAllow()],
     });
     const fixes = proposeRestrictionFixes(input, assessRestrictionFacts(input));
     expect(fixes.flatMap((f) => f.effects).some((e) => e.kind === 'update_quarantine_policy')).toBe(

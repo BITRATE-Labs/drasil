@@ -25,6 +25,7 @@ import {
   reportIntakeStatusLabel,
   moderationInboxItemSchema,
   type ModerationInboxItem,
+  type ReportAttentionRecord,
   type ModerationInboxAction,
   type ReportDetail,
   type MemberProfileDetection,
@@ -45,10 +46,18 @@ import { createModerationAttentionDataAdapter } from './moderationAttentionDataA
 import {
   caseSummaryToInboxItem,
   reportQueueItemToInboxItem,
-  parseModerationQueueRow,
-  type ModerationQueueRow,
+  automaticResponseStatus,
 } from './moderationInboxDataAdapter';
-import { directReportSql, bulkIntakeSql, detectionParticipantSql } from './detectionParticipant';
+
+import {
+  readCaseLinks,
+  caseOpening,
+  caseProtocolSource,
+  recoveryItems,
+  matchingCleanup,
+  linkedCaseReport,
+} from './moderationCaseLinks';
+
 import { getPostgresPool } from './setupDataAdapter';
 import {
   caseWorkspaceDataSchema,
@@ -60,9 +69,6 @@ import {
 } from './moderationWorkspaceTypes';
 
 /** Request-scoped authenticated actor facts. The factory rejects reads outside this guild. */
-function participant(id?: string | null, name?: string | null) {
-  return id && /^\d{17,20}$/.test(id) ? { id, name: name?.trim() || null } : null;
-}
 
 export type ModerationWorkspaceReadActor = AuthorityFacts;
 export interface ModerationWorkspaceDataAdapter {
@@ -119,8 +125,8 @@ export function createModerationWorkspaceDataAdapter(
     const canQueueCaseActions = cases.canQueueCaseActions();
     const canOpenReportCases =
       moderate && createReportQueueDataAdapter().canOpenSubmittedReportCase();
-    const allowedActions = item.allowedActions.filter((action) => {
-      if (readActions.has(action)) return true;
+
+    function allowsRemoval(action: ModerationInboxAction) {
       if (action === 'kick_user')
         return (
           canQueueCaseActions &&
@@ -129,12 +135,22 @@ export function createModerationWorkspaceDataAdapter(
             ? rawSettings.observed_action_kick_enabled
             : current.moderatorKickActionEnabled)
         );
-      if (action === 'ban_user' || action === 'ban_by_id' || action === 'sync_existing_ban')
-        return (
-          canQueueCaseActions &&
-          hasAuthority(actor, BAN_MEMBERS) &&
-          (action === 'sync_existing_ban' || current.moderatorBanActionEnabled)
-        );
+      return (
+        canQueueCaseActions &&
+        hasAuthority(actor, BAN_MEMBERS) &&
+        (action === 'sync_existing_ban' || current.moderatorBanActionEnabled)
+      );
+    }
+    const allowedActions = item.allowedActions.filter((action) => {
+      if (readActions.has(action)) return true;
+      if (
+        action === 'kick_user' ||
+        action === 'ban_user' ||
+        action === 'ban_by_id' ||
+        action === 'sync_existing_ban'
+      )
+        return allowsRemoval(action);
+
       if (action === 'open_case') return canOpenReportCases;
       if (
         item.kind === 'submitted_report' &&
@@ -196,54 +212,11 @@ export function createModerationWorkspaceDataAdapter(
     return filterSelectedRequests(loaded, input);
   }
 
-  async function getCaseWorkspaceData({
-    guildId,
-    caseId,
-  }: {
-    guildId: string;
-    caseId: string;
-  }): Promise<CaseWorkspaceData | null> {
-    if (!inScope(guildId)) return null;
+  async function loadCaseContext(guildId: string, caseId: string) {
     const [initialDetail, linkage] = await Promise.all([
       cases.getCaseDetail(guildId, caseId),
-      getPostgresPool().query<{
-        report_id: string | null;
-        detection_id: string | null;
-        detection_type: string;
-        advertising_review: boolean | null;
-        is_opening: boolean;
-        bulk_intake: boolean | null;
-        source_actor: string | null;
-        source_name: string | null;
-        moderator_id: string | null;
-        moderator_name: string | null;
-        opening_reason: string | null;
-      }>(
-        `select de.metadata->>'reportIntakeId' as report_id, de.id::text as detection_id,
-                de.id = ve.detection_event_id as is_opening,
-                ${bulkIntakeSql} as bulk_intake,
-                actor.discord_id as source_actor, source_user.username as source_name,
-                action.admin_id as moderator_id, moderator.username as moderator_name,
-                case when de.detection_type in ('admin_case','role_intake') or ${directReportSql}
-                  then de.metadata->>'reason' end as opening_reason,
-                de.detection_type, de.metadata->'advertising_review_only' = 'true'::jsonb as advertising_review
-         from verification_events ve join detection_events de on de.server_id = ve.server_id and de.user_id = ve.user_id
-           and (de.id = ve.detection_event_id or de.latest_verification_event_id = ve.id)
-         left join lateral (
-           select ${detectionParticipantSql} as discord_id
-         ) actor on true
-         left join users source_user on source_user.discord_id = actor.discord_id
-         left join lateral (
-           select a.admin_id from admin_actions a
-           where a.server_id=ve.server_id and a.user_id=ve.user_id
-             and a.verification_event_id=ve.id and a.detection_event_id=ve.detection_event_id
-             and a.action_type='open_case'
-           order by a.action_at asc nulls last, a.id asc limit 1
-         ) action on de.id = ve.detection_event_id
-         left join users moderator on moderator.discord_id = action.admin_id
-         where ve.server_id = $1 and ve.id::text = $2 order by (de.id = ve.detection_event_id) desc, de.detected_at desc nulls last`,
-        [guildId, caseId]
-      ),
+
+      readCaseLinks(guildId, caseId),
     ]);
     if (!initialDetail || initialDetail.guildId !== guildId || initialDetail.id !== caseId)
       return null;
@@ -267,106 +240,48 @@ export function createModerationWorkspaceDataAdapter(
       detail.userId !== initialDetail.userId
     )
       return null;
+
+    return { detail, matchingRequests, linked, linkage };
+  }
+
+  async function getCaseWorkspaceData({
+    guildId,
+    caseId,
+  }: {
+    guildId: string;
+    caseId: string;
+  }): Promise<CaseWorkspaceData | null> {
+    if (!inScope(guildId)) return null;
+
+    const context = await loadCaseContext(guildId, caseId);
+    if (!context) return null;
+    const { detail, matchingRequests, linked, linkage } = context;
+
     const effectivePolicy = await policy(caseSummaryToInboxItem(detail), detail.caseRevision);
-    const attention =
-      detail.caseKind === 'compromised_account'
-        ? await getPostgresPool().query<ModerationQueueRow>(
-            `select mqi.*, ve.case_kind, ve.status as case_status, u.username as user_username, u.metadata as user_metadata
-       from moderation_queue_items mqi
-       join verification_events ve on ve.id=mqi.verification_event_id and ve.server_id=mqi.server_id and ve.user_id=mqi.user_id
-       left join users u on u.discord_id=mqi.user_id
-       where mqi.server_id=$1 and mqi.verification_event_id::text=$2 and mqi.user_id=$3
-         and mqi.item_type in ('support_thread_attention', 'quarantine_breach_attention')
-       order by mqi.updated_at desc nulls last`,
-            [guildId, caseId, detail.userId]
-          )
-        : { rows: [] };
-    const recoveryAttention = attention.rows
-      .filter(
-        (row) =>
-          row.server_id === guildId &&
-          row.verification_event_id === caseId &&
-          row.user_id === detail.userId
-      )
-      .flatMap((row) => {
-        const item = parseModerationQueueRow(row);
-        return item?.kind === 'support_attention' ? [item] : [];
-      });
+
+    const recoveryAttention = await recoveryItems(guildId, caseId, detail);
+
     const [report, member, workspace] = await Promise.all([
       linked?.report_id ? reports.getReportDetail(guildId, linked.report_id) : null,
       createMemberProfileDataAdapter().getMemberProfile(guildId, detail.userId),
       effectivePolicy.canManageCleanup ? cleanup.getCaseWorkspace(guildId, caseId) : null,
     ]);
-    const matchingWorkspace =
-      workspace &&
-      workspace.guildId === guildId &&
-      workspace.verificationEventId === caseId &&
-      workspace.targetUserId === detail.userId
-        ? workspace
-        : null;
-    const jobs = matchingWorkspace
-      ? await Promise.all(
-          matchingWorkspace.latestJobs
-            .filter(
-              (job) =>
-                job.guildId === guildId &&
-                job.verificationEventId === caseId &&
-                job.targetUserId === detail.userId
-            )
-            .map((job) => cleanup.getJobDetail(guildId, caseId, job.id))
-        )
-      : [];
-    const matchingReport =
-      report &&
-      report.guildId === guildId &&
-      report.id === linked?.report_id &&
-      report.targetUserId === detail.userId &&
-      report.latestCaseId === caseId
-        ? report
-        : null;
+
+    const cleanupData = await matchingCleanup(cleanup, workspace, guildId, caseId, detail.userId);
+    const matchingReport = linkedCaseReport(
+      report,
+      linked?.report_id,
+      guildId,
+      caseId,
+      detail.userId
+    );
+
     const configured = await settings();
-    // Member-wide detection history can include unrelated cases. Only use a directly linked event.
-    const opening = linkage.rows.find((row) => row.is_opening && row.detection_id);
-    const openingReport =
-      opening?.detection_type === 'user_report' && opening.report_id === matchingReport?.id
-        ? matchingReport
-        : null;
-    const sourceActor = participant(opening?.source_actor, opening?.source_name);
-    const fromModerator = opening?.detection_type === 'admin_case' || opening?.bulk_intake;
-    const fromRole = opening?.detection_type === 'role_intake' && !fromModerator;
-    const fromReport = opening?.detection_type === 'user_report';
+
     return caseWorkspaceDataSchema.parse({
-      opening: opening
-        ? {
-            detectionId: opening.detection_id,
-            detectionType: opening.detection_type,
-            source: fromModerator
-              ? 'moderator'
-              : fromRole
-                ? 'role'
-                : fromReport
-                  ? 'report'
-                  : 'automatic',
-            openedBy: fromModerator
-              ? sourceActor
-              : participant(opening.moderator_id, opening.moderator_name),
-            assignedBy: fromRole ? sourceActor : null,
-            reportedBy: fromReport
-              ? openingReport
-                ? participant(openingReport.reporterId, openingReport.reporterDisplayName)
-                : sourceActor
-              : null,
-            reason: opening.opening_reason?.trim() || null,
-          }
-        : undefined,
-      protocolSource:
-        linked?.detection_type === 'user_report' || linked?.report_id
-          ? 'report'
-          : linked?.detection_type === 'honeypot_role'
-            ? 'trap'
-            : linked?.advertising_review
-              ? 'advertising'
-              : undefined,
+      opening: caseOpening(linkage.rows, matchingReport),
+      protocolSource: caseProtocolSource(linked),
+
       securityCheckConfiguration: configured
         ? {
             method: getEffectiveCaptchaMethod(configured),
@@ -388,20 +303,59 @@ export function createModerationWorkspaceDataAdapter(
           ? member.membership
           : null,
       requests: matchingRequests,
-      cleanup: matchingWorkspace
-        ? {
-            workspace: matchingWorkspace,
-            jobs: jobs.filter(
-              (job) =>
-                job &&
-                job.guildId === guildId &&
-                job.verificationEventId === caseId &&
-                job.targetUserId === detail.userId
-            ),
-          }
-        : null,
+
+      cleanup: cleanupData,
     });
   }
+
+  function earlyReportSubject(intake: ReportAttentionRecord) {
+    return {
+      userId: intake.targetUserId,
+      displayLabel:
+        intake.targetDisplayName ??
+        (intake.targetUserId ? `Target ${intake.targetUserId}` : 'Target not confirmed'),
+      secondaryLabel: `Reporter ${intake.reporterDisplayName ?? intake.reporterId}`,
+      avatarUrl: intake.targetAvatarUrl ?? null,
+    };
+  }
+  function earlyReportStatus(intake: ReportAttentionRecord, needsAttention: boolean) {
+    if (intake.statusLabel != null) return intake.statusLabel;
+    if (intake.identityReview || intake.status === 'needs_admin_confirmation' || !needsAttention)
+      return reportIntakeStatusLabel(intake.status);
+    return 'needs attention';
+  }
+  function earlyReportItem(
+    intake: ReportAttentionRecord,
+    attention: Extract<WorkspaceItemDetail, { kind: 'report_attention' }> | null,
+    guildId: string,
+    reportId: string
+  ) {
+    return moderationInboxItemSchema.parse({
+      id: `report:${intake.id}`,
+      guildId: intake.guildId,
+      kind: 'report_attention',
+      sourceId: intake.id,
+      queueItemId: attention?.item.queueItemId ?? null,
+      sourceMetadata: attention?.item.sourceMetadata,
+      subject: earlyReportSubject(intake),
+      title: 'Report',
+      summary: intake.summary,
+      summarySource: intake.summarySource,
+      statusLabel: earlyReportStatus(intake, !!attention),
+      signalLabel: null,
+      createdAt: intake.createdAt,
+      updatedAt: intake.updatedAt,
+      stale: attention?.item.stale ?? false,
+      staleHours: attention?.item.staleHours ?? 0,
+      detailHref: `/admin/guild/${encodeURIComponent(guildId)}/reports/${encodeURIComponent(reportId)}`,
+      links: intake.reportThreadUrl
+        ? [{ label: 'Report thread', url: intake.reportThreadUrl }]
+        : [],
+      allowedActions:
+        attention?.item.allowedActions ?? (intake.reportThreadUrl ? ['open_discord'] : []),
+    });
+  }
+
   async function getEarlyReportDetail(
     guildId: string,
     reportId: string
@@ -417,43 +371,9 @@ export function createModerationWorkspaceDataAdapter(
       : null;
     const attention =
       selected?.kind === 'report_attention' && selected.intake.id === reportId ? selected : null;
-    const item = moderationInboxItemSchema.parse({
-      id: `report:${intake.id}`,
-      guildId: intake.guildId,
-      kind: 'report_attention',
-      sourceId: intake.id,
-      queueItemId: attention?.item.queueItemId ?? null,
-      sourceMetadata: attention?.item.sourceMetadata,
-      subject: {
-        userId: intake.targetUserId,
-        displayLabel:
-          intake.targetDisplayName ??
-          (intake.targetUserId ? `Target ${intake.targetUserId}` : 'Target not confirmed'),
-        secondaryLabel: `Reporter ${intake.reporterDisplayName ?? intake.reporterId}`,
-        avatarUrl: intake.targetAvatarUrl ?? null,
-      },
-      title: 'Report',
-      summary: intake.summary,
-      summarySource: intake.summarySource,
-      statusLabel:
-        intake.statusLabel ??
-        (intake.identityReview || intake.status === 'needs_admin_confirmation'
-          ? reportIntakeStatusLabel(intake.status)
-          : attention
-            ? 'needs attention'
-            : reportIntakeStatusLabel(intake.status)),
-      signalLabel: null,
-      createdAt: intake.createdAt,
-      updatedAt: intake.updatedAt,
-      stale: attention?.item.stale ?? false,
-      staleHours: attention?.item.staleHours ?? 0,
-      detailHref: `/admin/guild/${encodeURIComponent(guildId)}/reports/${encodeURIComponent(reportId)}`,
-      links: intake.reportThreadUrl
-        ? [{ label: 'Report thread', url: intake.reportThreadUrl }]
-        : [],
-      allowedActions:
-        attention?.item.allowedActions ?? (intake.reportThreadUrl ? ['open_discord'] : []),
-    });
+
+    const item = earlyReportItem(intake, attention, guildId, reportId);
+
     const effectivePolicy = await policy(item);
     return workspaceItemDetailSchema.parse({
       kind: 'report_attention',
@@ -517,6 +437,46 @@ export function createModerationWorkspaceDataAdapter(
       reportId: matchingReportId,
     };
   }
+
+  async function includeAutomaticResponse(
+    guildId: string,
+    id: string,
+    item: ModerationInboxItem,
+    detection: MemberProfileDetection,
+    projected: NonNullable<ReturnType<typeof readAutomaticModerationResponse>>
+  ) {
+    const queue = await getPostgresPool().query<{ id: string; metadata: unknown }>(
+      `select id, metadata from moderation_queue_items where server_id = $1 and detection_event_id = $2 and item_type = 'observed_alert_mirror' limit 1`,
+      [guildId, id]
+    );
+    if (detection.latestCaseId)
+      item.links.push({
+        label: 'Linked case',
+        url: `/admin/guild/${guildId}/cases/${detection.latestCaseId}`,
+      });
+    item.title = 'Automatic response needs review';
+    item.summary = formatAutomaticModerationResponse(projected);
+    item.statusLabel = automaticResponseStatus(projected);
+    item.queueItemId = queue.rows[0]?.id ?? null;
+    item.allowedActions = [
+      'view_history',
+      ...(projected.attention !== 'resolved' && projected.caseId === null
+        ? projected.action === 'kick'
+          ? ['dismiss_no_action' as const]
+          : ([
+              'open_case',
+              'dismiss_no_action',
+              'mark_false_positive',
+              'kick_user',
+              'ban_user',
+            ] as const)
+        : []),
+      ...(projected.attention === 'required' && projected.caseId === null && item.queueItemId
+        ? ['acknowledge' as const]
+        : []),
+    ];
+  }
+
   async function getObservedDetail(
     guildId: string,
     id: string
@@ -549,44 +509,9 @@ export function createModerationWorkspaceDataAdapter(
       actorId: metadata.automatic_response_resolved_by,
       closedAt: metadata.automatic_response_resolved_at,
     });
-    if (response) {
-      const queue = await getPostgresPool().query<{ id: string; metadata: unknown }>(
-        `select id, metadata from moderation_queue_items where server_id = $1 and detection_event_id = $2 and item_type = 'observed_alert_mirror' limit 1`,
-        [guildId, id]
-      );
-      const projected = response;
-      if (detection.latestCaseId)
-        item.links.push({
-          label: 'Linked case',
-          url: `/admin/guild/${guildId}/cases/${detection.latestCaseId}`,
-        });
-      item.title = 'Automatic response needs review';
-      item.summary = formatAutomaticModerationResponse(projected);
-      item.statusLabel =
-        projected.attention === 'acknowledged'
-          ? 'Acknowledged, response incomplete'
-          : projected.attention === 'resolved'
-            ? 'Response resolved'
-            : 'Response needs review';
-      item.queueItemId = queue.rows[0]?.id ?? null;
-      item.allowedActions = [
-        'view_history',
-        ...(projected.attention !== 'resolved' && projected.caseId === null
-          ? projected.action === 'kick'
-            ? ['dismiss_no_action' as const]
-            : ([
-                'open_case',
-                'dismiss_no_action',
-                'mark_false_positive',
-                'kick_user',
-                'ban_user',
-              ] as const)
-          : []),
-        ...(projected.attention === 'required' && projected.caseId === null && item.queueItemId
-          ? ['acknowledge' as const]
-          : []),
-      ];
-    }
+
+    if (response) await includeAutomaticResponse(guildId, id, item, detection, response);
+
     const effectivePolicy = await policy(item);
     return workspaceItemDetailSchema.parse({
       kind: 'observed_alert',
@@ -622,6 +547,10 @@ export function createModerationWorkspaceDataAdapter(
     if (kind === 'report') return getSubmittedReportDetail(guildId, id);
     if (kind === 'detection') return getObservedDetail(guildId, id);
     if (kind !== 'queue') return null;
+
+    return getQueueDetail(guildId, id);
+  }
+  async function getQueueDetail(guildId: string, id: string): Promise<WorkspaceItemDetail | null> {
     const attention = await createModerationAttentionDataAdapter().getAttentionDetail({
       guildId,
       queueItemId: id,
@@ -668,11 +597,8 @@ export function createModerationWorkspaceDataAdapter(
         return workspaceItemDetailSchema.parse({
           ...common,
           kind: 'pending_screening',
-          screening: {
-            pendingSince: attention.item.sourceMetadata?.pendingSince ?? null,
-            thresholdDays: attention.item.sourceMetadata?.thresholdDays ?? null,
-            lastCheckedAt: attention.item.sourceMetadata?.lastCheckedAt ?? null,
-          },
+
+          screening: screeningTimes(attention.item),
         });
       default:
         return null;
@@ -680,6 +606,15 @@ export function createModerationWorkspaceDataAdapter(
   }
   return { getInboxItemDetail, getCaseWorkspaceData };
 }
+
+function screeningTimes(item: ModerationInboxItem) {
+  return {
+    pendingSince: item.sourceMetadata?.pendingSince ?? null,
+    thresholdDays: item.sourceMetadata?.thresholdDays ?? null,
+    lastCheckedAt: item.sourceMetadata?.lastCheckedAt ?? null,
+  };
+}
+
 function reportItem(report: ReportDetail): ModerationInboxItem {
   const staleHours = report.updatedAt
     ? Math.max(0, Math.floor((Date.now() - Date.parse(report.updatedAt)) / 3_600_000))

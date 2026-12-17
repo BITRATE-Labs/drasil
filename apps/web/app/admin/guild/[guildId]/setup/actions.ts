@@ -190,10 +190,7 @@ function readReportInstructionsTargetChannelId(formData: FormData): string | nul
   );
 }
 
-export async function queueCompleteSetupVerification(
-  guildId: string,
-  formData: FormData
-): Promise<void> {
+async function requireSetupManager(guildId: string) {
   const [session, token] = await Promise.all([getCurrentAdminSession(), getCurrentDiscordToken()]);
   if (!session || !token) {
     redirect(`/api/auth/discord?returnTo=/admin/guild/${guildId}/setup`);
@@ -201,6 +198,14 @@ export async function queueCompleteSetupVerification(
 
   const setupService = createSetupDashboardService();
   const guild = await setupService.assertCanManageGuild(guildId, token.accessToken);
+  return { session, guild };
+}
+
+export async function queueCompleteSetupVerification(
+  guildId: string,
+  formData: FormData
+): Promise<void> {
+  const { session, guild } = await requireSetupManager(guildId);
   assertAdministrator(guild);
 
   const caseRoleId = readOptionalFormString(formData, 'caseRoleId');
@@ -246,13 +251,7 @@ async function queueReportInstructions(
   formData: FormData,
   repost: boolean
 ): Promise<void> {
-  const [session, token] = await Promise.all([getCurrentAdminSession(), getCurrentDiscordToken()]);
-  if (!session || !token) {
-    redirect(`/api/auth/discord?returnTo=/admin/guild/${guildId}/setup`);
-  }
-
-  const setupService = createSetupDashboardService();
-  const guild = await setupService.assertCanManageGuild(guildId, token.accessToken);
+  const { session, guild } = await requireSetupManager(guildId);
   assertAdministrator(guild);
 
   const channelId = readReportInstructionsTargetChannelId(formData);
@@ -283,14 +282,7 @@ async function queueReportInstructions(
   throw new Error('Report instructions repair could not be queued. Refresh and try again.');
 }
 
-export async function saveGuildSetup(guildId: string, formData: FormData): Promise<void> {
-  const [session, token] = await Promise.all([getCurrentAdminSession(), getCurrentDiscordToken()]);
-  if (!session || !token) {
-    redirect(`/api/auth/discord?returnTo=/admin/guild/${guildId}/setup`);
-  }
-
-  const service = createSetupDashboardService();
-  await service.assertCanManageGuild(guildId, token.accessToken);
+async function validateWelcomeTargets(guildId: string, formData: FormData) {
   const welcomeBotId = guildSetupUpdateSchema.shape.welcomeCleanupBotId.parse(
     readOptionalFormString(formData, 'welcomeCleanupBotId')
   );
@@ -315,19 +307,11 @@ export async function saveGuildSetup(guildId: string, formData: FormData): Promi
       throw new Error('Choose a text channel that Drasil can access in this server.');
     }
   }
-  const update = guildSetupUpdateSchema.parse({
-    guildId,
-    updatedBy: session.userId,
-    caseRoleId: readOptionalFormString(formData, 'caseRoleId'),
-    adminChannelId: readOptionalFormString(formData, 'adminChannelId'),
-    verificationChannelId: readOptionalFormString(formData, 'verificationChannelId'),
-    adminNotificationRoleId: readOptionalFormString(formData, 'adminNotificationRoleId'),
-    observedNotificationChannelId: readOptionalFormString(
-      formData,
-      'observedNotificationChannelId'
-    ),
-    moderationQueueChannelId: readOptionalFormString(formData, 'moderationQueueChannelId'),
-    reportInstructionsChannelId: readOptionalFormString(formData, 'reportInstructionsChannelId'),
+  return { welcomeBotId, welcomeChannelId };
+}
+
+function detectionSettings(formData: FormData) {
+  return {
     heuristicMessageThreshold: readOptionalIntegerFormValue(formData, 'heuristicMessageThreshold'),
     heuristicMessageTimeframeSeconds: readOptionalIntegerFormValue(
       formData,
@@ -346,6 +330,11 @@ export async function saveGuildSetup(guildId: string, formData: FormData): Promi
       'observedDetectionNotificationWindowMinutes'
     ),
     automaticDetectionExemptModerators: formData.get('automaticDetectionExemptModerators') === 'on',
+  };
+}
+
+function moderationSettings(formData: FormData) {
+  return {
     adminCaseOpenRequiresReason: formData.get('adminCaseOpenRequiresReason') === 'on',
     moderatorBanActionRequiresReason: formData.get('moderatorBanActionRequiresReason') === 'on',
     moderatorKickActionRequiresReason: formData.get('moderatorKickActionRequiresReason') === 'on',
@@ -359,6 +348,11 @@ export async function saveGuildSetup(guildId: string, formData: FormData): Promi
       formData,
       'autoKickMinConfidenceThreshold'
     ),
+  };
+}
+
+function reportAndReviewSettings(formData: FormData) {
+  return {
     userReportReasonRequired: formData.get('userReportReasonRequired') === 'on',
     userReportExternalResponseMode: readOptionalFormValue(
       formData,
@@ -386,6 +380,11 @@ export async function saveGuildSetup(guildId: string, formData: FormData): Promi
     reportAiOpenCaseThreshold: readOptionalNumberFormValue(formData, 'reportAiOpenCaseThreshold'),
     reportAiMaxImages: readOptionalIntegerFormValue(formData, 'reportAiMaxImages'),
     reportAiMaxImageBytes: readOptionalMegabytesAsBytes(formData, 'reportAiMaxImageMb'),
+  };
+}
+
+function memberAccessSettings(formData: FormData) {
+  return {
     roleGateEnabled: formData.get('roleGateEnabled') === 'on',
     honeypotRoleId: readOptionalFormString(formData, 'honeypotRoleId'),
     memberAccessRoleId: readOptionalFormString(formData, 'memberAccessRoleId'),
@@ -404,6 +403,11 @@ export async function saveGuildSetup(guildId: string, formData: FormData): Promi
       formData,
       'caseRoleLockdownAllowedChannelIds'
     ),
+  };
+}
+
+function verificationAndRoutingSettings(formData: FormData) {
+  return {
     verificationAnalysisEnabled: formData.get('verificationAnalysisEnabled') === 'on',
     verificationAnalysisMessageLimit: readOptionalIntegerFormValue(
       formData,
@@ -427,6 +431,60 @@ export async function saveGuildSetup(guildId: string, formData: FormData): Promi
       formData,
       'caseResponderThreadMemberCap'
     ),
+  };
+}
+
+function throwSetupDenial(
+  code: string,
+  update: ReturnType<typeof guildSetupUpdateSchema.parse>
+): never {
+  if (code === 'permission_denied')
+    throw new Error(
+      update.analyticsConsentLevel === 'full'
+        ? 'Only the server owner can enable full analytics sharing because it may include raw Discord IDs.'
+        : 'You need Administrator permission to change setup.'
+    );
+  if (code === 'policy_disabled') {
+    if (
+      update.captchaMethod === 'discord_image' &&
+      !captchaImageSecretConfigured(process.env.DRASIL_CAPTCHA_IMAGE_ANSWER_SECRET)
+    )
+      throw new Error(
+        'Configure DRASIL_CAPTCHA_IMAGE_ANSWER_SECRET before enabling Discord image CAPTCHA.'
+      );
+    if (update.captchaMethod === 'turnstile') assertCaptchaProviderConfigured('manual');
+    else if (update.captchaMethod === undefined)
+      assertCaptchaProviderConfigured(update.captchaMode);
+    throw new Error('Manual intake requires a separate trigger role before it can be enabled.');
+  }
+  throw new Error(`Setup action denied: ${code}`);
+}
+
+export async function saveGuildSetup(guildId: string, formData: FormData): Promise<void> {
+  const { session } = await requireSetupManager(guildId);
+
+  const { welcomeBotId, welcomeChannelId } = await validateWelcomeTargets(guildId, formData);
+
+  const update = guildSetupUpdateSchema.parse({
+    guildId,
+    updatedBy: session.userId,
+    caseRoleId: readOptionalFormString(formData, 'caseRoleId'),
+    adminChannelId: readOptionalFormString(formData, 'adminChannelId'),
+    verificationChannelId: readOptionalFormString(formData, 'verificationChannelId'),
+    adminNotificationRoleId: readOptionalFormString(formData, 'adminNotificationRoleId'),
+    observedNotificationChannelId: readOptionalFormString(
+      formData,
+      'observedNotificationChannelId'
+    ),
+    moderationQueueChannelId: readOptionalFormString(formData, 'moderationQueueChannelId'),
+    reportInstructionsChannelId: readOptionalFormString(formData, 'reportInstructionsChannelId'),
+
+    ...detectionSettings(formData),
+    ...moderationSettings(formData),
+    ...reportAndReviewSettings(formData),
+    ...memberAccessSettings(formData),
+    ...verificationAndRoutingSettings(formData),
+
     welcomeCleanupEnabled: formData.get('welcomeCleanupEnabled') === 'on',
     welcomeCleanupBotId: welcomeBotId,
     welcomeCleanupChannelId: welcomeChannelId,
@@ -443,28 +501,9 @@ export async function saveGuildSetup(guildId: string, formData: FormData): Promi
     createWebActionContext({ guildId, userId: session.userId }),
     command
   );
-  if (result.kind === 'denied') {
-    if (result.code === 'permission_denied')
-      throw new Error(
-        update.analyticsConsentLevel === 'full'
-          ? 'Only the server owner can enable full analytics sharing because it may include raw Discord IDs.'
-          : 'You need Administrator permission to change setup.'
-      );
-    if (result.code === 'policy_disabled') {
-      if (
-        update.captchaMethod === 'discord_image' &&
-        !captchaImageSecretConfigured(process.env.DRASIL_CAPTCHA_IMAGE_ANSWER_SECRET)
-      )
-        throw new Error(
-          'Configure DRASIL_CAPTCHA_IMAGE_ANSWER_SECRET before enabling Discord image CAPTCHA.'
-        );
-      if (update.captchaMethod === 'turnstile') assertCaptchaProviderConfigured('manual');
-      else if (update.captchaMethod === undefined)
-        assertCaptchaProviderConfigured(update.captchaMode);
-      throw new Error('Manual intake requires a separate trigger role before it can be enabled.');
-    }
-    throw new Error(`Setup action denied: ${result.code}`);
-  }
+
+  if (result.kind === 'denied') throwSetupDenial(result.code, update);
+
   revalidatePath(`/admin/guild/${guildId}/setup`);
 }
 

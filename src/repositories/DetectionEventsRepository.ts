@@ -7,7 +7,7 @@ import { injectable, inject } from 'inversify';
 import { Prisma, PrismaClient, admin_action_type, detection_type } from '../db/prisma';
 import { DetectionEvent, VerificationStatus } from './types'; // Keep existing domain types
 import { TYPES } from '../di/symbols';
-import { RepositoryError } from './BaseRepository'; // Keep using RepositoryError
+import { handleRepositoryError } from './repositoryErrors';
 import {
   DETECTION_ACCOUNTING_EXCLUDED_AT_METADATA_KEY,
   DETECTION_ACCOUNTING_EXCLUDED_BY_METADATA_KEY,
@@ -130,24 +130,6 @@ export class DetectionEventsRepository implements IDetectionEventsRepository {
   constructor(@inject(TYPES.PrismaClient) private prisma: PrismaClient) {}
 
   /**
-   * Handle errors from Prisma operations
-   */
-  private handleError(error: unknown, operation: string): never {
-    console.error(`Repository error during ${operation}:`, error);
-
-    if (error instanceof Prisma.PrismaClientKnownRequestError) {
-      throw new RepositoryError(
-        `Database error during ${operation}: ${error.message} (Code: ${error.code})`,
-        error
-      );
-    } else if (error instanceof Error) {
-      throw new RepositoryError(`Unexpected error during ${operation}: ${error.message}`, error);
-    } else {
-      throw new RepositoryError(`Unknown error during ${operation}`, error);
-    }
-  }
-
-  /**
    * Find a detection event by its ID
    */
   async findById(id: string): Promise<DetectionEvent | null> {
@@ -157,7 +139,7 @@ export class DetectionEventsRepository implements IDetectionEventsRepository {
       });
       return event as DetectionEvent | null; // Cast needed if type differs
     } catch (error) {
-      this.handleError(error, 'findById');
+      handleRepositoryError(error, 'findById');
     }
   }
 
@@ -193,7 +175,7 @@ export class DetectionEventsRepository implements IDetectionEventsRepository {
 
       return created as DetectionEvent; // Cast needed if type differs
     } catch (error) {
-      this.handleError(error, 'create');
+      handleRepositoryError(error, 'create');
     }
   }
 
@@ -224,7 +206,7 @@ export class DetectionEventsRepository implements IDetectionEventsRepository {
       // findMany always returns an array, which is truthy. The `|| []` is unnecessary.
       return events as DetectionEvent[];
     } catch (error) {
-      this.handleError(error, 'findByServerAndUser');
+      handleRepositoryError(error, 'findByServerAndUser');
     }
   }
 
@@ -236,7 +218,7 @@ export class DetectionEventsRepository implements IDetectionEventsRepository {
       });
       return events as DetectionEvent[];
     } catch (error) {
-      this.handleError(error, 'findByVerificationEventId');
+      handleRepositoryError(error, 'findByVerificationEventId');
     }
   }
 
@@ -251,7 +233,7 @@ export class DetectionEventsRepository implements IDetectionEventsRepository {
         (event) => !isDetectionEventExcludedFromAccounting(event)
       ) as DetectionEvent[];
     } catch (error) {
-      this.handleError(error, 'findCountedByServerAndUser');
+      handleRepositoryError(error, 'findCountedByServerAndUser');
     }
   }
 
@@ -268,7 +250,7 @@ export class DetectionEventsRepository implements IDetectionEventsRepository {
       // findMany always returns an array, which is truthy. The `|| []` is unnecessary.
       return events as DetectionEvent[];
     } catch (error) {
-      this.handleError(error, 'findRecentByServer');
+      handleRepositoryError(error, 'findRecentByServer');
     }
   }
 
@@ -294,7 +276,7 @@ export class DetectionEventsRepository implements IDetectionEventsRepository {
             );
       });
     } catch (error) {
-      this.handleError(error, 'findUnresolvedObservedNotificationsByServer');
+      handleRepositoryError(error, 'findUnresolvedObservedNotificationsByServer');
     }
   }
 
@@ -311,7 +293,7 @@ export class DetectionEventsRepository implements IDetectionEventsRepository {
       });
       return event as DetectionEvent | null;
     } catch (error) {
-      this.handleError(error, 'findByReportIntakeId');
+      handleRepositoryError(error, 'findByReportIntakeId');
     }
   }
 
@@ -338,7 +320,7 @@ export class DetectionEventsRepository implements IDetectionEventsRepository {
         console.warn(`Attempted to record admin action on non-existent detection event: ${id}`);
         return null;
       }
-      this.handleError(error, 'recordAdminAction');
+      handleRepositoryError(error, 'recordAdminAction');
     }
   }
 
@@ -393,7 +375,7 @@ export class DetectionEventsRepository implements IDetectionEventsRepository {
         console.warn(`Attempted to link non-existent detection event: ${detectionEventId}`);
         return null;
       }
-      this.handleError(error, 'linkToVerificationEvent');
+      handleRepositoryError(error, 'linkToVerificationEvent');
     }
   }
 
@@ -414,7 +396,7 @@ export class DetectionEventsRepository implements IDetectionEventsRepository {
         );
         return null;
       }
-      this.handleError(error, 'updateMetadata');
+      handleRepositoryError(error, 'updateMetadata');
     }
   }
 
@@ -445,7 +427,7 @@ export class DetectionEventsRepository implements IDetectionEventsRepository {
       `;
       return rows[0] ?? null;
     } catch (error) {
-      this.handleError(error, 'markExcludedFromAccounting');
+      handleRepositoryError(error, 'markExcludedFromAccounting');
     }
   }
 
@@ -476,7 +458,7 @@ export class DetectionEventsRepository implements IDetectionEventsRepository {
       `;
       return rows[0] ?? null;
     } catch (error) {
-      this.handleError(error, 'clearAccountingExclusion');
+      handleRepositoryError(error, 'clearAccountingExclusion');
     }
   }
 
@@ -534,7 +516,7 @@ export class DetectionEventsRepository implements IDetectionEventsRepository {
         RETURNING *`;
       return rows[0] ?? null;
     } catch (error) {
-      this.handleError(error, 'completeAutomaticResponseAttention');
+      handleRepositoryError(error, 'completeAutomaticResponseAttention');
     }
   }
 
@@ -590,7 +572,7 @@ export class DetectionEventsRepository implements IDetectionEventsRepository {
         return claim(transaction);
       });
     } catch (error) {
-      this.handleError(error, 'claimObservedAction');
+      handleRepositoryError(error, 'claimObservedAction');
     }
   }
 
@@ -630,7 +612,7 @@ export class DetectionEventsRepository implements IDetectionEventsRepository {
       `;
       return rows[0] ?? null;
     } catch (error) {
-      this.handleError(error, 'releaseObservedAction');
+      handleRepositoryError(error, 'releaseObservedAction');
     }
   }
 
@@ -663,7 +645,7 @@ export class DetectionEventsRepository implements IDetectionEventsRepository {
       `;
       return rows[0] ?? null;
     } catch (error) {
-      this.handleError(error, 'clearObservedAction');
+      handleRepositoryError(error, 'clearObservedAction');
     }
   }
 
@@ -685,7 +667,7 @@ export class DetectionEventsRepository implements IDetectionEventsRepository {
 
       return result.count;
     } catch (error) {
-      this.handleError(error, 'cleanupOldEvents');
+      handleRepositoryError(error, 'cleanupOldEvents');
     }
   }
 }

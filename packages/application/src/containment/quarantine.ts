@@ -6,6 +6,7 @@ import type {
   QuarantineDependencies,
   QuarantineExecutionResult,
   QuarantinePreviewData,
+  QuarantinePreviewBinding,
 } from './ports';
 export interface QuarantineTarget {
   readonly caseId: string;
@@ -28,6 +29,21 @@ export interface QuarantineActions {
     input: QuarantineExecuteInput
   ): Promise<ActionResult<QuarantineExecutionResult>>;
 }
+
+function matchesPreview(
+  context: ActionContext,
+  input: QuarantineExecuteInput,
+  binding: QuarantinePreviewBinding
+): boolean {
+  return (
+    context.actor.kind === 'user' &&
+    binding.guildId === context.guildId &&
+    binding.actorId === context.actor.userId &&
+    binding.caseId === input.caseId &&
+    binding.targetUserId === input.targetUserId
+  );
+}
+
 export function createQuarantineActions(deps: QuarantineDependencies): QuarantineActions {
   async function checkTarget(
     context: ActionContext,
@@ -44,6 +60,18 @@ export function createQuarantineActions(deps: QuarantineDependencies): Quarantin
     if (denial) return denial;
     return (await deps.settings.loadFresh(context.guildId)).enabled ? null : 'policy_disabled';
   }
+
+  async function checkPreview(
+    context: ActionContext,
+    input: QuarantineExecuteInput,
+    binding: QuarantinePreviewBinding
+  ): Promise<ActionDenialCode | null> {
+    const denial = await checkTarget(context, input);
+    if (denial) return denial;
+    const current = await deps.workflows.preview(context, input);
+    return current.fingerprint === binding.fingerprint ? null : 'stale_state';
+  }
+
   return {
     async preview(context, input): ReturnType<QuarantineActions['preview']> {
       const denial = (await authorize(context)) ?? (await checkTarget(context, input));
@@ -60,19 +88,14 @@ export function createQuarantineActions(deps: QuarantineDependencies): Quarantin
       if (denial) return { kind: 'denied', code: denial };
       const binding = await deps.previews.resolve(context, input);
       if (!binding) return { kind: 'denied', code: 'confirmation_required' };
-      if (
-        context.actor.kind !== 'user' ||
-        binding.guildId !== context.guildId ||
-        binding.actorId !== context.actor.userId ||
-        binding.caseId !== input.caseId ||
-        binding.targetUserId !== input.targetUserId
-      )
+
+      if (!matchesPreview(context, input, binding))
         return { kind: 'denied', code: 'binding_mismatch' };
+
       if (binding.expiresAt <= deps.now()) return { kind: 'denied', code: 'stale_state' };
-      const targetDenial = await checkTarget(context, input);
+      const targetDenial = await checkPreview(context, input, binding);
       if (targetDenial) return { kind: 'denied', code: targetDenial };
-      const live = await deps.workflows.preview(context, input);
-      if (live.fingerprint !== binding.fingerprint) return { kind: 'denied', code: 'stale_state' };
+
       const repair = await deps.workflows.repair(context, input);
       if (repair.verificationEventId !== input.caseId || !repair.threadId)
         throw new Error(
@@ -82,11 +105,9 @@ export function createQuarantineActions(deps: QuarantineDependencies): Quarantin
         throw new Error(
           'A usable persistent admin notification is required before this account can be quarantined.'
         );
-      const repairedDenial = await checkTarget(context, input);
+      const repairedDenial = await checkPreview(context, input, binding);
       if (repairedDenial) return { kind: 'denied', code: repairedDenial };
-      const repaired = await deps.workflows.preview(context, input);
-      if (repaired.fingerprint !== binding.fingerprint)
-        return { kind: 'denied', code: 'stale_state' };
+
       // Repair may cross network boundaries; re-read authority and mutable policy before enforcing.
       const finalDenial = await authorize(context);
       if (finalDenial) return { kind: 'denied', code: finalDenial };
