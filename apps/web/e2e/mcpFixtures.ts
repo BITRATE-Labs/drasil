@@ -93,7 +93,13 @@ export function mcpBrowserFixtures(origin: string) {
       'truncate moderation_action_requests, moderation_queue_items, mcp_rate_buckets, mcp_metadata_permits, mcp_auth_user, mcp_auth_verification, mcp_auth_oauth_client, mcp_auth_rate_limit, mcp_authorization_flows, mcp_connections cascade'
     );
     await pool.query('delete from servers where guild_id=$1', [guildFuture]);
-    for (const id of [guildA, guildB])
+    // A preceding native suite can leave active synthetic guilds outside the Discord fixture.
+    const activeGuilds = [guildA, guildB];
+    await pool.query(
+      'update servers set is_active=false where coalesce(is_active,true) and guild_id <> all($1::text[])',
+      [activeGuilds]
+    );
+    for (const id of activeGuilds)
       await pool.query(
         'insert into servers(guild_id,settings,is_active) values($1,$2,true) on conflict(guild_id) do update set is_active=true, settings=EXCLUDED.settings',
         [id, '{}']
