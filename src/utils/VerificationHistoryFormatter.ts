@@ -1,7 +1,5 @@
-import { VerificationEventWithActions, AdminAction, AdminActionType } from '../repositories/types';
-
-const CAPTCHA_SYSTEM_ACTOR_ID = 'drasil:captcha';
-const CAPTCHA_SYSTEM_ACTOR_LABEL = 'Drasil browser check';
+import { formatAdminActionSummary } from './adminActionSummary';
+import { VerificationEventWithActions, AdminAction } from '../repositories/types';
 
 export class VerificationHistoryFormatter {
   static formatHistory(
@@ -49,73 +47,7 @@ export class VerificationHistoryFormatter {
   }
 
   private static formatAdminAction(action: AdminAction, includeMarkdown: boolean): string {
-    const timestamp = new Date(action.action_at).toLocaleString();
-    const adminMention =
-      action.admin_id === CAPTCHA_SYSTEM_ACTOR_ID
-        ? CAPTCHA_SYSTEM_ACTOR_LABEL
-        : includeMarkdown
-          ? `<@${action.admin_id}>`
-          : `@${action.admin_id}`;
-    let output = '';
-
-    switch (action.action_type) {
-      case AdminActionType.VERIFY:
-        output = `✅ Verified by ${adminMention}`;
-        break;
-      case AdminActionType.REJECT:
-        output = `❌ Rejected by ${adminMention}`;
-        break;
-      case AdminActionType.BAN:
-        output = `🔨 Banned by ${adminMention}`;
-        break;
-      case AdminActionType.KICK:
-        output = `Kicked by ${adminMention}`;
-        break;
-      case AdminActionType.CLOSE_NO_ACTION:
-        output = `Closed with no action by ${adminMention}`;
-        break;
-      case AdminActionType.REOPEN:
-        output = `🔄 Verification reopened by ${adminMention}`;
-        break;
-      case AdminActionType.CREATE_THREAD:
-        output = `📝 Verification thread created by ${adminMention}`;
-        break;
-      case AdminActionType.OPEN_CASE:
-        output = `📝 Verification case opened by ${adminMention}`;
-        break;
-      case AdminActionType.RESTRICT:
-        output = `🔒 Case role applied by ${adminMention}`;
-        break;
-      case AdminActionType.LIFT_RESTRICTION:
-        output = `🔓 Case role removed by ${adminMention}`;
-        break;
-      case AdminActionType.QUARANTINE_COMPROMISED_ACCOUNT:
-        output = `🔒 Compromised account quarantined by ${adminMention}`;
-        break;
-      case AdminActionType.DISMISS:
-        output = `Dismissed by ${adminMention}`;
-        break;
-      case AdminActionType.FALSE_POSITIVE:
-        output = `Marked false positive by ${adminMention}`;
-        break;
-      default:
-        output = `Action taken by ${adminMention}`;
-    }
-
-    output += ` at ${timestamp}`;
-
-    if (
-      action.previous_status &&
-      action.new_status &&
-      action.previous_status !== action.new_status
-    ) {
-      output += `\n  Status changed from ${action.previous_status} to ${action.new_status}`;
-    }
-
-    if (action.notes) {
-      output += `\n  Notes: ${action.notes}`;
-    }
-
+    const output = formatAdminActionSummary(action, 'history', includeMarkdown);
     return includeMarkdown ? `- ${output}\n` : `* ${output}\n`;
   }
 

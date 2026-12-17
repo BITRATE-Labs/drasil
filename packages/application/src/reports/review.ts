@@ -138,21 +138,23 @@ export interface ReportReviewActions {
   ): Promise<ActionResult<OpenSubmittedReportCaseResult>>;
 }
 
+async function authorizeReport(
+  context: ActionContext,
+  authority: ReportReviewDependencies['authority'],
+  reviewRoles?: ReportReviewDependencies['staffRoles']
+): Promise<ActionDenialCode | null> {
+  if (context.actor.kind !== 'user') return 'permission_denied';
+  const facts = await authority.loadFresh(context.guildId, context.actor.userId);
+  if (!facts || !facts.present) return 'actor_unavailable';
+  if (facts.guildId !== context.guildId || facts.userId !== context.actor.userId)
+    return 'binding_mismatch';
+  if (hasAuthority(facts, MODERATION_PERMISSIONS)) return null;
+  if (!reviewRoles) return 'permission_denied';
+  const roleIds = await reviewRoles.loadRoleIds(context.guildId);
+  return hasStaffAuthority(facts, roleIds) ? null : 'permission_denied';
+}
+
 export function createReportReviewActions(deps: ReportReviewDependencies): ReportReviewActions {
-  async function authorize(
-    context: ActionContext,
-    requiredAuthority: 'report_review' | 'case_opening'
-  ): Promise<ActionDenialCode | null> {
-    if (context.actor.kind !== 'user') return 'permission_denied';
-    const facts = await deps.authority.loadFresh(context.guildId, context.actor.userId);
-    if (!facts || !facts.present) return 'actor_unavailable';
-    if (facts.guildId !== context.guildId || facts.userId !== context.actor.userId)
-      return 'binding_mismatch';
-    if (hasAuthority(facts, MODERATION_PERMISSIONS)) return null;
-    if (requiredAuthority === 'case_opening') return 'permission_denied';
-    const roleIds = await deps.staffRoles.loadRoleIds(context.guildId);
-    return hasStaffAuthority(facts, roleIds) ? null : 'permission_denied';
-  }
   async function clearReportThreadAttention(reportId: string): Promise<ReportQueueCleanupStatus> {
     if (!deps.queueRepository || !deps.queueMessageDeleter) return 'skipped';
     const deleter = deps.queueMessageDeleter;
@@ -175,7 +177,7 @@ export function createReportReviewActions(deps: ReportReviewDependencies): Repor
       prepareSubmittedReportCaseOpen(context, input, deps),
     async close(context, command): Promise<ActionResult<CloseSubmittedReportResult>> {
       const input = closeSchema.parse(command);
-      const denial = await authorize(context, 'report_review');
+      const denial = await authorizeReport(context, deps.authority, deps.staffRoles);
       if (denial) return { kind: 'denied', code: denial };
       if (context.actor.kind !== 'user') return { kind: 'denied', code: 'permission_denied' };
       const actor = { id: context.actor.userId, surface: context.source };
@@ -263,13 +265,10 @@ export async function prepareSubmittedReportCaseOpen(
   deps: Pick<ReportReviewDependencies, 'authority' | 'openCaseRepository'>
 ): Promise<ReportCasePreparation> {
   const input = openCaseSchema.parse(command);
-  if (context.actor.kind !== 'user') return { kind: 'denied', code: 'permission_denied' };
-  const facts = await deps.authority.loadFresh(context.guildId, context.actor.userId);
-  if (!facts?.present) return { kind: 'denied', code: 'actor_unavailable' };
-  if (facts.guildId !== context.guildId || facts.userId !== context.actor.userId)
-    return { kind: 'denied', code: 'binding_mismatch' };
-  if (!hasAuthority(facts, MODERATION_PERMISSIONS))
-    return { kind: 'denied', code: 'permission_denied' };
+
+  const denial = await authorizeReport(context, deps.authority);
+  if (denial) return { kind: 'denied', code: denial };
+
   if (context.actor.kind !== 'user') return { kind: 'denied', code: 'permission_denied' };
   const base: OpenSubmittedReportCaseResult = {
     actor: { id: context.actor.userId, surface: context.source },

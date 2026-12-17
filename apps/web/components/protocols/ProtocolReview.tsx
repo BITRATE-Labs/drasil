@@ -304,6 +304,72 @@ export function Clarification({
     );
   if (field === 'repeat' && !suggestion)
     return <p role="alert">This rule already uses the lowest count and longest window.</p>;
+
+  const renderActions = () => (
+    <div className={styles.buttons}>
+      {field === 'pass' && (
+        <>
+          <ActionButton onClick={() => answer({ pass: 'staff' })}>Staff decide</ActionButton>
+          <ActionButton onClick={() => answer({ pass: 'restore' })}>
+            Restore automatically
+          </ActionButton>
+        </>
+      )}
+      {field === 'invitedReplies' && (
+        <>
+          <ActionButton onClick={() => answer({ invitedReplies: 'allow' })}>
+            Allow invited replies
+          </ActionButton>
+          <ActionButton onClick={() => answer({ invitedReplies: 'review' })}>
+            Send to staff
+          </ActionButton>
+        </>
+      )}
+      {selection &&
+        (selection.explicit ? (
+          <form
+            ref={formRef}
+            className={styles.threshold}
+            onSubmit={(event) => {
+              event.preventDefault();
+              const channelId = new FormData(event.currentTarget).get('channelId');
+              if (typeof channelId === 'string' && channelId) answer({ channelId });
+            }}
+          >
+            <ChannelField matches={selection.matches} />
+            <ActionButton type="submit">Continue</ActionButton>
+          </form>
+        ) : (
+          selection.matches.map((channel) => (
+            <ActionButton key={channel.id} onClick={() => answer({ channelId: channel.id })}>
+              {channelName(channel.id, channels)}
+            </ActionButton>
+          ))
+        ))}
+      {field === 'repeat' && suggestion && (
+        <form
+          ref={formRef}
+          className={styles.threshold}
+          onSubmit={(event) => {
+            event.preventDefault();
+            const data = new FormData(event.currentTarget);
+            answer({
+              repeat: {
+                count: Number(data.get('count')),
+                windowMinutes: Number(data.get('minutes')),
+              },
+            });
+          }}
+        >
+          <RepeatFields repeat={request.repeat ?? suggestion} />
+          <ActionButton type="submit" className={styles.primary}>
+            Compare outcomes
+          </ActionButton>
+        </form>
+      )}
+    </div>
+  );
+
   return (
     <section className={styles.question}>
       {request.channelId && <p>{channelName(request.channelId, channels)}</p>}
@@ -317,68 +383,7 @@ export function Clarification({
           the other limit at least as strict.
         </p>
       )}
-      <div className={styles.buttons}>
-        {field === 'pass' && (
-          <>
-            <ActionButton onClick={() => answer({ pass: 'staff' })}>Staff decide</ActionButton>
-            <ActionButton onClick={() => answer({ pass: 'restore' })}>
-              Restore automatically
-            </ActionButton>
-          </>
-        )}
-        {field === 'invitedReplies' && (
-          <>
-            <ActionButton onClick={() => answer({ invitedReplies: 'allow' })}>
-              Allow invited replies
-            </ActionButton>
-            <ActionButton onClick={() => answer({ invitedReplies: 'review' })}>
-              Send to staff
-            </ActionButton>
-          </>
-        )}
-        {selection &&
-          (selection.explicit ? (
-            <form
-              ref={formRef}
-              className={styles.threshold}
-              onSubmit={(event) => {
-                event.preventDefault();
-                const channelId = new FormData(event.currentTarget).get('channelId');
-                if (typeof channelId === 'string' && channelId) answer({ channelId });
-              }}
-            >
-              <ChannelField matches={selection.matches} />
-              <ActionButton type="submit">Continue</ActionButton>
-            </form>
-          ) : (
-            selection.matches.map((channel) => (
-              <ActionButton key={channel.id} onClick={() => answer({ channelId: channel.id })}>
-                {channelName(channel.id, channels)}
-              </ActionButton>
-            ))
-          ))}
-        {field === 'repeat' && suggestion && (
-          <form
-            ref={formRef}
-            className={styles.threshold}
-            onSubmit={(event) => {
-              event.preventDefault();
-              const data = new FormData(event.currentTarget);
-              answer({
-                repeat: {
-                  count: Number(data.get('count')),
-                  windowMinutes: Number(data.get('minutes')),
-                },
-              });
-            }}
-          >
-            <RepeatFields repeat={request.repeat ?? suggestion} />
-            <ActionButton type="submit" className={styles.primary}>
-              Compare outcomes
-            </ActionButton>
-          </form>
-        )}
-      </div>
+      {renderActions()}
     </section>
   );
 }

@@ -52,6 +52,53 @@ const responseSchema = z.object({
   }),
 });
 
+function observeJevResponse(raw: unknown): void {
+  if (raw && typeof raw === 'object') {
+    const data = raw as Record<string, unknown>;
+    const usage = z
+      .object({
+        input_tokens: z.number().finite().int().nonnegative(),
+        output_tokens: z.number().finite().int().nonnegative(),
+      })
+      .safeParse(data.usage);
+    recordObservation('generation', {
+      model: typeof data.model === 'string' ? data.model : JEV_MODEL,
+      output: { model: data.model, answers: data.answers, usage: data.usage },
+      usageDetails: usage.success
+        ? {
+            input: usage.data.input_tokens,
+            output: usage.data.output_tokens,
+            total: usage.data.input_tokens + usage.data.output_tokens,
+          }
+        : undefined,
+      metadata: { usage_status: usage.success ? 'reported' : 'unknown' },
+    });
+  }
+}
+
+function jevFailure(stage: 'request' | 'response', error: unknown, httpStatus?: number): void {
+  const category =
+    stage === 'response'
+      ? 'invalid_response'
+      : error &&
+          typeof error === 'object' &&
+          'name' in error &&
+          ['TimeoutError', 'AbortError'].includes(String(error.name))
+        ? 'timeout'
+        : 'network_error';
+  recordObservation('generation', {
+    level: 'ERROR',
+    statusMessage: category,
+    metadata: {
+      request_outcome: category,
+      error_category: category,
+      is_fallback: true,
+      ...(httpStatus !== undefined ? { http_status: httpStatus } : {}),
+    },
+  });
+  console.warn('Jev analysis unavailable:', category);
+}
+
 export interface JevProfileAnalysis {
   result: 'OK' | 'SUSPICIOUS' | 'UNAVAILABLE';
   suspiciousProbability: number | null;
@@ -217,27 +264,7 @@ export class JevService {
           }
           stage = 'response';
           const raw: unknown = await response.json();
-          if (raw && typeof raw === 'object') {
-            const data = raw as Record<string, unknown>;
-            const usage = z
-              .object({
-                input_tokens: z.number().finite().int().nonnegative(),
-                output_tokens: z.number().finite().int().nonnegative(),
-              })
-              .safeParse(data.usage);
-            recordObservation('generation', {
-              model: typeof data.model === 'string' ? data.model : JEV_MODEL,
-              output: { model: data.model, answers: data.answers, usage: data.usage },
-              usageDetails: usage.success
-                ? {
-                    input: usage.data.input_tokens,
-                    output: usage.data.output_tokens,
-                    total: usage.data.input_tokens + usage.data.output_tokens,
-                  }
-                : undefined,
-              metadata: { usage_status: usage.success ? 'reported' : 'unknown' },
-            });
-          }
+          observeJevResponse(raw);
           const parsed = responseSchema.parse(raw);
           const { classification, primary_reason: primaryReason } = parsed.answers;
           if (primaryReason.choice === 'current_message_promotion' && !('current_message' in state))
@@ -258,26 +285,7 @@ export class JevService {
           });
           return result;
         } catch (error) {
-          const category =
-            stage === 'response'
-              ? 'invalid_response'
-              : error &&
-                  typeof error === 'object' &&
-                  'name' in error &&
-                  ['TimeoutError', 'AbortError'].includes(String(error.name))
-                ? 'timeout'
-                : 'network_error';
-          recordObservation('generation', {
-            level: 'ERROR',
-            statusMessage: category,
-            metadata: {
-              request_outcome: category,
-              error_category: category,
-              is_fallback: true,
-              ...(httpStatus !== undefined ? { http_status: httpStatus } : {}),
-            },
-          });
-          console.warn('Jev analysis unavailable:', category);
+          jevFailure(stage, error, httpStatus);
           return this.unavailable();
         }
       },

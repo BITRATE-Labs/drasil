@@ -16,6 +16,34 @@ const names: Record<string, string> = {
   [guildB]: 'Fixture South',
   [guildFuture]: 'Fixture Future',
 };
+
+function guildResponse(id: string, suffix: string, roleOnly: boolean) {
+  return suffix === '/roles'
+    ? [
+        {
+          id,
+          name: '@everyone',
+          permissions: roleOnly ? '0' : '8',
+          position: 0,
+          managed: false,
+        },
+        ...(roleOnly
+          ? [
+              {
+                id: '444444444444444444',
+                name: 'Fixture responder',
+                permissions: '0',
+                position: 1,
+                managed: false,
+              },
+            ]
+          : []),
+      ]
+    : suffix.startsWith('/members/')
+      ? { user: { id: actorId }, roles: roleOnly ? ['444444444444444444'] : [] }
+      : { id, owner_id: roleOnly ? '999999999999999999' : actorId, name: names[id] };
+}
+
 export function mcpBrowserFixtures(origin: string) {
   let roleOnly = false;
   const effects: string[] = [];
@@ -42,31 +70,9 @@ export function mcpBrowserFixtures(origin: string) {
       }
       const id = match[1];
       const suffix = match[2];
-      const body =
-        suffix === '/roles'
-          ? [
-              {
-                id,
-                name: '@everyone',
-                permissions: roleOnly ? '0' : '8',
-                position: 0,
-                managed: false,
-              },
-              ...(roleOnly
-                ? [
-                    {
-                      id: '444444444444444444',
-                      name: 'Fixture responder',
-                      permissions: '0',
-                      position: 1,
-                      managed: false,
-                    },
-                  ]
-                : []),
-            ]
-          : suffix.startsWith('/members/')
-            ? { user: { id: actorId }, roles: roleOnly ? ['444444444444444444'] : [] }
-            : { id, owner_id: roleOnly ? '999999999999999999' : actorId, name: names[id] };
+
+      const body = guildResponse(id, suffix, roleOnly);
+
       response.setHeader('content-type', 'application/json');
       response.end(JSON.stringify(body));
     });
@@ -87,7 +93,13 @@ export function mcpBrowserFixtures(origin: string) {
       'truncate moderation_action_requests, moderation_queue_items, mcp_rate_buckets, mcp_metadata_permits, mcp_auth_user, mcp_auth_verification, mcp_auth_oauth_client, mcp_auth_rate_limit, mcp_authorization_flows, mcp_connections cascade'
     );
     await pool.query('delete from servers where guild_id=$1', [guildFuture]);
-    for (const id of [guildA, guildB])
+    // A preceding native suite can leave active synthetic guilds outside the Discord fixture.
+    const activeGuilds = [guildA, guildB];
+    await pool.query(
+      'update servers set is_active=false where coalesce(is_active,true) and guild_id <> all($1::text[])',
+      [activeGuilds]
+    );
+    for (const id of activeGuilds)
       await pool.query(
         'insert into servers(guild_id,settings,is_active) values($1,$2,true) on conflict(guild_id) do update set is_active=true, settings=EXCLUDED.settings',
         [id, '{}']

@@ -18,6 +18,7 @@ import {
 import { getAccountQuarantineSettings } from '../utils/accountQuarantineSettings';
 import { IAdminActionService } from './AdminActionService';
 import {
+  hasNoMemberBypasses,
   CaseRoleLockdownMemberAudit,
   CaseRoleLockdownReport,
   ICaseRoleLockdownService,
@@ -69,6 +70,23 @@ export interface IAccountQuarantineService {
     reason: string,
     context?: AccountQuarantineRequestContext
   ): Promise<AccountQuarantineResult>;
+}
+
+interface ContainmentAttempt {
+  member: GuildMember;
+  claimedEvent: VerificationEvent;
+  moderator: User;
+  attemptId: string;
+  trimmedReason: string;
+  context: AccountQuarantineRequestContext;
+  assignedCaseRoleId: string | null;
+}
+
+interface ContainmentResult {
+  caseRoleAssigned: boolean;
+  roleResult: RoleQuarantineApplyResult;
+  lockdown: CaseRoleLockdownReport;
+  memberAudit: CaseRoleLockdownMemberAudit;
 }
 
 @injectable()
@@ -159,16 +177,23 @@ export class AccountQuarantineService implements IAccountQuarantineService {
     let memberAudit: CaseRoleLockdownMemberAudit;
     let failureStage = 'role_removal';
     const assignedCaseRoleId = serverConfig.case_role_id;
+    const sweep = (): Promise<RoleQuarantineApplyResult> =>
+      this.roleQuarantine.quarantineCompromisedAccount(member, claimedEvent, moderator, {
+        attemptId,
+        assertOwner: () => this.assertAttemptOwner(claimedEvent.id, attemptId),
+      });
+    const audit = (): Promise<[CaseRoleLockdownReport, CaseRoleLockdownMemberAudit]> =>
+      Promise.all([
+        this.lockdown.auditGuild(member.guild, claimedEvent.thread_id, assignedCaseRoleId),
+        this.lockdown.auditMemberBypasses(
+          member,
+          new Set(),
+          claimedEvent.thread_id,
+          assignedCaseRoleId
+        ),
+      ]);
     try {
-      roleResult = await this.roleQuarantine.quarantineCompromisedAccount(
-        member,
-        claimedEvent,
-        moderator,
-        {
-          attemptId,
-          assertOwner: () => this.assertAttemptOwner(claimedEvent.id, attemptId),
-        }
-      );
+      roleResult = await sweep();
       await this.assertAttemptOwner(claimedEvent.id, attemptId);
       failureStage = 'case_role_assignment';
       if (
@@ -186,37 +211,13 @@ export class AccountQuarantineService implements IAccountQuarantineService {
         : false;
       await this.assertAttemptOwner(claimedEvent.id, attemptId);
       failureStage = 'containment_audit';
-      [lockdown, memberAudit] = await Promise.all([
-        this.lockdown.auditGuild(member.guild, claimedEvent.thread_id, assignedCaseRoleId),
-        this.lockdown.auditMemberBypasses(
-          member,
-          new Set(),
-          claimedEvent.thread_id,
-          assignedCaseRoleId
-        ),
-      ]);
+      [lockdown, memberAudit] = await audit();
       await this.assertAttemptOwner(claimedEvent.id, attemptId);
       failureStage = 'final_role_sweep';
-      roleResult = await this.roleQuarantine.quarantineCompromisedAccount(
-        member,
-        claimedEvent,
-        moderator,
-        {
-          attemptId,
-          assertOwner: () => this.assertAttemptOwner(claimedEvent.id, attemptId),
-        }
-      );
+      roleResult = await sweep();
       await this.assertAttemptOwner(claimedEvent.id, attemptId);
       failureStage = 'final_containment_audit';
-      [lockdown, memberAudit] = await Promise.all([
-        this.lockdown.auditGuild(member.guild, claimedEvent.thread_id, assignedCaseRoleId),
-        this.lockdown.auditMemberBypasses(
-          member,
-          new Set(),
-          claimedEvent.thread_id,
-          assignedCaseRoleId
-        ),
-      ]);
+      [lockdown, memberAudit] = await audit();
       await this.assertAttemptOwner(claimedEvent.id, attemptId);
     } catch (error) {
       if (error instanceof RoleQuarantineApplyError) {
@@ -235,6 +236,18 @@ export class AccountQuarantineService implements IAccountQuarantineService {
       });
       throw error;
     }
+    return this.finishQuarantine(
+      { member, claimedEvent, moderator, attemptId, trimmedReason, context, assignedCaseRoleId },
+      { caseRoleAssigned, roleResult, lockdown, memberAudit }
+    );
+  }
+
+  private async finishQuarantine(
+    attempt: ContainmentAttempt,
+    result: ContainmentResult
+  ): Promise<AccountQuarantineResult> {
+    const { member, claimedEvent, moderator, trimmedReason, context, assignedCaseRoleId } = attempt;
+    const { caseRoleAssigned, roleResult, lockdown, memberAudit } = result;
     const complete =
       caseRoleAssigned &&
       roleResult.failedRemovals.length === 0 &&
@@ -262,50 +275,17 @@ export class AccountQuarantineService implements IAccountQuarantineService {
     const metadata = {
       account_quarantine: auditMetadata,
     } as unknown as VerificationEvent['metadata'];
-    let updated: VerificationEvent | null;
-    try {
-      updated = await this.verificationEvents.updateQuarantineAttempt(claimedEvent.id, attemptId, {
-        case_kind: CaseKind.COMPROMISED_ACCOUNT,
-        attention_state: complete ? CaseAttentionState.PARKED : CaseAttentionState.REVIEW_REQUIRED,
-        containment_status: complete
-          ? CaseContainmentStatus.CONTAINED
-          : CaseContainmentStatus.INCOMPLETE,
-        parked_at: complete ? now : null,
-        parked_by: complete ? moderator.id : null,
-        quarantine_case_role_id: caseRoleAssigned ? assignedCaseRoleId : undefined,
-        metadata,
-      });
-    } catch (error) {
-      await this.recordFailedAttempt({
-        claimedEvent,
-        attemptId,
-        error,
-        failureStage: 'case_state_persistence',
-        member,
-        moderator,
-        moderationActionRequestId: context.moderationActionRequestId,
-        reason: trimmedReason,
-        roleResult,
-      });
-      throw error;
-    }
-    if (!updated) {
-      const stateError = new Error(
-        `Quarantine attempt for verification event ${claimedEvent.id} was superseded or the case was resolved.`
-      );
-      await this.recordFailedAttempt({
-        claimedEvent,
-        attemptId,
-        error: stateError,
-        failureStage: 'case_state_persistence',
-        member,
-        moderator,
-        moderationActionRequestId: context.moderationActionRequestId,
-        reason: trimmedReason,
-        roleResult,
-      });
-      throw stateError;
-    }
+    const updated = await this.saveContainment(attempt, roleResult, {
+      case_kind: CaseKind.COMPROMISED_ACCOUNT,
+      attention_state: complete ? CaseAttentionState.PARKED : CaseAttentionState.REVIEW_REQUIRED,
+      containment_status: complete
+        ? CaseContainmentStatus.CONTAINED
+        : CaseContainmentStatus.INCOMPLETE,
+      parked_at: complete ? now : null,
+      parked_by: complete ? moderator.id : null,
+      quarantine_case_role_id: caseRoleAssigned ? assignedCaseRoleId : undefined,
+      metadata,
+    });
     this.activeQuarantineCache.noteActive(member.guild.id, member.id);
 
     await this.adminActions
@@ -369,6 +349,39 @@ export class AccountQuarantineService implements IAccountQuarantineService {
     };
   }
 
+  private async saveContainment(
+    attempt: ContainmentAttempt,
+    roleResult: RoleQuarantineApplyResult,
+    changes: Partial<VerificationEvent>
+  ): Promise<VerificationEvent> {
+    const { claimedEvent, attemptId, member, moderator, context, trimmedReason } = attempt;
+    try {
+      const updated = await this.verificationEvents.updateQuarantineAttempt(
+        claimedEvent.id,
+        attemptId,
+        changes
+      );
+      if (!updated)
+        throw new Error(
+          `Quarantine attempt for verification event ${claimedEvent.id} was superseded or the case was resolved.`
+        );
+      return updated;
+    } catch (error) {
+      await this.recordFailedAttempt({
+        claimedEvent,
+        attemptId,
+        error,
+        failureStage: 'case_state_persistence',
+        member,
+        moderator,
+        moderationActionRequestId: context.moderationActionRequestId,
+        reason: trimmedReason,
+        roleResult,
+      });
+      throw error;
+    }
+  }
+
   private assertActiveTarget(member: GuildMember, event: VerificationEvent): void {
     if (
       event.server_id !== member.guild.id ||
@@ -386,10 +399,7 @@ export class AccountQuarantineService implements IAccountQuarantineService {
     return (
       report.assessment?.status === 'verified' &&
       memberAudit.assessment?.status === 'verified' &&
-      memberAudit.bypasses.length === 0 &&
-      memberAudit.retainedPrivilegedRoleIds.length === 0 &&
-      memberAudit.retainedAdministratorRoleIds.length === 0 &&
-      memberAudit.unremovablePrivilegeReasons.length === 0
+      hasNoMemberBypasses(memberAudit)
     );
   }
 

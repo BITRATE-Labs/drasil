@@ -20,6 +20,74 @@ import { getPostgresPool } from '../../setupDataAdapter';
 import { createWebAuthority } from '../../application/adapters/authority';
 import { createWebDelegationDatabase } from './database';
 
+async function readCaseRestrictions(
+  pool: ReturnType<typeof getPostgresPool>,
+  guildId: string,
+  guild: Awaited<ReturnType<typeof fetchDiscordGuild>>,
+  fixes: readonly RestrictionFix[]
+) {
+  const caseIds = [
+    ...new Set(fixes.flatMap((f) => f.effects.flatMap((e) => ('caseId' in e ? [e.caseId] : [])))),
+  ];
+  const cases: RestrictionFacts['cases'] = [];
+  const threads: RestrictionFacts['threads'] = [];
+  for (const caseId of caseIds) {
+    const { rows } = await pool.query(
+      `select id,user_id,case_revision,case_kind,thread_id,quarantine_case_role_id,quarantine_attempt_id,
+        (select row_to_json(s) from (select status,planned_role_ids,metadata from role_quarantine_snapshots where verification_event_id=v.id order by created_at desc limit 1) s) as repair_snapshot,
+        exists(select 1 from moderation_outcomes where verification_event_id=v.id and outcome_type='member_left') as departed,
+        exists(select 1 from role_quarantine_snapshots where server_id=v.server_id and user_id=v.user_id and status='active' and verification_event_id is distinct from v.id) as competing_snapshot
+        from verification_events v where id=$1::uuid and server_id=$2 and status='pending'`,
+      [caseId, guildId]
+    );
+    const row = rows[0];
+    if (!row?.user_id) throw new Error('stale_state');
+    const member = await fetchDiscordGuildMember(guildId, row.user_id);
+    if (!member.joined_at) throw new Error('metadata_unavailable');
+    const eligibility = restrictionRepairEligibility(
+      row.repair_snapshot,
+      row.quarantine_attempt_id,
+      row.departed,
+      row.competing_snapshot
+    );
+    cases.push({
+      repairEligibility: {
+        ...eligibility,
+        blockedRoles: eligibility.blockedRoles.filter(({ roleId }) =>
+          member.roles.includes(roleId)
+        ),
+      },
+      caseId: row.id,
+      caseRoleId: row.quarantine_case_role_id,
+      caseRevision: String(row.case_revision),
+      joinedAt: new Date(member.joined_at).toISOString(),
+      userId: row.user_id,
+      purpose: row.case_kind === 'compromised_account' ? 'compromised_account' : 'standard_case',
+      roleIds: [...new Set([guildId, ...member.roles])],
+      owner: guild.owner_id === row.user_id,
+      metadataAvailable: true,
+      threadId: row.thread_id,
+    });
+    if (row.thread_id && !threads.some((t) => t.id === row.thread_id)) {
+      const thread = await fetchDiscordChannel(row.thread_id);
+      if (thread.guild_id !== guildId || !thread.parent_id || !thread.thread_metadata)
+        throw new Error('metadata_unavailable');
+      const members = await fetchDiscordThreadMembers(thread.id);
+      threads.push({
+        id: thread.id,
+        parentId: thread.parent_id,
+        private: thread.type === 12,
+        archived: thread.thread_metadata.archived,
+        locked: thread.thread_metadata.locked,
+        memberIds: members.map((m) => m.user_id),
+        metadataAvailable: true,
+      });
+    }
+  }
+
+  return { cases, threads };
+}
+
 /** Refresh selected material facts with existing REST readers, never enumerate all guild cases. */
 export async function readWebRestrictionFacts(
   guildId: string,
@@ -88,64 +156,9 @@ export async function readWebRestrictionFacts(
       },
     ];
   });
-  const caseIds = [
-    ...new Set(fixes.flatMap((f) => f.effects.flatMap((e) => ('caseId' in e ? [e.caseId] : [])))),
-  ];
-  const cases: RestrictionFacts['cases'] = [];
-  const threads: RestrictionFacts['threads'] = [];
-  for (const caseId of caseIds) {
-    const { rows } = await pool.query(
-      `select id,user_id,case_revision,case_kind,thread_id,quarantine_case_role_id,quarantine_attempt_id,
-        (select row_to_json(s) from (select status,planned_role_ids,metadata from role_quarantine_snapshots where verification_event_id=v.id order by created_at desc limit 1) s) as repair_snapshot,
-        exists(select 1 from moderation_outcomes where verification_event_id=v.id and outcome_type='member_left') as departed,
-        exists(select 1 from role_quarantine_snapshots where server_id=v.server_id and user_id=v.user_id and status='active' and verification_event_id is distinct from v.id) as competing_snapshot
-        from verification_events v where id=$1::uuid and server_id=$2 and status='pending'`,
-      [caseId, guildId]
-    );
-    const row = rows[0];
-    if (!row?.user_id) throw new Error('stale_state');
-    const member = await fetchDiscordGuildMember(guildId, row.user_id);
-    if (!member.joined_at) throw new Error('metadata_unavailable');
-    const eligibility = restrictionRepairEligibility(
-      row.repair_snapshot,
-      row.quarantine_attempt_id,
-      row.departed,
-      row.competing_snapshot
-    );
-    cases.push({
-      repairEligibility: {
-        ...eligibility,
-        blockedRoles: eligibility.blockedRoles.filter(({ roleId }) =>
-          member.roles.includes(roleId)
-        ),
-      },
-      caseId: row.id,
-      caseRoleId: row.quarantine_case_role_id,
-      caseRevision: String(row.case_revision),
-      joinedAt: new Date(member.joined_at).toISOString(),
-      userId: row.user_id,
-      purpose: row.case_kind === 'compromised_account' ? 'compromised_account' : 'standard_case',
-      roleIds: [...new Set([guildId, ...member.roles])],
-      owner: guild.owner_id === row.user_id,
-      metadataAvailable: true,
-      threadId: row.thread_id,
-    });
-    if (row.thread_id && !threads.some((t) => t.id === row.thread_id)) {
-      const thread = await fetchDiscordChannel(row.thread_id);
-      if (thread.guild_id !== guildId || !thread.parent_id || !thread.thread_metadata)
-        throw new Error('metadata_unavailable');
-      const members = await fetchDiscordThreadMembers(thread.id);
-      threads.push({
-        id: thread.id,
-        parentId: thread.parent_id,
-        private: thread.type === 12,
-        archived: thread.thread_metadata.archived,
-        locked: thread.thread_metadata.locked,
-        memberIds: members.map((m) => m.user_id),
-        metadataAvailable: true,
-      });
-    }
-  }
+
+  const { cases, threads } = await readCaseRestrictions(pool, guildId, guild, fixes);
+
   const allowedCategories = settings.case_role_lockdown_allowed_category_ids ?? [];
   const now = new Date().toISOString();
   return {

@@ -123,6 +123,95 @@ function InboxRegion({
   const isBreach = breach && kind === 'support_attention';
   const attentionId = selected.queueItemId;
   const report = fixtureReportDetails[0];
+
+  const renderReport = () =>
+    kind === 'submitted_report' ? (
+      <>
+        <h3>Submitted evidence</h3>
+        {report.evidence.map((record) => (
+          <CaseEvidenceRecord
+            key={record.id}
+            guildId={report.guildId}
+            confirmedTargetId={report.targetUserId}
+            member={{
+              id: report.targetUserId ?? '',
+              displayLabel: report.targetDisplayName ?? report.targetUserId ?? '',
+            }}
+            record={{
+              kind: record.kind,
+              id: record.id,
+              sourceId: record.id,
+              origin: 'report_evidence',
+              label: record.kind.replace(/_/g, ' '),
+              content: record.content,
+              createdAt: record.createdAt,
+              url: record.sourceMessageUrl,
+              attachment: record.attachment,
+            }}
+          />
+        ))}
+        <ActionButton onClick={() => onRequestConfirmation('dismiss_no_action', report.id)}>
+          Dismiss report
+        </ActionButton>
+        <ActionButton onClick={() => onRequestConfirmation('open_case', report.id)}>
+          Open case
+        </ActionButton>
+      </>
+    ) : null;
+
+  const renderCase = () =>
+    kind === 'case' ? (
+      <>
+        <h3>Source message</h3>
+        <blockquote>
+          {fixtureCaseDetails[0].messageContext.find((message) => message.isSource)?.contentPreview}
+        </blockquote>
+        <a href={selected.detailHref ?? '#case'}>Investigate</a>
+        <ActionButton
+          tone="positive"
+          onClick={() => onRequestConfirmation('verify_user', selected.sourceId)}
+        >
+          Verify member
+        </ActionButton>
+      </>
+    ) : null;
+
+  const renderScreening = () =>
+    kind === 'pending_screening' ? (
+      <>
+        <h3>Discord membership screening pending</h3>
+        <p>
+          Pending since <Timestamp value={selected.createdAt ?? null} />
+        </p>
+        <p>{selected.summary}</p>
+        {selected.sourceMetadata?.thresholdDays !== null ? (
+          <p>Attention threshold: {selected.sourceMetadata?.thresholdDays} days</p>
+        ) : null}
+        <p>
+          Last checked <Timestamp value={selected.sourceMetadata?.lastCheckedAt ?? null} />
+        </p>
+      </>
+    ) : null;
+
+  const renderAttention = () =>
+    kind === 'report_attention' || kind === 'support_attention' ? (
+      <>
+        <h3>
+          {isBreach
+            ? 'Message outside the recovery thread'
+            : kind === 'report_attention'
+              ? 'Reporter follow-up'
+              : 'Recovery reply'}
+        </h3>
+        <p>{selected.summary}</p>
+        {attentionId !== null && selected.allowedActions.includes('acknowledge') ? (
+          <ActionButton onClick={() => onRequestConfirmation('acknowledge', attentionId)}>
+            Mark reviewed
+          </ActionButton>
+        ) : null}
+      </>
+    ) : null;
+
   return (
     <div className={styles.inbox} data-detail-open={detailOpen}>
       <header className={styles.heading}>
@@ -186,57 +275,8 @@ function InboxRegion({
             <p>{selected.subject.userId ?? 'Target not confirmed'}</p>
             <Timestamp value={selected.createdAt ?? null} />
           </header>
-          {kind === 'submitted_report' ? (
-            <>
-              <h3>Submitted evidence</h3>
-              {report.evidence.map((record) => (
-                <CaseEvidenceRecord
-                  key={record.id}
-                  guildId={report.guildId}
-                  confirmedTargetId={report.targetUserId}
-                  member={{
-                    id: report.targetUserId ?? '',
-                    displayLabel: report.targetDisplayName ?? report.targetUserId ?? '',
-                  }}
-                  record={{
-                    kind: record.kind,
-                    id: record.id,
-                    sourceId: record.id,
-                    origin: 'report_evidence',
-                    label: record.kind.replace(/_/g, ' '),
-                    content: record.content,
-                    createdAt: record.createdAt,
-                    url: record.sourceMessageUrl,
-                    attachment: record.attachment,
-                  }}
-                />
-              ))}
-              <ActionButton onClick={() => onRequestConfirmation('dismiss_no_action', report.id)}>
-                Dismiss report
-              </ActionButton>
-              <ActionButton onClick={() => onRequestConfirmation('open_case', report.id)}>
-                Open case
-              </ActionButton>
-            </>
-          ) : null}
-          {kind === 'case' ? (
-            <>
-              <h3>Source message</h3>
-              <blockquote>
-                {
-                  fixtureCaseDetails[0].messageContext.find((message) => message.isSource)
-                    ?.contentPreview
-                }
-              </blockquote>
-              <a href={selected.detailHref ?? '#case'}>Investigate</a>
-              <ActionButton
-                tone="positive"
-                onClick={() => onRequestConfirmation('verify_user', selected.sourceId)}
-              >
-                Verify member
-              </ActionButton>
-            </>
-          ) : null}
+          {renderReport()}
+          {renderCase()}
           {kind === 'observed_alert' ? (
             <>
               <h3>Content check</h3>
@@ -248,38 +288,8 @@ function InboxRegion({
               </ActionButton>
             </>
           ) : null}
-          {kind === 'pending_screening' ? (
-            <>
-              <h3>Discord membership screening pending</h3>
-              <p>
-                Pending since <Timestamp value={selected.createdAt ?? null} />
-              </p>
-              <p>{selected.summary}</p>
-              {selected.sourceMetadata?.thresholdDays !== null ? (
-                <p>Attention threshold: {selected.sourceMetadata?.thresholdDays} days</p>
-              ) : null}
-              <p>
-                Last checked <Timestamp value={selected.sourceMetadata?.lastCheckedAt ?? null} />
-              </p>
-            </>
-          ) : null}
-          {kind === 'report_attention' || kind === 'support_attention' ? (
-            <>
-              <h3>
-                {isBreach
-                  ? 'Message outside the recovery thread'
-                  : kind === 'report_attention'
-                    ? 'Reporter follow-up'
-                    : 'Recovery reply'}
-              </h3>
-              <p>{selected.summary}</p>
-              {attentionId !== null && selected.allowedActions.includes('acknowledge') ? (
-                <ActionButton onClick={() => onRequestConfirmation('acknowledge', attentionId)}>
-                  Mark reviewed
-                </ActionButton>
-              ) : null}
-            </>
-          ) : null}
+          {renderScreening()}
+          {renderAttention()}
           {selected.links.map((link) => (
             <a key={link.url} href={link.url} target="_blank" rel="noreferrer">
               {link.label} in Discord

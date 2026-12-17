@@ -181,6 +181,25 @@ async function assertBotCanRunDestructiveAction(
   }
 }
 
+function checkedCaptchaRevision(
+  expectedMethod: string | null,
+  revisionText: string | null,
+  method: CaptchaIssuanceConfiguration['method'],
+  settings: Parameters<typeof getCaptchaMethodRevision>[0]
+): CaptchaIssuanceConfiguration {
+  const methodRevision = revisionText === null ? -1 : Number(revisionText);
+  if (
+    expectedMethod !== method ||
+    !Number.isInteger(methodRevision) ||
+    methodRevision < 0 ||
+    methodRevision !== getCaptchaMethodRevision(settings)
+  )
+    throw new Error(
+      'The configured security-check method changed. Refresh and review the current method before continuing.'
+    );
+  return { method, methodRevision };
+}
+
 async function readCaptchaIssuanceConfiguration(
   guildId: string,
   formData: FormData | undefined
@@ -194,17 +213,7 @@ async function readCaptchaIssuanceConfiguration(
   const expectedMethod = readFormString(formData, 'expectedCaptchaConfigurationMethod');
   const revisionText = readFormString(formData, 'expectedCaptchaConfigurationRevision');
   if (formData?.get('confirmedRecordId') || expectedMethod !== null || revisionText !== null) {
-    const methodRevision = revisionText === null ? -1 : Number(revisionText);
-    if (
-      expectedMethod !== method ||
-      !Number.isInteger(methodRevision) ||
-      methodRevision < 0 ||
-      methodRevision !== getCaptchaMethodRevision(server?.settings)
-    )
-      throw new Error(
-        'The configured security-check method changed. Refresh and review the current method before continuing.'
-      );
-    return { method, methodRevision };
+    return checkedCaptchaRevision(expectedMethod, revisionText, method, server?.settings);
   }
 }
 
@@ -271,6 +280,54 @@ async function readCaptchaActionOptions(
   };
 }
 
+async function readQuarantineOptions(
+  guildId: string,
+  caseId: string,
+  formData: FormData | undefined,
+  actionContext: ActionContext
+): Promise<CaseActionOptions> {
+  const quarantinePhase = readFormString(formData, 'quarantinePhase');
+  if (quarantinePhase !== 'preview' && quarantinePhase !== 'execute') {
+    throw new Error('Start with a live account-quarantine preview.');
+  }
+  const setupAdapter = createSetupDataAdapter();
+  const server = await setupAdapter.getServer(guildId);
+  if (server?.settings.account_quarantine_enabled !== true) {
+    throw new Error('Compromised-account quarantine is disabled for this server.');
+  }
+  if (quarantinePhase === 'preview') {
+    return {
+      attemptId: randomUUID(),
+      quarantinePhase,
+      previewRequestId: null,
+      reason: null,
+    };
+  }
+  const confirmationCommand = { kind: 'quarantine_compromised_account', caseId };
+  if (
+    !(await createWebConfirmationPort(actionContext, confirmationCommand, formData).verify(
+      actionContext,
+      confirmationCommand
+    ))
+  ) {
+    throw new Error('Confirm the account quarantine before queueing it.');
+  }
+  const reason = readFormString(formData, 'reason');
+  if (!reason) {
+    throw new Error('An account-quarantine reason is required.');
+  }
+  const previewRequestId = readFormString(formData, 'previewRequestId');
+  if (!previewRequestId) {
+    throw new Error('The live account-quarantine preview is missing. Preview again.');
+  }
+  return {
+    attemptId: null,
+    quarantinePhase,
+    previewRequestId,
+    reason,
+  };
+}
+
 async function assertCanQueueCaseAction(
   action: WebCaseAction,
   guild: { readonly id: string; readonly owner: boolean; readonly permissions: string },
@@ -288,46 +345,7 @@ async function assertCanQueueCaseAction(
   }
 
   if (action === 'quarantine_compromised_account') {
-    const quarantinePhase = readFormString(formData, 'quarantinePhase');
-    if (quarantinePhase !== 'preview' && quarantinePhase !== 'execute') {
-      throw new Error('Start with a live account-quarantine preview.');
-    }
-    const setupAdapter = createSetupDataAdapter();
-    const server = await setupAdapter.getServer(guild.id);
-    if (server?.settings.account_quarantine_enabled !== true) {
-      throw new Error('Compromised-account quarantine is disabled for this server.');
-    }
-    if (quarantinePhase === 'preview') {
-      return {
-        attemptId: randomUUID(),
-        quarantinePhase,
-        previewRequestId: null,
-        reason: null,
-      };
-    }
-    const confirmationCommand = { kind: 'quarantine_compromised_account', caseId };
-    if (
-      !(await createWebConfirmationPort(actionContext, confirmationCommand, formData).verify(
-        actionContext,
-        confirmationCommand
-      ))
-    ) {
-      throw new Error('Confirm the account quarantine before queueing it.');
-    }
-    const reason = readFormString(formData, 'reason');
-    if (!reason) {
-      throw new Error('An account-quarantine reason is required.');
-    }
-    const previewRequestId = readFormString(formData, 'previewRequestId');
-    if (!previewRequestId) {
-      throw new Error('The live account-quarantine preview is missing. Preview again.');
-    }
-    return {
-      attemptId: null,
-      quarantinePhase,
-      previewRequestId,
-      reason,
-    };
+    return readQuarantineOptions(guild.id, caseId, formData, actionContext);
   }
 
   if (action === 'challenge_user' || action === 'retry_captcha' || action === 'bypass_captcha') {
@@ -383,6 +401,43 @@ function readFormPositiveInteger(formData: FormData | undefined, key: string): n
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
+function validateCaseDecision(
+  guildId: string,
+  caseId: string,
+  parsedAction: CaseAction,
+  actorId: string,
+  formData: FormData,
+  detail: Awaited<ReturnType<ReturnType<typeof createActiveCaseDataAdapter>['getCaseDetail']>>
+) {
+  if (
+    !detail ||
+    detail.guildId !== guildId ||
+    detail.id !== caseId ||
+    !detail.allowedActions.includes(parsedAction)
+  )
+    throw new Error('Case action is no longer available. Refresh the case before continuing.');
+  assertWorkspaceConfirmation(formData ?? new FormData(), {
+    recordId: detail.id,
+    targetUserId: detail.userId,
+  });
+  const memberDecision =
+    parsedAction === 'ban_user' || parsedAction === 'kick_user' || parsedAction === 'ban_by_id';
+  if (memberDecision) {
+    assertWorkspaceDecision(formData, {
+      guildId,
+      actorId,
+      action: parsedAction,
+      kind: 'case',
+      recordId: caseId,
+      targetUserId: detail.userId,
+      caseRevision: detail.caseRevision,
+    });
+  }
+  return memberDecision
+    ? { expectedCaseRevision: detail.caseRevision, expectedTargetUserId: detail.userId }
+    : {};
+}
+
 async function performQueueCaseAction(
   guildId: string,
   caseId: string,
@@ -404,30 +459,16 @@ async function performQueueCaseAction(
   const guild = await setupService.assertCanManageGuild(guildId, token.accessToken);
   const adapter = createActiveCaseDataAdapter();
   const detail = await adapter.getCaseDetail(guildId, caseId);
-  if (
-    !detail ||
-    detail.guildId !== guildId ||
-    detail.id !== caseId ||
-    !detail.allowedActions.includes(parsedAction)
-  )
-    throw new Error('Case action is no longer available. Refresh the case before continuing.');
-  assertWorkspaceConfirmation(formData ?? new FormData(), {
-    recordId: detail.id,
-    targetUserId: detail.userId,
-  });
-  const memberDecision =
-    parsedAction === 'ban_user' || parsedAction === 'kick_user' || parsedAction === 'ban_by_id';
-  if (memberDecision) {
-    assertWorkspaceDecision(formData, {
-      guildId,
-      actorId: session.userId,
-      action: parsedAction,
-      kind: 'case',
-      recordId: caseId,
-      targetUserId: detail.userId,
-      caseRevision: detail.caseRevision,
-    });
-  }
+
+  const expectedDecision = validateCaseDecision(
+    guildId,
+    caseId,
+    parsedAction,
+    session.userId,
+    formData,
+    detail
+  );
+
   const options = await assertCanQueueCaseAction(
     parsedAction as WebCaseAction,
     guild,
@@ -436,9 +477,8 @@ async function performQueueCaseAction(
     createWebActionContext({ guildId, userId: session.userId })
   );
   const result = await adapter.queueCaseAction({
-    ...(memberDecision
-      ? { expectedCaseRevision: detail.caseRevision, expectedTargetUserId: detail.userId }
-      : {}),
+    ...expectedDecision,
+
     action: parsedAction as WebCaseAction,
     adminId: session.userId,
     attemptId: options.attemptId,

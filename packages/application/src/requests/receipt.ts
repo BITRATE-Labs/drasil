@@ -1,3 +1,5 @@
+import type { ActionContext } from '../context';
+
 import type { QueuedCommand } from './commands';
 export type QueuedJson =
   string | number | boolean | null | QueuedJson[] | { [key: string]: QueuedJson };
@@ -18,4 +20,19 @@ export interface EnqueueInput {
   readonly verificationEventId?: string | null;
   readonly idempotencyKey: string;
   readonly metadata: { [key: string]: QueuedJson };
+}
+
+export function requestTarget(
+  context: ActionContext,
+  actorId: string,
+  actionType: EnqueueInput['actionType'],
+  targetUserId: string | null
+): Pick<EnqueueInput, 'actionType' | 'actorId' | 'actorSurface' | 'serverId' | 'targetUserId'> {
+  return {
+    actionType,
+    actorId,
+    actorSurface: context.source,
+    serverId: context.guildId,
+    targetUserId,
+  };
 }

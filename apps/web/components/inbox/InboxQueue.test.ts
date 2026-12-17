@@ -1,24 +1,13 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
-import { fixtureModerationInboxItems } from '@/lib/inboxFixtures';
+import { emptyInboxSourceMetadata, fixtureModerationInboxItems } from '@/lib/inboxFixtures';
 import { parseInboxLocation } from '@/lib/inboxLocation';
 import { moderationInboxItemSchema } from '@drasil/contracts';
 import { InboxQueue } from './InboxQueue';
 
 const base = fixtureModerationInboxItems()[0];
-const metadata = {
-  subtype: null,
-  caseId: null,
-  reportId: null,
-  detectionId: null,
-  sourceThreadId: null,
-  latestReplyMessageId: null,
-  eventAt: null,
-  pendingSince: null,
-  thresholdDays: null,
-  lastCheckedAt: null,
-};
+const metadata = emptyInboxSourceMetadata();
 function render(overrides: object) {
   return renderToStaticMarkup(
     createElement(InboxQueue, {

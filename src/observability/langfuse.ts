@@ -9,10 +9,16 @@ import {
   type LangfuseObservationAttributes,
   type PropagateAttributesParams,
 } from '@langfuse/tracing';
+
 export type ObservationKind = 'chain' | 'generation' | 'retriever' | 'tool' | 'span';
 const WORKFLOW_ROOT = createContextKey('drasil.workflow-root');
 const SHUTDOWN_TIMEOUT_MS = 3000;
 let sdk: NodeSDK | undefined;
+
+function isTracingEndpoint(url: URL): boolean {
+  return url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash;
+}
+
 export function initLangfuseTracing(): boolean {
   if (sdk) return true;
   if (process.env.LANGFUSE_TRACING_ENABLED !== 'true') return false;
@@ -29,11 +35,7 @@ export function initLangfuseTracing(): boolean {
       !secretKey?.trim() ||
       !environment ||
       !['development', 'production'].includes(environment) ||
-      url.protocol !== 'https:' ||
-      url.username ||
-      url.password ||
-      url.search ||
-      url.hash
+      !isTracingEndpoint(url)
     )
       throw new Error('configuration');
     const processor = new LangfuseSpanProcessor({
@@ -54,6 +56,7 @@ export function initLangfuseTracing(): boolean {
     return false;
   }
 }
+
 export async function shutdownLangfuseTracing(): Promise<void> {
   const activeSdk = sdk;
   sdk = undefined;
@@ -72,6 +75,7 @@ export async function shutdownLangfuseTracing(): Promise<void> {
     if (timer) clearTimeout(timer);
   }
 }
+
 /** Telemetry must never replay an operation, including after partial SDK failure. */
 export async function withObservation<T>(
   name: string,
@@ -132,6 +136,7 @@ export async function withObservation<T>(
     }
   }
 }
+
 export function recordObservation(
   kind: ObservationKind,
   attributes: LangfuseObservationAttributes

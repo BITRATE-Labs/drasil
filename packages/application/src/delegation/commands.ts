@@ -145,11 +145,12 @@ function identifier(kind: HumanCommand['kind'], variant: Variant): WorkflowId {
       return kind;
   }
 }
-function define(
+
+function workflowInputs(
   family: WorkflowFamily,
   kind: HumanCommand['kind'],
-  variant: Variant = {}
-): WorkflowDefinition {
+  variant: Variant
+): WorkflowDefinition['inputSchema'] {
   const canonical = canonicalObjects.find((schema) => schema.shape.kind.value === kind);
   if (!canonical) throw new Error(`Missing canonical command schema: ${kind}`);
   const fixed = variant.fixed ?? {};
@@ -203,6 +204,53 @@ function define(
       .omit({ subject: true })
       .extend(variant.id === 'ban_observed_detection_report' ? { reportId: id } : {})
       .strict();
+  return inputSchema;
+}
+function actionBindings(
+  family: WorkflowFamily,
+  kind: HumanCommand['kind'],
+  variant: Variant,
+  bindings: WorkflowCommandBindings
+): Record<string, unknown> | undefined {
+  if (family === 'cleanup')
+    return { jobId: bindings.cleanup?.jobId, previewReference: bindings.cleanup };
+  if (kind === 'confirm_intake_candidate')
+    return {
+      threadId: bindings.intakePrompt?.threadId,
+      promptMessageId: bindings.intakePrompt?.promptMessageId,
+      promptToken: bindings.intakePrompt?.promptToken,
+      expectedEvidenceRevision: bindings.intakePrompt?.expectedEvidenceRevision,
+    };
+  if (kind === 'close_report_intake' && bindings.intakePrompt)
+    return {
+      promptMessageId: bindings.intakePrompt.promptMessageId,
+      expectedEvidenceRevision: bindings.intakePrompt.expectedEvidenceRevision,
+    };
+  if (kind === 'reject_intake_candidates') return bindings.intakePrompt;
+  if (variant.id === 'upsert_report_instructions_repost') return bindings.panel;
+  return {};
+}
+function publicMethods(
+  family: WorkflowFamily,
+  kind: HumanCommand['kind']
+): WorkflowDefinition['publicMethods'] {
+  if (family === 'attention') return ['attention.acknowledge', 'attention.acknowledgeBatch'];
+  if (family === 'reportReview')
+    return [kind === 'close_submitted_report' ? 'reportReview.close' : 'reportReview.openCase'];
+  return [
+    `${family === 'cleanup' ? 'messageCleanup' : family}.${kind === 'preview_account_quarantine' ? 'preview' : 'execute'}`,
+  ];
+}
+
+function define(
+  family: WorkflowFamily,
+  kind: HumanCommand['kind'],
+  variant: Variant = {}
+): WorkflowDefinition {
+  const inputSchema = workflowInputs(family, kind, variant);
+
+  const fixed = variant.fixed ?? {};
+
   const scope =
     family === 'setup' || kind === 'apply_case_role_lockdown'
       ? 'drasil:configure'
@@ -242,14 +290,9 @@ function define(
     delivery,
     resultContract: family,
     inputSchema,
-    publicMethods:
-      family === 'attention'
-        ? ['attention.acknowledge', 'attention.acknowledgeBatch']
-        : family === 'reportReview'
-          ? [kind === 'close_submitted_report' ? 'reportReview.close' : 'reportReview.openCase']
-          : [
-              `${family === 'cleanup' ? 'messageCleanup' : family}.${kind === 'preview_account_quarantine' ? 'preview' : 'execute'}`,
-            ],
+
+    publicMethods: publicMethods(family, kind),
+
     settingsFields: kind === 'update_settings' ? Object.keys(setupChangesSchema.shape) : [],
     parseCommand(input, bindings = {}): HumanCommand {
       const options = inputSchema.parse(input);
@@ -280,26 +323,9 @@ function define(
             requestId: bindings.quarantine?.requestId ?? options.previewReference,
           },
         });
-      const resolved =
-        family === 'cleanup'
-          ? { jobId: bindings.cleanup?.jobId, previewReference: bindings.cleanup }
-          : kind === 'confirm_intake_candidate'
-            ? {
-                threadId: bindings.intakePrompt?.threadId,
-                promptMessageId: bindings.intakePrompt?.promptMessageId,
-                promptToken: bindings.intakePrompt?.promptToken,
-                expectedEvidenceRevision: bindings.intakePrompt?.expectedEvidenceRevision,
-              }
-            : kind === 'close_report_intake' && bindings.intakePrompt
-              ? {
-                  promptMessageId: bindings.intakePrompt.promptMessageId,
-                  expectedEvidenceRevision: bindings.intakePrompt.expectedEvidenceRevision,
-                }
-              : kind === 'reject_intake_candidates'
-                ? bindings.intakePrompt
-                : variant.id === 'upsert_report_instructions_repost'
-                  ? bindings.panel
-                  : {};
+
+      const resolved = actionBindings(family, kind, variant, bindings);
+
       return humanCommandSchema.parse({ ...options, ...resolved, kind, ...fixed });
     },
   };

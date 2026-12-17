@@ -38,6 +38,35 @@ export function detectionNeedsConfirmation(command: Pick<DetectionCommand, 'kind
 }
 
 export function createDetectionActions(deps: DetectionDependencies): DetectionActions {
+  async function reviewOperation(
+    context: ActionContext,
+    command: Extract<DetectionCommand, { operationId: string }>,
+    actorId: string
+  ): Promise<ActionResult<DetectionOutcome>> {
+    const binding = await checkReviewBinding(deps, context, command);
+    if (binding) return { kind: 'denied', code: binding };
+    if (command.kind === 'prepare_report_ban_review')
+      return {
+        kind: 'outcome',
+        outcome: {
+          kind: command.kind,
+          reference: await deps.workflows.prepareReview({
+            guildId: context.guildId,
+            actorId,
+            operationId: command.operationId,
+          }),
+        },
+      };
+    if (!command.reason.trim()) return { kind: 'denied', code: 'reason_required' };
+    await deps.workflows.review({
+      guildId: context.guildId,
+      actorId,
+      reference: command,
+      reason: command.reason,
+    });
+    return { kind: 'outcome', outcome: { kind: command.kind, succeeded: true } };
+  }
+
   return {
     async execute(context, command): Promise<ActionResult<DetectionOutcome>> {
       // Claim the pending evidence before the first external read, including denied attempts.
@@ -54,32 +83,9 @@ export function createDetectionActions(deps: DetectionDependencies): DetectionAc
       if (denial) return { kind: 'denied', code: denial };
       if (context.actor.kind !== 'user') return { kind: 'denied', code: 'permission_denied' };
       if (!confirmed) return { kind: 'denied', code: 'confirmation_required' };
-      if ('operationId' in command) {
-        const binding = await checkReviewBinding(deps, context, command);
-        if (binding) return { kind: 'denied', code: binding };
-      }
-      if (command.kind === 'prepare_report_ban_review')
-        return {
-          kind: 'outcome',
-          outcome: {
-            kind: command.kind,
-            reference: await deps.workflows.prepareReview({
-              guildId: context.guildId,
-              actorId: context.actor.userId,
-              operationId: command.operationId,
-            }),
-          },
-        };
-      if (command.kind === 'review_uncertain_report_ban') {
-        if (!command.reason.trim()) return { kind: 'denied', code: 'reason_required' };
-        await deps.workflows.review({
-          guildId: context.guildId,
-          actorId: context.actor.userId,
-          reference: command,
-          reason: command.reason,
-        });
-        return { kind: 'outcome', outcome: { kind: command.kind, succeeded: true } };
-      }
+
+      if ('operationId' in command) return reviewOperation(context, command, context.actor.userId);
+
       const binding = await checkDetection(deps, context, command);
       if (binding) return { kind: 'denied', code: binding };
       const policyDenial = await checkPolicy(deps, context.guildId, command);

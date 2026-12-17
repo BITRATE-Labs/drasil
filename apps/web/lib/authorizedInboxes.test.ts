@@ -1,3 +1,4 @@
+import { moderatorSession } from './workspaceAccessFixtures';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { currentReadRequestContext } from './readRequestContext';
 import { loadAuthorizedInboxes } from './authorizedInboxes';
@@ -16,13 +17,7 @@ vi.mock('./application/adapters/authority', async (original) => ({
   loadFreshGuildAuthority: state.authority,
 }));
 
-const session = {
-  userId: 'actor',
-  username: 'Moderator',
-  avatarUrl: null,
-  issuedAt: 0,
-  expiresAt: Date.now() + 3_600_000,
-};
+const session = moderatorSession(Date.now() + 3_600_000);
 const token = { accessToken: 'controlled', expiresAt: session.expiresAt };
 const first = '910000000000000041';
 const second = '910000000000000042';

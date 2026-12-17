@@ -1,15 +1,13 @@
 import { CaseThreadClosureSweepService } from '../../services/CaseThreadClosureSweepService';
 import { VerificationEvent, VerificationStatus } from '../../repositories/types';
+import { verificationReferences } from '../fakes/verificationEvents';
 
 const buildVerificationEvent = (overrides: Partial<VerificationEvent> = {}): VerificationEvent => ({
-  id: overrides.id ?? 'case-1',
-  server_id: overrides.server_id ?? 'guild-1',
-  user_id: overrides.user_id ?? 'user-1',
-  detection_event_id: overrides.detection_event_id ?? null,
-  thread_id: overrides.thread_id ?? 'thread-1',
-  private_evidence_thread_id: overrides.private_evidence_thread_id ?? 'evidence-thread-1',
-  notification_channel_id: overrides.notification_channel_id ?? null,
-  notification_message_id: overrides.notification_message_id ?? null,
+  ...verificationReferences(overrides, {
+    id: 'case-1',
+    thread_id: 'thread-1',
+    private_evidence_thread_id: 'evidence-thread-1',
+  }),
   status: overrides.status ?? VerificationStatus.CLOSED_NO_ACTION,
   case_revision: overrides.case_revision ?? 0,
   created_at: overrides.created_at ?? new Date(),

@@ -1,12 +1,7 @@
+import { delegatedActor } from '../../testing/delegatedActor';
 import { createContainmentIntentResolver, type ContainmentResolutionResources } from './resolution';
-import type { DelegatedPrincipal, IntentInvocation } from '../delegation/types';
-const principal: DelegatedPrincipal = {
-  userId: 'actor',
-  clientId: 'client',
-  connectionId: 'connection',
-  grantVersion: 1,
-  scopes: ['drasil:moderate'],
-};
+import type { IntentInvocation } from '../delegation/types';
+const principal = delegatedActor(['drasil:moderate']);
 const state = {
   id: 'case',
   guildId: 'guild',

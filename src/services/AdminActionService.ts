@@ -1,12 +1,10 @@
+import { formatAdminActionSummary } from '../utils/adminActionSummary';
 import { injectable, inject } from 'inversify';
 import { TYPES } from '../di/symbols';
 import { IAdminActionRepository } from '../repositories/AdminActionRepository';
 import { IUserRepository } from '../repositories/UserRepository';
 import { IServerRepository } from '../repositories/ServerRepository';
-import { AdminAction, AdminActionCreate, AdminActionType } from '../repositories/types';
-
-const CAPTCHA_SYSTEM_ACTOR_ID = 'drasil:captcha';
-const CAPTCHA_SYSTEM_ACTOR_LABEL = 'Drasil browser check';
+import { AdminAction, AdminActionCreate } from '../repositories/types';
 
 export interface IAdminActionService {
   recordAction(data: AdminActionCreate): Promise<AdminAction>;
@@ -64,78 +62,6 @@ export class AdminActionService implements IAdminActionService {
   }
 
   formatActionSummary(action: AdminAction): string {
-    const timestamp = new Date(action.action_at).toLocaleString();
-    const adminLabel =
-      action.admin_id === CAPTCHA_SYSTEM_ACTOR_ID
-        ? CAPTCHA_SYSTEM_ACTOR_LABEL
-        : `<@${action.admin_id}>`;
-    let summary = '';
-
-    switch (action.action_type) {
-      case AdminActionType.VERIFY:
-        summary = `✅ Verified by ${adminLabel}`;
-        break;
-      case AdminActionType.REJECT:
-        summary = `❌ Rejected by ${adminLabel}`;
-        break;
-      case AdminActionType.BAN:
-        summary = `🔨 Banned by ${adminLabel}`;
-        break;
-      case AdminActionType.KICK:
-        summary = `👢 Kicked by ${adminLabel}`;
-        break;
-      case AdminActionType.CLOSE_NO_ACTION:
-        summary = `Closed with no action by ${adminLabel}`;
-        break;
-      case AdminActionType.REOPEN:
-        summary = `🔄 Verification reopened by ${adminLabel}`;
-        break;
-      case AdminActionType.CREATE_THREAD:
-        summary = `📝 Verification thread created by ${adminLabel}`;
-        break;
-      case AdminActionType.OPEN_CASE:
-        summary = `📝 Verification case opened by ${adminLabel}`;
-        break;
-      case AdminActionType.RESTRICT:
-        summary = `🔒 Case role applied by ${adminLabel}`;
-        break;
-      case AdminActionType.LIFT_RESTRICTION:
-        summary = `🔓 Case role removed by ${adminLabel}`;
-        break;
-      case AdminActionType.DISMISS:
-        summary = `Dismissed by ${adminLabel}`;
-        break;
-      case AdminActionType.FALSE_POSITIVE:
-        summary = `Marked false positive by ${adminLabel}`;
-        break;
-      case AdminActionType.UNDO_OBSERVED_ACTION:
-        summary = `Observed alert action undone by ${adminLabel}`;
-        break;
-      case AdminActionType.ROLE_GATE_CLEANUP:
-        summary = `Role gate cleanup by ${adminLabel}`;
-        break;
-      case AdminActionType.QUARANTINE_COMPROMISED_ACCOUNT:
-        summary = `Compromised account quarantined by ${adminLabel}`;
-        break;
-      default:
-        summary = `Action taken by ${adminLabel}`;
-    }
-
-    summary += ` at ${timestamp}`;
-
-    if (
-      action.previous_status &&
-      action.new_status &&
-      action.previous_status !== action.new_status
-    ) {
-      // action.previous_status is always a truthy enum string, so `|| 'none'` is unnecessary.
-      summary += `\nStatus changed from ${action.previous_status} to ${action.new_status}`;
-    }
-
-    if (action.notes) {
-      summary += `\nNotes: ${action.notes}`;
-    }
-
-    return summary;
+    return formatAdminActionSummary(action, 'summary');
   }
 }

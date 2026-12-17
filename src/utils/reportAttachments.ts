@@ -7,6 +7,7 @@ import type { MessageCreateOptions } from 'discord.js';
 import {
   selectEligibleReportImageAttachments,
   isCurrentReportImageSource,
+  isSupportedReportImageType,
   type ReportAiSettings,
   type ReportAttachmentMetadata,
 } from './reportAiSettings';
@@ -132,47 +133,36 @@ export function toSpoilerFilename(filename: string): string {
   return sanitized.startsWith('SPOILER_') ? sanitized : `SPOILER_${sanitized}`;
 }
 
-export function prepareReportEvidenceSource(input: {
+interface ReportEvidenceInput {
   message: MessageWithAttachmentsLike & { readonly id: string; readonly content?: string };
   ref: ReportEvidenceRef;
   attachmentId?: string;
   settings: ReportAiSettings;
   anchors?: readonly ReportSubjectClues[];
-}): ReportEvidenceSource {
+}
+
+function isExcludedImage(
+  attachment: ReportAttachmentMetadata,
+  settings: ReportAiSettings
+): boolean {
+  return Boolean(
+    (attachment.contentType && !isSupportedReportImageType(attachment.contentType)) ||
+    (typeof attachment.size === 'number' && attachment.size > settings.maxImageBytes)
+  );
+}
+
+function prepareReportImage(
+  input: ReportEvidenceInput,
+  unavailable: ReportEvidenceSource,
+  excluded: ReportEvidenceSource
+): ReportEvidenceSource {
   const { message, ref, settings } = input;
-  const unavailable: ReportEvidenceSource = {
-    ref,
-    content: { kind: 'unavailable', reason: 'evidence_unavailable' },
-  };
-  const excluded: ReportEvidenceSource = {
-    ref,
-    content: { kind: 'unavailable', reason: 'excluded' },
-  };
-  if (message.id !== ref.messageId) return unavailable;
-  if (!settings.enabled) return excluded;
-  if (ref.kind === 'text') {
-    if (!settings.analyzeText) return excluded;
-    return message.content?.trim()
-      ? {
-          ref,
-          content: { kind: 'text', text: message.content },
-          ...(input.anchors ? { anchors: input.anchors } : {}),
-        }
-      : unavailable;
-  }
   if (!settings.analyzeImages || settings.maxImages < 1) return excluded;
   const attachment = messageAttachmentsToReportMetadata(message).find(
     (item) => item.id === input.attachmentId
   );
   if (!attachment) return unavailable;
-  if (
-    (attachment.contentType &&
-      !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(
-        attachment.contentType.toLowerCase()
-      )) ||
-    (typeof attachment.size === 'number' && attachment.size > settings.maxImageBytes)
-  )
-    return excluded;
+  if (isExcludedImage(attachment, settings)) return excluded;
   if (
     !attachment.id ||
     !attachment.url?.trim() ||
@@ -196,4 +186,29 @@ export function prepareReportEvidenceSource(input: {
   return isCurrentReportImageSource(image, settings.maxImageBytes)
     ? { ref, content: image, ...(input.anchors ? { anchors: input.anchors } : {}) }
     : unavailable;
+}
+
+export function prepareReportEvidenceSource(input: ReportEvidenceInput): ReportEvidenceSource {
+  const { message, ref, settings } = input;
+  const unavailable: ReportEvidenceSource = {
+    ref,
+    content: { kind: 'unavailable', reason: 'evidence_unavailable' },
+  };
+  const excluded: ReportEvidenceSource = {
+    ref,
+    content: { kind: 'unavailable', reason: 'excluded' },
+  };
+  if (message.id !== ref.messageId) return unavailable;
+  if (!settings.enabled) return excluded;
+  if (ref.kind === 'text') {
+    if (!settings.analyzeText) return excluded;
+    return message.content?.trim()
+      ? {
+          ref,
+          content: { kind: 'text', text: message.content },
+          ...(input.anchors ? { anchors: input.anchors } : {}),
+        }
+      : unavailable;
+  }
+  return prepareReportImage(input, unavailable, excluded);
 }

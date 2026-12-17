@@ -1,6 +1,7 @@
 import { createTracingRecorder } from '../fakes/recordingTracing';
 import { withObservation } from '../../observability/langfuse';
-import { DetectionOrchestrator } from '../../services/DetectionOrchestrator';
+import { DetectionOrchestrator, type DetectionResult } from '../../services/DetectionOrchestrator';
+import { enableDetectionTestMode, testModeExclusion } from '../fakes/detectionEvents';
 import { IHeuristicService } from '../../services/HeuristicService';
 import {
   GPT_PROFILE_MODEL,
@@ -31,6 +32,33 @@ describe('DetectionOrchestrator (unit)', () => {
   let serverRepository: InMemoryServerRepository;
   let userRepository: InMemoryUserRepository;
 
+  function createOrchestrator(jevService?: JevService) {
+    return new DetectionOrchestrator(
+      heuristicService,
+      gptService,
+      detectionEventsRepository,
+      userRepository,
+      serverRepository,
+      undefined,
+      jevService
+    );
+  }
+  function newMemberProfile(): UserProfileData {
+    return {
+      username: 'new-user',
+      accountCreatedAt: new Date(),
+      joinedServerAt: new Date(),
+      recentMessages: [],
+    };
+  }
+  function establishedProfile(username = 'established-user'): UserProfileData {
+    return {
+      username,
+      accountCreatedAt: new Date('2020-01-01T00:00:00Z'),
+      joinedServerAt: new Date('2020-01-01T00:00:00Z'),
+      recentMessages: [],
+    };
+  }
   function makeGptAnalysis(overrides?: Partial<GPTProfileAnalysis>): GPTProfileAnalysis {
     return {
       result: 'OK',
@@ -44,6 +72,80 @@ describe('DetectionOrchestrator (unit)', () => {
       isFallback: false,
       ...overrides,
     };
+  }
+
+  function mockFlaggedMessage(
+    confidence: number,
+    reasonCodes: GPTProfileAnalysis['reasonCodes'],
+    summary: string
+  ) {
+    gptService.analyzeProfile.mockResolvedValue(
+      makeGptAnalysis({
+        result: 'SUSPICIOUS',
+        confidence,
+        reasons: ['AI analysis flagged recent message context as suspicious'],
+        reasonCodes,
+        primarySignal: 'message_content',
+        summary,
+      })
+    );
+  }
+
+  function mockFlaggedUsername() {
+    gptService.analyzeProfile.mockResolvedValue(
+      makeGptAnalysis({
+        result: 'SUSPICIOUS',
+        confidence: 0.9,
+        reasons: ['AI analysis flagged user/message context as suspicious'],
+        reasonCodes: ['unusual_username'],
+        primarySignal: 'username',
+        summary: 'Username context looks suspicious.',
+      })
+    );
+  }
+
+  function flaggedJevProfile(suspiciousProbability: number, reasonCode: string) {
+    return {
+      analyzeProfile: jest.fn().mockResolvedValue({
+        result: 'SUSPICIOUS',
+        suspiciousProbability,
+        reasonCodes: [reasonCode],
+        model: 'jev-1.13.0',
+      }),
+    } as unknown as JevService;
+  }
+
+  async function expectNoDetection(result: DetectionResult) {
+    expect(result.label).toBe('OK');
+    expect(result.detectionEventId).toBeUndefined();
+
+    const events = await detectionEventsRepository.findByServerAndUser(serverId, userId);
+    expect(events).toHaveLength(0);
+  }
+
+  function rememberExcludedDetection(kind: 'false_positive' | 'test_run') {
+    const testRun = kind === 'test_run';
+    return detectionEventsRepository.create({
+      server_id: serverId,
+      user_id: userId,
+      detection_type: DetectionType.SUSPICIOUS_CONTENT,
+      confidence: 0.9,
+      reasons: [testRun ? 'Detection test run' : 'Previous high-confidence detection'],
+      detected_at: new Date(),
+      metadata: testRun
+        ? {
+            [DETECTION_ACCOUNTING_EXCLUDED_METADATA_KEY]: true,
+            [DETECTION_TEST_MODE_METADATA_KEY]: true,
+          }
+        : { observed_action: 'false_positive' },
+    });
+  }
+
+  async function analyzeNewMemberHistory(kind: 'false_positive' | 'test_run') {
+    await rememberExcludedDetection(kind);
+    heuristicService.analyzeMessage.mockReturnValue({ result: 'OK', reasons: [] });
+    gptService.analyzeProfile.mockResolvedValue(makeGptAnalysis());
+    return createOrchestrator().detectMessage(serverId, userId, 'hello', newMemberProfile());
   }
 
   beforeEach(() => {
@@ -71,22 +173,12 @@ describe('DetectionOrchestrator (unit)', () => {
   it('does not create a detection event when the final label is OK (no profile data)', async () => {
     heuristicService.analyzeMessage.mockReturnValue({ result: 'OK', reasons: [] });
 
-    const orchestrator = new DetectionOrchestrator(
-      heuristicService,
-      gptService,
-      detectionEventsRepository,
-      userRepository,
-      serverRepository
-    );
+    const orchestrator = createOrchestrator();
 
     const result = await orchestrator.detectMessage(serverId, userId, 'hello');
 
     expect(gptService.analyzeProfile).not.toHaveBeenCalled();
-    expect(result.label).toBe('OK');
-    expect(result.detectionEventId).toBeUndefined();
-
-    const events = await detectionEventsRepository.findByServerAndUser(serverId, userId);
-    expect(events).toHaveLength(0);
+    await expectNoDetection(result);
   });
 
   it('creates a detection event when the final label is SUSPICIOUS (no profile data)', async () => {
@@ -95,13 +187,7 @@ describe('DetectionOrchestrator (unit)', () => {
       reasons: ['Suspicious keywords'],
     });
 
-    const orchestrator = new DetectionOrchestrator(
-      heuristicService,
-      gptService,
-      detectionEventsRepository,
-      userRepository,
-      serverRepository
-    );
+    const orchestrator = createOrchestrator();
 
     const result = await orchestrator.detectMessage(serverId, userId, 'free nitro');
 
@@ -116,23 +202,14 @@ describe('DetectionOrchestrator (unit)', () => {
   });
 
   it('excludes new detection events from accounting in detection test mode', async () => {
-    const originalTestMode = process.env.DRASIL_DETECTION_TEST_MODE;
-    const originalTestRunId = process.env.DRASIL_DETECTION_TEST_RUN_ID;
-    process.env.DRASIL_DETECTION_TEST_MODE = 'true';
-    process.env.DRASIL_DETECTION_TEST_RUN_ID = 'unit-run-1';
+    const restoreDetectionMode = enableDetectionTestMode('unit-run-1');
     heuristicService.analyzeMessage.mockReturnValue({
       result: 'SUSPICIOUS',
       reasons: ['Suspicious keywords'],
     });
 
     try {
-      const orchestrator = new DetectionOrchestrator(
-        heuristicService,
-        gptService,
-        detectionEventsRepository,
-        userRepository,
-        serverRepository
-      );
+      const orchestrator = createOrchestrator();
 
       await orchestrator.detectMessage(serverId, userId, 'free nitro');
 
@@ -140,57 +217,27 @@ describe('DetectionOrchestrator (unit)', () => {
       expect(events).toHaveLength(1);
       expect(events[0].metadata).toMatchObject({
         content: 'free nitro',
-        test_mode: true,
-        test_run_id: 'unit-run-1',
-        excluded_from_accounting: true,
-        accounting_exclusion_scope: 'server',
-        accounting_excluded_by: 'system:test-mode',
-        accounting_exclusion_reason: 'Detection test mode',
+        ...testModeExclusion('unit-run-1'),
       });
       await expect(
         detectionEventsRepository.findCountedByServerAndUser(serverId, userId)
       ).resolves.toHaveLength(0);
     } finally {
-      if (originalTestMode === undefined) {
-        delete process.env.DRASIL_DETECTION_TEST_MODE;
-      } else {
-        process.env.DRASIL_DETECTION_TEST_MODE = originalTestMode;
-      }
-      if (originalTestRunId === undefined) {
-        delete process.env.DRASIL_DETECTION_TEST_RUN_ID;
-      } else {
-        process.env.DRASIL_DETECTION_TEST_RUN_ID = originalTestRunId;
-      }
+      restoreDetectionMode();
     }
   });
 
   it('uses GPT for new accounts and returns suspicious when GPT flags it', async () => {
     heuristicService.analyzeMessage.mockReturnValue({ result: 'OK', reasons: [] });
-    gptService.analyzeProfile.mockResolvedValue(
-      makeGptAnalysis({
-        result: 'SUSPICIOUS',
-        confidence: 0.9,
-        reasons: ['AI analysis flagged recent message context as suspicious'],
-        reasonCodes: ['suspicious_keyword'],
-        primarySignal: 'message_content',
-        summary: 'Recent message context matches common scam patterns.',
-      })
+    mockFlaggedMessage(
+      0.9,
+      ['suspicious_keyword'],
+      'Recent message context matches common scam patterns.'
     );
 
-    const orchestrator = new DetectionOrchestrator(
-      heuristicService,
-      gptService,
-      detectionEventsRepository,
-      userRepository,
-      serverRepository
-    );
+    const orchestrator = createOrchestrator();
 
-    const profile: UserProfileData = {
-      username: 'new-user',
-      accountCreatedAt: new Date(),
-      joinedServerAt: new Date(),
-      recentMessages: [],
-    };
+    const profile = newMemberProfile();
 
     const result = await orchestrator.detectMessage(serverId, userId, 'hello', profile);
 
@@ -213,29 +260,9 @@ describe('DetectionOrchestrator (unit)', () => {
   it('flags a message when Jev flags and GPT does not', async () => {
     heuristicService.analyzeMessage.mockReturnValue({ result: 'OK', reasons: [] });
     gptService.analyzeProfile.mockResolvedValue(makeGptAnalysis());
-    const jevService = {
-      analyzeProfile: jest.fn().mockResolvedValue({
-        result: 'SUSPICIOUS',
-        suspiciousProbability: 0.91,
-        reasonCodes: ['scam_link'],
-        model: 'jev-1.13.0',
-      }),
-    } as unknown as JevService;
-    const orchestrator = new DetectionOrchestrator(
-      heuristicService,
-      gptService,
-      detectionEventsRepository,
-      userRepository,
-      serverRepository,
-      undefined,
-      jevService
-    );
-    const profile: UserProfileData = {
-      username: 'new-user',
-      accountCreatedAt: new Date(),
-      joinedServerAt: new Date(),
-      recentMessages: [],
-    };
+    const jevService = flaggedJevProfile(0.91, 'scam_link');
+    const orchestrator = createOrchestrator(jevService);
+    const profile = newMemberProfile();
 
     const result = await orchestrator.detectMessage(serverId, userId, 'claim here', profile);
 
@@ -253,29 +280,9 @@ describe('DetectionOrchestrator (unit)', () => {
 
   it('flags a join when only Jev flags it', async () => {
     gptService.analyzeProfile.mockResolvedValue(makeGptAnalysis());
-    const jevService = {
-      analyzeProfile: jest.fn().mockResolvedValue({
-        result: 'SUSPICIOUS',
-        suspiciousProbability: 0.88,
-        reasonCodes: ['impersonation'],
-        model: 'jev-1.13.0',
-      }),
-    } as unknown as JevService;
-    const orchestrator = new DetectionOrchestrator(
-      heuristicService,
-      gptService,
-      detectionEventsRepository,
-      userRepository,
-      serverRepository,
-      undefined,
-      jevService
-    );
-    const profile: UserProfileData = {
-      username: 'established-user',
-      accountCreatedAt: new Date('2020-01-01T00:00:00Z'),
-      joinedServerAt: new Date('2020-01-01T00:00:00Z'),
-      recentMessages: [],
-    };
+    const jevService = flaggedJevProfile(0.88, 'impersonation');
+    const orchestrator = createOrchestrator(jevService);
+    const profile = establishedProfile();
 
     const result = await orchestrator.detectNewJoin(serverId, userId, profile);
 
@@ -298,28 +305,11 @@ describe('DetectionOrchestrator (unit)', () => {
       result: 'SUSPICIOUS',
       reasons: ['Suspicious keywords'],
     });
-    gptService.analyzeProfile.mockResolvedValue(
-      makeGptAnalysis({
-        result: 'OK',
-        confidence: 0.2,
-        reasons: ['GPT OK'],
-      })
-    );
+    gptService.analyzeProfile.mockResolvedValue(makeGptAnalysis({ reasons: ['GPT OK'] }));
 
-    const orchestrator = new DetectionOrchestrator(
-      heuristicService,
-      gptService,
-      detectionEventsRepository,
-      userRepository,
-      serverRepository
-    );
+    const orchestrator = createOrchestrator();
 
-    const profile: UserProfileData = {
-      username: 'old-user',
-      accountCreatedAt: new Date('2020-01-01T00:00:00.000Z'),
-      joinedServerAt: new Date('2020-01-01T00:00:00.000Z'),
-      recentMessages: [],
-    };
+    const profile = establishedProfile('old-user');
 
     const result = await orchestrator.detectMessage(
       serverId,
@@ -338,31 +328,15 @@ describe('DetectionOrchestrator (unit)', () => {
 
   it('uses GPT for established users when message detection is forced', async () => {
     heuristicService.analyzeMessage.mockReturnValue({ result: 'OK', reasons: [] });
-    gptService.analyzeProfile.mockResolvedValue(
-      makeGptAnalysis({
-        result: 'SUSPICIOUS',
-        confidence: 0.85,
-        reasons: ['AI analysis flagged recent message context as suspicious'],
-        reasonCodes: ['call_to_action'],
-        primarySignal: 'message_content',
-        summary: 'Recent message context contains suspicious outreach.',
-      })
+    mockFlaggedMessage(
+      0.85,
+      ['call_to_action'],
+      'Recent message context contains suspicious outreach.'
     );
 
-    const orchestrator = new DetectionOrchestrator(
-      heuristicService,
-      gptService,
-      detectionEventsRepository,
-      userRepository,
-      serverRepository
-    );
+    const orchestrator = createOrchestrator();
 
-    const profile: UserProfileData = {
-      username: 'established-user',
-      accountCreatedAt: new Date('2020-01-01T00:00:00.000Z'),
-      joinedServerAt: new Date('2020-01-01T00:00:00.000Z'),
-      recentMessages: [],
-    };
+    const profile = establishedProfile();
 
     const result = await orchestrator.detectMessage(
       serverId,
@@ -389,13 +363,7 @@ describe('DetectionOrchestrator (unit)', () => {
     const consoleWarn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
 
     try {
-      const orchestrator = new DetectionOrchestrator(
-        heuristicService,
-        gptService,
-        detectionEventsRepository,
-        userRepository,
-        serverRepository
-      );
+      const orchestrator = createOrchestrator();
 
       const result = await orchestrator.detectMessage(serverId, userId, 'hello', undefined, {
         forceGpt: true,
@@ -412,32 +380,13 @@ describe('DetectionOrchestrator (unit)', () => {
   });
 
   it('does not count false-positive detections toward future suspicion', async () => {
-    await detectionEventsRepository.create({
-      server_id: serverId,
-      user_id: userId,
-      detection_type: DetectionType.SUSPICIOUS_CONTENT,
-      confidence: 0.9,
-      reasons: ['Previous high-confidence detection'],
-      detected_at: new Date(),
-      metadata: { observed_action: 'false_positive' },
-    });
+    await rememberExcludedDetection('false_positive');
 
     heuristicService.analyzeMessage.mockReturnValue({ result: 'OK', reasons: [] });
 
-    const orchestrator = new DetectionOrchestrator(
-      heuristicService,
-      gptService,
-      detectionEventsRepository,
-      userRepository,
-      serverRepository
-    );
+    const orchestrator = createOrchestrator();
 
-    const profile: UserProfileData = {
-      username: 'restored-user',
-      accountCreatedAt: new Date('2020-01-01T00:00:00.000Z'),
-      joinedServerAt: new Date('2020-01-01T00:00:00.000Z'),
-      recentMessages: [],
-    };
+    const profile = establishedProfile('restored-user');
 
     const result = await orchestrator.detectMessage(serverId, userId, 'Set tonight!', profile);
 
@@ -448,84 +397,23 @@ describe('DetectionOrchestrator (unit)', () => {
     expect(profile.recentHighConfidenceDetectionCount).toBe(0);
   });
 
-  it('passes false-positive detection history to GPT separately from counted history', async () => {
-    await detectionEventsRepository.create({
-      server_id: serverId,
-      user_id: userId,
-      detection_type: DetectionType.SUSPICIOUS_CONTENT,
-      confidence: 0.9,
-      reasons: ['Previous high-confidence detection'],
-      detected_at: new Date(),
-      metadata: { observed_action: 'false_positive' },
-    });
-
-    heuristicService.analyzeMessage.mockReturnValue({ result: 'OK', reasons: [] });
-    gptService.analyzeProfile.mockResolvedValue(makeGptAnalysis());
-
-    const orchestrator = new DetectionOrchestrator(
-      heuristicService,
-      gptService,
-      detectionEventsRepository,
-      userRepository,
-      serverRepository
-    );
-
-    const profile: UserProfileData = {
-      username: 'new-user',
-      accountCreatedAt: new Date(),
-      joinedServerAt: new Date(),
-      recentMessages: [],
-    };
-
-    await orchestrator.detectMessage(serverId, userId, 'hello', profile);
-
+  it.each([
+    {
+      name: 'passes false-positive detection history to GPT separately from counted history',
+      kind: 'false_positive',
+      falsePositives: 1,
+    },
+    {
+      name: 'does not count non-false-positive exclusions as false-positive GPT context',
+      kind: 'test_run',
+      falsePositives: 0,
+    },
+  ] as const)('$name', async ({ kind, falsePositives }) => {
+    await analyzeNewMemberHistory(kind);
     expect(gptService.analyzeProfile).toHaveBeenCalledWith(
       expect.objectContaining({
         pastDetectionCount: 0,
-        pastFalsePositiveDetectionCount: 1,
-        recentHighConfidenceDetectionCount: 0,
-      })
-    );
-  });
-
-  it('does not count non-false-positive exclusions as false-positive GPT context', async () => {
-    await detectionEventsRepository.create({
-      server_id: serverId,
-      user_id: userId,
-      detection_type: DetectionType.SUSPICIOUS_CONTENT,
-      confidence: 0.9,
-      reasons: ['Detection test run'],
-      detected_at: new Date(),
-      metadata: {
-        [DETECTION_ACCOUNTING_EXCLUDED_METADATA_KEY]: true,
-        [DETECTION_TEST_MODE_METADATA_KEY]: true,
-      },
-    });
-
-    heuristicService.analyzeMessage.mockReturnValue({ result: 'OK', reasons: [] });
-    gptService.analyzeProfile.mockResolvedValue(makeGptAnalysis());
-
-    const orchestrator = new DetectionOrchestrator(
-      heuristicService,
-      gptService,
-      detectionEventsRepository,
-      userRepository,
-      serverRepository
-    );
-
-    const profile: UserProfileData = {
-      username: 'new-user',
-      accountCreatedAt: new Date(),
-      joinedServerAt: new Date(),
-      recentMessages: [],
-    };
-
-    await orchestrator.detectMessage(serverId, userId, 'hello', profile);
-
-    expect(gptService.analyzeProfile).toHaveBeenCalledWith(
-      expect.objectContaining({
-        pastDetectionCount: 0,
-        pastFalsePositiveDetectionCount: 0,
+        pastFalsePositiveDetectionCount: falsePositives,
         recentHighConfidenceDetectionCount: 0,
       })
     );
@@ -548,20 +436,9 @@ describe('DetectionOrchestrator (unit)', () => {
       })
     );
 
-    const orchestrator = new DetectionOrchestrator(
-      heuristicService,
-      gptService,
-      detectionEventsRepository,
-      userRepository,
-      serverRepository
-    );
+    const orchestrator = createOrchestrator();
 
-    const profile: UserProfileData = {
-      username: 'new-user',
-      accountCreatedAt: new Date(),
-      joinedServerAt: new Date(),
-      recentMessages: [],
-    };
+    const profile = newMemberProfile();
 
     const result = await orchestrator.detectMessage(serverId, userId, 'free nitro', profile);
 
@@ -579,27 +456,16 @@ describe('DetectionOrchestrator (unit)', () => {
     });
     gptService.analyzeProfile.mockResolvedValue(
       makeGptAnalysis({
-        result: 'OK',
         confidence: 0.7,
-        reasons: ['AI analysis indicates user/message context is likely legitimate'],
         reasonCodes: ['insufficient_signal', 'trusted_member_context'],
-        primarySignal: 'none',
         summary: 'Keyword-only context lacks scam mechanics.',
       })
     );
 
-    const orchestrator = new DetectionOrchestrator(
-      heuristicService,
-      gptService,
-      detectionEventsRepository,
-      userRepository,
-      serverRepository
-    );
+    const orchestrator = createOrchestrator();
 
     const profile: UserProfileData = {
-      username: 'established-user',
-      accountCreatedAt: new Date('2020-01-01T00:00:00.000Z'),
-      joinedServerAt: new Date('2020-01-01T00:00:00.000Z'),
+      ...establishedProfile(),
       recentMessages: ['normal conversation'],
       channelContext: ['other_user: joking about old scams'],
       hasModerationPermissions: false,
@@ -615,11 +481,7 @@ describe('DetectionOrchestrator (unit)', () => {
         recentMessages: ['normal conversation', 'free nitro'],
       })
     );
-    expect(result.label).toBe('OK');
-    expect(result.detectionEventId).toBeUndefined();
-
-    const events = await detectionEventsRepository.findByServerAndUser(serverId, userId);
-    expect(events).toHaveLength(0);
+    await expectNoDetection(result);
   });
 
   it('uses GPT confidence instead of forcing every GPT suspicious message to high confidence', async () => {
@@ -627,31 +489,15 @@ describe('DetectionOrchestrator (unit)', () => {
       result: 'SUSPICIOUS',
       reasons: ['Message contains suspicious keywords or patterns'],
     });
-    gptService.analyzeProfile.mockResolvedValue(
-      makeGptAnalysis({
-        result: 'SUSPICIOUS',
-        confidence: 0.6,
-        reasons: ['AI analysis flagged recent message context as suspicious'],
-        reasonCodes: ['suspicious_keyword', 'insufficient_signal'],
-        primarySignal: 'message_content',
-        summary: 'Some weak message-content signal exists.',
-      })
+    mockFlaggedMessage(
+      0.6,
+      ['suspicious_keyword', 'insufficient_signal'],
+      'Some weak message-content signal exists.'
     );
 
-    const orchestrator = new DetectionOrchestrator(
-      heuristicService,
-      gptService,
-      detectionEventsRepository,
-      userRepository,
-      serverRepository
-    );
+    const orchestrator = createOrchestrator();
 
-    const profile: UserProfileData = {
-      username: 'established-user',
-      accountCreatedAt: new Date('2020-01-01T00:00:00.000Z'),
-      joinedServerAt: new Date('2020-01-01T00:00:00.000Z'),
-      recentMessages: [],
-    };
+    const profile = establishedProfile();
 
     const result = await orchestrator.detectMessage(serverId, userId, 'free nitro', profile);
 
@@ -665,29 +511,16 @@ describe('DetectionOrchestrator (unit)', () => {
       result: 'SUSPICIOUS',
       reasons: ['Message contains suspicious keywords or patterns'],
     });
-    gptService.analyzeProfile.mockResolvedValue(
-      makeGptAnalysis({
-        result: 'SUSPICIOUS',
-        confidence: 0.95,
-        reasons: ['AI analysis flagged recent message context as suspicious'],
-        reasonCodes: ['scam_link', 'call_to_action'],
-        primarySignal: 'message_content',
-        summary: 'Link and call-to-action match scam mechanics.',
-      })
+    mockFlaggedMessage(
+      0.95,
+      ['scam_link', 'call_to_action'],
+      'Link and call-to-action match scam mechanics.'
     );
 
-    const orchestrator = new DetectionOrchestrator(
-      heuristicService,
-      gptService,
-      detectionEventsRepository,
-      userRepository,
-      serverRepository
-    );
+    const orchestrator = createOrchestrator();
 
     const profile: UserProfileData = {
-      username: 'established-user',
-      accountCreatedAt: new Date('2020-01-01T00:00:00.000Z'),
-      joinedServerAt: new Date('2020-01-01T00:00:00.000Z'),
+      ...establishedProfile(),
       recentMessages: ['normal conversation'],
     };
 
@@ -704,64 +537,23 @@ describe('DetectionOrchestrator (unit)', () => {
   });
 
   it('does not create a detection event for an OK new join', async () => {
-    gptService.analyzeProfile.mockResolvedValue(
-      makeGptAnalysis({
-        result: 'OK',
-        confidence: 0.2,
-        reasons: ['GPT OK'],
-      })
-    );
+    gptService.analyzeProfile.mockResolvedValue(makeGptAnalysis({ reasons: ['GPT OK'] }));
 
-    const orchestrator = new DetectionOrchestrator(
-      heuristicService,
-      gptService,
-      detectionEventsRepository,
-      userRepository,
-      serverRepository
-    );
+    const orchestrator = createOrchestrator();
 
-    const profile: UserProfileData = {
-      username: 'old-user',
-      accountCreatedAt: new Date('2020-01-01T00:00:00.000Z'),
-      joinedServerAt: new Date('2020-01-01T00:00:00.000Z'),
-      recentMessages: [],
-    };
+    const profile = establishedProfile('old-user');
 
     const result = await orchestrator.detectNewJoin(serverId, userId, profile);
 
-    expect(result.label).toBe('OK');
-    expect(result.detectionEventId).toBeUndefined();
-
-    const events = await detectionEventsRepository.findByServerAndUser(serverId, userId);
-    expect(events).toHaveLength(0);
+    await expectNoDetection(result);
   });
 
   it('creates a detection event for a suspicious new join', async () => {
-    gptService.analyzeProfile.mockResolvedValue(
-      makeGptAnalysis({
-        result: 'SUSPICIOUS',
-        confidence: 0.9,
-        reasons: ['AI analysis flagged user/message context as suspicious'],
-        reasonCodes: ['unusual_username'],
-        primarySignal: 'username',
-        summary: 'Username context looks suspicious.',
-      })
-    );
+    mockFlaggedUsername();
 
-    const orchestrator = new DetectionOrchestrator(
-      heuristicService,
-      gptService,
-      detectionEventsRepository,
-      userRepository,
-      serverRepository
-    );
+    const orchestrator = createOrchestrator();
 
-    const profile: UserProfileData = {
-      username: 'old-user',
-      accountCreatedAt: new Date('2020-01-01T00:00:00.000Z'),
-      joinedServerAt: new Date('2020-01-01T00:00:00.000Z'),
-      recentMessages: [],
-    };
+    const profile = establishedProfile('old-user');
 
     const result = await orchestrator.detectNewJoin(serverId, userId, profile);
 
@@ -791,20 +583,9 @@ describe('DetectionOrchestrator (unit)', () => {
       })
     );
 
-    const orchestrator = new DetectionOrchestrator(
-      heuristicService,
-      gptService,
-      detectionEventsRepository,
-      userRepository,
-      serverRepository
-    );
+    const orchestrator = createOrchestrator();
 
-    const profile: UserProfileData = {
-      username: 'new-user',
-      accountCreatedAt: new Date(),
-      joinedServerAt: new Date(),
-      recentMessages: [],
-    };
+    const profile = newMemberProfile();
 
     const result = await orchestrator.detectNewJoin(serverId, userId, profile);
     const events = await detectionEventsRepository.findByServerAndUser(serverId, userId);
@@ -815,36 +596,13 @@ describe('DetectionOrchestrator (unit)', () => {
   });
 
   it('excludes suspicious new joins from accounting in detection test mode', async () => {
-    const originalTestMode = process.env.DRASIL_DETECTION_TEST_MODE;
-    const originalTestRunId = process.env.DRASIL_DETECTION_TEST_RUN_ID;
-    process.env.DRASIL_DETECTION_TEST_MODE = 'true';
-    process.env.DRASIL_DETECTION_TEST_RUN_ID = 'join-test-run';
-    gptService.analyzeProfile.mockResolvedValue(
-      makeGptAnalysis({
-        result: 'SUSPICIOUS',
-        confidence: 0.9,
-        reasons: ['AI analysis flagged user/message context as suspicious'],
-        reasonCodes: ['unusual_username'],
-        primarySignal: 'username',
-        summary: 'Username context looks suspicious.',
-      })
-    );
+    const restoreDetectionMode = enableDetectionTestMode('join-test-run');
+    mockFlaggedUsername();
 
     try {
-      const orchestrator = new DetectionOrchestrator(
-        heuristicService,
-        gptService,
-        detectionEventsRepository,
-        userRepository,
-        serverRepository
-      );
+      const orchestrator = createOrchestrator();
 
-      const profile: UserProfileData = {
-        username: 'old-user',
-        accountCreatedAt: new Date('2020-01-01T00:00:00.000Z'),
-        joinedServerAt: new Date('2020-01-01T00:00:00.000Z'),
-        recentMessages: [],
-      };
+      const profile = establishedProfile('old-user');
 
       await orchestrator.detectNewJoin(serverId, userId, profile);
 
@@ -852,27 +610,13 @@ describe('DetectionOrchestrator (unit)', () => {
       expect(events).toHaveLength(1);
       expect(events[0].metadata).toMatchObject({
         join: true,
-        test_mode: true,
-        test_run_id: 'join-test-run',
-        excluded_from_accounting: true,
-        accounting_exclusion_scope: 'server',
-        accounting_excluded_by: 'system:test-mode',
-        accounting_exclusion_reason: 'Detection test mode',
+        ...testModeExclusion('join-test-run'),
       });
       await expect(
         detectionEventsRepository.findCountedByServerAndUser(serverId, userId)
       ).resolves.toHaveLength(0);
     } finally {
-      if (originalTestMode === undefined) {
-        delete process.env.DRASIL_DETECTION_TEST_MODE;
-      } else {
-        process.env.DRASIL_DETECTION_TEST_MODE = originalTestMode;
-      }
-      if (originalTestRunId === undefined) {
-        delete process.env.DRASIL_DETECTION_TEST_RUN_ID;
-      } else {
-        process.env.DRASIL_DETECTION_TEST_RUN_ID = originalTestRunId;
-      }
+      restoreDetectionMode();
     }
   });
   it.each(['OK', 'GPT', 'Jev'] as const)(
@@ -896,29 +640,12 @@ describe('DetectionOrchestrator (unit)', () => {
             }))
           ),
         } as unknown as JevService;
-        const orchestrator = new DetectionOrchestrator(
-          heuristicService,
-          gptService,
-          detectionEventsRepository,
-          userRepository,
-          serverRepository,
-          undefined,
-          jev
-        );
+        const orchestrator = createOrchestrator(jev);
         const results = await Promise.all(
           ['first', 'second'].map((id) =>
-            orchestrator.detectMessage(
-              serverId,
-              id,
-              'hello',
-              {
-                username: id,
-                accountCreatedAt: new Date('2020-01-01'),
-                joinedServerAt: new Date('2020-01-01'),
-                recentMessages: [],
-              },
-              { forceGpt: true }
-            )
+            orchestrator.detectMessage(serverId, id, 'hello', establishedProfile(id), {
+              forceGpt: true,
+            })
           )
         );
         const roots = recorder.spans.filter((span) => span.name === 'automatic-detection');
@@ -959,19 +686,8 @@ describe('DetectionOrchestrator (unit)', () => {
         gptService.analyzeProfile.mockResolvedValue(
           makeGptAnalysis({ result: 'SUSPICIOUS', confidence: 0.95 })
         );
-        const orchestrator = new DetectionOrchestrator(
-          heuristicService,
-          gptService,
-          detectionEventsRepository,
-          userRepository,
-          serverRepository
-        );
-        const profile: UserProfileData = {
-          username: 'synthetic',
-          accountCreatedAt: new Date('2020-01-01'),
-          joinedServerAt: new Date('2020-01-01'),
-          recentMessages: [],
-        };
+        const orchestrator = createOrchestrator();
+        const profile = establishedProfile('synthetic');
         if (operation === 'message')
           await orchestrator.detectMessage(serverId, userId, 'hello', profile, { forceGpt: true });
         else await orchestrator.detectNewJoin(serverId, userId, profile);

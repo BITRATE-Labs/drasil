@@ -76,6 +76,8 @@ touch screens through the common target size and let labels wrap at enlarged tex
 
 Run `npm --workspace apps/web run test:storybook:visual -- shared-controls.spec.ts` for
 phone control sizes, focus, server search and enlarged-text reflow on fixture data.
+Selecting an inbox item normally focuses its details when they load. If the moderator
+moves to another control first, such as server search, focus stays there.
 
 ## Persistence Direction
 

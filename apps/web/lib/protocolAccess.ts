@@ -18,7 +18,11 @@ import {
 } from '@drasil/application/postgres';
 import type { ProtocolActor, ProtocolChannel } from '@drasil/application/protocols';
 import { z } from 'zod';
-import { loadFreshGuildAuthority, type AuthorityRole } from './application/adapters/authority';
+import {
+  loadFreshGuildAuthority,
+  type AuthorityRole,
+  type FreshGuildAuthorityResult,
+} from './application/adapters/authority';
 import { loadVisibleDiscordContext } from './conversationAccess';
 import {
   DiscordApiError,
@@ -259,6 +263,93 @@ interface EditorAccess {
   readonly prerequisites: string[];
 }
 
+type FreshAuthority = Extract<FreshGuildAuthorityResult, { kind: 'available' }>['value'];
+function verifiedGuildRoles(authority: FreshAuthority, guildId: string, userId: string) {
+  const { guild, memberId, actor: facts, roles } = authority;
+  const roleIds = new Set(roles.map((role) => role.id));
+  if (
+    guild.id !== guildId ||
+    facts.guildId !== guildId ||
+    memberId !== userId ||
+    facts.userId !== userId ||
+    !facts.present ||
+    !roleIds.has(guildId) ||
+    facts.roleIds.some((id) => !roleIds.has(id))
+  )
+    return null;
+  return roleIds;
+}
+
+async function authenticateEditor(
+  guildId: string,
+  suggestionId?: string,
+  expectedViewer?: ProtocolViewer
+) {
+  const [session, token] = await Promise.all([getCurrentAdminSession(), getCurrentDiscordToken()]);
+  if (
+    !session ||
+    !token ||
+    session.expiresAt <= Date.now() ||
+    token.expiresAt <= Date.now() ||
+    !snowflake.safeParse(session.userId).success
+  )
+    return failure('authentication_required');
+  const identity = await fetchDiscordUser(token.accessToken);
+  if (identity.id !== session.userId) return failure('access_denied');
+  const authority = await loadFreshGuildAuthority(guildId, session.userId);
+  if (authority.kind !== 'available') return failure('access_denied');
+  const roleIds = verifiedGuildRoles(authority.value, guildId, session.userId);
+  if (!roleIds) return failure('access_denied');
+  const facts = authority.value.actor;
+  // Setup writes require the owner or Administrator. Manage Guild grants
+  // dashboard visibility and staff suggestions, never publication.
+  const admin = hasAuthority(facts, ADMINISTRATOR);
+  if (suggestionId && !admin) return failure('access_denied');
+  // A tab can outlive its session. The rendered identity can only narrow fresh authority.
+  if (
+    expectedViewer &&
+    (expectedViewer.actorId !== session.userId || expectedViewer.canActivate !== admin)
+  )
+    return failure('access_denied');
+  return {
+    ok: true as const,
+    value: { session, token, authority: authority.value, roleIds, admin },
+  };
+}
+
+async function resolveEditorVisibility(
+  source: ProtocolSource,
+  authority: FreshAuthority,
+  roleIds: ReadonlySet<string>,
+  admin: boolean,
+  userId: string
+) {
+  const guildId = source.scope.guildId;
+  let { actor: facts, roles } = authority;
+  const responders = (source.settings.case_responder_role_ids ?? []).filter(
+    (id) => id !== guildId && roleIds.has(id)
+  );
+  if (!admin && !hasStaffAuthority(facts, responders)) return failure('access_denied');
+  let bot: BotMembership | null;
+  if (source.threadId) {
+    const access = await loadVisibleDiscordContext(userId, guildId, source.threadId);
+    if (access.kind === 'denied')
+      return failure(access.reason === 'unavailable' ? 'unavailable' : 'access_denied');
+    // Thread visibility is independent of authority to suggest or publish.
+    if (
+      hasAuthority(access.actor, ADMINISTRATOR) !== admin ||
+      !hasStaffAuthority(access.actor, responders)
+    )
+      return failure('access_denied');
+    facts = access.actor;
+    roles = access.roles;
+    bot = access.bot;
+  } else {
+    bot = await loadBotMembership(guildId);
+  }
+  return { ok: true as const, value: { facts, roles, bot } };
+}
+
 /** Only this gateway accepts a responder role. It grants no general workspace access. */
 export async function runProtocolAction<T>(
   target: ProtocolScope,
@@ -270,72 +361,27 @@ export async function runProtocolAction<T>(
   if (!scope.success) return failure('invalid');
   const { guildId } = scope.data;
   try {
-    const [session, token] = await Promise.all([
-      getCurrentAdminSession(),
-      getCurrentDiscordToken(),
-    ]);
-    if (
-      !session ||
-      !token ||
-      session.expiresAt <= Date.now() ||
-      token.expiresAt <= Date.now() ||
-      !snowflake.safeParse(session.userId).success
-    )
-      return failure('authentication_required');
-    const identity = await fetchDiscordUser(token.accessToken);
-    if (identity.id !== session.userId) return failure('access_denied');
-    const authority = await loadFreshGuildAuthority(guildId, session.userId);
-    if (authority.kind !== 'available') return failure('access_denied');
-    const { guild, memberId } = authority.value;
-    let { actor: facts, roles } = authority.value;
-    const roleIds = new Set(roles.map((role) => role.id));
-    if (
-      guild.id !== guildId ||
-      facts.guildId !== guildId ||
-      memberId !== session.userId ||
-      facts.userId !== session.userId ||
-      !facts.present ||
-      !roleIds.has(guildId) ||
-      facts.roleIds.some((id) => !roleIds.has(id))
-    )
-      return failure('access_denied');
-    // Setup writes require the owner or Administrator. Manage Guild grants
-    // dashboard visibility and staff suggestions, never publication.
-    const admin = hasAuthority(facts, ADMINISTRATOR);
-    if (suggestionId && !admin) return failure('access_denied');
-    // A tab can outlive its session. The rendered identity can only narrow fresh authority.
-    if (
-      expectedViewer &&
-      (expectedViewer.actorId !== session.userId || expectedViewer.canActivate !== admin)
-    )
-      return failure('access_denied');
+    const editor = await authenticateEditor(guildId, suggestionId, expectedViewer);
+    if (!editor.ok) return editor;
+    const { session, token, authority, roleIds, admin } = editor.value;
+    const { guild } = authority;
 
     const database = createWebDelegationDatabase();
     const resolved = suggestionId
       ? await loadProtocolSuggestionScope(database, scope.data, suggestionId)
       : scope.data;
     const source = await loadProtocolSource(database, resolved);
-    const responders = (source.settings.case_responder_role_ids ?? []).filter(
-      (id) => id !== guildId && roleIds.has(id)
+
+    const visibility = await resolveEditorVisibility(
+      source,
+      authority,
+      roleIds,
+      admin,
+      session.userId
     );
-    if (!admin && !hasStaffAuthority(facts, responders)) return failure('access_denied');
-    let bot: BotMembership | null;
-    if (source.threadId) {
-      const access = await loadVisibleDiscordContext(session.userId, guildId, source.threadId);
-      if (access.kind === 'denied')
-        return failure(access.reason === 'unavailable' ? 'unavailable' : 'access_denied');
-      // Thread visibility is independent of authority to suggest or publish.
-      if (
-        hasAuthority(access.actor, ADMINISTRATOR) !== admin ||
-        !hasStaffAuthority(access.actor, responders)
-      )
-        return failure('access_denied');
-      facts = access.actor;
-      roles = access.roles;
-      bot = access.bot;
-    } else {
-      bot = await loadBotMembership(guildId);
-    }
+    if (!visibility.ok) return visibility;
+    const { facts, roles, bot } = visibility.value;
+
     const guildChannels = await fetchDiscordGuildChannels(guildId);
     const channels = visibleChannels(guildChannels, facts);
     // The editor uses visible names and duplicate-name hints. A channel change can

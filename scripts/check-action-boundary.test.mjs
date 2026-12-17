@@ -79,8 +79,8 @@ test('aliased_workflow_in_mixed_controller_fails_but_unrelated_read_is_allowed',
   check(
     {
       'src/services/UserModerationService.ts': service,
-      'src/controllers/InteractionHandler.ts':
-        "import type { Workflow as Renamed } from '../services/UserModerationService'; class InteractionHandler { constructor(private work: Renamed) {} executeConfirmedCaseAction() { const alias = this.work.verifyUser; alias(); } readOnly() { this.work.getState(); } }",
+      'src/controllers/interactions/applicationActions.ts':
+        "import type { Workflow as Renamed } from '../../services/UserModerationService'; class InteractionHandler { constructor(private work: Renamed) {} executeConfirmedCaseAction() { const alias = this.work.verifyUser; alias(); } readOnly() { this.work.getState(); } }",
     },
     (result) => {
       assert.notEqual(result.status, 0);
@@ -90,8 +90,8 @@ test('aliased_workflow_in_mixed_controller_fails_but_unrelated_read_is_allowed',
   check(
     {
       'src/services/UserModerationService.ts': service,
-      'src/controllers/InteractionHandler.ts':
-        "import type { Workflow as Renamed } from '../services/UserModerationService'; class InteractionHandler { constructor(private work: Renamed) {} executeConfirmedCaseAction() { return true; } readOnly() { this.work.getState(); } }",
+      'src/controllers/interactions/applicationActions.ts':
+        "import type { Workflow as Renamed } from '../../services/UserModerationService'; class InteractionHandler { constructor(private work: Renamed) {} executeConfirmedCaseAction() { return true; } readOnly() { this.work.getState(); } }",
     },
     (result) => assert.equal(result.status, 0, result.stderr)
   );
@@ -149,8 +149,8 @@ for (const [owner, method] of [
     check(
       {
         [`src/${owner}.ts`]: `export interface Workflow { ${method}(): void; }`,
-        'src/controllers/InteractionHandler.ts': `
-          import type { Workflow as Renamed } from '../${owner}';
+        'src/controllers/interactions/applicationActions.ts': `
+          import type { Workflow as Renamed } from '../../${owner}';
           class InteractionHandler {
             constructor(private workflow: Renamed) {}
             executeConfirmedCaseAction() { const alias = this.workflow.${method}; alias(); }
@@ -186,9 +186,9 @@ test('role_gate_and_report_instructions_reads_and_owned_runtime_calls_are_allowe
           recover(instructions, roles); roles.applyResolution();
         }
       `,
-      'src/controllers/InteractionHandler.ts': `
-        import type { Instructions } from './ReportInstructionsManager';
-        import type { RoleGate } from '../services/RoleGateService';
+      'src/controllers/interactions/applicationActions.ts': `
+        import type { Instructions } from '../ReportInstructionsManager';
+        import type { RoleGate } from '../../services/RoleGateService';
         class InteractionHandler {
           constructor(private instructions: Instructions, private roles: RoleGate) {}
           executeConfirmedCaseAction() {
@@ -198,6 +198,39 @@ test('role_gate_and_report_instructions_reads_and_owned_runtime_calls_are_allowe
       `,
     },
     (result) => assert.equal(result.status, 0, result.stderr)
+  );
+});
+
+test('split_configuration_callback_rejects_direct_repository_writes', () => {
+  check(
+    {
+      'src/repositories/verificationEvents/updates.ts': 'export function saveCase() {}',
+      'src/controllers/configuration/verification.ts': `
+        import { saveCase } from '../../repositories/verificationEvents/updates';
+        function configurationCommand(run: () => void) { return run; }
+        export const handleVerificationConfigCommand = configurationCommand(() => saveCase());
+      `,
+    },
+    (result) => {
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /direct workflow call saveCase/);
+    }
+  );
+});
+test('split_repair_handler_rejects_aliased_workflow_writes', () => {
+  check(
+    {
+      'src/services/securityActions/caseRouting.ts': 'export function routeCase() {}',
+      'src/controllers/interactions/caseActions.ts': `
+        import { routeCase as direct } from '../../services/securityActions/caseRouting';
+        function repair() { direct(); }
+        export function handleRepairThreadButton() { repair(); }
+      `,
+    },
+    (result) => {
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /direct workflow call routeCase/);
+    }
   );
 });
 test('pending_inventory_row_fails', () => {

@@ -35,28 +35,35 @@ export async function authorizeMessageCleanup(
     return 'binding_mismatch';
   return hasAuthority(facts, 0n) ? null : 'permission_denied';
 }
+
+function cleanupBindingMatches(
+  context: ActionContext,
+  command: MessageCleanupCommand,
+  job: MessageCleanupJob,
+  state: MessageCleanupCase
+): boolean {
+  return !(
+    job.id !== command.jobId ||
+    command.previewReference.jobId !== job.id ||
+    job.guildId !== context.guildId ||
+    job.caseId !== command.caseId ||
+    job.targetUserId !== command.targetUserId ||
+    job.source !== context.source ||
+    state.id !== command.caseId ||
+    state.guildId !== context.guildId ||
+    state.targetUserId !== command.targetUserId ||
+    state.evidenceThreadId !== job.evidenceThreadId
+  );
+}
+
 export function checkMessageCleanupBinding(
   context: ActionContext,
   command: MessageCleanupCommand,
   job: MessageCleanupJob,
   state: MessageCleanupCase
 ): ActionDenialCode | null {
-  if (
-    job.id !== command.jobId ||
-    command.previewReference.jobId !== job.id ||
-    job.guildId !== context.guildId ||
-    job.caseId !== command.caseId ||
-    job.targetUserId !== command.targetUserId ||
-    job.source !== context.source
-  )
-    return 'binding_mismatch';
-  if (
-    state.id !== command.caseId ||
-    state.guildId !== context.guildId ||
-    state.targetUserId !== command.targetUserId ||
-    state.evidenceThreadId !== job.evidenceThreadId
-  )
-    return 'binding_mismatch';
+  if (!cleanupBindingMatches(context, command, job, state)) return 'binding_mismatch';
+
   if (
     job.mode !== command.mode ||
     job.scope !== command.scope ||
@@ -72,6 +79,21 @@ export function checkMessageCleanupBinding(
     return 'binding_mismatch';
   return null;
 }
+
+function ownsCommittedCleanup(
+  operation: Awaited<ReturnType<MessageCleanupDependencies['recovery']['resolveCommitted']>>,
+  context: ActionContext
+): boolean {
+  return (
+    operation?.kind === 'recorded_operation' &&
+    operation.context.requestId === context.requestId &&
+    operation.context.actor.kind === 'user' &&
+    context.actor.kind === 'user' &&
+    operation.context.actor.userId === context.actor.userId &&
+    operation.context.source === context.source
+  );
+}
+
 export function createMessageCleanupActions(
   deps: MessageCleanupDependencies
 ): MessageCleanupActions {
@@ -144,6 +166,74 @@ export function createMessageCleanupActions(
     await finalize(context, command, job);
     return result;
   }
+
+  async function checkCurrentAccess(
+    context: ActionContext,
+    command: MessageCleanupCommand,
+    job: MessageCleanupJob,
+    state: MessageCleanupCase,
+    committed: boolean
+  ): Promise<ActionDenialCode | null> {
+    const denial = await authorize(context, command);
+    if (denial) {
+      if (command.kind === 'preview_case_message_deletion')
+        await deps.jobs.fail(job.id, 'Message cleanup requires current Administrator permission.');
+      return denial;
+    }
+    const completedDeletion =
+      command.kind === 'execute_case_message_deletion' && job.status === 'completed';
+    if (!committed && !completedDeletion && state.status !== 'pending') return 'stale_state';
+    return null;
+  }
+
+  function completedCleanup(
+    command: MessageCleanupCommand,
+    job: MessageCleanupJob,
+    result: MessageCleanupCounts
+  ): ActionResult<MessageCleanupOutcome> {
+    const isCombined = command.kind === 'ban_case_user_with_message_cleanup';
+    return {
+      kind: 'outcome',
+      outcome: {
+        kind: command.kind,
+        job: {
+          ...job,
+          status: 'completed',
+          ...(isCombined
+            ? ({ banStatus: 'succeeded', caseFinalizationStatus: 'succeeded' } as const)
+            : {}),
+        },
+        ...result,
+        banned: isCombined,
+        caseFinalized: isCombined,
+      },
+    };
+  }
+
+  async function runAuthorizedCleanup(
+    context: ActionContext,
+    command: MessageCleanupCommand,
+    job: MessageCleanupJob,
+    committed: boolean,
+    operationContext: ActionContext | undefined
+  ): Promise<ActionResult<MessageCleanupOutcome>> {
+    if (command.kind === 'preview_case_message_deletion')
+      return {
+        kind: 'outcome',
+        outcome: { kind: command.kind, job: await deps.workflows.preview(job.id) },
+      };
+    await deps.workflows.assertBotPermissions(context.guildId, {
+      ban: command.kind === 'ban_case_user_with_message_cleanup' && !committed,
+      deleteMessages: job.status !== 'completed',
+    });
+    const isCombined = command.kind === 'ban_case_user_with_message_cleanup';
+    const result = isCombined
+      ? await combined(operationContext ?? context, command, job)
+      : await deps.workflows.cleanup(job.id);
+
+    return completedCleanup(command, job, result);
+  }
+
   return {
     async execute(context, command): Promise<ActionResult<MessageCleanupOutcome>> {
       if (!command.reason.trim()) return { kind: 'denied', code: 'reason_required' };
@@ -156,57 +246,13 @@ export function createMessageCleanupActions(
         command.kind === 'ban_case_user_with_message_cleanup' && job.banStatus === 'succeeded';
       const operation = committed ? await deps.recovery.resolveCommitted(context, command) : null;
       if (committed && !operation) return { kind: 'denied', code: 'binding_mismatch' };
-      const owned =
-        operation?.kind === 'recorded_operation' &&
-        operation.context.requestId === context.requestId &&
-        operation.context.actor.kind === 'user' &&
-        context.actor.kind === 'user' &&
-        operation.context.actor.userId === context.actor.userId &&
-        operation.context.source === context.source;
-      if (!owned) {
-        const denial = await authorize(context, command);
-        if (denial) {
-          if (command.kind === 'preview_case_message_deletion')
-            await deps.jobs.fail(
-              job.id,
-              'Message cleanup requires current Administrator permission.'
-            );
-          return { kind: 'denied', code: denial };
-        }
-        const completedDeletion =
-          command.kind === 'execute_case_message_deletion' && job.status === 'completed';
-        if (!committed && !completedDeletion && state.status !== 'pending')
-          return { kind: 'denied', code: 'stale_state' };
+
+      if (!ownsCommittedCleanup(operation, context)) {
+        const denied = await checkCurrentAccess(context, command, job, state, committed);
+        if (denied) return { kind: 'denied', code: denied };
       }
-      if (command.kind === 'preview_case_message_deletion')
-        return {
-          kind: 'outcome',
-          outcome: { kind: command.kind, job: await deps.workflows.preview(job.id) },
-        };
-      await deps.workflows.assertBotPermissions(context.guildId, {
-        ban: command.kind === 'ban_case_user_with_message_cleanup' && !committed,
-        deleteMessages: job.status !== 'completed',
-      });
-      const isCombined = command.kind === 'ban_case_user_with_message_cleanup';
-      const result = isCombined
-        ? await combined(operation?.context ?? context, command, job)
-        : await deps.workflows.cleanup(job.id);
-      return {
-        kind: 'outcome',
-        outcome: {
-          kind: command.kind,
-          job: {
-            ...job,
-            status: 'completed',
-            ...(isCombined
-              ? ({ banStatus: 'succeeded', caseFinalizationStatus: 'succeeded' } as const)
-              : {}),
-          },
-          ...result,
-          banned: isCombined,
-          caseFinalized: isCombined,
-        },
-      };
+
+      return runAuthorizedCleanup(context, command, job, committed, operation?.context);
     },
   };
 }

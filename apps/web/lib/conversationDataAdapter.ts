@@ -55,6 +55,31 @@ async function resolveSource(
       }
     : null;
 }
+
+function validMessagePage(
+  raw: Awaited<ReturnType<typeof fetchBotChannelMessagePage>>,
+  channelId: string
+) {
+  return !(
+    raw.length > 50 ||
+    raw.some(
+      (message) =>
+        message.channel_id !== channelId ||
+        !/^\d{17,20}$/.test(message.id) ||
+        !Number.isFinite(Date.parse(message.timestamp))
+    )
+  );
+}
+
+function conversationFailureReason(error: unknown) {
+  if (error instanceof ConversationAccessError) return error.reason;
+  if (error instanceof DiscordApiError) {
+    if (error.status === 403) return 'denied';
+    if (error.status === 404) return 'missing';
+  }
+  return 'upstream';
+}
+
 export async function readConversationPage({
   guildId,
   actorId,
@@ -79,15 +104,8 @@ export async function readConversationPage({
         ? { kind: 'around' as const, cursor: source.messageId }
         : query.page;
     const raw = await fetchBotChannelMessagePage({ channelId: source.channelId, page, limit: 50 });
-    if (
-      raw.length > 50 ||
-      raw.some(
-        (message) =>
-          message.channel_id !== source.channelId ||
-          !/^\d{17,20}$/.test(message.id) ||
-          !Number.isFinite(Date.parse(message.timestamp))
-      )
-    )
+
+    if (!validMessagePage(raw, source.channelId))
       return { kind: 'unavailable', reason: 'upstream' };
     const messages = raw
       .map((message) => mapDiscordMessage(guildId, message))
@@ -108,14 +126,8 @@ export async function readConversationPage({
   } catch (error) {
     return {
       kind: 'unavailable',
-      reason:
-        error instanceof ConversationAccessError
-          ? error.reason
-          : error instanceof DiscordApiError && error.status === 403
-            ? 'denied'
-            : error instanceof DiscordApiError && error.status === 404
-              ? 'missing'
-              : 'upstream',
+
+      reason: conversationFailureReason(error),
     };
   }
 }

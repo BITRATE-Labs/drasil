@@ -123,6 +123,17 @@ export function createAuthorizationFlowService(pool: Pool, config: McpConfig) {
     ).rows[0];
     if (!currentSession) fail();
   }
+
+  function assertDelegatedScopes(value: Record<string, string>) {
+    const scopes = value.scope.split(' ').filter(Boolean);
+    if (
+      !scopes.length ||
+      scopes.some((scope) => !MCP_OAUTH_SCOPES.includes(scope)) ||
+      !scopes.some((scope) => MCP_SCOPES.includes(scope as DelegatedScope))
+    )
+      fail();
+  }
+
   async function verifiedBinding(query: string): Promise<Record<string, string>> {
     if (!(await verifyOAuthQueryParams(query, config.authSecret))) fail();
     const params = new URLSearchParams(query);
@@ -141,13 +152,9 @@ export function createAuthorizationFlowService(pool: Pool, config: McpConfig) {
       !value.redirect_uri
     )
       fail();
-    const scopes = value.scope.split(' ').filter(Boolean);
-    if (
-      !scopes.length ||
-      scopes.some((scope) => !MCP_OAUTH_SCOPES.includes(scope)) ||
-      !scopes.some((scope) => MCP_SCOPES.includes(scope as DelegatedScope))
-    )
-      fail();
+
+    assertDelegatedScopes(value);
+
     return value;
   }
   async function find(

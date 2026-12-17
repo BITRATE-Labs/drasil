@@ -6,6 +6,7 @@ import { DrasilBrand, Foundation, type FoundationTheme } from '@/components/work
 import { MobileWorkspaceMenu, WorkspaceLinks } from '@/components/workspace/WorkspaceNavigation';
 import { Timestamp } from '@/components/workspace/Timestamp';
 import { CaseChecks } from '../CaseChecks';
+import { renderCaseRecordDetails } from '../caseRecordDetails';
 import { SourceDesk } from './SourceDesk';
 import { CaseHistory } from '../CaseHistory';
 import { CaseActivity } from './CaseActivity';
@@ -99,6 +100,67 @@ function Study({ detail, layout, theme = 'dark' }: CaseLayoutStudyProps) {
       }
     />
   );
+
+  const renderEvidence = () => (
+    <div className={styles.document}>
+      {layout === 'chronology' && detail.notes ? (
+        <section className={styles.notes} aria-label="Case notes">
+          <h2>Case notes</h2>
+          <p>{detail.notes}</p>
+        </section>
+      ) : null}
+      <section aria-label={layout === 'sources' ? 'Evidence workspace' : 'Chronology workspace'}>
+        {layout === 'chronology' ? (
+          <header className={styles.documentHeading}>
+            <h2 id={`${id}-evidence`} ref={evidence} tabIndex={-1}>
+              Case chronology
+            </h2>
+            <span>
+              {detail.messageContext.length} saved messages · {checks.length} checks
+            </span>
+          </header>
+        ) : null}
+        {layout === 'sources' ? (
+          <SourceDesk
+            detail={detail}
+            contextLinks={[
+              ...(checks.length
+                ? [{ id: `${id}-checks`, label: 'Checks', count: checks.length }]
+                : []),
+              {
+                id: `${id}-history`,
+                label: 'History',
+                count: detail.moderationOutcomes.length,
+              },
+            ]}
+          />
+        ) : (
+          <CaseChronology detail={detail} />
+        )}
+      </section>
+    </div>
+  );
+
+  const renderCaseContext = () => (
+    <aside className={styles.rail} aria-label="Case context">
+      {layout === 'sources' ? <CaseChecks detail={detail} headingId={`${id}-checks`} /> : null}
+      {layout === 'chronology' ? decisions : null}
+      {layout === 'sources' ? <CaseHistory detail={detail} headingId={`${id}-history`} /> : null}
+      {layout === 'sources' && detail.notes ? (
+        <details className={styles.record}>
+          <summary>Case notes</summary>
+          <p>{detail.notes}</p>
+        </details>
+      ) : null}
+      {renderCaseRecordDetails({
+        className: styles.record,
+        detail,
+        memberId: detail.userId,
+        activity: layout === 'sources' ? <CaseActivity detail={detail} request={request} /> : null,
+      })}
+    </aside>
+  );
+
   return (
     <Foundation theme={theme}>
       <div className={shell.workspace}>
@@ -173,74 +235,8 @@ function Study({ detail, layout, theme = 'dark' }: CaseLayoutStudyProps) {
             </p>
           ) : null}
           <div className={styles.columns}>
-            <div className={styles.document}>
-              {layout === 'chronology' && detail.notes ? (
-                <section className={styles.notes} aria-label="Case notes">
-                  <h2>Case notes</h2>
-                  <p>{detail.notes}</p>
-                </section>
-              ) : null}
-              <section
-                aria-label={layout === 'sources' ? 'Evidence workspace' : 'Chronology workspace'}
-              >
-                {layout === 'chronology' ? (
-                  <header className={styles.documentHeading}>
-                    <h2 id={`${id}-evidence`} ref={evidence} tabIndex={-1}>
-                      Case chronology
-                    </h2>
-                    <span>
-                      {detail.messageContext.length} saved messages · {checks.length} checks
-                    </span>
-                  </header>
-                ) : null}
-                {layout === 'sources' ? (
-                  <SourceDesk
-                    detail={detail}
-                    contextLinks={[
-                      ...(checks.length
-                        ? [{ id: `${id}-checks`, label: 'Checks', count: checks.length }]
-                        : []),
-                      {
-                        id: `${id}-history`,
-                        label: 'History',
-                        count: detail.moderationOutcomes.length,
-                      },
-                    ]}
-                  />
-                ) : (
-                  <CaseChronology detail={detail} />
-                )}
-              </section>
-            </div>
-            <aside className={styles.rail} aria-label="Case context">
-              {layout === 'sources' ? (
-                <CaseChecks detail={detail} headingId={`${id}-checks`} />
-              ) : null}
-              {layout === 'chronology' ? decisions : null}
-              {layout === 'sources' ? (
-                <CaseHistory detail={detail} headingId={`${id}-history`} />
-              ) : null}
-              {layout === 'sources' && detail.notes ? (
-                <details className={styles.record}>
-                  <summary>Case notes</summary>
-                  <p>{detail.notes}</p>
-                </details>
-              ) : null}
-              <details className={styles.record}>
-                <summary>Record details</summary>
-                <dl>
-                  <dt>Case ID</dt>
-                  <dd>{detail.id}</dd>
-                  <dt>Member ID</dt>
-                  <dd>{detail.userId}</dd>
-                  <dt>Last queue update</dt>
-                  <dd>
-                    <Timestamp value={detail.updatedAt} />
-                  </dd>
-                </dl>
-                {layout === 'sources' ? <CaseActivity detail={detail} request={request} /> : null}
-              </details>
-            </aside>
+            {renderEvidence()}
+            {renderCaseContext()}
           </div>
         </main>
       </div>

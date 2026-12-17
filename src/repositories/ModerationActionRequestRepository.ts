@@ -1,6 +1,7 @@
 import {
   reportBanPhases,
   parseReportBanState,
+  snapshotReportBanCase,
   ReportBanState,
   ReportBanTransition,
   reportBanTransitionPatch,
@@ -27,6 +28,7 @@ import {
 } from './types';
 
 const mcpAudit = createMcpAudit((line) => console.info(line));
+
 export function getReportBanAttemptToken(request: ModerationActionRequest): string | undefined {
   const metadata = request.metadata;
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return undefined;
@@ -51,6 +53,77 @@ export interface ReportBanReviewDisposition {
   reason: string;
   banAbsentCheckedAt: Date;
   observedBanId?: string;
+}
+
+interface LockedReport {
+  status: string;
+  server_id: string;
+  confirmed_target_user_id: string | null;
+  operation_id: string | null;
+}
+
+function ownsReport(
+  request: ModerationActionRequest,
+  report: LockedReport | undefined,
+  confirmed: boolean
+): boolean {
+  return (
+    !request.report_intake_id ||
+    ((report?.status === 'submitted' || (confirmed && report?.status === 'actioned')) &&
+      report.server_id === request.server_id &&
+      report.confirmed_target_user_id === request.target_user_id &&
+      report.operation_id === request.id)
+  );
+}
+
+interface LateCase {
+  metadata: Prisma.JsonValue;
+  parked_at: Date | null;
+  quarantine_attempt_id: string | null;
+  containment_status: string | null;
+}
+
+function canAdoptLateCase(event: LateCase, metadata: ReportBanState, confirmedAt: Date): boolean {
+  const snapshot = ((event.metadata ?? {}) as Prisma.JsonObject).user_snapshot as
+    Prisma.JsonObject | undefined;
+  const joinedAt = snapshot?.joined_at;
+  const expectedJoin = metadata.report_ban_membership_joined_at;
+  if (
+    typeof expectedJoin !== 'string' ||
+    typeof joinedAt !== 'string' ||
+    !Number.isFinite(Date.parse(expectedJoin)) ||
+    !Number.isFinite(Date.parse(joinedAt))
+  )
+    throw new Error('Late case membership is unknown; cleanup requires review.');
+  if (
+    Date.parse(joinedAt) !== Date.parse(expectedJoin) ||
+    (event.parked_at && event.parked_at > confirmedAt)
+  )
+    return false;
+  if (
+    event.quarantine_attempt_id ||
+    event.containment_status === 'in_progress' ||
+    ((event.metadata ?? {}) as Prisma.JsonObject).report_ban_enforcement_operation_id
+  )
+    throw new Error('Late case has competing ownership; confirmed cleanup is pending.');
+  return true;
+}
+
+function isStaleReview(
+  current: ModerationActionRequest,
+  input: ReportBanReviewDisposition,
+  metadata: ReportBanState,
+  receipt: Prisma.JsonObject | undefined
+): boolean {
+  return Boolean(
+    getReportBanAttemptToken(current) !== input.attemptToken ||
+    current.updated_at?.getTime() !== input.updatedAt.getTime() ||
+    metadata.report_ban_observed_ban?.id !== input.observedBanId ||
+    metadata.report_ban_phase !== 'reconciliation_required' ||
+    metadata.report_ban_confirmed_at ||
+    receipt?.status !== 'ban_outcome_unknown' ||
+    !input.reason.trim()
+  );
 }
 
 export interface IModerationActionRequestRepository {
@@ -347,14 +420,7 @@ export class ModerationActionRequestRepository implements IModerationActionReque
   ): Promise<boolean> {
     const metadata = parseReportBanState(request.metadata);
     const report = request.report_intake_id
-      ? await transaction.$queryRaw<
-          Array<{
-            status: string;
-            server_id: string;
-            confirmed_target_user_id: string | null;
-            operation_id: string | null;
-          }>
-        >`
+      ? await transaction.$queryRaw<LockedReport[]>`
       SELECT status, server_id, confirmed_target_user_id, metadata->>'report_ban_operation_id' AS operation_id
       FROM report_intakes WHERE id = ${request.report_intake_id}::uuid FOR UPDATE`
       : [];
@@ -370,11 +436,7 @@ export class ModerationActionRequestRepository implements IModerationActionReque
     if (ids.length)
       await transaction.$queryRaw`SELECT id FROM verification_events WHERE id::text = ANY(${ids}::text[]) ORDER BY id FOR UPDATE`;
     return (
-      (!request.report_intake_id ||
-        ((report[0]?.status === 'submitted' || (confirmed && report[0]?.status === 'actioned')) &&
-          report[0].server_id === request.server_id &&
-          report[0].confirmed_target_user_id === request.target_user_id &&
-          report[0].operation_id === request.id)) &&
+      ownsReport(request, report.at(0), confirmed) &&
       detection[0]?.operation_id === request.id &&
       detection[0].action === 'ban'
     );
@@ -429,32 +491,7 @@ export class ModerationActionRequestRepository implements IModerationActionReque
           created_at: { lte: confirmedAt },
         },
       });
-      const adopted = [];
-      for (const event of locked) {
-        const snapshot = ((event.metadata ?? {}) as Prisma.JsonObject).user_snapshot as
-          Prisma.JsonObject | undefined;
-        const joinedAt = snapshot?.joined_at;
-        const expectedJoin = metadata.report_ban_membership_joined_at;
-        if (
-          typeof expectedJoin !== 'string' ||
-          typeof joinedAt !== 'string' ||
-          !Number.isFinite(Date.parse(expectedJoin)) ||
-          !Number.isFinite(Date.parse(joinedAt))
-        )
-          throw new Error('Late case membership is unknown; cleanup requires review.');
-        if (
-          Date.parse(joinedAt) !== Date.parse(expectedJoin) ||
-          (event.parked_at && event.parked_at > confirmedAt)
-        )
-          continue;
-        if (
-          event.quarantine_attempt_id ||
-          event.containment_status === 'in_progress' ||
-          ((event.metadata ?? {}) as Prisma.JsonObject).report_ban_enforcement_operation_id
-        )
-          throw new Error('Late case has competing ownership; confirmed cleanup is pending.');
-        adopted.push(event);
-      }
+      const adopted = locked.filter((event) => canAdoptLateCase(event, metadata, confirmedAt));
       if (!adopted.length) return current;
       const attemptId = String(metadata.report_ban_attempt_id);
       if (!attemptId.startsWith(REPORT_BAN_TERMINAL_ATTEMPT_PREFIX))
@@ -480,17 +517,7 @@ export class ModerationActionRequestRepository implements IModerationActionReque
           metadata: {
             ...((current.metadata ?? {}) as Prisma.JsonObject),
             report_ban_case_ids: [...savedIds, ...adopted.map((event) => event.id)],
-            report_ban_cases: [
-              ...prior,
-              ...adopted.map((event) => ({
-                id: event.id,
-                case_kind: event.case_kind,
-                attention_state: event.attention_state,
-                containment_status: event.containment_status,
-                parked_at: event.parked_at?.toISOString() ?? null,
-                parked_by: event.parked_by,
-              })),
-            ],
+            report_ban_cases: [...prior, ...adopted.map(snapshotReportBanCase)],
           },
           updated_at: new Date(),
         },
@@ -552,16 +579,7 @@ export class ModerationActionRequestRepository implements IModerationActionReque
         prior?.attempt_token === input.attemptToken
       )
         return current;
-      if (
-        getReportBanAttemptToken(current) !== input.attemptToken ||
-        current.updated_at?.getTime() !== input.updatedAt.getTime() ||
-        metadata.report_ban_observed_ban?.id !== input.observedBanId ||
-        metadata.report_ban_phase !== 'reconciliation_required' ||
-        metadata.report_ban_confirmed_at ||
-        receipt?.status !== 'ban_outcome_unknown' ||
-        !input.reason.trim()
-      )
-        return null;
+      if (isStaleReview(current, input, metadata, receipt)) return null;
       if (!(await this.lockReportBanContext(transaction, current))) return null;
       const review = {
         operation_id: current.id,

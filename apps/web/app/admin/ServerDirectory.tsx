@@ -32,6 +32,17 @@ function Notice({
   );
 }
 
+function directoryFailure(error: unknown) {
+  const needsSignIn =
+    error instanceof DiscordApiError && (error.status === 401 || error.status === 403);
+  const unavailable =
+    error instanceof ReadDependencyUnavailableError ||
+    (error instanceof DiscordApiError && error.status >= 500);
+  if (!needsSignIn && !unavailable) throw error;
+
+  return needsSignIn ? 'sign-in' : 'retry';
+}
+
 // Routes that must resolve notFound() before streaming can use this boundary directly.
 export async function DirectoryResult<T>({ returnTo, load, children }: DirectoryProps<T>) {
   let result: T;
@@ -54,12 +65,8 @@ export async function DirectoryResult<T>({ returnTo, load, children }: Directory
         </Notice>
       );
     }
-    const needsSignIn =
-      error instanceof DiscordApiError && (error.status === 401 || error.status === 403);
-    const unavailable =
-      error instanceof ReadDependencyUnavailableError ||
-      (error instanceof DiscordApiError && error.status >= 500);
-    if (!needsSignIn && !unavailable) throw error;
+
+    const needsSignIn = directoryFailure(error) === 'sign-in';
 
     const picker = returnTo === '/admin';
     const Heading = picker ? 'h2' : 'h1';

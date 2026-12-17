@@ -1,3 +1,4 @@
+import { userActionContext } from '../../testing/userActionContext';
 import { buildAccountQuarantinePreviewFingerprint } from './fingerprint';
 import { queuedQuarantineCommandSchema } from './commands';
 import { decodeQueuedAction, encodeQueuedAction } from '../index';
@@ -10,12 +11,11 @@ import type {
   QuarantinePreview,
 } from './ports';
 
-const context: ActionContext = {
-  guildId: 'guild',
-  requestId: 'execute',
+const context: ActionContext = userActionContext({
+  userId: 'staff',
   source: 'web',
-  actor: { kind: 'user', userId: 'staff' },
-};
+  requestId: 'execute',
+});
 const input: QuarantineExecuteInput = {
   caseId: 'case',
   targetUserId: 'target',

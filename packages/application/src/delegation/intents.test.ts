@@ -1,3 +1,5 @@
+import { delegatedActor } from '../../testing/delegatedActor';
+import { unconfiguredGuildRecord } from '../../testing/guildSetupFixture';
 import { ActionDeniedError } from '../results';
 import {
   canonicalDigest,
@@ -7,6 +9,7 @@ import {
   type IntentService,
 } from './intents';
 import type {
+  IntentInvocation,
   IntentRecord,
   IntentStore,
   IntentResolution,
@@ -15,13 +18,7 @@ import type {
 } from './types';
 import { setupServerRecordSchema, type SetupServerRecord } from '../setup/settings';
 
-const principal: DelegatedPrincipal = {
-  userId: 'actor',
-  clientId: 'client',
-  connectionId: 'connection',
-  grantVersion: 1,
-  scopes: ['drasil:configure'],
-};
+const principal = delegatedActor(['drasil:configure']);
 const invocation = {
   workflowId: 'update_setup' as const,
   guildId: 'guild',
@@ -40,21 +37,7 @@ interface Fixture {
 function fixture(): Fixture {
   let saved: IntentRecord | null = null;
   let now = 1000;
-  const state = setupServerRecordSchema.parse({
-    guild_id: 'guild',
-    settings: {},
-    case_role_id: null,
-    admin_channel_id: null,
-    verification_channel_id: null,
-    admin_notification_role_id: null,
-    heuristic_message_threshold: 5,
-    heuristic_message_timeframe_seconds: 60,
-    heuristic_suspicious_keywords: [],
-    created_at: null,
-    updated_at: null,
-    updated_by: null,
-    is_active: true,
-  });
+  const state = setupServerRecordSchema.parse(unconfiguredGuildRecord());
   let resolution: IntentResolution = {
     delivery: { kind: 'direct' },
     preconditions: { kind: 'setup', approvedState: state },
@@ -205,28 +188,21 @@ it('fingerprints every editable settings location but ignores timestamps and unr
     expect(canonicalDigest(setupFingerprintState({ ...f.state, ...change }))).not.toBe(fingerprint);
   }
 });
-it('caps quarantine lifetime by the bound preview even when the resolver omits the duplicate expiry', async () => {
-  const f = fixture();
-  const previewExpiresAt = 30_000;
-  f.setResolution({
-    delivery: {
-      kind: 'queued',
-      command: {
-        kind: 'quarantine_compromised_account',
-        caseId: 'case',
-        targetUserId: 'target',
-        reason: 'reason',
-        previewReference: { kind: 'persisted_preview', requestId: 'preview' },
-      },
+function quarantineDelivery(): IntentResolution['delivery'] {
+  return {
+    kind: 'queued',
+    command: {
+      kind: 'quarantine_compromised_account',
+      caseId: 'case',
+      targetUserId: 'target',
+      reason: 'reason',
+      previewReference: { kind: 'persisted_preview', requestId: 'preview' },
     },
-    preconditions: {
-      kind: 'quarantine_preview',
-      requestId: 'preview',
-      fingerprint: 'fingerprint',
-      expiresAt: new Date(previewExpiresAt),
-    },
-  });
-  const intent = await f.service.prepareIntent(principal, {
+  };
+}
+
+function quarantineInvocation(): IntentInvocation {
+  return {
     workflowId: 'quarantine_compromised_account',
     guildId: 'guild',
     idempotencyKey: 'quarantine',
@@ -236,41 +212,37 @@ it('caps quarantine lifetime by the bound preview even when the resolver omits t
       reason: 'reason',
       previewReference: 'preview',
     },
+  };
+}
+
+it('caps quarantine lifetime by the bound preview even when the resolver omits the duplicate expiry', async () => {
+  const f = fixture();
+  const previewExpiresAt = 30_000;
+  f.setResolution({
+    delivery: quarantineDelivery(),
+    preconditions: {
+      kind: 'quarantine_preview',
+      requestId: 'preview',
+      fingerprint: 'fingerprint',
+      expiresAt: new Date(previewExpiresAt),
+    },
   });
+  const intent = await f.service.prepareIntent(principal, quarantineInvocation());
   expect(intent.expiresAt.getTime()).toBe(previewExpiresAt);
 });
 it('requires the matching trusted preview protocol for preview-confirm actions', async () => {
   const f = fixture();
   f.setResolution({
-    delivery: {
-      kind: 'queued',
-      command: {
-        kind: 'quarantine_compromised_account',
-        caseId: 'case',
-        targetUserId: 'target',
-        reason: 'reason',
-        previewReference: { kind: 'persisted_preview', requestId: 'preview' },
-      },
-    },
+    delivery: quarantineDelivery(),
     preconditions: {
       kind: 'resource_revision',
       resource: { kind: 'case', id: 'case' },
       revision: 1,
     },
   });
-  await expect(
-    f.service.prepareIntent(principal, {
-      workflowId: 'quarantine_compromised_account',
-      guildId: 'guild',
-      idempotencyKey: 'quarantine',
-      input: {
-        caseId: 'case',
-        targetUserId: 'target',
-        reason: 'reason',
-        previewReference: 'preview',
-      },
-    })
-  ).rejects.toThrow('preview_required');
+  await expect(f.service.prepareIntent(principal, quarantineInvocation())).rejects.toThrow(
+    'preview_required'
+  );
 });
 it('freezes a report wrapper and its different canonical queued child with separate digests', async () => {
   const f = fixture();

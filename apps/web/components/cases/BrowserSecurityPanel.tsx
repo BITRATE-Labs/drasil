@@ -46,6 +46,183 @@ const actionTypes = {
   bypass_captcha: 'bypass_captcha_challenge',
 } as const;
 
+function permitsCheck(detail: CaseDetail, policy: WorkspaceActionPolicy, action: SecurityAction) {
+  return (
+    detail.caseKind !== 'compromised_account' &&
+    detail.status === 'pending' &&
+    policy.canQueueCaseActions &&
+    policy.allowedActions.includes(action) &&
+    detail.allowedActions.includes(action)
+  );
+}
+
+function checkActions(
+  challenge: CaseDetail['captchaChallenge'],
+  configuration: SecurityCheckConfiguration | null
+) {
+  const fields = challenge
+    ? [
+        { name: 'expectedCaptchaChallengeId', value: challenge.id },
+        { name: 'expectedCaptchaGeneration', value: String(challenge.generation) },
+        { name: 'expectedCaptchaMethod', value: challenge.method },
+        { name: 'expectedCaptchaMethodRevision', value: String(challenge.methodRevision) },
+      ]
+    : [];
+  const issuanceFields = configuration
+    ? [
+        { name: 'expectedCaptchaConfigurationMethod', value: configuration.method },
+        {
+          name: 'expectedCaptchaConfigurationRevision',
+          value: String(configuration.methodRevision),
+        },
+      ]
+    : [];
+  const issuanceDescription =
+    configuration && configuration.method !== 'none'
+      ? `${formatCaptchaMethod(configuration.method)}, method revision ${configuration.methodRevision}`
+      : 'Configuration unavailable';
+  const descriptors: Record<SecurityAction, ConfirmedActionDescriptor> = {
+    challenge_user: {
+      id: 'challenge_user',
+      label: 'Request security check',
+      description: `Request ${issuanceDescription} for this member. A moderator-requested pass records evidence and leaves the case open.`,
+      fields: issuanceFields,
+    },
+    retry_captcha: {
+      id: 'retry_captcha',
+      label: 'Retry security check',
+      description: `${challenge ? `${formatCaptchaMethod(challenge.method)}, method revision ${challenge.methodRevision}, generation ${challenge.generation}. ` : ''}Invalidate this generation and request ${issuanceDescription}.`,
+      fields: [...fields, ...issuanceFields],
+    },
+    bypass_captcha: {
+      id: 'bypass_captcha',
+      label: 'Continue without security check',
+      tone: 'warning',
+      description: `${challenge ? `${formatCaptchaMethod(challenge.method)}, method revision ${challenge.methodRevision}, generation ${challenge.generation}. ` : ''}Record a reason and continue moderator review without treating the security check as passed. The case stays open.`,
+      reasonRequired: true,
+      fields,
+    },
+  };
+  return descriptors;
+}
+
+function challengeSeverity(challenge: CaptchaChallengeSummary) {
+  if (
+    challenge.deliveryErrorCode ||
+    challenge.status === 'failed' ||
+    challenge.status === 'expired'
+  )
+    return 'warning';
+  return challenge.status === 'passed' ? 'positive' : 'neutral';
+}
+
+function renderChallengeTiming(challenge: CaptchaChallengeSummary) {
+  return (
+    <dl className={styles.facts}>
+      <dt>Requested</dt>
+      <dd>
+        <Timestamp value={challenge.requestedAt} />
+      </dd>
+      <dt>Delivered</dt>
+      <dd>
+        <Timestamp value={challenge.deliveredAt} />
+      </dd>
+      <dt>{challenge.status === 'expired' ? 'Expired' : 'Expires'}</dt>
+      <dd>
+        <Timestamp value={challenge.expiresAt} />
+      </dd>
+      <dt>Submissions</dt>
+      <dd>{challenge.submissionCount}</dd>
+      {challenge.passedAt ? (
+        <>
+          <dt>Passed</dt>
+          <dd>
+            <Timestamp value={challenge.passedAt} />
+          </dd>
+        </>
+      ) : null}
+      {challenge.bypassedAt ? (
+        <>
+          <dt>Bypassed</dt>
+          <dd>
+            <Timestamp value={challenge.bypassedAt} />
+          </dd>
+        </>
+      ) : null}
+      {challenge.bypassedBy ? (
+        <>
+          <dt>Bypassed by</dt>
+          <dd>{challenge.bypassedBy}</dd>
+        </>
+      ) : null}
+    </dl>
+  );
+}
+
+function renderChallengeDetails(challenge: CaptchaChallengeSummary) {
+  return (
+    <>
+      {' '}
+      <p>
+        {formatCaptchaMethod(challenge.method)} · Method revision {challenge.methodRevision} ·
+        Generation {challenge.generation}
+      </p>
+      <p>
+        {challenge.requestSource === 'automatic_suspicious_join'
+          ? 'Automatic suspicious-join check'
+          : challenge.requestSource === 'automatic_trap_role'
+            ? 'Automatic trap-role check'
+            : 'Moderator-requested check'}{' '}
+        ·{' '}
+        {challenge.passEffect === 'evidence_only'
+          ? 'Evidence only. A pass leaves the case open for moderator review.'
+          : challenge.passEffect === 'verify_trap_only'
+            ? 'A clean pass requests restoration only while the trap role remains the sole concern.'
+            : 'A pass requests automatic verification for the join-only case. Case status above reflects the recorded outcome.'}
+      </p>
+      {challenge.deliveryErrorCode ? (
+        <p className={styles.warning}>Delivery failed · {challenge.deliveryErrorCode}</p>
+      ) : challenge.deliveredAt ? (
+        <p>
+          {challenge.method === 'discord_image'
+            ? 'Image challenge delivered in Discord'
+            : 'Browser-check link delivered in Discord'}
+        </p>
+      ) : (
+        <p>Delivery not recorded</p>
+      )}
+      {renderChallengeTiming(challenge)}
+      {challenge.history?.length ? (
+        <details>
+          <summary>Generation history · {challenge.history.length}</summary>
+          <ol>
+            {challenge.history.map((entry) => (
+              <li key={entry.generation}>
+                {formatCaptchaHistoryEntry(
+                  entry,
+                  entry.generation === challenge.generation ? challenge.status : undefined
+                )}
+                {entry.outcomeAt ? (
+                  <>
+                    {' '}
+                    Outcome recorded <Timestamp value={entry.outcomeAt} />.
+                  </>
+                ) : null}
+                {entry.bypassedBy ? <> Bypassed by {entry.bypassedBy}.</> : null}
+                {entry.bypassedAt ? (
+                  <>
+                    {' '}
+                    Bypassed <Timestamp value={entry.bypassedAt} />.
+                  </>
+                ) : null}
+              </li>
+            ))}
+          </ol>
+        </details>
+      ) : null}
+    </>
+  );
+}
 export function BrowserSecurityPanel({
   detail,
   configuration,
@@ -57,14 +234,7 @@ export function BrowserSecurityPanel({
 }: BrowserSecurityPanelProps) {
   const challenge = detail.captchaChallenge;
   const allowed = (action: SecurityAction): boolean => {
-    if (
-      detail.caseKind === 'compromised_account' ||
-      detail.status !== 'pending' ||
-      !policy.canQueueCaseActions ||
-      !policy.allowedActions.includes(action) ||
-      !detail.allowedActions.includes(action)
-    )
-      return false;
+    if (!permitsCheck(detail, policy, action)) return false;
     if (action !== 'bypass_captcha' && (!configuration || configuration.method === 'none'))
       return false;
     if (action === 'challenge_user') return !challenge && detail.presenceState === 'in_server';
@@ -157,49 +327,7 @@ export function BrowserSecurityPanel({
       Object.values(actionTypes).some((type) => type === request.actionType) &&
       (request.status === 'queued' || request.status === 'processing')
   );
-  const fields = challenge
-    ? [
-        { name: 'expectedCaptchaChallengeId', value: challenge.id },
-        { name: 'expectedCaptchaGeneration', value: String(challenge.generation) },
-        { name: 'expectedCaptchaMethod', value: challenge.method },
-        { name: 'expectedCaptchaMethodRevision', value: String(challenge.methodRevision) },
-      ]
-    : [];
-  const issuanceFields = configuration
-    ? [
-        { name: 'expectedCaptchaConfigurationMethod', value: configuration.method },
-        {
-          name: 'expectedCaptchaConfigurationRevision',
-          value: String(configuration.methodRevision),
-        },
-      ]
-    : [];
-  const issuanceDescription =
-    configuration && configuration.method !== 'none'
-      ? `${formatCaptchaMethod(configuration.method)}, method revision ${configuration.methodRevision}`
-      : 'Configuration unavailable';
-  const descriptors: Record<SecurityAction, ConfirmedActionDescriptor> = {
-    challenge_user: {
-      id: 'challenge_user',
-      label: 'Request security check',
-      description: `Request ${issuanceDescription} for this member. A moderator-requested pass records evidence and leaves the case open.`,
-      fields: issuanceFields,
-    },
-    retry_captcha: {
-      id: 'retry_captcha',
-      label: 'Retry security check',
-      description: `${challenge ? `${formatCaptchaMethod(challenge.method)}, method revision ${challenge.methodRevision}, generation ${challenge.generation}. ` : ''}Invalidate this generation and request ${issuanceDescription}.`,
-      fields: [...fields, ...issuanceFields],
-    },
-    bypass_captcha: {
-      id: 'bypass_captcha',
-      label: 'Continue without security check',
-      tone: 'warning',
-      description: `${challenge ? `${formatCaptchaMethod(challenge.method)}, method revision ${challenge.methodRevision}, generation ${challenge.generation}. ` : ''}Record a reason and continue moderator review without treating the security check as passed. The case stays open.`,
-      reasonRequired: true,
-      fields,
-    },
-  };
+  const descriptors = checkActions(challenge, configuration);
   const bindings: Record<SecurityAction, WorkspaceMutation> = {
     challenge_user: submissions.issue,
     retry_captcha: submissions.retry,
@@ -221,105 +349,7 @@ export function BrowserSecurityPanel({
       )}
     </>
   );
-  const checkDetails = challenge ? (
-    <>
-      {' '}
-      <p>
-        {formatCaptchaMethod(challenge.method)} · Method revision {challenge.methodRevision} ·
-        Generation {challenge.generation}
-      </p>
-      <p>
-        {challenge.requestSource === 'automatic_suspicious_join'
-          ? 'Automatic suspicious-join check'
-          : challenge.requestSource === 'automatic_trap_role'
-            ? 'Automatic trap-role check'
-            : 'Moderator-requested check'}{' '}
-        ·{' '}
-        {challenge.passEffect === 'evidence_only'
-          ? 'Evidence only. A pass leaves the case open for moderator review.'
-          : challenge.passEffect === 'verify_trap_only'
-            ? 'A clean pass requests restoration only while the trap role remains the sole concern.'
-            : 'A pass requests automatic verification for the join-only case. Case status above reflects the recorded outcome.'}
-      </p>
-      {challenge.deliveryErrorCode ? (
-        <p className={styles.warning}>Delivery failed · {challenge.deliveryErrorCode}</p>
-      ) : challenge.deliveredAt ? (
-        <p>
-          {challenge.method === 'discord_image'
-            ? 'Image challenge delivered in Discord'
-            : 'Browser-check link delivered in Discord'}
-        </p>
-      ) : (
-        <p>Delivery not recorded</p>
-      )}
-      <dl className={styles.facts}>
-        <dt>Requested</dt>
-        <dd>
-          <Timestamp value={challenge.requestedAt} />
-        </dd>
-        <dt>Delivered</dt>
-        <dd>
-          <Timestamp value={challenge.deliveredAt} />
-        </dd>
-        <dt>{challenge.status === 'expired' ? 'Expired' : 'Expires'}</dt>
-        <dd>
-          <Timestamp value={challenge.expiresAt} />
-        </dd>
-        <dt>Submissions</dt>
-        <dd>{challenge.submissionCount}</dd>
-        {challenge.passedAt ? (
-          <>
-            <dt>Passed</dt>
-            <dd>
-              <Timestamp value={challenge.passedAt} />
-            </dd>
-          </>
-        ) : null}
-        {challenge.bypassedAt ? (
-          <>
-            <dt>Bypassed</dt>
-            <dd>
-              <Timestamp value={challenge.bypassedAt} />
-            </dd>
-          </>
-        ) : null}
-        {challenge.bypassedBy ? (
-          <>
-            <dt>Bypassed by</dt>
-            <dd>{challenge.bypassedBy}</dd>
-          </>
-        ) : null}
-      </dl>
-      {challenge.history?.length ? (
-        <details>
-          <summary>Generation history · {challenge.history.length}</summary>
-          <ol>
-            {challenge.history.map((entry) => (
-              <li key={entry.generation}>
-                {formatCaptchaHistoryEntry(
-                  entry,
-                  entry.generation === challenge.generation ? challenge.status : undefined
-                )}
-                {entry.outcomeAt ? (
-                  <>
-                    {' '}
-                    Outcome recorded <Timestamp value={entry.outcomeAt} />.
-                  </>
-                ) : null}
-                {entry.bypassedBy ? <> Bypassed by {entry.bypassedBy}.</> : null}
-                {entry.bypassedAt ? (
-                  <>
-                    {' '}
-                    Bypassed <Timestamp value={entry.bypassedAt} />.
-                  </>
-                ) : null}
-              </li>
-            ))}
-          </ol>
-        </details>
-      ) : null}
-    </>
-  ) : null;
+  const checkDetails = challenge ? renderChallengeDetails(challenge) : null;
   return (
     <section className={styles.panel} aria-label="Security check">
       <h2>Security check</h2>
@@ -330,18 +360,7 @@ export function BrowserSecurityPanel({
       </p>
       {challenge ? (
         <>
-          <p
-            className={styles.state}
-            data-severity={
-              challenge.status === 'failed' ||
-              challenge.status === 'expired' ||
-              challenge.deliveryErrorCode
-                ? 'warning'
-                : challenge.status === 'passed'
-                  ? 'positive'
-                  : 'neutral'
-            }
-          >
+          <p className={styles.state} data-severity={challengeSeverity(challenge)}>
             {formatCaptchaStatus(challenge.status)}
           </p>
           {compact ? (

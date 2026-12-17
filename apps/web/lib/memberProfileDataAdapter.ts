@@ -1,3 +1,4 @@
+import { metadataToRecord, toNullableIsoString } from './postgresValues';
 import {
   memberProfileSchema,
   type CasePresenceState,
@@ -84,30 +85,6 @@ const accountingExclusionScopeMetadataKey = 'accounting_exclusion_scope';
 const accountingExcludedByMetadataKey = 'accounting_excluded_by';
 const accountingExcludedAtMetadataKey = 'accounting_excluded_at';
 const accountingExclusionReasonMetadataKey = 'accounting_exclusion_reason';
-
-function toIsoString(value: unknown): string {
-  if (value instanceof Date) {
-    return value.toISOString();
-  }
-  if (typeof value === 'string') {
-    return new Date(value).toISOString();
-  }
-  return new Date(0).toISOString();
-}
-
-function toNullableIsoString(value: unknown): string | null {
-  if (!value) {
-    return null;
-  }
-  return toIsoString(value);
-}
-
-function metadataToRecord(value: unknown): Record<string, unknown> {
-  if (value && typeof value === 'object' && !Array.isArray(value)) {
-    return value as Record<string, unknown>;
-  }
-  return {};
-}
 
 function readString(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value : null;
@@ -294,6 +271,17 @@ function parseOutcomeRow(row: MemberOutcomeRow): MemberProfileOutcome {
   };
 }
 
+function membershipFromRow(base: MemberBaseRow | null): MemberProfile['membership'] {
+  return {
+    joinDate: toNullableIsoString(base?.join_date),
+    lastMessageAt: toNullableIsoString(base?.last_message_at),
+    messageCount: base?.message_count ?? null,
+    verificationStatus: base?.verification_status ?? null,
+    caseRoleActive: base?.case_role_active ?? null,
+    screeningPending: base?.discord_member_pending ?? null,
+  };
+}
+
 export class PostgresMemberProfileDataAdapter implements MemberProfileDataAdapter {
   public async getMemberProfile(guildId: string, userId: string): Promise<MemberProfile | null> {
     const activeCaseAdapter = createActiveCaseDataAdapter();
@@ -419,14 +407,7 @@ export class PostgresMemberProfileDataAdapter implements MemberProfileDataAdapte
       userId,
       identity: identityFromBaseRow(userId, base, cases[0]?.userIdentity ?? null),
       presenceState: resolvePresenceState(base, cases),
-      membership: {
-        joinDate: toNullableIsoString(base?.join_date),
-        lastMessageAt: toNullableIsoString(base?.last_message_at),
-        messageCount: base?.message_count ?? null,
-        verificationStatus: base?.verification_status ?? null,
-        caseRoleActive: base?.case_role_active ?? null,
-        screeningPending: base?.discord_member_pending ?? null,
-      },
+      membership: membershipFromRow(base),
       cases,
       detections: detectionResult.rows.map((row) => parseDetectionRow(guildId, row)),
       reports: reportResult.rows.map((row) => parseReportRow(guildId, row)),

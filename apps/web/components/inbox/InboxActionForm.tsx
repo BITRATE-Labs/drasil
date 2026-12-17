@@ -73,6 +73,26 @@ function defaultMessage(status: InboxActionStatus): string {
   }
 }
 
+function actionReceipt(
+  localState: InboxActionState,
+  durableRequest: ModerationActionRequestSummary | null | undefined,
+  submittedAt: string | null
+) {
+  const durableApplies =
+    durableRequest !== null &&
+    durableRequest !== undefined &&
+    shouldUseDurableInboxActionState(localState, durableRequest, submittedAt);
+  const status = durableApplies ? durableRequest.status : localState.status;
+  const requestId = durableApplies ? durableRequest.id : localState.requestId;
+  const message = durableApplies
+    ? ((durableRequest.observedBanResult
+        ? durableRequest.resultSummary
+        : (durableRequest.lastError ?? durableRequest.resultSummary)) ?? defaultMessage(status))
+    : (localState.message ?? defaultMessage(status));
+  const blocked =
+    isInboxActionSubmitBlocked(status) || (durableApplies && blocksBanResubmission(durableRequest));
+  return { status, requestId, message, blocked };
+}
 export function InboxActionForm({
   action,
   buttonClassName = 'button secondary compact-button',
@@ -104,17 +124,11 @@ export function InboxActionForm({
   useEffect(() => {
     setSubmitting(false);
   }, [localState]);
-  const durableApplies =
-    durableRequest !== null &&
-    durableRequest !== undefined &&
-    shouldUseDurableInboxActionState(localState, durableRequest, durableUpdatedAtAtSubmit.current);
-  const status = durableApplies ? durableRequest.status : localState.status;
-  const requestId = durableApplies ? durableRequest.id : localState.requestId;
-  const message = durableApplies
-    ? ((durableRequest.observedBanResult
-        ? durableRequest.resultSummary
-        : (durableRequest.lastError ?? durableRequest.resultSummary)) ?? defaultMessage(status))
-    : (localState.message ?? defaultMessage(status));
+  const { status, requestId, message, blocked } = actionReceipt(
+    localState,
+    durableRequest,
+    durableUpdatedAtAtSubmit.current
+  );
   const actionInFlight = isInboxActionInFlight(status);
   const showReceipt = status !== 'idle';
 
@@ -156,10 +170,7 @@ export function InboxActionForm({
       {children}
       {!hideSubmitButton ? (
         <InboxSubmitButton
-          blocked={
-            isInboxActionSubmitBlocked(status) ||
-            (durableApplies && blocksBanResubmission(durableRequest))
-          }
+          blocked={blocked}
           buttonClassName={buttonClassName}
           buttonLabel={buttonLabel}
           pendingLabel={pendingLabel}

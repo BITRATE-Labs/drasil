@@ -14,7 +14,7 @@ import type {
   VerificationThreadAnalysisData,
   VerificationThreadAnalysisResult,
 } from './GPTService';
-import type { JevProfileAnalysis, JevService } from './JevService';
+import type { JevService } from './JevService';
 import type { INotificationManager } from './NotificationManager';
 import type { IVerificationEventRepository } from '../repositories/VerificationEventRepository';
 import type { IDetectionEventsRepository } from '../repositories/DetectionEventsRepository';
@@ -23,7 +23,6 @@ import {
   CaseContainmentStatus,
   CaseKind,
   DetectionEvent,
-  DetectionType,
   VerificationEvent,
   VerificationStatus,
 } from '../repositories/types';
@@ -41,25 +40,12 @@ import {
   CASE_ATTENTION_ATTEMPT_PREFIX,
   isCaseRoleReleaseLeaseActive,
 } from '../utils/caseRoleRelease';
-
-interface ThreadAnalysisMetadata {
-  analyzedMessageIds: string[];
-  latestAnalysis?: {
-    gptResult?: VerificationThreadAnalysisResult['result'];
-    gptSummary?: string;
-    jevAnalysis?: JevProfileAnalysis;
-    result: 'likely_legitimate' | 'needs_review' | 'likely_suspicious';
-    confidence: number;
-    summary: string;
-    reasonCodes: string[];
-    legitimacySignals: string[];
-    suspicionSignals: string[];
-    recommendedNextQuestion?: string;
-    recommendedAction: 'none' | 'ask_followup' | 'manual_review' | 'restrict';
-    isFallback: boolean;
-    analyzedMessageCount: number;
-  };
-}
+import {
+  asObject,
+  combineThreadAnalysis,
+  getThreadAnalysisMetadata,
+  storedFlaggedMessage,
+} from './verificationThreadReview';
 
 export interface IVerificationThreadAnalysisService {
   handleThreadMessage(message: Message): Promise<boolean>;
@@ -106,6 +92,100 @@ export class VerificationThreadAnalysisService implements IVerificationThreadAna
     return true;
   }
 
+  private async deliverParkedAttention(
+    claimed: VerificationEvent,
+    message: Message
+  ): Promise<boolean> {
+    const responseState = await this.markSupportThreadReminderResponded(claimed, message);
+    const responseEvent = responseState.verificationEvent;
+    const queuePromise = this.moderationQueueService
+      ? this.moderationQueueService.recordSupportThreadAttention(responseEvent, message)
+      : null;
+    const [mirrorResult, queueResult] = await Promise.allSettled([
+      this.notificationManager.mirrorVerificationThreadMessageToEvidenceThread(
+        responseEvent,
+        message
+      ),
+      queuePromise ?? Promise.resolve({ delivered: false, created: false }),
+    ]);
+    if (mirrorResult.status === 'rejected') {
+      console.warn(
+        `[VerificationThreadAnalysis] Failed to mirror parked recovery reply for verification event ${claimed.id}:`,
+        mirrorResult.reason
+      );
+    }
+    if (queueResult.status === 'rejected') {
+      console.warn(
+        `[VerificationThreadAnalysis] Failed to queue parked recovery attention for verification event ${claimed.id}:`,
+        queueResult.reason
+      );
+    }
+    const queueDelivered =
+      queueResult.status === 'fulfilled' && queueResult.value.delivered === true;
+    const shouldNotifyDirectly =
+      responseState.firstResponse ||
+      (queueResult.status === 'fulfilled' && queueResult.value.created === true);
+    let directDelivered = false;
+    if (shouldNotifyDirectly) {
+      try {
+        directDelivered =
+          (await this.notificationManager.notifyVerificationThreadUserResponse(
+            responseEvent,
+            message
+          )) === true;
+      } catch (error) {
+        console.warn(
+          `[VerificationThreadAnalysis] Failed to send parked recovery alert for verification event ${claimed.id}:`,
+          error
+        );
+      }
+    }
+    return queueDelivered || directDelivered || !responseState.firstResponse;
+  }
+
+  private async handleParkedReply(
+    verificationEvent: VerificationEvent,
+    message: Message
+  ): Promise<void> {
+    const attentionAttemptId = `${CASE_ATTENTION_ATTEMPT_PREFIX}${randomUUID()}`;
+    const claimed = await this.verificationEventRepository.claimAccountQuarantineAttention(
+      verificationEvent.id,
+      verificationEvent.server_id,
+      verificationEvent.user_id,
+      attentionAttemptId
+    );
+    if (!claimed) {
+      return;
+    }
+    let attentionDelivered = false;
+    try {
+      attentionDelivered = await this.deliverParkedAttention(claimed, message);
+    } finally {
+      await this.verificationEventRepository.updateQuarantineAttempt(
+        claimed.id,
+        attentionAttemptId,
+        {
+          attention_state: attentionDelivered
+            ? CaseAttentionState.PARKED
+            : CaseAttentionState.REVIEW_REQUIRED,
+          containment_status: attentionDelivered
+            ? claimed.containment_status === CaseContainmentStatus.IN_PROGRESS
+              ? CaseContainmentStatus.CONTAINED
+              : claimed.containment_status
+            : CaseContainmentStatus.INCOMPLETE,
+          parked_at: attentionDelivered ? claimed.parked_at : null,
+          parked_by: attentionDelivered ? claimed.parked_by : null,
+          metadata: attentionDelivered
+            ? undefined
+            : {
+                recovery_attention_delivery_failed_at: new Date().toISOString(),
+                recovery_attention_message_id: message.id,
+              },
+        }
+      );
+    }
+  }
+
   private async handleFlaggedUserThreadMessage(
     message: Message,
     verificationEventId: string
@@ -138,89 +218,7 @@ export class VerificationThreadAnalysisService implements IVerificationThreadAna
       verificationEvent.case_kind === CaseKind.COMPROMISED_ACCOUNT &&
       verificationEvent.attention_state === CaseAttentionState.PARKED;
     if (parkedAccountRecovery) {
-      const attentionAttemptId = `${CASE_ATTENTION_ATTEMPT_PREFIX}${randomUUID()}`;
-      const claimed = await this.verificationEventRepository.claimAccountQuarantineAttention(
-        verificationEvent.id,
-        verificationEvent.server_id,
-        verificationEvent.user_id,
-        attentionAttemptId
-      );
-      if (!claimed) {
-        return;
-      }
-      let responseEvent = claimed;
-      let attentionDelivered = false;
-      try {
-        const responseState = await this.markSupportThreadReminderResponded(claimed, message);
-        responseEvent = responseState.verificationEvent;
-        const queuePromise = this.moderationQueueService
-          ? this.moderationQueueService.recordSupportThreadAttention(responseEvent, message)
-          : null;
-        const [mirrorResult, queueResult] = await Promise.allSettled([
-          this.notificationManager.mirrorVerificationThreadMessageToEvidenceThread(
-            responseEvent,
-            message
-          ),
-          queuePromise ?? Promise.resolve({ delivered: false, created: false }),
-        ]);
-        if (mirrorResult.status === 'rejected') {
-          console.warn(
-            `[VerificationThreadAnalysis] Failed to mirror parked recovery reply for verification event ${claimed.id}:`,
-            mirrorResult.reason
-          );
-        }
-        if (queueResult.status === 'rejected') {
-          console.warn(
-            `[VerificationThreadAnalysis] Failed to queue parked recovery attention for verification event ${claimed.id}:`,
-            queueResult.reason
-          );
-        }
-        const queueDelivered =
-          queueResult.status === 'fulfilled' && queueResult.value.delivered === true;
-        const shouldNotifyDirectly =
-          responseState.firstResponse ||
-          (queueResult.status === 'fulfilled' && queueResult.value.created === true);
-        let directDelivered = false;
-        if (shouldNotifyDirectly) {
-          try {
-            directDelivered =
-              (await this.notificationManager.notifyVerificationThreadUserResponse(
-                responseEvent,
-                message
-              )) === true;
-          } catch (error) {
-            console.warn(
-              `[VerificationThreadAnalysis] Failed to send parked recovery alert for verification event ${claimed.id}:`,
-              error
-            );
-          }
-        }
-        attentionDelivered = queueDelivered || directDelivered || !responseState.firstResponse;
-      } finally {
-        await this.verificationEventRepository.updateQuarantineAttempt(
-          claimed.id,
-          attentionAttemptId,
-          {
-            attention_state: attentionDelivered
-              ? CaseAttentionState.PARKED
-              : CaseAttentionState.REVIEW_REQUIRED,
-            containment_status: attentionDelivered
-              ? claimed.containment_status === CaseContainmentStatus.IN_PROGRESS
-                ? CaseContainmentStatus.CONTAINED
-                : claimed.containment_status
-              : CaseContainmentStatus.INCOMPLETE,
-            parked_at: attentionDelivered ? claimed.parked_at : null,
-            parked_by: attentionDelivered ? claimed.parked_by : null,
-            metadata: attentionDelivered
-              ? undefined
-              : {
-                  recovery_attention_delivery_failed_at: new Date().toISOString(),
-                  recovery_attention_message_id: message.id,
-                },
-          }
-        );
-      }
-      return;
+      return this.handleParkedReply(verificationEvent, message);
     }
 
     const responseState = await this.markSupportThreadReminderResponded(verificationEvent, message);
@@ -247,7 +245,7 @@ export class VerificationThreadAnalysisService implements IVerificationThreadAna
       return;
     }
 
-    const metadata = this.getThreadAnalysisMetadata(verificationEvent.metadata);
+    const metadata = getThreadAnalysisMetadata(verificationEvent.metadata);
     if (metadata.analyzedMessageIds.includes(message.id)) {
       return;
     }
@@ -293,36 +291,7 @@ export class VerificationThreadAnalysisService implements IVerificationThreadAna
           'combine-verdicts',
           'span',
           async (): Promise<VerificationThreadAnalysisResult> => {
-            const jevFlagged = jevAnalysis?.result === 'SUSPICIOUS';
-            const rawAnalysis: VerificationThreadAnalysisResult = jevAnalysis
-              ? {
-                  ...gptAnalysis,
-                  gptResult: gptAnalysis.isFallback ? undefined : gptAnalysis.result,
-                  gptSummary: gptAnalysis.isFallback ? undefined : gptAnalysis.summary,
-                  jevAnalysis,
-                  result: jevFlagged ? 'likely_suspicious' : gptAnalysis.result,
-                  confidence: jevFlagged
-                    ? Math.max(
-                        gptAnalysis.result === 'likely_suspicious' ? gptAnalysis.confidence : 0,
-                        jevAnalysis.suspiciousProbability ?? 0
-                      )
-                    : gptAnalysis.confidence,
-                  reasonCodes: jevFlagged
-                    ? [
-                        ...new Set([
-                          ...(gptAnalysis.isFallback ? [] : gptAnalysis.reasonCodes),
-                          ...jevAnalysis.reasonCodes,
-                        ]),
-                      ]
-                    : gptAnalysis.reasonCodes,
-                  recommendedAction: jevFlagged ? 'restrict' : gptAnalysis.recommendedAction,
-                  summary:
-                    jevFlagged && gptAnalysis.result !== 'likely_suspicious'
-                      ? 'Verification replies need moderator review.'
-                      : gptAnalysis.summary,
-                  isFallback: gptAnalysis.isFallback && jevAnalysis.result === 'UNAVAILABLE',
-                }
-              : gptAnalysis;
+            const rawAnalysis = combineThreadAnalysis(gptAnalysis, jevAnalysis);
             const capped = this.capRecommendedAction(rawAnalysis, settings);
             recordObservation('span', {
               output: {
@@ -495,95 +464,6 @@ export class VerificationThreadAnalysisService implements IVerificationThreadAna
     return { ...analysis, recommendedAction: 'manual_review' };
   }
 
-  private asObject(value: unknown): Record<string, unknown> | null {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) {
-      return null;
-    }
-
-    return value as Record<string, unknown>;
-  }
-
-  private getThreadAnalysisMetadata(metadata: unknown): ThreadAnalysisMetadata {
-    const root = this.asObject(metadata);
-    const threadAnalysis = this.asObject(root?.thread_analysis);
-    const analyzedMessageIds = Array.isArray(threadAnalysis?.analyzedMessageIds)
-      ? threadAnalysis.analyzedMessageIds.filter(
-          (value): value is string => typeof value === 'string'
-        )
-      : [];
-    const latestAnalysis = this.asObject(threadAnalysis?.latestAnalysis);
-    const rawResult = latestAnalysis?.result;
-    const result =
-      rawResult === 'likely_legitimate' ||
-      rawResult === 'needs_review' ||
-      rawResult === 'likely_suspicious'
-        ? rawResult
-        : rawResult === 'OK'
-          ? 'likely_legitimate'
-          : rawResult === 'SUSPICIOUS'
-            ? 'likely_suspicious'
-            : null;
-
-    const reasonCodes = Array.isArray(latestAnalysis?.reasonCodes)
-      ? latestAnalysis.reasonCodes.filter((value): value is string => typeof value === 'string')
-      : [];
-
-    return {
-      analyzedMessageIds,
-      latestAnalysis:
-        latestAnalysis &&
-        result &&
-        typeof latestAnalysis.confidence === 'number' &&
-        typeof latestAnalysis.summary === 'string' &&
-        typeof latestAnalysis.analyzedMessageCount === 'number'
-          ? {
-              gptResult:
-                latestAnalysis.gptResult === 'likely_legitimate' ||
-                latestAnalysis.gptResult === 'needs_review' ||
-                latestAnalysis.gptResult === 'likely_suspicious'
-                  ? latestAnalysis.gptResult
-                  : undefined,
-              gptSummary:
-                typeof latestAnalysis.gptSummary === 'string'
-                  ? latestAnalysis.gptSummary
-                  : undefined,
-              jevAnalysis: this.asObject(latestAnalysis.jevAnalysis) as unknown as
-                JevProfileAnalysis | undefined,
-              result,
-              confidence: latestAnalysis.confidence,
-              summary: latestAnalysis.summary,
-              reasonCodes,
-              legitimacySignals: Array.isArray(latestAnalysis.legitimacySignals)
-                ? latestAnalysis.legitimacySignals.filter(
-                    (value): value is string => typeof value === 'string'
-                  )
-                : [],
-              suspicionSignals: Array.isArray(latestAnalysis.suspicionSignals)
-                ? latestAnalysis.suspicionSignals.filter(
-                    (value): value is string => typeof value === 'string'
-                  )
-                : [],
-              recommendedNextQuestion:
-                typeof latestAnalysis.recommendedNextQuestion === 'string'
-                  ? latestAnalysis.recommendedNextQuestion
-                  : undefined,
-              recommendedAction:
-                latestAnalysis.recommendedAction === 'none' ||
-                latestAnalysis.recommendedAction === 'ask_followup' ||
-                latestAnalysis.recommendedAction === 'manual_review' ||
-                latestAnalysis.recommendedAction === 'restrict'
-                  ? latestAnalysis.recommendedAction
-                  : 'manual_review',
-              isFallback:
-                latestAnalysis.isFallback === true ||
-                (latestAnalysis.isFallback !== false &&
-                  reasonCodes.includes('ai_analysis_unavailable')),
-              analyzedMessageCount: latestAnalysis.analyzedMessageCount,
-            }
-          : undefined,
-    };
-  }
-
   private async fetchThreadMessages(thread: ThreadChannel): Promise<Message[]> {
     const messages = new Map<string, Message>();
     let before: string | undefined;
@@ -637,16 +517,7 @@ export class VerificationThreadAnalysisService implements IVerificationThreadAna
     message: Message,
     detectionEvent: DetectionEvent | null
   ): Promise<string | undefined> {
-    const metadata = this.asObject(detectionEvent?.metadata);
-    const storedContent = metadata?.content;
-    const isReportedMessage =
-      detectionEvent?.detection_type === DetectionType.USER_REPORT &&
-      (metadata?.type === 'message_report' || metadata?.type === 'external_message_report');
-    const storedMessage =
-      (detectionEvent?.detection_type === DetectionType.SUSPICIOUS_CONTENT || isReportedMessage) &&
-      typeof storedContent === 'string'
-        ? JSON.stringify({ role: 'member', content: storedContent, attachments: [] })
-        : undefined;
+    const storedMessage = storedFlaggedMessage(detectionEvent);
     if (storedMessage) return storedMessage;
     if (!detectionEvent?.channel_id || !detectionEvent.message_id) {
       return undefined;
@@ -660,7 +531,7 @@ export class VerificationThreadAnalysisService implements IVerificationThreadAna
   }
 
   private getProfileImageDescription(metadata: unknown): string | undefined {
-    const description = this.asObject(this.asObject(metadata)?.profile_image_description);
+    const description = asObject(asObject(metadata)?.profile_image_description);
     if (!description) return undefined;
     if (typeof description.summary === 'string' && description.summary.trim()) {
       return description.summary;

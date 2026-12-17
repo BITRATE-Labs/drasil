@@ -3,8 +3,10 @@ import {
   type ActionContext,
   type ReportActions,
   type QueuedReportCommand,
+  type ReportOutcome,
 } from '@drasil/application';
 import { requireReportOutcome } from './adapters/reports';
+
 export type QueuedReportOutcome =
   | {
       readonly action_type: QueuedReportCommand['kind'];
@@ -45,6 +47,18 @@ export type QueuedReportOutcome =
       thread_archived: boolean;
       thread_id: string;
     };
+
+function reportStatusReceipt(
+  command: QueuedReportCommand,
+  outcome: ReportOutcome
+): QueuedReportOutcome {
+  return {
+    action_type: command.kind,
+    status: outcome.status,
+    ...('statusRecorded' in outcome ? { statusRecorded: outcome.statusRecorded } : {}),
+  };
+}
+
 export async function dispatchReportAction(
   actions: ReportActions,
   context: ActionContext,
@@ -54,13 +68,7 @@ export async function dispatchReportAction(
   if (context.source === 'mcp') {
     const result = await actions.execute(context, command);
     if (result.kind === 'denied') throw new ActionDeniedError(result.code);
-    return {
-      action_type: command.kind,
-      status: result.outcome.status,
-      ...('statusRecorded' in result.outcome
-        ? { statusRecorded: result.outcome.statusRecorded }
-        : {}),
-    };
+    return reportStatusReceipt(command, result.outcome);
   }
   if (
     command.kind === 'submit_message_report' ||
@@ -68,11 +76,7 @@ export async function dispatchReportAction(
     command.kind === 'reject_intake_candidates'
   ) {
     const outcome = requireReportOutcome(await actions.execute(context, command), command.kind);
-    return {
-      action_type: command.kind,
-      status: outcome.status,
-      ...('statusRecorded' in outcome ? { statusRecorded: outcome.statusRecorded } : {}),
-    };
+    return reportStatusReceipt(command, outcome);
   }
   if (command.kind === 'close_report_intake') return closeReport(actions, context, command);
   const result = await actions.execute(context, command);
@@ -112,6 +116,7 @@ export async function dispatchReportAction(
     thread_url: outcome.threadUrl,
   };
 }
+
 async function closeReport(
   actions: ReportActions,
   context: ActionContext,

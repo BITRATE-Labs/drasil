@@ -1,3 +1,4 @@
+import { userActionContext } from '../../../../packages/application/testing/userActionContext';
 import type { ActionContext, QueuedCommand, QueuedSetupCommand } from '@drasil/application';
 import { buildEnqueueStatement } from '@drasil/application/postgres';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,12 +16,11 @@ vi.mock('../setupDataAdapter', () => ({
 
 import { submitQueuedAction, submitSerializedSetupAction } from './queuedSubmission';
 
-const context: ActionContext = {
-  guildId: 'guild',
-  requestId: 'attempt-2',
+const context: ActionContext = userActionContext({
+  userId: 'moderator',
   source: 'web',
-  actor: { kind: 'user', userId: 'moderator' },
-};
+  requestId: 'attempt-2',
+});
 const command: QueuedCommand = {
   kind: 'ban_case_user',
   caseId: 'case',

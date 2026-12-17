@@ -47,6 +47,94 @@ async function resolveImageSources(
   }
 }
 
+async function isStaffOnlyDestination(
+  thread: ThreadChannel,
+  member: GuildMember
+): Promise<boolean> {
+  const parent =
+    thread.parent ?? (thread.parentId ? await member.guild.channels.fetch(thread.parentId) : null);
+  const everyonePermissions = parent?.permissionsFor(member.guild.id);
+  const memberPermissions = parent?.permissionsFor(member);
+  if (!everyonePermissions || !memberPermissions) {
+    recordObservation('tool', { metadata: { report_evidence_delivery: 'unknown_permissions' } });
+    console.warn('Could not verify reported message evidence destination permissions.');
+    return false;
+  }
+  if (
+    everyonePermissions.has(PermissionFlagsBits.ViewChannel) ||
+    memberPermissions.has(PermissionFlagsBits.ViewChannel)
+  ) {
+    recordObservation('tool', { metadata: { report_evidence_delivery: 'unsafe_destination' } });
+    console.warn('Reported message evidence requires a staff-only thread.');
+    return false;
+  }
+  return true;
+}
+
+function boundedReportImages(
+  sources: readonly MessageReportAttachment[],
+  channelId: string
+): MessageReportAttachment[] {
+  const images = sources
+    .flatMap((item) => {
+      const { url, id, contentType, size } = item;
+      if (
+        !url ||
+        !id ||
+        !contentType ||
+        size === undefined ||
+        !isCurrentReportImageSource(
+          { url, attachmentId: id, contentType, size },
+          MAX_IMAGE_BYTES
+        ) ||
+        new URL(url).pathname.split('/')[2] !== channelId
+      )
+        return [];
+      return [{ ...item, proxyUrl: undefined }];
+    })
+    .slice(0, MAX_COPIED_IMAGES);
+  let remainingBytes = MAX_IMAGE_BYTES;
+  return images.filter((image) => {
+    const size = image.size ?? 0;
+    if (size > remainingBytes) return false;
+    remainingBytes -= size;
+    return true;
+  });
+}
+
+type EvidenceFiles = Awaited<ReturnType<typeof buildSpoilerImageAttachmentFiles>>;
+
+function formatEvidence(
+  report: MessageReportContext,
+  content: MessageReportContext['content'],
+  attachments: readonly MessageReportAttachment[]
+): { lines: string[]; textFiles: EvidenceFiles; reportedImageCount: number } {
+  const lines = [
+    '**Reported message (captured at report time)**',
+    `Source: <https://discord.com/channels/${report.guildId}/${report.channelId}/${report.messageId}>`,
+  ];
+  const reportedImageCount = attachments.filter((attachment) =>
+    attachment.contentType?.toLowerCase().startsWith('image/')
+  ).length;
+  const textFiles: EvidenceFiles = [];
+  const otherAttachmentCount = attachments.length - reportedImageCount;
+  if (otherAttachmentCount > 0) {
+    lines.push(`Other reported files: ${otherAttachmentCount}.`);
+  }
+  if (content?.trim()) {
+    // Attach long or code-fenced messages to keep their original text intact.
+    if (content.length <= 1600 && !content.includes('```')) {
+      lines.push('```\n' + content + '\n```');
+    } else {
+      textFiles.push({
+        attachment: Buffer.from(content),
+        name: toSpoilerFilename('reported-message.txt'),
+      });
+    }
+  }
+  return { lines, textFiles, reportedImageCount };
+}
+
 export async function postReportedMessageEvidence(
   thread: ThreadChannel,
   member: GuildMember,
@@ -66,83 +154,19 @@ export async function postReportedMessageEvidence(
   if (!content?.trim() && attachments.length === 0) return;
 
   try {
-    const parent =
-      thread.parent ??
-      (thread.parentId ? await member.guild.channels.fetch(thread.parentId) : null);
-    const everyonePermissions = parent?.permissionsFor(member.guild.id);
-    const memberPermissions = parent?.permissionsFor(member);
-    if (!everyonePermissions || !memberPermissions) {
-      recordObservation('tool', { metadata: { report_evidence_delivery: 'unknown_permissions' } });
-      console.warn('Could not verify reported message evidence destination permissions.');
-      return;
-    }
-    if (
-      everyonePermissions.has(PermissionFlagsBits.ViewChannel) ||
-      memberPermissions.has(PermissionFlagsBits.ViewChannel)
-    ) {
-      recordObservation('tool', { metadata: { report_evidence_delivery: 'unsafe_destination' } });
-      console.warn('Reported message evidence requires a staff-only thread.');
-      return;
-    }
-
+    if (!(await isStaffOnlyDestination(thread, member))) return;
     const sources = await resolveImageSources(
       member,
       report.channelId,
       report.messageId,
       attachments
     );
-    const images = sources
-      .flatMap((item) => {
-        const { url, id, contentType, size } = item;
-        if (
-          !url ||
-          !id ||
-          !contentType ||
-          size === undefined ||
-          !isCurrentReportImageSource(
-            { url, attachmentId: id, contentType, size },
-            MAX_IMAGE_BYTES
-          ) ||
-          new URL(url).pathname.split('/')[2] !== report.channelId
-        )
-          return [];
-        return [{ ...item, proxyUrl: undefined }];
-      })
-      .slice(0, MAX_COPIED_IMAGES);
-    let remainingBytes = MAX_IMAGE_BYTES;
-    const boundedImages = images.filter((image) => {
-      const size = image.size ?? 0;
-      if (size > remainingBytes) return false;
-      remainingBytes -= size;
-      return true;
-    });
+    const boundedImages = boundedReportImages(sources, report.channelId);
     const files = await buildSpoilerImageAttachmentFiles(boundedImages, {
       fetchImage: (url) => fetch(url, { redirect: 'error', signal: AbortSignal.timeout(2500) }),
       logger: console,
     });
-    const lines = [
-      '**Reported message (captured at report time)**',
-      `Source: <https://discord.com/channels/${report.guildId}/${report.channelId}/${report.messageId}>`,
-    ];
-    const reportedImageCount = attachments.filter((attachment) =>
-      attachment.contentType?.toLowerCase().startsWith('image/')
-    ).length;
-    const textFiles: typeof files = [];
-    const otherAttachmentCount = attachments.length - reportedImageCount;
-    if (otherAttachmentCount > 0) {
-      lines.push(`Other reported files: ${otherAttachmentCount}.`);
-    }
-    if (content?.trim()) {
-      // Attach long or code-fenced messages to keep their original text intact.
-      if (content.length <= 1600 && !content.includes('```')) {
-        lines.push('```\n' + content + '\n```');
-      } else {
-        textFiles.push({
-          attachment: Buffer.from(content),
-          name: toSpoilerFilename('reported-message.txt'),
-        });
-      }
-    }
+    const { lines, textFiles, reportedImageCount } = formatEvidence(report, content, attachments);
     const nonce = createHash('sha256')
       .update(`${thread.id}:${report.messageId}`)
       .digest('hex')

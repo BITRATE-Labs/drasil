@@ -119,6 +119,20 @@ export function caseReadingOrder(
   };
 }
 
+function evidenceKey(
+  record: EvidenceSourceRecord,
+  kind: EvidenceSourceGroup['kind'],
+  identity: ReturnType<typeof messageIdentity>
+) {
+  return kind === 'recent_member_previews'
+    ? `previews:${identity?.channelId ?? 'unknown'}`
+    : identity
+      ? `message:${identity.channelId}:${identity.messageId}`
+      : record.url
+        ? `url:${record.url}`
+        : record.id;
+}
+
 export function groupEvidenceSources({
   detail,
   report,
@@ -132,14 +146,8 @@ export function groupEvidenceSources({
     kind: EvidenceSourceGroup['kind'],
     identity: ReturnType<typeof messageIdentity>
   ): void => {
-    const key =
-      kind === 'recent_member_previews'
-        ? `previews:${identity?.channelId ?? 'unknown'}`
-        : identity
-          ? `message:${identity.channelId}:${identity.messageId}`
-          : record.url
-            ? `url:${record.url}`
-            : record.id;
+    const key = evidenceKey(record, kind, identity);
+
     const existing = groups.get(key);
     groups.set(key, {
       id: key,
@@ -150,84 +158,79 @@ export function groupEvidenceSources({
       records: [...(existing?.records ?? []), record],
     });
   };
+
+  const addPreview = (item: CaseDetail['messageContext'][number]) => {
+    add(
+      {
+        id: `preview:${item.id}`,
+        sourceId: item.id,
+        origin: 'member_preview',
+        kind: 'member_preview',
+        label: item.isSource ? 'Source message preview' : 'Recent member message preview',
+        content: item.contentPreview,
+        createdAt: item.createdAt,
+        url: item.url,
+        attachment: null,
+      },
+      item.isSource ? 'saved_source' : 'recent_member_previews',
+      item.channelId
+        ? { channelId: item.channelId, messageId: item.messageId }
+        : messageIdentity(item.url)
+    );
+  };
+
+  const addSavedEvidence = () => {
+    const reportItems = new Map(report?.evidence.map((item) => [item.id, item]));
+    for (const item of detail?.evidenceItems ?? []) {
+      const counterpart = reportItems.get(item.id);
+      const shared = !!counterpart && sameEvidence(item, counterpart);
+      if (shared) reportItems.delete(item.id);
+      add(
+        {
+          id: `case:${item.id}`,
+          sourceId: item.id,
+          origin: 'case_evidence',
+          shared,
+          source: shared ? counterpart.source : undefined,
+          kind: item.kind,
+          label: evidenceLabel(item.kind),
+          content: item.content,
+          createdAt: item.createdAt,
+          url: item.url,
+          attachment: (shared ? counterpart.attachment : null) ?? item.attachment ?? null,
+        },
+        'saved_source',
+        messageIdentity(item.url)
+      );
+    }
+    for (const item of reportItems.values()) {
+      add(
+        {
+          id: `report:${item.id}`,
+          sourceId: item.id,
+          origin: 'report_evidence',
+          kind: item.kind,
+          label: evidenceLabel(item.kind),
+          content: item.content,
+          createdAt: item.createdAt,
+          url: item.sourceMessageUrl,
+          attachment: item.attachment,
+          source: item.source,
+        },
+        'saved_source',
+        messageIdentity(item.sourceMessageUrl)
+      );
+    }
+  };
+
   for (const item of detail?.messageContext.filter((item) => item.isSource) ?? []) {
-    add(
-      {
-        id: `preview:${item.id}`,
-        sourceId: item.id,
-        origin: 'member_preview',
-        kind: 'member_preview',
-        label: 'Source message preview',
-        content: item.contentPreview,
-        createdAt: item.createdAt,
-        url: item.url,
-        attachment: null,
-      },
-      'saved_source',
-      item.channelId
-        ? { channelId: item.channelId, messageId: item.messageId }
-        : messageIdentity(item.url)
-    );
+    addPreview(item);
   }
-  const reportItems = new Map(report?.evidence.map((item) => [item.id, item]));
-  for (const item of detail?.evidenceItems ?? []) {
-    const counterpart = reportItems.get(item.id);
-    const shared = !!counterpart && sameEvidence(item, counterpart);
-    if (shared) reportItems.delete(item.id);
-    add(
-      {
-        id: `case:${item.id}`,
-        sourceId: item.id,
-        origin: 'case_evidence',
-        shared,
-        source: shared ? counterpart.source : undefined,
-        kind: item.kind,
-        label: evidenceLabel(item.kind),
-        content: item.content,
-        createdAt: item.createdAt,
-        url: item.url,
-        attachment: (shared ? counterpart.attachment : null) ?? item.attachment ?? null,
-      },
-      'saved_source',
-      messageIdentity(item.url)
-    );
-  }
-  for (const item of reportItems.values()) {
-    add(
-      {
-        id: `report:${item.id}`,
-        sourceId: item.id,
-        origin: 'report_evidence',
-        kind: item.kind,
-        label: evidenceLabel(item.kind),
-        content: item.content,
-        createdAt: item.createdAt,
-        url: item.sourceMessageUrl,
-        attachment: item.attachment,
-        source: item.source,
-      },
-      'saved_source',
-      messageIdentity(item.sourceMessageUrl)
-    );
-  }
+
+  addSavedEvidence();
+
   for (const item of detail?.messageContext.filter((item) => !item.isSource) ?? []) {
-    add(
-      {
-        id: `preview:${item.id}`,
-        sourceId: item.id,
-        origin: 'member_preview',
-        kind: 'member_preview',
-        label: 'Recent member message preview',
-        content: item.contentPreview,
-        createdAt: item.createdAt,
-        url: item.url,
-        attachment: null,
-      },
-      'recent_member_previews',
-      item.channelId
-        ? { channelId: item.channelId, messageId: item.messageId }
-        : messageIdentity(item.url)
-    );
+    addPreview(item);
   }
   return [...groups.values()];
 }

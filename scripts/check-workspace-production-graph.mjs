@@ -5,6 +5,34 @@ import ts from 'typescript';
 const root = path.resolve('apps/web');
 const visited = new Set();
 const forbidden = [];
+
+function runtimeSpecifier(statement) {
+  if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) return null;
+  if (!statement.moduleSpecifier || !ts.isStringLiteral(statement.moduleSpecifier)) return null;
+  if (statement.isTypeOnly || statement.importClause?.isTypeOnly) return null;
+  const bindings = statement.importClause?.namedBindings;
+  if (
+    bindings &&
+    ts.isNamedImports(bindings) &&
+    bindings.elements.every((entry) => entry.isTypeOnly)
+  )
+    return null;
+  return statement.moduleSpecifier.text;
+}
+
+function resolveSource(file, specifier) {
+  const base = specifier.startsWith('@/')
+    ? path.join(root, specifier.slice(2))
+    : specifier.startsWith('.')
+      ? path.resolve(path.dirname(file), specifier)
+      : null;
+  if (!base) return null;
+  const resolved = [base, `${base}.ts`, `${base}.tsx`, `${base}.js`, `${base}/index.ts`].find(
+    (candidate) => fs.existsSync(candidate) && fs.statSync(candidate).isFile()
+  );
+  return resolved && /\.[cm]?[jt]sx?$/.test(resolved) ? resolved : null;
+}
+
 function visit(file, chain) {
   if (visited.has(file)) return;
   visited.add(file);
@@ -16,27 +44,10 @@ function visit(file, chain) {
     true
   );
   for (const statement of source.statements) {
-    if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) continue;
-    if (!statement.moduleSpecifier || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
-    if (statement.isTypeOnly || statement.importClause?.isTypeOnly) continue;
-    const bindings = statement.importClause?.namedBindings;
-    if (
-      bindings &&
-      ts.isNamedImports(bindings) &&
-      bindings.elements.every((entry) => entry.isTypeOnly)
-    )
-      continue;
-    const specifier = statement.moduleSpecifier.text;
-    const base = specifier.startsWith('@/')
-      ? path.join(root, specifier.slice(2))
-      : specifier.startsWith('.')
-        ? path.resolve(path.dirname(file), specifier)
-        : null;
-    if (!base) continue;
-    const resolved = [base, `${base}.ts`, `${base}.tsx`, `${base}.js`, `${base}/index.ts`].find(
-      (candidate) => fs.existsSync(candidate) && fs.statSync(candidate).isFile()
-    );
-    if (resolved && /\.[cm]?[jt]sx?$/.test(resolved)) visit(resolved, [...chain, file]);
+    const specifier = runtimeSpecifier(statement);
+    if (specifier === null) continue;
+    const resolved = resolveSource(file, specifier);
+    if (resolved) visit(resolved, [...chain, file]);
   }
 }
 function routes(directory) {

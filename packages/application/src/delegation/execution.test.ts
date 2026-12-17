@@ -1,8 +1,9 @@
+import { delegatedActor } from '../../testing/delegatedActor';
 import { fixture } from '../operations/restrictionExecutionTestData';
 import { createDelegatedActionService, projectExecution, projectHumanOutcome } from './execution';
 import { ActionDeniedError } from '../results';
 import type { DelegatedAccess } from './access';
-import type { DelegatedPrincipal, DelegationStore, ExecutionRecord, IntentRecord } from './types';
+import type { DelegationStore, ExecutionRecord, IntentRecord } from './types';
 it.each([
   ['ambiguous_case_role', 'denied'],
   ['ambiguous_verification_channel', 'denied'],
@@ -122,13 +123,7 @@ it('preserves a report-open child outcome in its parent receipt', () => {
 it.each(['before_write', 'after_write', 'denied_effect'] as const)(
   'returns an owned uncertain receipt on completion failure %s without replaying the effect',
   async (failure) => {
-    const principal: DelegatedPrincipal = {
-      userId: 'actor',
-      clientId: 'client',
-      connectionId: 'connection',
-      grantVersion: 1,
-      scopes: ['drasil:read', 'drasil:moderate'],
-    };
+    const principal = delegatedActor(['drasil:read', 'drasil:moderate']);
     let intent: IntentRecord | null = null;
     let execution: ExecutionRecord | null = null;
     const store: Pick<

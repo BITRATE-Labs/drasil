@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ModerationInboxItem, ModerationInboxItemKind } from '@drasil/contracts';
 import { rankInboxes } from './unifiedInbox';
+import { emptyInboxSourceMetadata } from './inboxFixtures';
 
 const now = Date.parse('2026-12-15T10:00:00Z');
 const earlier = now - 86_400_000;
@@ -40,18 +41,7 @@ function item(
 
 describe('all servers inbox', () => {
   it('puts failed delivery above replies and keeps identity review and cleanup out of recent activity', () => {
-    const metadata: NonNullable<ModerationInboxItem['sourceMetadata']> = {
-      subtype: null,
-      caseId: null,
-      reportId: null,
-      detectionId: null,
-      sourceThreadId: null,
-      latestReplyMessageId: null,
-      eventAt: null,
-      pendingSince: null,
-      thresholdDays: null,
-      lastCheckedAt: null,
-    };
+    const metadata = emptyInboxSourceMetadata();
     const { actionable } = rankInboxes(
       [
         {

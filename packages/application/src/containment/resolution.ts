@@ -67,6 +67,70 @@ export interface ContainmentResolutionResources {
 export function createContainmentIntentResolver(
   resources: ContainmentResolutionResources
 ): IntentResolver {
+  async function loadPendingCase(
+    guildId: string,
+    options: Record<string, unknown>
+  ): Promise<{ targetUserId: string; state: ContainmentCase }> {
+    const targetUserId = z.string().parse(options.targetUserId);
+    const state = await resources.loadCase(guildId, z.string().parse(options.caseId));
+    if (
+      !state ||
+      state.id !== options.caseId ||
+      state.guildId !== guildId ||
+      state.targetUserId !== targetUserId ||
+      state.status !== 'pending'
+    )
+      throw new ActionDeniedError('stale_state');
+    return { targetUserId, state };
+  }
+  async function cleanupInputs(
+    principal: DelegatedPrincipal,
+    state: ContainmentCase,
+    targetUserId: string,
+    options: Record<string, unknown>,
+    commandKind: HumanCommand['kind'],
+    previous?: IntentPreconditions
+  ): Promise<{
+    preview?: ResolvedPreview;
+    bindings: WorkflowCommandBindings;
+    preconditions: IntentPreconditions;
+  }> {
+    let bindings: WorkflowCommandBindings;
+    let preconditions: IntentPreconditions;
+    let preview: ResolvedPreview | undefined;
+    if (!z.string().parse(options.reason).trim()) throw new ActionDeniedError('reason_required');
+    if (!state.evidenceThreadId || options.detectionEventId !== state.detectionEventId)
+      throw new ActionDeniedError('stale_state');
+    if (commandKind === 'preview_case_message_deletion') {
+      const jobId = previous?.kind === 'cleanup_job_provision' ? previous.jobId : randomUUID();
+      bindings = { cleanup: { jobId, generation: null } };
+      preconditions = {
+        kind: 'cleanup_job_provision',
+        jobId,
+        caseId: state.id,
+        targetUserId,
+        revision: state.revision,
+        evidenceThreadId: state.evidenceThreadId,
+        detectionEventId: state.detectionEventId,
+      };
+    } else {
+      preview = await resources.resolvePreviewReference(
+        principal,
+        z.string().parse(options.cleanupReference)
+      );
+      if (!matchesCleanupPreview(preview, state, options.detectionEventId, principal.userId))
+        throw new ActionDeniedError('binding_mismatch');
+      bindings = { cleanup: { jobId: preview.job.id, generation: preview.job.generation } };
+      preconditions = {
+        kind: 'cleanup_preview',
+        jobId: preview.job.id,
+        generation: preview.job.generation,
+        expiresAt: null,
+      };
+    }
+    return { bindings, preconditions, preview };
+  }
+
   return {
     async resolve(principal, invocation, context): Promise<IntentResolution> {
       const definition = workflowDefinitions.find((d) => d.id === invocation.workflowId);
@@ -84,16 +148,9 @@ export function createContainmentIntentResolver(
           previewExpiresAt: null,
           summary: `Acknowledge attention items: ${JSON.stringify(options.itemIds)}. Each item is checked independently.`,
         };
-      const targetUserId = z.string().parse(options.targetUserId);
-      const state = await resources.loadCase(invocation.guildId, z.string().parse(options.caseId));
-      if (
-        !state ||
-        state.id !== options.caseId ||
-        state.guildId !== invocation.guildId ||
-        state.targetUserId !== targetUserId ||
-        state.status !== 'pending'
-      )
-        throw new ActionDeniedError('stale_state');
+
+      const { state, targetUserId } = await loadPendingCase(invocation.guildId, options);
+
       const policy = await resources.loadPolicy(invocation.guildId);
       let bindings: WorkflowCommandBindings = {};
       let preconditions: IntentPreconditions = {
@@ -103,38 +160,14 @@ export function createContainmentIntentResolver(
       };
       let preview: ResolvedPreview | undefined;
       if (definition.family === 'cleanup') {
-        if (!z.string().parse(options.reason).trim())
-          throw new ActionDeniedError('reason_required');
-        if (!state.evidenceThreadId || options.detectionEventId !== state.detectionEventId)
-          throw new ActionDeniedError('stale_state');
-        if (definition.commandKind === 'preview_case_message_deletion') {
-          const previous = context?.previous.preconditions;
-          const jobId = previous?.kind === 'cleanup_job_provision' ? previous.jobId : randomUUID();
-          bindings = { cleanup: { jobId, generation: null } };
-          preconditions = {
-            kind: 'cleanup_job_provision',
-            jobId,
-            caseId: state.id,
-            targetUserId,
-            revision: state.revision,
-            evidenceThreadId: state.evidenceThreadId,
-            detectionEventId: state.detectionEventId,
-          };
-        } else {
-          preview = await resources.resolvePreviewReference(
-            principal,
-            z.string().parse(options.cleanupReference)
-          );
-          if (!matchesCleanupPreview(preview, state, options.detectionEventId, principal.userId))
-            throw new ActionDeniedError('binding_mismatch');
-          bindings = { cleanup: { jobId: preview.job.id, generation: preview.job.generation } };
-          preconditions = {
-            kind: 'cleanup_preview',
-            jobId: preview.job.id,
-            generation: preview.job.generation,
-            expiresAt: null,
-          };
-        }
+        ({ bindings, preconditions, preview } = await cleanupInputs(
+          principal,
+          state,
+          targetUserId,
+          options,
+          definition.commandKind,
+          context?.previous.preconditions
+        ));
       }
       if (definition.commandKind === 'quarantine_compromised_account') {
         preview = await resources.resolvePreviewReference(
@@ -178,6 +211,25 @@ export function createContainmentIntentResolver(
 }
 
 type ContainmentPolicy = Awaited<ReturnType<ContainmentResolutionResources['loadPolicy']>>;
+
+function validateCaptcha(
+  command: HumanCommand,
+  state: ContainmentCase,
+  policy: ContainmentPolicy
+): void {
+  if (state.caseKind !== 'standard') throw new ActionDeniedError('stale_state');
+  if (command.kind !== 'bypass_captcha_challenge' && !policy.captchaEnabled)
+    throw new ActionDeniedError('policy_disabled');
+  if (
+    'expectedChallengeId' in command &&
+    (command.expectedChallengeId !== state.challenge?.id ||
+      command.expectedGeneration !== state.challenge.generation)
+  )
+    throw new ActionDeniedError('stale_state');
+  if (command.kind === 'bypass_captcha_challenge' && !command.reason.trim())
+    throw new ActionDeniedError('reason_required');
+}
+
 function validateContainmentCommand(
   command: HumanCommand,
   family: WorkflowFamily,
@@ -187,19 +239,8 @@ function validateContainmentCommand(
   principal: DelegatedPrincipal,
   guildId: string
 ): void {
-  if (family === 'captcha') {
-    if (state.caseKind !== 'standard') throw new ActionDeniedError('stale_state');
-    if (command.kind !== 'bypass_captcha_challenge' && !policy.captchaEnabled)
-      throw new ActionDeniedError('policy_disabled');
-    if (
-      'expectedChallengeId' in command &&
-      (command.expectedChallengeId !== state.challenge?.id ||
-        command.expectedGeneration !== state.challenge.generation)
-    )
-      throw new ActionDeniedError('stale_state');
-    if (command.kind === 'bypass_captcha_challenge' && !command.reason.trim())
-      throw new ActionDeniedError('reason_required');
-  }
+  if (family === 'captcha') validateCaptcha(command, state, policy);
+
   if (family === 'quarantine' && !policy.quarantineEnabled)
     throw new ActionDeniedError('policy_disabled');
   if (preview?.kind === 'cleanup' && 'jobId' in command) {

@@ -50,6 +50,28 @@ export function ChannelConversation(props: ChannelConversationProps) {
     />
   );
 }
+function pageRequest(
+  kind: ConversationQuery['page']['kind'],
+  window: ConversationWindow
+): ConversationQuery['page'] | null {
+  if (kind === 'around') return { kind };
+  const cursor = kind === 'before' ? window.messages[0]?.id : window.messages.at(-1)?.id;
+  return cursor ? { kind, cursor } : null;
+}
+function matchesConversation(
+  source: ConversationSource,
+  result: Exclude<ConversationReadResult, { kind: 'unavailable' }>
+): boolean {
+  return (
+    result.source.guildId === source.guildId &&
+    result.source.recordKind === source.recordKind &&
+    result.source.recordId === source.recordId &&
+    result.source.sourceKey === source.sourceKey &&
+    result.source.channelId === source.channelId &&
+    result.source.messageId === source.messageId &&
+    result.messages.every((message) => message.channelId === source.channelId)
+  );
+}
 function ConversationReader({
   source,
   onBackToSource,
@@ -78,8 +100,8 @@ function ConversationReader({
     const controller = new AbortController();
     active.current = controller;
     setStatus('loading');
-    const cursor = kind === 'before' ? window.messages[0]?.id : window.messages.at(-1)?.id;
-    if (kind !== 'around' && !cursor) {
+    const request = pageRequest(kind, window);
+    if (!request) {
       active.current = null;
       setStatus('ready');
       return;
@@ -92,7 +114,7 @@ function ConversationReader({
             recordKind: source.recordKind,
             recordId: source.recordId,
             sourceKey: source.sourceKey,
-            page: kind === 'around' ? { kind } : { kind, cursor: cursor! },
+            page: request,
           },
           controller.signal
         )
@@ -102,15 +124,7 @@ function ConversationReader({
         setStatus(result.reason);
         return;
       }
-      if (
-        result.source.guildId !== source.guildId ||
-        result.source.recordKind !== source.recordKind ||
-        result.source.recordId !== source.recordId ||
-        result.source.sourceKey !== source.sourceKey ||
-        result.source.channelId !== source.channelId ||
-        result.source.messageId !== source.messageId ||
-        result.messages.some((message) => message.channelId !== source.channelId)
-      ) {
+      if (!matchesConversation(source, result)) {
         setStatus('upstream');
         return;
       }
@@ -167,6 +181,71 @@ function ConversationReader({
     missing: 'This conversation is no longer available.',
     upstream: 'Conversation could not be loaded. Try again.',
   };
+  const canPage = !window.atLimit && status === 'ready';
+  const canLoadEarlier = extent.earlier && canPage;
+  const canLoadLater = extent.later && canPage;
+  const renderExtent = () => (
+    <div className={styles.extent} aria-live="polite">
+      {extent.fetchedAt && (
+        <p>
+          {window.messages.length} {window.messages.length === 1 ? 'message' : 'messages'} loaded
+          {window.messages.length > 1 &&
+            window.messages[0].timestamp !== window.messages.at(-1)?.timestamp && (
+              <>
+                {' '}
+                · <Timestamp value={window.messages[0].timestamp} /> to{' '}
+                <Timestamp value={window.messages.at(-1)!.timestamp} />
+              </>
+            )}
+        </p>
+      )}
+      {status === 'loading' ? (
+        <p>Loading conversation…</p>
+      ) : status !== 'ready' ? (
+        <p role="status">{unavailable[status]}</p>
+      ) : null}
+      {!extent.sourcePresent ? <p>Source message is no longer available in this page.</p> : null}
+      {window.atLimit ? (
+        <p>Loading another page would exceed the 200-message limit. Continue in Discord.</p>
+      ) : null}
+    </div>
+  );
+
+  const renderPaging = () =>
+    (extent.hasPages || status === 'upstream') && (
+      <nav className={styles.paging} aria-label="Conversation pages">
+        <button
+          type="button"
+          aria-disabled={!canLoadEarlier}
+          onClick={() => {
+            if (canLoadEarlier) void page('before');
+          }}
+        >
+          Load earlier
+        </button>
+        <button
+          type="button"
+          aria-disabled={!canLoadLater}
+          onClick={() => {
+            if (canLoadLater) void page('after');
+          }}
+        >
+          Load later
+        </button>
+        {status === 'upstream' ? (
+          <button
+            type="button"
+            onClick={() => {
+              heading.current?.focus({ preventScroll: true });
+              void page('around');
+            }}
+          >
+            Try again
+          </button>
+        ) : null}
+      </nav>
+    );
+
   return (
     <section className={styles.reader} aria-label="Channel conversation">
       <header className={styles.header}>
@@ -193,63 +272,8 @@ function ConversationReader({
           </a>
         </div>
       </header>
-      <div className={styles.extent} aria-live="polite">
-        {extent.fetchedAt && (
-          <p>
-            {window.messages.length} {window.messages.length === 1 ? 'message' : 'messages'} loaded
-            {window.messages.length > 1 &&
-              window.messages[0].timestamp !== window.messages.at(-1)?.timestamp && (
-                <>
-                  {' '}
-                  · <Timestamp value={window.messages[0].timestamp} /> to{' '}
-                  <Timestamp value={window.messages.at(-1)!.timestamp} />
-                </>
-              )}
-          </p>
-        )}
-        {status === 'loading' ? (
-          <p>Loading conversation…</p>
-        ) : status !== 'ready' ? (
-          <p role="status">{unavailable[status]}</p>
-        ) : null}
-        {!extent.sourcePresent ? <p>Source message is no longer available in this page.</p> : null}
-        {window.atLimit ? (
-          <p>Loading another page would exceed the 200-message limit. Continue in Discord.</p>
-        ) : null}
-      </div>
-      {(extent.hasPages || status === 'upstream') && (
-        <nav className={styles.paging} aria-label="Conversation pages">
-          <button
-            type="button"
-            aria-disabled={!extent.earlier || window.atLimit || status !== 'ready'}
-            onClick={() => {
-              if (extent.earlier && !window.atLimit && status === 'ready') void page('before');
-            }}
-          >
-            Load earlier
-          </button>
-          <button
-            type="button"
-            aria-disabled={!extent.later || window.atLimit || status !== 'ready'}
-            onClick={() => {
-              if (extent.later && !window.atLimit && status === 'ready') void page('after');
-            }}
-          >
-            Load later
-          </button>
-          {status === 'upstream' ? (
-            <button
-              type="button"
-              onClick={() => {
-                heading.current?.focus({ preventScroll: true });
-                void page('around');
-              }}
-            >
-              Try again
-            </button>
-          ) : null}
-        </nav>
-      )}
+      {renderExtent()}
+      {renderPaging()}
       <div className={styles.messages} ref={list} tabIndex={0} aria-label="Loaded messages">
         {window.messages.map((message) => (
           <article

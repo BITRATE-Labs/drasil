@@ -47,6 +47,16 @@ parentPort.on('message', async (answer) => {
 });
 `;
 
+function hasExpectedImageHeader(png: Buffer): boolean {
+  return !(
+    png.length < 33 ||
+    !png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ||
+    png.toString('ascii', 12, 16) !== 'IHDR' ||
+    png.readUInt32BE(16) !== 300 ||
+    png.readUInt32BE(20) !== 100
+  );
+}
+
 function checkedPng(value: unknown): Buffer {
   if (!(value instanceof Uint8Array) || value.byteLength > 256 * 1024) {
     throw new CaptchaImageRenderError('CAPTCHA_IMAGE_INVALID_OUTPUT');
@@ -55,14 +65,7 @@ function checkedPng(value: unknown): Buffer {
   const invalid = (): never => {
     throw new CaptchaImageRenderError('CAPTCHA_IMAGE_INVALID_OUTPUT');
   };
-  if (
-    png.length < 33 ||
-    !png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ||
-    png.toString('ascii', 12, 16) !== 'IHDR' ||
-    png.readUInt32BE(16) !== 300 ||
-    png.readUInt32BE(20) !== 100
-  )
-    invalid();
+  if (!hasExpectedImageHeader(png)) invalid();
   let offset = 8;
   let hasImageData = false;
   while (offset + 12 <= png.length) {
@@ -215,6 +218,7 @@ class WorkerPool implements CaptchaImageRenderer {
 
 // All consumers share the process-wide two-worker / twenty-waiter budget.
 const renderer: CaptchaImageRenderer = new WorkerPool();
+
 export function createCaptchaImageRenderer(): CaptchaImageRenderer {
   return renderer;
 }

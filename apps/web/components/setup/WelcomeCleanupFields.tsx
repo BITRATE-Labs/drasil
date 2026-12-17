@@ -8,6 +8,24 @@ export interface WelcomeSourceOption {
   readonly avatarUrl?: string | null;
   readonly detail?: string;
 }
+function sourceOptions(
+  options: readonly WelcomeSourceOption[],
+  chosenOption: WelcomeSourceOption | undefined,
+  loadedOptions: readonly WelcomeSourceOption[] | null,
+  matches: readonly WelcomeSourceOption[] | undefined
+) {
+  return [
+    ...new Map(
+      [
+        ...(chosenOption ? [chosenOption] : []),
+        ...options,
+        ...(loadedOptions ?? []),
+        ...(matches ?? []),
+      ].map((option) => [option.id, option])
+    ).values(),
+  ];
+}
+
 function SourcePicker({
   label,
   name,
@@ -61,20 +79,84 @@ function SourcePicker({
       clearTimeout(timer);
     };
   }, [query, searchOptions, open, needsLookup, currentResult]);
-  const available = [
-    ...new Map(
-      [
-        ...(chosenOption ? [chosenOption] : []),
-        ...options,
-        ...(loadedOptions ?? []),
-        ...(currentResult?.options ?? []),
-      ].map((option) => [option.id, option])
-    ).values(),
-  ];
+  const available = sourceOptions(options, chosenOption, loadedOptions, currentResult?.options);
   const current = available.find((option) => option.id === selected);
   const filtered = available.filter((option) =>
     `${option.name} ${option.detail ?? ''}`.toLowerCase().includes(query.toLowerCase())
   );
+
+  const renderSavedSource = () =>
+    selected &&
+    !current && (
+      <details>
+        <summary>Saved Discord ID</summary>
+        <code>{selected}</code>
+      </details>
+    );
+
+  const renderSearchHint = () =>
+    searchOptions && !loading && !currentResult?.failed ? (
+      <p className="muted">If a bot is missing, search by name.</p>
+    ) : null;
+
+  const renderSearchStatus = () =>
+    searchOptions && (
+      <div role="status" className="muted">
+        {loading
+          ? query
+            ? 'Searching for bots…'
+            : 'Loading welcome bots…'
+          : currentResult?.failed
+            ? 'Couldn’t load bots. Your selection is unchanged.'
+            : null}
+      </div>
+    );
+
+  const renderRetry = () =>
+    currentResult?.failed && (
+      <button type="button" onClick={() => setResult(null)}>
+        Try again
+      </button>
+    );
+
+  const renderChoices = () => (
+    <div
+      className="welcome-source-options"
+      role="group"
+      aria-busy={loading}
+      aria-label={`${label} options`}
+    >
+      <button type="button" aria-pressed={!selected} onClick={() => setSelected('')}>
+        None
+      </button>
+      {filtered.map((option) => (
+        <button
+          type="button"
+          key={option.id}
+          aria-pressed={selected === option.id}
+          onClick={(event) => {
+            setSelected(option.id);
+            setChosenOption(option);
+            setSearch('');
+            event.currentTarget.closest('details')?.removeAttribute('open');
+            event.currentTarget.closest('details')?.querySelector('summary')?.focus();
+          }}
+        >
+          {option.avatarUrl ? <img src={option.avatarUrl} alt="" width={32} height={32} /> : null}
+          <span>
+            {option.name}
+            {option.detail ? <small className="muted"> {option.detail}</small> : null}
+          </span>
+        </button>
+      ))}
+      {!loading && !currentResult?.failed && !filtered.length ? (
+        <p className="muted" role="status">
+          No matching {label.toLowerCase()} found.
+        </p>
+      ) : null}
+    </div>
+  );
+
   return (
     <div className="field">
       <label id={`${id}-label`}>{label}</label>
@@ -95,12 +177,7 @@ function SourcePicker({
               (selected ? `Saved ${label.toLowerCase()}` : `Choose ${label.toLowerCase()}`)}
           </span>
         </summary>
-        {selected && !current && (
-          <details>
-            <summary>Saved Discord ID</summary>
-            <code>{selected}</code>
-          </details>
-        )}
+        {renderSavedSource()}
         <label htmlFor={`${id}-search`}>Search {label.toLowerCase()}</label>
         <input
           id={`${id}-search`}
@@ -113,62 +190,10 @@ function SourcePicker({
             setSearch(next);
           }}
         />
-        {searchOptions && !loading && !currentResult?.failed ? (
-          <p className="muted">If a bot is missing, search by name.</p>
-        ) : null}
-        {searchOptions && (
-          <div role="status" className="muted">
-            {loading
-              ? query
-                ? 'Searching for bots…'
-                : 'Loading welcome bots…'
-              : currentResult?.failed
-                ? 'Couldn’t load bots. Your selection is unchanged.'
-                : null}
-          </div>
-        )}
-        {currentResult?.failed && (
-          <button type="button" onClick={() => setResult(null)}>
-            Try again
-          </button>
-        )}
-        <div
-          className="welcome-source-options"
-          role="group"
-          aria-busy={loading}
-          aria-label={`${label} options`}
-        >
-          <button type="button" aria-pressed={!selected} onClick={() => setSelected('')}>
-            None
-          </button>
-          {filtered.map((option) => (
-            <button
-              type="button"
-              key={option.id}
-              aria-pressed={selected === option.id}
-              onClick={(event) => {
-                setSelected(option.id);
-                setChosenOption(option);
-                setSearch('');
-                event.currentTarget.closest('details')?.removeAttribute('open');
-                event.currentTarget.closest('details')?.querySelector('summary')?.focus();
-              }}
-            >
-              {option.avatarUrl ? (
-                <img src={option.avatarUrl} alt="" width={32} height={32} />
-              ) : null}
-              <span>
-                {option.name}
-                {option.detail ? <small className="muted"> {option.detail}</small> : null}
-              </span>
-            </button>
-          ))}
-          {!loading && !currentResult?.failed && !filtered.length ? (
-            <p className="muted" role="status">
-              No matching {label.toLowerCase()} found.
-            </p>
-          ) : null}
-        </div>
+        {renderSearchHint()}
+        {renderSearchStatus()}
+        {renderRetry()}
+        {renderChoices()}
       </details>
     </div>
   );

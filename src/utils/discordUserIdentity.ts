@@ -1,3 +1,5 @@
+import type { Client, ClientUser } from 'discord.js';
+
 interface DiscordUserIdentityUser {
   readonly id?: string;
   readonly username?: string | null;
@@ -29,20 +31,17 @@ export function formatInlineIdentifier(value: string): string {
   return `\`${normalized}\``;
 }
 
-export function formatDiscordUserIdentity(
+// A Discord object can outlive the client session that created it.
+export function currentBotUser(client: Client): ClientUser | null {
+  return client.user;
+}
+
+function appendDiscordNames(
+  details: string[],
+  user: DiscordUserIdentityUser,
   source: DiscordUserIdentitySource,
-  options: DiscordUserIdentityOptions = {}
-): string {
-  const user = source.user ?? source;
-  const userId = readOptionalString(user.id) ?? source.id;
-  const includeSnowflake = options.includeSnowflake ?? true;
-  const includeServerNames = options.includeServerNames ?? true;
-  const details: string[] = [];
-
-  if (includeSnowflake) {
-    details.push(`ID: ${formatInlineIdentifier(userId)}`);
-  }
-
+  includeServerNames: boolean
+): void {
   const username = readOptionalString(user.username) ?? readOptionalString(user.tag);
   if (username) {
     details.push(`Discord username: ${formatInlineIdentifier(username)}`);
@@ -59,6 +58,23 @@ export function formatDiscordUserIdentity(
       details.push(`Server nickname: ${formatInlineIdentifier(nickname)}`);
     }
   }
+}
+
+export function formatDiscordUserIdentity(
+  source: DiscordUserIdentitySource,
+  options: DiscordUserIdentityOptions = {}
+): string {
+  const user = source.user ?? source;
+  const userId = readOptionalString(user.id) ?? source.id;
+  const includeSnowflake = options.includeSnowflake ?? true;
+  const includeServerNames = options.includeServerNames ?? true;
+  const details: string[] = [];
+
+  if (includeSnowflake) {
+    details.push(`ID: ${formatInlineIdentifier(userId)}`);
+  }
+
+  appendDiscordNames(details, user, source, includeServerNames);
 
   return details.length
     ? `${formatDiscordUserMention(userId)} (${details.join('; ')})`

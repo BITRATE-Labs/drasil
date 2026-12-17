@@ -22,6 +22,7 @@ test('the phone case actions keep two rows, visible keyboard focus and readable 
   await page.goto(story);
   const decisions = page.getByRole('region', { name: 'Case decisions' }).getByRole('button');
   await expect(decisions).toHaveCount(4);
+  await expect(page.getByRole('region', { name: 'Selected inbox item' })).toBeFocused();
   await page.evaluate(() => document.fonts.ready);
   for (const decision of await decisions.all()) await expectTouchTarget(decision);
 
@@ -148,7 +149,15 @@ test('clearing server search by touch returns focus and keeps the current server
 }) => {
   await page.route('**/api/admin/servers', (route) => route.fulfill({ json: [] }));
   await page.setViewportSize({ width: 320, height: 844 });
-  await page.goto(story);
+  const start = new Date('2026-06-06T12:00:00Z');
+  await page.clock.install({ time: start });
+  await page.goto(inbox);
+  const item = page.getByRole('region', { name: 'Inbox queue' }).getByRole('link', {
+    name: /Prize Patrol/,
+  });
+  await expect(item).toBeVisible();
+  await page.clock.pauseAt(new Date(start.getTime() + 60_000));
+  await item.tap();
   await page.locator('html').evaluate((html) => (html.style.fontSize = '200%'));
   const trigger = page.getByRole('button', { name: 'Example server, switch server' });
   const label = trigger.getByText('Example server');
@@ -166,8 +175,14 @@ test('clearing server search by touch returns focus and keeps the current server
   await clear.tap();
   await expect(search).toHaveValue('');
   await expect(search).toBeFocused();
+  // Let the selected case arrive while the server switcher still owns focus.
+  await page.clock.runFor(1000);
+  await expect(page.locator('[aria-label="Selected inbox item"]')).toContainText('Prize Patrol');
+  await expect(search).toBeFocused();
+  await page.clock.resume();
   await page.keyboard.press('Escape');
   await expect(search).toBeHidden();
+  await expect(trigger).toBeFocused();
 });
 
 test('the restriction chooser keeps enlarged findings and the review action in reach', async ({

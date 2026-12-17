@@ -177,6 +177,33 @@ describe('CommandHandler moderation commands (unit)', () => {
     });
   });
 
+  function enabledBan() {
+    const banUser = jest.fn().mockResolvedValue(true);
+    const getServerConfig = jest.fn().mockResolvedValue({
+      settings: { [MODERATOR_BAN_ACTION_ENABLED_SETTING_KEY]: true },
+    });
+    const actions = buildHandler({ banUser, getServerConfig });
+    const invoker: User = { id: 'user-1' } as User;
+    const targetUser = { id: 'user-2', tag: 'target#0001' };
+    const targetMember = { id: targetUser.id };
+    return { ...actions, invoker, targetUser, targetMember };
+  }
+
+  function banModalFields(targetUser: { id: string }, targetMember: { id: string }) {
+    return {
+      options: {
+        getMember: jest.fn().mockReturnValue(targetMember),
+        getUser: jest.fn().mockReturnValue(targetUser),
+        getString: jest
+          .fn()
+          .mockImplementation((name: string) => (name === 'reason' ? 'reason' : null)),
+      },
+      showModal: jest.fn(),
+      reply: jest.fn().mockResolvedValue(undefined),
+      editReply: jest.fn().mockResolvedValue(undefined),
+    };
+  }
+
   it('denies /ban when user lacks BanMembers permission', async () => {
     const banUser = jest.fn().mockResolvedValue(true);
     const { handler, userModerationService } = buildHandler({ banUser });
@@ -216,15 +243,7 @@ describe('CommandHandler moderation commands (unit)', () => {
   });
 
   it('falls back to permissionsIn when memberPermissions is null', async () => {
-    const banUser = jest.fn().mockResolvedValue(true);
-    const getServerConfig = jest.fn().mockResolvedValue({
-      settings: { [MODERATOR_BAN_ACTION_ENABLED_SETTING_KEY]: true },
-    });
-    const { handler, userModerationService } = buildHandler({ banUser, getServerConfig });
-
-    const invoker: User = { id: 'user-1' } as User;
-    const targetUser = { id: 'user-2', tag: 'target#0001' } as any;
-    const targetMember = { id: targetUser.id } as any;
+    const { handler, userModerationService, invoker, targetUser, targetMember } = enabledBan();
 
     const permissionsIn = jest.fn().mockReturnValue({
       has: jest.fn().mockReturnValue(true),
@@ -253,16 +272,7 @@ describe('CommandHandler moderation commands (unit)', () => {
       guildId: 'guild-1',
       channelId: 'channel-1',
       memberPermissions: null,
-      options: {
-        getMember: jest.fn().mockReturnValue(targetMember),
-        getUser: jest.fn().mockReturnValue(targetUser),
-        getString: jest
-          .fn()
-          .mockImplementation((name: string) => (name === 'reason' ? 'reason' : null)),
-      },
-      showModal: jest.fn(),
-      reply: jest.fn().mockResolvedValue(undefined),
-      editReply: jest.fn().mockResolvedValue(undefined),
+      ...banModalFields(targetUser, targetMember),
     } as any;
 
     await handler.handleSlashCommand(interaction);
@@ -274,18 +284,14 @@ describe('CommandHandler moderation commands (unit)', () => {
   });
 
   it('allows /ban for users with BanMembers permission', async () => {
-    const banUser = jest.fn().mockResolvedValue(true);
-    const getServerConfig = jest.fn().mockResolvedValue({
-      settings: { [MODERATOR_BAN_ACTION_ENABLED_SETTING_KEY]: true },
-    });
-    const { handler, interactionHandler, userModerationService } = buildHandler({
-      banUser,
-      getServerConfig,
-    });
-
-    const invoker: User = { id: 'user-1' } as User;
-    const targetUser = { id: 'user-2', tag: 'target#0001' } as any;
-    const targetMember = { id: targetUser.id } as any;
+    const {
+      handler,
+      interactionHandler,
+      userModerationService,
+      invoker,
+      targetUser,
+      targetMember,
+    } = enabledBan();
 
     const guild = {
       id: 'guild-1',
@@ -304,16 +310,7 @@ describe('CommandHandler moderation commands (unit)', () => {
       memberPermissions: {
         has: jest.fn().mockReturnValue(true),
       },
-      options: {
-        getMember: jest.fn().mockReturnValue(targetMember),
-        getUser: jest.fn().mockReturnValue(targetUser),
-        getString: jest
-          .fn()
-          .mockImplementation((name: string) => (name === 'reason' ? 'reason' : null)),
-      },
-      showModal: jest.fn(),
-      reply: jest.fn().mockResolvedValue(undefined),
-      editReply: jest.fn().mockResolvedValue(undefined),
+      ...banModalFields(targetUser, targetMember),
     } as any;
 
     await handler.handleSlashCommand(interaction);

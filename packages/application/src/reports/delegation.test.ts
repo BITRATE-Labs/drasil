@@ -1,3 +1,4 @@
+import { reporterConfirmationIntake } from '../../testing/reportIntakeFixture';
 import { createIntakeChoiceReferences } from './delegation';
 import type { ReportIntakeState } from './ports';
 const principal = {
@@ -8,21 +9,7 @@ const principal = {
   scopes: ['drasil:read', 'drasil:moderate'] as const,
 };
 it('binds choices to owner, connection and current prompt without disclosing tokens', async () => {
-  const intake: ReportIntakeState = {
-    id: 'intake',
-    guildId: 'guild',
-    reporterId: 'owner',
-    threadId: 'thread',
-    status: 'needs_reporter_confirmation',
-    confirmedTargetUserId: null,
-    promptMessageId: 'prompt',
-    promptToken: 'PRIVATE-TOKEN',
-    candidateIds: ['target'],
-    claimed: false,
-    evidenceRevision: 0,
-    presentationRevision: null,
-    staged: false,
-  };
+  const intake = reporterConfirmationIntake('owner', 'prompt', 'PRIVATE-TOKEN');
   const refs = createIntakeChoiceReferences({
     secret: 'test-only-secret'.repeat(3),
     intakes: { load: async () => intake },
@@ -60,21 +47,7 @@ it('denies nonowners before exposing candidate choices', async () => {
   const refs = createIntakeChoiceReferences({
     secret: 'secret',
     intakes: {
-      load: async () => ({
-        id: 'intake',
-        guildId: 'guild',
-        reporterId: 'other',
-        threadId: 'thread',
-        status: 'needs_reporter_confirmation',
-        confirmedTargetUserId: null,
-        promptMessageId: 'prompt',
-        promptToken: 'token',
-        candidateIds: ['target'],
-        claimed: false,
-        evidenceRevision: 0,
-        presentationRevision: null,
-        staged: false,
-      }),
+      load: async () => reporterConfirmationIntake('other'),
     },
     authority: { loadFresh: async () => null },
     staffRoles: { loadRoleIds: async () => [] },
@@ -86,21 +59,7 @@ it('refreshes configured staff authority on every reference resolution', async (
   const refs = createIntakeChoiceReferences({
     secret: 'staff-test'.repeat(4),
     intakes: {
-      load: async () => ({
-        id: 'intake',
-        guildId: 'guild',
-        reporterId: 'reporter',
-        threadId: 'thread',
-        status: 'needs_reporter_confirmation',
-        confirmedTargetUserId: null,
-        promptMessageId: 'prompt',
-        promptToken: 'token',
-        candidateIds: ['target'],
-        claimed: false,
-        evidenceRevision: 0,
-        presentationRevision: null,
-        staged: false,
-      }),
+      load: async () => reporterConfirmationIntake('reporter'),
     },
     authority: {
       loadFresh: async () => ({
