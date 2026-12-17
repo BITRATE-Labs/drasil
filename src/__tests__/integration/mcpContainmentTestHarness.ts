@@ -37,7 +37,7 @@ import {
 } from '../../repositories/types';
 import { prepareQueuedRequest } from '../../application/requestRuntime';
 import { type QueuedRequestRuntime } from '../../application/requestDispatch';
-import { singleGuildDirectory } from '../fakes/delegatedGuildDirectory';
+import { connectSingleGuild, singleGuildDirectory } from '../fakes/delegatedGuildDirectory';
 
 async function moderatorAuthority() {
   return {
@@ -84,19 +84,7 @@ export function setupMcpContainment(driver: 'pg' | 'prisma') {
         `insert into verification_events(server_id,user_id,private_evidence_thread_id) values('guild','target','evidence') returning id`
       )
     ).rows[0].id;
-    const grant = await store.createConnection({
-      userId: 'actor',
-      clientId: 'client',
-      selection: { mode: 'selected', guildIds: ['guild'] },
-      scopes: ['drasil:moderate'],
-    });
-    principal = {
-      userId: grant.userId,
-      clientId: grant.clientId,
-      connectionId: grant.connectionId,
-      grantVersion: grant.version,
-      scopes: grant.scopes,
-    };
+    principal = await connectSingleGuild(store, ['drasil:moderate']);
     access = createDelegatedAccess({
       store,
       authority: {

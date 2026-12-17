@@ -1,22 +1,13 @@
 import { Pool } from 'pg';
-import type { ConnectionGrant, DelegatedPrincipal, DelegationStore } from '@drasil/application';
+import type { DelegationStore } from '@drasil/application';
 import { createDelegationStore } from '@drasil/application/postgres';
 import { createWebDelegationDatabase } from '../../../apps/web/lib/mcp/adapters/database';
 import { createBotDelegationDatabase } from '../../application/adapters/delegation';
 import { getPrismaClient } from '../testDb';
+import { principalFromGrant as principal } from '../fakes/delegatedGuildDirectory';
 
 jest.mock('../../../apps/web/lib/setupDataAdapter', () => ({ getPostgresPool: jest.fn() }));
 const integration = process.env.JEST_INTEGRATION === '1' ? describe : describe.skip;
-
-function principal(grant: ConnectionGrant): DelegatedPrincipal {
-  return {
-    userId: grant.userId,
-    clientId: grant.clientId,
-    connectionId: grant.connectionId,
-    grantVersion: grant.version,
-    scopes: grant.scopes,
-  };
-}
 
 integration.each(['pg', 'prisma'] as const)('MCP connections via %s', (driver) => {
   let pool: Pool;

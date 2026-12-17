@@ -18,6 +18,7 @@ import {
 import { createWebDelegationDatabase } from '../../../apps/web/lib/mcp/adapters/database';
 import { createBotDelegationDatabase } from '../../application/adapters/delegation';
 import { getPrismaClient } from '../testDb';
+import { principalFromGrant, singleGuildConnection } from '../fakes/delegatedGuildDirectory';
 
 jest.mock('../../../apps/web/lib/setupDataAdapter', () => ({ getPostgresPool: jest.fn() }));
 const integration = process.env.JEST_INTEGRATION === '1' ? describe : describe.skip;
@@ -57,19 +58,10 @@ integration.each(['pg', 'prisma'] as const)('MCP intents via %s', (driver) => {
         : createBotDelegationDatabase(getPrismaClient());
     store = createDelegationStore(database);
     await pool.query("insert into servers (guild_id) values ('guild')");
-    const grant = await store.createConnection({
-      userId: 'actor',
-      clientId: 'client',
-      selection: { mode: 'selected', guildIds: ['guild'] },
-      scopes: ['drasil:moderate', 'drasil:configure'],
-    });
-    principal = {
-      userId: grant.userId,
-      clientId: grant.clientId,
-      connectionId: grant.connectionId,
-      grantVersion: grant.version,
-      scopes: grant.scopes,
-    };
+    const grant = await store.createConnection(
+      singleGuildConnection(['drasil:moderate', 'drasil:configure'])
+    );
+    principal = principalFromGrant(grant);
   });
   function service(s: IntentStore = store) {
     return createIntentService({ store: s, access, resolver });
@@ -282,13 +274,7 @@ integration.each(['pg', 'prisma'] as const)('MCP intents via %s', (driver) => {
       selection: { mode: 'all_eligible' },
       scopes: ['drasil:moderate'],
     });
-    const other: DelegatedPrincipal = {
-      userId: grant.userId,
-      clientId: grant.clientId,
-      connectionId: grant.connectionId,
-      grantVersion: grant.version,
-      scopes: grant.scopes,
-    };
+    const other: DelegatedPrincipal = principalFromGrant(grant);
     const results = await Promise.allSettled([
       service().prepareIntent(principal, { ...invocation, idempotencyKey: 'last-slot' }),
       service().prepareIntent(other, { ...invocation, idempotencyKey: 'last-slot' }),
@@ -357,13 +343,7 @@ integration.each(['pg', 'prisma'] as const)('MCP intents via %s', (driver) => {
       selection: { mode: 'all_eligible' },
       scopes: ['drasil:configure'],
     });
-    const other: DelegatedPrincipal = {
-      userId: grant.userId,
-      clientId: grant.clientId,
-      connectionId: grant.connectionId,
-      grantVersion: grant.version,
-      scopes: grant.scopes,
-    };
+    const other: DelegatedPrincipal = principalFromGrant(grant);
     const request: IntentInvocation = {
       guildId: 'guild',
       workflowId: 'complete_setup_verification_provision',

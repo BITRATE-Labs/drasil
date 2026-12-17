@@ -94,6 +94,35 @@ function buildCommandConfig(overrides: HandlerOverrides) {
   } as any;
 }
 
+export function mockRoleIntakeDryRun({
+  totalMembers,
+  eligibleMembers,
+  processed,
+  skippedBots,
+}: {
+  totalMembers: number;
+  eligibleMembers: number;
+  processed: number;
+  skippedBots: number;
+}) {
+  return jest.fn().mockResolvedValue({
+    batchId: 'role-intake-1',
+    roleId: 'role-1',
+    roleName: 'restricted',
+    action: 'open_case',
+    execute: false,
+    totalMembers,
+    eligibleMembers,
+    processed,
+    opened: 0,
+    skippedBots,
+    skippedActiveCases: 0,
+    skippedOverLimit: 0,
+    failed: 0,
+    failures: [],
+  });
+}
+
 function buildCommandSecurityActions(overrides: HandlerOverrides) {
   return {
     prepareReportBanReview:
@@ -139,22 +168,7 @@ function buildCommandSecurityActions(overrides: HandlerOverrides) {
       }),
     intakeRoleMembers:
       overrides.intakeRoleMembers ??
-      jest.fn().mockResolvedValue({
-        batchId: 'role-intake-1',
-        roleId: 'role-1',
-        roleName: 'restricted',
-        action: 'open_case',
-        execute: false,
-        totalMembers: 2,
-        eligibleMembers: 1,
-        processed: 1,
-        opened: 0,
-        skippedBots: 1,
-        skippedActiveCases: 0,
-        skippedOverLimit: 0,
-        failed: 0,
-        failures: [],
-      }),
+      mockRoleIntakeDryRun({ totalMembers: 2, eligibleMembers: 1, processed: 1, skippedBots: 1 }),
     excludeDetectionFromAccounting:
       overrides.excludeDetectionFromAccounting ?? jest.fn().mockResolvedValue({ id: 'det-1' }),
     restoreDetectionAccounting:

@@ -13,6 +13,7 @@ import { AdminActionType, DetectionType, VerificationStatus } from '../../reposi
 import { pendingCaseReviews } from '../../utils/caseReviewQueue';
 import { getCaseReviewReminderSettings } from '../../utils/caseReviewReminderSettings';
 import { getPrismaClient } from '../testDb';
+import { initialSuspiciousDetection } from '../fakes/detectionEvents';
 import { INotificationManager } from '../../services/NotificationManager';
 import { IThreadManager } from '../../services/ThreadManager';
 import {
@@ -151,14 +152,9 @@ describeIntegration('SecurityActionService (integration)', () => {
     await serverRepository.getOrCreateServer(guildId);
     await userRepository.getOrCreateUser(userId, 'test-user');
 
-    const detectionEvent = await detectionEventsRepository.create({
-      server_id: guildId,
-      user_id: userId,
-      detection_type: DetectionType.SUSPICIOUS_CONTENT,
-      confidence: 0.8,
-      reasons: ['Initial detection'],
-      detected_at: new Date(),
-    });
+    const detectionEvent = await detectionEventsRepository.create(
+      initialSuspiciousDetection(guildId, userId)
+    );
 
     await verificationEventRepository.createFromDetection(
       detectionEvent.id,

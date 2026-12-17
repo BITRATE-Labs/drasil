@@ -29,17 +29,17 @@ function parkedRecoveryThread() {
 }
 
 function buildRecoveryService({
-  notificationManager,
   verificationRepo,
-  detectionRepo,
   moderationQueueService,
+  notificationManager = threadNotifications(),
+  detectionRepo = new InMemoryDetectionEventsRepository(),
 }: {
-  notificationManager: { notifyVerificationThreadUserResponse: jest.Mock };
   verificationRepo: InMemoryVerificationEventRepository;
-  detectionRepo: InMemoryDetectionEventsRepository;
   moderationQueueService: { recordSupportThreadAttention: jest.Mock };
+  notificationManager?: ReturnType<typeof threadNotifications>;
+  detectionRepo?: InMemoryDetectionEventsRepository;
 }) {
-  return new VerificationThreadAnalysisService(
+  const service = new VerificationThreadAnalysisService(
     { getServerConfig: jest.fn() } as any,
     { analyzeVerificationThreadResponses: jest.fn() } as any,
     notificationManager as any,
@@ -47,6 +47,7 @@ function buildRecoveryService({
     detectionRepo,
     moderationQueueService as any
   );
+  return { service, notificationManager };
 }
 
 async function expectRecoveryParked(
@@ -81,7 +82,7 @@ function recoveryReply(
     mirrorVerificationThreadMessageToEvidenceThread: jest.fn(),
     notifyVerificationThreadUserResponse: jest.fn(),
   };
-  const service = buildRecoveryService({
+  const { service } = buildRecoveryService({
     notificationManager,
     verificationRepo,
     detectionRepo,
@@ -139,11 +140,8 @@ describe('VerificationThreadAnalysisService (unit)', () => {
         .fn()
         .mockResolvedValue({ delivered: true, created: false }),
     };
-    const notificationManager = threadNotifications();
-    const service = buildRecoveryService({
-      notificationManager,
+    const { service, notificationManager } = buildRecoveryService({
       verificationRepo,
-      detectionRepo: new InMemoryDetectionEventsRepository(),
       moderationQueueService,
     });
     const { message } = buildMessage({ id: 'recovery-repeat', content: 'One more detail.' });
@@ -161,11 +159,8 @@ describe('VerificationThreadAnalysisService (unit)', () => {
     const moderationQueueService = {
       recordSupportThreadAttention: jest.fn().mockRejectedValue(new Error('queue unavailable')),
     };
-    const notificationManager = threadNotifications();
-    const service = buildRecoveryService({
-      notificationManager,
+    const { service, notificationManager } = buildRecoveryService({
       verificationRepo,
-      detectionRepo: new InMemoryDetectionEventsRepository(),
       moderationQueueService,
     });
     const { message } = buildMessage({ id: 'recovery-direct', content: 'I am back.' });
@@ -215,15 +210,13 @@ describe('VerificationThreadAnalysisService (unit)', () => {
     const moderationQueueService = {
       recordSupportThreadAttention: jest.fn().mockRejectedValue(new Error('queue unavailable')),
     };
-    const notificationManager = {
-      mirrorVerificationThreadMessageToEvidenceThread: jest.fn().mockResolvedValue(false),
-      notifyVerificationThreadUserResponse: jest.fn().mockResolvedValue(false),
-    };
-    const service = buildRecoveryService({
-      notificationManager,
+    const { service } = buildRecoveryService({
       verificationRepo,
-      detectionRepo: new InMemoryDetectionEventsRepository(),
       moderationQueueService,
+      notificationManager: {
+        mirrorVerificationThreadMessageToEvidenceThread: jest.fn().mockResolvedValue(false),
+        notifyVerificationThreadUserResponse: jest.fn().mockResolvedValue(false),
+      },
     });
     const { message } = buildMessage({ id: 'recovery-undelivered', content: 'I am back.' });
 
@@ -250,9 +243,7 @@ describe('VerificationThreadAnalysisService (unit)', () => {
     const moderationQueueService = {
       recordSupportThreadAttention: jest.fn().mockResolvedValue({ delivered: true, created: true }),
     };
-    const notificationManager = threadNotifications();
-    const service = buildRecoveryService({
-      notificationManager,
+    const { service, notificationManager } = buildRecoveryService({
       verificationRepo,
       detectionRepo,
       moderationQueueService,

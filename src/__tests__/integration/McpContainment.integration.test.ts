@@ -11,6 +11,7 @@ import { createDelegationStore } from '@drasil/application/postgres';
 import { setupMcpContainment } from './mcpContainmentTestHarness';
 import { captchaCases } from './mcpContainmentCaptchaCases';
 import { recoveryCases } from './mcpContainmentRecoveryCases';
+import { singleGuildConnection } from '../fakes/delegatedGuildDirectory';
 
 jest.mock('../../../apps/web/lib/setupDataAdapter', () => ({ getPostgresPool: jest.fn() }));
 
@@ -264,12 +265,7 @@ integration.each(['pg', 'prisma'] as const)('MCP containment via %s', (driver) =
     const { store, access, resources, principal, pool } = getContext();
 
     const { execution } = await completePreview();
-    const foreign = await store.createConnection({
-      userId: 'actor',
-      clientId: 'client',
-      selection: { mode: 'selected', guildIds: ['guild'] },
-      scopes: ['drasil:moderate'],
-    });
+    const foreign = await store.createConnection(singleGuildConnection(['drasil:moderate']));
     const cleanupEffects = jest.fn();
     const service = createDelegatedActionService({
       store,

@@ -1,6 +1,6 @@
 import { createBotAuthority } from '../../application/adapters/authority';
 import { MessageFlags, PermissionFlagsBits, type Client } from 'discord.js';
-import { buildHandler } from './commandHandlerTestHarness';
+import { buildHandler, mockRoleIntakeDryRun } from './commandHandlerTestHarness';
 import { handleSlashCommandConfirmationButton } from '../../utils/slashCommandConfirmations';
 import { OPEN_CASE_CONTEXT_COMMAND_NAME } from '../../controllers/commandDefinitions';
 import {
@@ -8,6 +8,46 @@ import {
   buildOpenCaseContextModalCustomId,
   buildOpenCaseMessageContextModalCustomId,
 } from '../../controllers/CaseCommandHandler';
+
+function intakeRoleCommand(
+  intakeRoleMembers: jest.Mock,
+  options: { action: string; limit?: number; reason?: string }
+) {
+  const { handler, securityActionService } = buildHandler({
+    intakeRoleMembers,
+    client: {
+      guilds: { fetch: jest.fn(async () => guild) },
+      users: { fetch: jest.fn(async () => invoker) },
+    },
+  });
+  const invoker = { id: 'admin-1' } as any;
+  const role = { id: 'role-1', name: 'restricted', guild: { id: 'guild-1' } } as any;
+  const guild = {
+    id: 'guild-1',
+    roles: { fetch: jest.fn(async () => role) },
+    members: {
+      fetch: jest.fn().mockResolvedValue({
+        permissions: { has: jest.fn().mockReturnValue(true) },
+      }),
+    },
+  } as any;
+  const interaction = {
+    commandName: 'case',
+    user: invoker,
+    guild,
+    options: {
+      getSubcommand: jest.fn().mockReturnValue('intake-role'),
+      getRole: jest.fn().mockReturnValue(role),
+      getBoolean: jest.fn().mockReturnValue(false),
+      getInteger: jest.fn().mockReturnValue(options.limit),
+      getString: jest.fn((name: string) => (name === 'action' ? options.action : options.reason)),
+    },
+    deferReply: jest.fn().mockResolvedValue(undefined),
+    editReply: jest.fn().mockResolvedValue(undefined),
+    reply: jest.fn().mockResolvedValue(undefined),
+  } as any;
+  return { handler, securityActionService, invoker, role, interaction };
+}
 
 const confirmLastSlashCommand = async (interaction: any): Promise<any> => {
   const reply = interaction.reply.mock.calls.at(-1)?.[0];
@@ -685,57 +725,16 @@ describe('CommandHandler case commands (unit)', () => {
   );
 
   it('dry-runs case role intake via /case intake-role', async () => {
-    const intakeRoleMembers = jest.fn().mockResolvedValue({
-      batchId: 'role-intake-1',
-      roleId: 'role-1',
-      roleName: 'restricted',
-      action: 'open_case',
-      execute: false,
+    const intakeRoleMembers = mockRoleIntakeDryRun({
       totalMembers: 3,
       eligibleMembers: 2,
       processed: 2,
-      opened: 0,
       skippedBots: 1,
-      skippedActiveCases: 0,
-      skippedOverLimit: 0,
-      failed: 0,
-      failures: [],
     });
-    const { handler, securityActionService } = buildHandler({
+    const { handler, securityActionService, invoker, role, interaction } = intakeRoleCommand(
       intakeRoleMembers,
-      client: {
-        guilds: { fetch: jest.fn(async () => guild) },
-        users: { fetch: jest.fn(async () => invoker) },
-      },
-    });
-    const invoker = { id: 'admin-1' } as any;
-    const role = { id: 'role-1', name: 'restricted', guild: { id: 'guild-1' } } as any;
-    const guild = {
-      id: 'guild-1',
-      roles: { fetch: jest.fn(async () => role) },
-      members: {
-        fetch: jest.fn().mockResolvedValue({
-          permissions: { has: jest.fn().mockReturnValue(true) },
-        }),
-      },
-    } as any;
-    const interaction = {
-      commandName: 'case',
-      user: invoker,
-      guild,
-      options: {
-        getSubcommand: jest.fn().mockReturnValue('intake-role'),
-        getRole: jest.fn().mockReturnValue(role),
-        getBoolean: jest.fn().mockReturnValue(false),
-        getInteger: jest.fn().mockReturnValue(2),
-        getString: jest.fn((name: string) =>
-          name === 'action' ? 'open_case' : 'case role cleanup'
-        ),
-      },
-      deferReply: jest.fn().mockResolvedValue(undefined),
-      editReply: jest.fn().mockResolvedValue(undefined),
-      reply: jest.fn().mockResolvedValue(undefined),
-    } as any;
+      { action: 'open_case', limit: 2, reason: 'case role cleanup' }
+    );
 
     await handler.handleSlashCommand(interaction);
 
@@ -755,55 +754,16 @@ describe('CommandHandler case commands (unit)', () => {
   });
 
   it('falls back to opening cases for invalid role intake actions', async () => {
-    const intakeRoleMembers = jest.fn().mockResolvedValue({
-      batchId: 'role-intake-1',
-      roleId: 'role-1',
-      roleName: 'restricted',
-      action: 'open_case',
-      execute: false,
+    const intakeRoleMembers = mockRoleIntakeDryRun({
       totalMembers: 1,
       eligibleMembers: 1,
       processed: 1,
-      opened: 0,
       skippedBots: 0,
-      skippedActiveCases: 0,
-      skippedOverLimit: 0,
-      failed: 0,
-      failures: [],
     });
-    const { handler, securityActionService } = buildHandler({
+    const { handler, securityActionService, invoker, role, interaction } = intakeRoleCommand(
       intakeRoleMembers,
-      client: {
-        guilds: { fetch: jest.fn(async () => guild) },
-        users: { fetch: jest.fn(async () => invoker) },
-      },
-    });
-    const invoker = { id: 'admin-1' } as any;
-    const role = { id: 'role-1', name: 'restricted', guild: { id: 'guild-1' } } as any;
-    const guild = {
-      id: 'guild-1',
-      roles: { fetch: jest.fn(async () => role) },
-      members: {
-        fetch: jest.fn().mockResolvedValue({
-          permissions: { has: jest.fn().mockReturnValue(true) },
-        }),
-      },
-    } as any;
-    const interaction = {
-      commandName: 'case',
-      user: invoker,
-      guild,
-      options: {
-        getSubcommand: jest.fn().mockReturnValue('intake-role'),
-        getRole: jest.fn().mockReturnValue(role),
-        getBoolean: jest.fn().mockReturnValue(false),
-        getInteger: jest.fn().mockReturnValue(undefined),
-        getString: jest.fn((name: string) => (name === 'action' ? 'ban_everyone' : undefined)),
-      },
-      deferReply: jest.fn().mockResolvedValue(undefined),
-      editReply: jest.fn().mockResolvedValue(undefined),
-      reply: jest.fn().mockResolvedValue(undefined),
-    } as any;
+      { action: 'ban_everyone' }
+    );
 
     await handler.handleSlashCommand(interaction);
 

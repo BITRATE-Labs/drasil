@@ -76,16 +76,18 @@ function replyMetadata() {
   };
 }
 
+type EnabledAnalysisOptions = Partial<Omit<Parameters<typeof analysisConfig>[0], 'enabled'>> & {
+  update?: jest.Mock;
+};
+
 function enabledAnalysis(
   verificationRepo: InMemoryVerificationEventRepository,
   detectionRepo: InMemoryDetectionEventsRepository,
   gptService: Parameters<typeof buildAnalysisService>[0]['gptService'],
-  notificationUpdated: boolean
+  { update = jest.fn().mockResolvedValue(true), ...policy }: EnabledAnalysisOptions = {}
 ) {
-  const notificationManager = analysisNotifications(
-    jest.fn().mockResolvedValue(notificationUpdated)
-  );
-  const configService = analysisConfig({ enabled: true, limit: 3 });
+  const notificationManager = analysisNotifications(update);
+  const configService = analysisConfig({ enabled: true, limit: 3, ...policy });
   const service = buildAnalysisService({
     configService,
     gptService,
@@ -120,8 +122,7 @@ describe('VerificationThreadAnalysisService (unit)', () => {
     const { service, notificationManager } = enabledAnalysis(
       verificationRepo,
       detectionRepo,
-      gptService,
-      true
+      gptService
     );
 
     const { message, messages } = buildMessage();
@@ -198,19 +199,12 @@ describe('VerificationThreadAnalysisService (unit)', () => {
         ...restrictRecommendation(),
       }),
     } as any;
-    const notificationManager = analysisNotifications(jest.fn().mockResolvedValue(true));
-    const configService = analysisConfig({
-      enabled: true,
-      limit: 3,
-      verification_ai_max_action: 'hints',
-    });
-    const service = buildAnalysisService({
-      configService,
-      gptService,
-      notificationManager,
+    const { service, notificationManager } = enabledAnalysis(
       verificationRepo,
       detectionRepo,
-    });
+      gptService,
+      { verification_ai_max_action: 'hints' }
+    );
 
     await expectManualReview(service, notificationManager, verificationEvent.id);
 
@@ -255,20 +249,12 @@ describe('VerificationThreadAnalysisService (unit)', () => {
         ...restrictRecommendation(),
       }),
     } as any;
-    const notificationManager = analysisNotifications(jest.fn().mockResolvedValue(true));
-    const configService = analysisConfig({
-      enabled: true,
-      limit: 3,
-      verification_ai_max_action: 'restrict',
-      verification_ai_restrict_threshold: 0.95,
-    });
-    const service = buildAnalysisService({
-      configService,
-      gptService,
-      notificationManager,
+    const { service, notificationManager } = enabledAnalysis(
       verificationRepo,
       detectionRepo,
-    });
+      gptService,
+      { verification_ai_max_action: 'restrict', verification_ai_restrict_threshold: 0.95 }
+    );
 
     await expectManualReview(service, notificationManager, verificationEvent.id);
   });
@@ -291,15 +277,12 @@ describe('VerificationThreadAnalysisService (unit)', () => {
     const gptService = {
       analyzeVerificationThreadResponses: jest.fn(),
     } as any;
-    const notificationManager = analysisNotifications(jest.fn());
-    const configService = analysisConfig({ enabled: true, limit: 2 });
-    const service = buildAnalysisService({
-      configService,
-      gptService,
-      notificationManager,
+    const { service, notificationManager } = enabledAnalysis(
       verificationRepo,
       detectionRepo,
-    });
+      gptService,
+      { limit: 2, update: jest.fn() }
+    );
 
     const { message } = buildMessage({ id: 'msg-2' });
     const handled = await service.handleThreadMessage(message as any);
@@ -319,7 +302,7 @@ describe('VerificationThreadAnalysisService (unit)', () => {
       verificationRepo,
       detectionRepo,
       gptService,
-      false
+      { update: jest.fn().mockResolvedValue(false) }
     );
     const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
 
@@ -392,8 +375,7 @@ describe('VerificationThreadAnalysisService (unit)', () => {
     const { service, notificationManager } = enabledAnalysis(
       verificationRepo,
       detectionRepo,
-      gptService,
-      true
+      gptService
     );
     const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
 
