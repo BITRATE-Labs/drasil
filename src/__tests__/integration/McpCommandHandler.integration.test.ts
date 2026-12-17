@@ -10,6 +10,7 @@ import { createDelegationStore, createActorApprovalStore } from '@drasil/applica
 import { createWebDelegationDatabase } from '../../../apps/web/lib/mcp/adapters/database';
 import { createBotDelegationDatabase } from '../../application/adapters/delegation';
 import { getPrismaClient } from '../testDb';
+import { expirePendingIntent } from './mcpIntentFixtures';
 import { singleGuildDirectory } from '../fakes/delegatedGuildDirectory';
 jest.mock('../../../apps/web/lib/setupDataAdapter', () => ({ getPostgresPool: jest.fn() }));
 const integration = process.env.JEST_INTEGRATION === '1' ? describe : describe.skip;
@@ -161,10 +162,7 @@ integration.each(['pg', 'prisma'] as const)(
       await expect(
         alternatives().load('actor', intent.confirmationId, 'other-guild')
       ).rejects.toThrow();
-      await pool.query(
-        "update mcp_intents set expires_at=now()-interval '1 second' where confirmation_id=$1",
-        [intent.confirmationId]
-      );
+      await expirePendingIntent(pool, intent.confirmationId);
       expect(
         (await alternatives().approve('actor', intent.confirmationId, 'discord', 'guild')).state
       ).toBe('denied');
