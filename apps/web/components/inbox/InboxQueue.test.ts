@@ -67,14 +67,21 @@ it.each([
   expect(html).toContain('Queue updated ');
   expect(html).toContain('dateTime="2026-10-25T12:00:00Z"');
 });
-it('keeps a missing source date unknown rather than substituting the queue date', () => {
+it('announces only the queue update when the source date is missing', () => {
   const html = render({
     kind: 'observed_alert',
     sourceMetadata: metadata,
     updatedAt: '2026-10-25T12:00:00Z',
   });
-  expect(html).toContain('Detected Unknown date');
+  expect(html).toContain('Queue updated ');
+  expect(html).not.toContain('Detected ');
+  expect(html).not.toContain('Unknown date');
   expect(html.match(/<time /g)).toHaveLength(1);
+});
+it('shows that the source date is unknown when neither date is available', () => {
+  const html = render({ kind: 'observed_alert', sourceMetadata: metadata, updatedAt: null });
+  expect(html).toContain('Detected Unknown date');
+  expect(html).not.toContain('Queue updated ');
 });
 it('labels the supplied report creation date without inventing a submission timestamp', () => {
   const html = render({ kind: 'submitted_report', createdAt: '2026-10-01T12:00:00Z' });

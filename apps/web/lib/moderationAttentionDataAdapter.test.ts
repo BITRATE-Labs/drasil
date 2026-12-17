@@ -81,6 +81,17 @@ it('reads early intake without casting it to ReportDetail and keeps the actual r
   });
   expect(earlyReply?.item.allowedActions).toEqual(['acknowledge', 'open_discord']);
 });
+it('does not pair an earlier target identity with an intake that changed during the read', async () => {
+  db.query.mockResolvedValueOnce({
+    rows: [{ ...row, report_target_user_id: 'old-target', target_display_name: 'Earlier member' }],
+  });
+  await expect(
+    createModerationAttentionDataAdapter().getAttentionDetail({
+      guildId: 'guild-1',
+      queueItemId: 'attention',
+    })
+  ).resolves.toBeNull();
+});
 it('retains separate linkage IDs and guild-scopes all joined records and evidence', async () => {
   const detail = await createModerationAttentionDataAdapter().getAttentionDetail({
     guildId: 'guild-1',

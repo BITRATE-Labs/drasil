@@ -74,7 +74,8 @@ it('resolves stored source, authorizes before reading, and maps actual author/ti
     source: { sourceKey: 'source_message', messageId, channelId },
     messages: [
       {
-        authorLabel: 'actual-author (100000000000000006)',
+        authorId: '100000000000000006',
+        authorLabel: 'actual-author',
         content: 'COMPLETE LIVE BODY',
         timestamp: '2026-01-01T00:00:00.000Z',
       },
@@ -192,7 +193,11 @@ it('reads live attention with actual identity and rejects cross-channel body res
     await readAttentionReply({ guildId, actorId: '100000000000000004', channelId, messageId })
   ).toMatchObject({
     kind: 'available',
-    message: { authorLabel: 'actual-author (100000000000000006)', content: 'COMPLETE LIVE BODY' },
+    message: {
+      authorId: '100000000000000006',
+      authorLabel: 'actual-author',
+      content: 'COMPLETE LIVE BODY',
+    },
   });
   mocks.message.mockResolvedValue({ ...raw(), channel_id: 'other' });
   expect(

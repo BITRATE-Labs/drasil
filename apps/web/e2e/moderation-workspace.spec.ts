@@ -291,6 +291,11 @@ test('completed generic maintenance stays historical after reload', async ({ pag
     .getByRole('status')
     .filter({ hasText: 'Discord alert updated for this case.' });
   await expect(receipt.getByText('Discord alert updated for this case.')).toBeVisible();
+  await expect(receipt.getByText(/Once per case from the dashboard/)).toBeVisible();
+  await expect(receipt.locator('time:visible')).toHaveAttribute(
+    'datetime',
+    '2026-10-24T12:00:00.000Z'
+  );
   await expect(receipt.locator('details')).not.toHaveAttribute('open', '');
   await receipt.getByText('Request details').click();
   await expect(receipt).toContainText(`Request ${result.rows[0].id}`);
@@ -519,7 +524,7 @@ test('early reporter reply and breach preserve distinct identities; screening ha
   const selected = page.getByRole('region', { name: 'Selected inbox item' });
   await expect(selected.getByText('Target not confirmed', { exact: true })).toBeVisible();
   await expect(selected.getByRole('button', { name: 'Ban member', exact: true })).toHaveCount(0);
-  await selected.getByRole('link', { name: 'Open report', exact: true }).click();
+  await page.getByRole('link', { name: 'Open report', exact: true }).click();
   await expect(page.getByText('Target not confirmed', { exact: true })).toBeVisible();
   await page.goto(`/admin/guild/${id.guild}/inbox?selected=queue:${id.breach}`);
   await expect(selected.getByText('Containment breach', { exact: true })).toBeVisible();
@@ -942,6 +947,15 @@ for (const theme of ['light', 'dark'] as const)
         await expect(focused).toHaveAttribute('tabindex', '-1');
         const top = await focused.evaluate((node) => node.getBoundingClientRect().top);
         expect(top).toBeGreaterThanOrEqual(0);
+        const back = page.getByRole('link', { name: 'Back to source', exact: true });
+        await expect(back).toHaveCount(1);
+        await page.keyboard.press('Tab');
+        await expect(back).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect(
+          page.getByRole('heading', { name: 'Reported message', exact: true })
+        ).toBeFocused();
+        await expect(back).toHaveCount(0);
       }
       const sourceJump = sources.getByRole('link', { name: /Reported message/ }).first();
       await sourceJump.focus();
@@ -1247,7 +1261,7 @@ test('empty inbox return focuses after the queue commits even when a frame runs 
 
 test('unidentified review shows acknowledgement and delivery separately with current candidate names', async ({
   page,
-}) => {
+}, testInfo) => {
   const candidate = {
     candidateId: 'candidate',
     discordUserId: id.member,
@@ -1302,6 +1316,23 @@ test('unidentified review shows acknowledgement and delivery separately with cur
   await expect(review.getByText('Acknowledged, review remains open')).toBeVisible();
   await expect(review.getByText('Notification delivery unknown')).toBeVisible();
   await expect(review.getByText('candidate-handle')).toBeVisible();
+  await expect(review.getByRole('heading', { name: 'Current possible matches' })).toBeVisible();
+  await expect(review.getByRole('link', { name: 'Server nickname' })).toHaveAttribute(
+    'href',
+    `/admin/guild/${id.guild}/members/${id.member}`
+  );
+  await expect(review.getByText('Matched on server nickname')).toBeVisible();
+  expect(await review.innerText()).not.toContain(id.member);
+  expect(await review.innerText()).not.toContain(id.actor);
+  await page.screenshot({ path: testInfo.outputPath('possible-matches.png'), fullPage: true });
+  await expect(page.getByRole('button', { name: 'Acknowledge review' })).toHaveCount(0);
+  await review.locator('summary').filter({ hasText: 'Member ID' }).click();
+  await expect(review.getByRole('button', { name: 'Copy member ID' })).toBeVisible();
+  await review.getByText('Review details', { exact: true }).click();
+  await expect(review.getByRole('link', { name: /Member ending/ })).toHaveAttribute(
+    'href',
+    `/admin/guild/${id.guild}/members/${id.actor}`
+  );
   await expect(review.getByText('Account display', { exact: true })).toBeVisible();
   await expect(review.getByText('No matching account was found')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Ban member', exact: true })).toHaveCount(0);

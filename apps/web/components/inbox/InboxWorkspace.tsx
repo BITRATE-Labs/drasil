@@ -10,6 +10,7 @@ import { PersonMatch } from '@/components/members/Person';
 import { InboxFilters } from './InboxFilters';
 import { chooseInboxContinuation } from '@/lib/inboxContinuation';
 import {
+  fullRecordLink,
   parseInboxLocation,
   serializeInboxLocation,
   type InboxLocation,
@@ -423,6 +424,7 @@ function GuildInboxWorkspace({
     ? items.find((item) => item.guildId === guildId && item.id === selected.itemId)
     : undefined;
   const returnHref = `/admin/guild/${encodeURIComponent(guildId)}/inbox?${serializeInboxLocation(location)}`;
+  const recordLink = selected && fullRecordLink(selected.detail);
   function select(id: string): void {
     ordering.current = visible.map((item) => item.id);
     focusId.current = id;
@@ -491,13 +493,11 @@ function GuildInboxWorkspace({
               <button type="button" onClick={back} aria-label="Back to inbox">
                 <WorkspaceIcon name="back" size={16} /> Inbox
               </button>
-              {selected?.detail.kind === 'case' ? (
-                <a
-                  href={`/admin/guild/${encodeURIComponent(guildId)}/cases/${encodeURIComponent(selected.detail.data.detail.id)}?${new URLSearchParams({ returnTo: returnHref })}`}
-                >
-                  Open case <WorkspaceIcon name="open" size={14} />
+              {recordLink && (
+                <a href={`${recordLink.url}?${new URLSearchParams({ returnTo: returnHref })}`}>
+                  {recordLink.label} <WorkspaceIcon name="open" size={14} />
                 </a>
-              ) : null}
+              )}
               <IconAction
                 label="Refresh item"
                 icon="refresh"

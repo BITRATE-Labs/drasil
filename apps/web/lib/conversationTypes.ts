@@ -4,6 +4,7 @@ import type { CaseDiscordMessage } from './caseDiscordContent';
 export const caseDiscordMessageSchema: z.ZodType<CaseDiscordMessage> = z.object({
   id: z.string(),
   channelId: z.string(),
+  authorId: z.string(),
   authorLabel: z.string(),
   content: z.string(),
   timestamp: z.string(),

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { discordProfileImage } from './DiscordAvatar';
+import { discordProfileImage } from '@/lib/discordProfileImage';
 
 const guild = '910000000000000004';
 const user = '910000000000000007';

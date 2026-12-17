@@ -1,3 +1,4 @@
+import { linkedReportTargetColumns, savedReportTarget, type ReportTargetRow } from './reportTarget';
 import { parseAttachment } from './reportEvidenceAttachment';
 import { projectReportEvidenceSource } from '@drasil/contracts';
 import { reportAnalysisFailure } from './readDiagnostics';
@@ -20,9 +21,8 @@ export interface ReportDetailDataAdapter {
   getReportDetail(guildId: string, reportId: string): Promise<ReportDetail | null>;
 }
 
-interface ReportDetailRow {
+interface ReportDetailRow extends ReportTargetRow {
   id: string;
-  server_id: string;
   reporter_id: string;
   thread_id: string | null;
   status: ReportAttentionRecord['status'];
@@ -38,7 +38,6 @@ interface ReportDetailRow {
   latest_detection_user_id: string | null;
   latest_detection_handled: boolean;
   latest_case_id: string | null;
-  target_display_name?: string | null;
   reporter_display_name?: string | null;
 }
 
@@ -131,7 +130,7 @@ function reportFields(row: ReportDetailRow, evidenceRows: readonly ReportEvidenc
     guildId: row.server_id,
     reporterId: row.reporter_id,
     targetUserId: row.confirmed_target_user_id,
-    targetDisplayName: row.target_display_name ?? null,
+    ...savedReportTarget(row, row.confirmed_target_user_id, row.metadata),
     reporterDisplayName: row.reporter_display_name ?? null,
     status: row.status,
     summary: row.summary,
@@ -189,7 +188,7 @@ async function readReportRows(
          ri.evidence_revision,
          ri.analysis_failure_code,
          ri.confirmed_target_user_id,
-         target.username as target_display_name,
+         ${linkedReportTargetColumns},
          reporter.username as reporter_display_name,
          ri.created_at,
          ri.updated_at,

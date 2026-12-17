@@ -342,6 +342,7 @@ p.review {
 }
 .backToSource {
   display: inline-flex;
+  gap: 6px;
   align-items: center;
   min-height: 44px;
   font-size: 12px;

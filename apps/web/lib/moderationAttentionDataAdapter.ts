@@ -1,3 +1,4 @@
+import { reportTargetColumns } from './reportTarget';
 import { getAttentionCleanupSource } from '@drasil/application';
 import { z } from 'zod';
 import { type ModerationInboxItem, type ReportAttentionRecord } from '@drasil/contracts';
@@ -40,6 +41,7 @@ export function createModerationAttentionDataAdapter(): ModerationAttentionDataA
           de.detection_type, de.confidence as detection_confidence, de.detected_at as detection_detected_at,
           de.reasons as detection_reasons, de.metadata as detection_metadata,
           ri.confirmed_target_user_id as report_target_user_id,
+          ${reportTargetColumns},
           ri.status as report_status, ri.summary as report_summary, ri.metadata as report_metadata,
           u.username as user_username, u.metadata as user_metadata,
           sm.discord_member_pending_since, sm.discord_member_pending_last_checked_at
@@ -49,6 +51,7 @@ export function createModerationAttentionDataAdapter(): ModerationAttentionDataA
          left join report_intakes ri on ri.id = mqi.report_intake_id and ri.server_id = mqi.server_id
          left join server_members sm on sm.server_id = mqi.server_id and sm.user_id = mqi.user_id
          left join users u on u.discord_id = mqi.user_id
+         left join users target on target.discord_id = ri.confirmed_target_user_id
          left join servers s on s.guild_id = mqi.server_id
          where mqi.server_id = $1 and mqi.id::text = $2
          limit 1`,
@@ -66,7 +69,8 @@ export function createModerationAttentionDataAdapter(): ModerationAttentionDataA
       let intake: ReportAttentionRecord | null = null;
       if (item.kind === 'report_attention' && row.report_intake_id) {
         intake = await loadReportAttentionRecord(guildId, row.report_intake_id);
-        if (!intake) return null;
+        // A confirmation can change between the queue read and the report read.
+        if (!intake || intake.targetUserId !== item.subject.userId) return null;
       }
       return {
         queueType: attentionQueueTypeSchema.parse(row.item_type),

@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { CaseWorkspaceData } from '@/lib/moderationWorkspaceTypes';
 import { detectionSignal } from '@/lib/casePresentation';
 import { DetectionReason, OriginalDetectionRecord } from './DetectionReason';
@@ -10,10 +11,12 @@ export function CaseChecks({
   detail,
   opening,
   headingId,
+  contextLink,
 }: {
   readonly detail: CaseDetail;
   readonly opening?: CaseWorkspaceData['opening'];
   readonly headingId?: string;
+  readonly contextLink?: ReactNode;
 }) {
   const checks = detail.detectionHistory
     .filter((item) => item.detectionType !== 'user_report')
@@ -62,6 +65,7 @@ export function CaseChecks({
           {checks.length} {checks.length === 1 ? 'check' : 'checks'}
         </span>
       </div>
+      {contextLink}
       {check(latest)}
       {earlier.length ? (
         <details className={styles.disclosure}>

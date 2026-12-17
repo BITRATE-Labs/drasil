@@ -223,6 +223,9 @@
   .sidebar {
     padding: 16px 10px;
   }
+  .account {
+    padding-inline: 0;
+  }
   .brandRow {
     padding: 0;
   }

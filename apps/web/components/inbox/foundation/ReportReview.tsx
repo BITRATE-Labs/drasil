@@ -74,7 +74,7 @@ export function ReportReview({
         <span className={styles.reportId}>{report.id}</span>
       </header>
       <ReportMemberContext report={report} profile={profile} />
-      <ReportIdentityReview review={report.identityReview} />
+      <ReportIdentityReview guildId={report.guildId} review={report.identityReview} />
       <div className={styles.tabs} role="tablist" aria-label="Report information">
         {tabs.map((name, index) => (
           <button

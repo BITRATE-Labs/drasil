@@ -18,7 +18,8 @@
 }
 .header p,
 .extent p {
-  margin: 0.4rem 0;
+  margin: 0.25rem 0;
+  color: var(--dr-muted, currentColor);
   font-size: 0.85rem;
 }
 .links,
@@ -29,22 +30,26 @@
   gap: 0.8rem;
 }
 .reader a {
-  color: inherit;
-  text-decoration: underline;
+  color: var(--dr-positive, currentColor);
+  text-underline-offset: 3px;
   overflow-wrap: anywhere;
 }
-.reader button {
+.reader .links button,
+.reader .paging button {
   color: inherit;
   background: transparent;
-  border: 1px solid currentColor;
+  border: 1px solid var(--dr-boundary, currentColor);
   padding: 0.5rem 0.7rem;
   border-radius: 3px;
   font: inherit;
   cursor: pointer;
 }
-.reader button[aria-disabled='true'] {
+.reader .paging button[aria-disabled='true'] {
   opacity: 0.55;
   cursor: default;
+}
+.reader a:hover {
+  text-decoration: underline;
 }
 .reader :focus-visible {
   outline: 2px solid var(--dr-text, #202020);

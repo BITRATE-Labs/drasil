@@ -81,8 +81,21 @@ export function PersonLink({
 
 const mentionPattern = /(<@!?\d{17,20}>)/g;
 
-export function DiscordQuote({ text, guildId }: { text: string; guildId: string }) {
-  return <DiscordText text={text} guildId={guildId} quote />;
+interface MentionedMember {
+  readonly id: string;
+  readonly displayLabel: string;
+}
+
+export function DiscordQuote({
+  text,
+  guildId,
+  member,
+}: {
+  text: string;
+  guildId: string;
+  member?: MentionedMember;
+}) {
+  return <DiscordText text={text} guildId={guildId} member={member} quote />;
 }
 
 // Only Discord user mentions are identities. Do not turn timestamps, channels or arbitrary numbers into people.
@@ -91,11 +104,13 @@ export function DiscordText({
   guildId,
   inlineOnly = false,
   quote = false,
+  member,
 }: {
   text: string;
   guildId?: string;
   inlineOnly?: boolean;
   quote?: boolean;
+  member?: MentionedMember;
 }) {
   const [revealed, reveal] = useState<string | null>(null);
   const mentions = text.match(mentionPattern);
@@ -106,7 +121,11 @@ export function DiscordText({
   const parts = text.split(mentionPattern).map((part, i) => {
     if (i % 2 === 0) return part;
     const id = parseMemberId(part)!;
-    const label = ambiguous ? `Member ${ids.indexOf(id) + 1}` : null;
+    const label = ambiguous
+      ? `Member ${ids.indexOf(id) + 1}`
+      : id === member?.id
+        ? memberHeading(member.displayLabel, id)
+        : null;
     return inlineOnly ? (
       <bdi key={i}>{label ?? memberHeading(id, id)}</bdi>
     ) : (

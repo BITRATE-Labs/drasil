@@ -30,11 +30,11 @@ const popup = (page: Page) => page.getByRole('dialog', { name: 'Switch server' }
 
 // Synthetic art, served only by the local browser fixture.
 const icons = [
-  ['#143e39', '#9fe3ac', 'M60 13L33 51H45L23 81H51V100H69V81H97L75 51H87Z'],
+  ['none', '#37ac81', 'M60 13L33 51H45L23 81H51V100H69V81H97L75 51H87Z'],
   ['#254c86', '#fcdd9c', 'M57 15V74H19ZM65 29L100 74H65ZM15 81H105L89 99H32Z'],
   [
-    '#6352a2',
-    '#ffd7c0',
+    'none',
+    '#9a75ed',
     'M65 16a43 43 0 1 0 38 64A50 50 0 0 1 65 16M88 23l5 10 11 2-8 8 2 11-10-5-10 5 2-11-8-8 11-2Z',
   ],
   ['#a3442b', '#ffd19d', 'M10 92L49 28L69 60L83 42L111 92Z'],
@@ -47,6 +47,14 @@ const icons = [
     'M19 47H30V73H19ZM37 31H48V89H37ZM55 20H66V100H55ZM73 37H84V83H73ZM91 48H102V72H91Z',
   ],
 ];
+async function expectUnframedIcon(parent: Locator) {
+  const icon = parent.locator('span:has(> picture)');
+  await expect(icon).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(icon).toHaveCSS('box-shadow', 'none');
+  await expect(icon).toHaveCSS('border-radius', '0px');
+  await expect(icon.locator('img')).toHaveCSS('object-fit', 'contain');
+}
+
 async function prepare(page: Page) {
   fixtures.setServers([
     ...demoServers,
@@ -98,7 +106,11 @@ test('server selection shows ready icons first, filters locally and never prefet
     'href',
     `/admin/guild/${demoServers[2].id}/onboarding`
   );
-  await expect(entries.nth(5).locator('[data-initials]')).toHaveAttribute('data-initials', 'SS');
+  const initials = entries.nth(5).locator('[data-initials]');
+  await expect(initials).toHaveAttribute('data-initials', 'SS');
+  await expect(initials).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expectUnframedIcon(entries.first());
+  await expectUnframedIcon(entries.nth(2));
   await expect(page.getByText('Outside scope')).toHaveCount(0);
   const img = entries.first().locator('img');
   await expect
@@ -311,6 +323,8 @@ test('server switcher opens beside a selected review, reuses one lookup and swit
   const current = panel.getByRole('button', { name: 'Pine Grove' });
   await expect(current).toHaveAttribute('aria-current', 'true');
   await expect(current.locator('img')).toHaveAttribute('src', /animated=true/);
+  await expectUnframedIcon(button);
+  await expectUnframedIcon(current);
   const box = await button.boundingBox();
   expect((await panel.boundingBox())!.x).toBeGreaterThanOrEqual(box!.x + box!.width);
   await page.screenshot({ path: testInfo.outputPath('server-picker.png'), animations: 'disabled' });
@@ -422,11 +436,13 @@ test('server images use static fallbacks after CDN failure and the report picker
   await page.goto('/report');
   const img = page.getByRole('article').filter({ hasText: 'Pine Grove' }).locator('img');
   await expect(img).toHaveAttribute('src', /animated=true/);
+  await expectUnframedIcon(page.getByRole('article').filter({ hasText: 'Pine Grove' }));
   await page.route('https://cdn.discordapp.com/icons/**', (route) => route.abort());
   await page.goto(inbox);
   await expect(trigger(page).locator('img')).toHaveCount(0);
   const fallback = trigger(page).locator('[data-initials]');
   await expect(fallback).toHaveAttribute('data-initials', 'PG');
+  await expect(fallback).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(fallback).toBeVisible();
   expect(await fallback.evaluate((icon) => getComputedStyle(icon, '::before').content)).toBe(
     '"PG"'

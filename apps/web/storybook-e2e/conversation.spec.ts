@@ -16,8 +16,9 @@ for (const width of [320, 390, 1440]) {
     await expect(
       reader
         .locator('[data-source="true"]')
-        .getByText('Actual author (100000000000000009)', { exact: true })
-    ).toBeVisible();
+        .getByRole('link', { name: 'Actual author', exact: true })
+    ).toHaveAttribute('href', '/admin/guild/100000000000000001/members/100000000000000009');
+    await expect(reader.locator('[data-source="true"]')).not.toContainText('100000000000000009');
     await expect(reader.getByText(/50 messages loaded/)).toBeVisible();
     const earlier = reader.getByRole('button', { name: 'Load earlier' });
     await earlier.focus();
@@ -111,7 +112,7 @@ for (const state of ['loaded', 'pending']) {
       await page.getByRole('button', { name: 'Replace resolved source' }).click();
       await expect(reader.getByText('Old source text', { exact: true })).toHaveCount(0);
       await expect(reader.locator('[data-source="true"]')).toHaveText(/Replacement source text/);
-      await expect(reader.getByText(/1 messages loaded/)).toBeVisible();
+      await expect(reader.getByText(/1 message loaded/)).toBeVisible();
       await expect(
         reader.getByRole('heading', { name: 'Conversation · #replacement' })
       ).toBeVisible();

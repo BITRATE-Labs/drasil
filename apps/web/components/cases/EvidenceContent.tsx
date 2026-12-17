@@ -64,7 +64,11 @@ export function EvidenceContent({
       ) : confirmation && content === 'rejected' ? (
         <p className={styles.outcome}>The proposed member match was rejected.</p>
       ) : content ? (
-        <DiscordQuote guildId={guildId} text={content} />
+        <DiscordQuote
+          guildId={guildId}
+          text={content}
+          member={memberId ? { id: memberId, displayLabel: memberName } : undefined}
+        />
       ) : !attachment && !screenshot ? (
         <p>No text was saved for this record.</p>
       ) : null}

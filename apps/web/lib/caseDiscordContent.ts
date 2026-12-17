@@ -24,6 +24,7 @@ export interface CaseDiscordAttachment {
 export interface CaseDiscordMessage {
   readonly id: string;
   readonly channelId: string;
+  readonly authorId: string;
   readonly authorLabel: string;
   readonly content: string;
   readonly timestamp: string;
@@ -70,11 +71,6 @@ function parseDiscordUrl(url: string): ParsedDiscordUrl | null {
   }
 }
 
-function formatAuthor(message: DiscordMessage): string {
-  const displayName = message.author.global_name ?? message.author.username;
-  return `${displayName} (${message.author.id})`;
-}
-
 function mapAttachment(attachment: DiscordMessageAttachment): CaseDiscordAttachment {
   return {
     id: attachment.id,
@@ -88,7 +84,8 @@ export function mapDiscordMessage(guildId: string, message: DiscordMessage): Cas
   return {
     id: message.id,
     channelId: message.channel_id,
-    authorLabel: formatAuthor(message),
+    authorId: message.author.id,
+    authorLabel: message.author.global_name ?? message.author.username,
     content: message.content,
     timestamp: message.timestamp,
     url: discordMessageUrl(guildId, message.channel_id, message.id),

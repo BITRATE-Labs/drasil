@@ -430,7 +430,7 @@ export function createModerationWorkspaceDataAdapter(
           intake.targetDisplayName ??
           (intake.targetUserId ? `Target ${intake.targetUserId}` : 'Target not confirmed'),
         secondaryLabel: `Reporter ${intake.reporterDisplayName ?? intake.reporterId}`,
-        avatarUrl: null,
+        avatarUrl: intake.targetAvatarUrl ?? null,
       },
       title: 'Report',
       summary: intake.summary,
@@ -694,9 +694,6 @@ function reportItem(report: ReportDetail): ModerationInboxItem {
     ...item,
     subject: {
       ...item.subject,
-      displayLabel: report.targetUserId
-        ? (report.targetDisplayName ?? item.subject.displayLabel)
-        : 'Unknown report target',
       secondaryLabel: `Reporter ${report.reporterDisplayName ?? report.reporterId}`,
     },
   };

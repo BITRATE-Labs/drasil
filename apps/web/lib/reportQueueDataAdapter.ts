@@ -1,3 +1,4 @@
+import { linkedReportTargetColumns, savedReportTarget, type ReportTargetRow } from './reportTarget';
 import type {
   ActionContext,
   CloseSubmittedReportResult,
@@ -38,9 +39,8 @@ export interface ReportQueueDataAdapter {
   ): Promise<OpenSubmittedReportCaseResult>;
 }
 
-interface ReportQueueRow {
+interface ReportQueueRow extends ReportTargetRow {
   id: string;
-  server_id: string;
   reporter_id: string;
   thread_id: string | null;
   status: ReportQueueStatus;
@@ -119,6 +119,7 @@ export function parseReportQueueRow(row: ReportQueueRow, now = new Date()): Repo
     guildId: row.server_id,
     reporterId: row.reporter_id,
     targetUserId: row.confirmed_target_user_id,
+    ...savedReportTarget(row, row.confirmed_target_user_id, row.metadata),
     status: row.status,
     summary: row.summary,
     summarySource: resolveReportSummarySource(row.summary, row.metadata),
@@ -153,14 +154,16 @@ export class PostgresReportQueueDataAdapter implements ReportQueueDataAdapter {
          ri.summary,
          ri.metadata,
          ri.confirmed_target_user_id,
+         ${linkedReportTargetColumns},
          ri.created_at,
          ri.updated_at,
          coalesce(ev.evidence_count, 0)::text as evidence_count,
          de.id as latest_detection_id,
          de.user_id as latest_detection_user_id,
          coalesce(de.metadata, '{}'::jsonb) ? 'observed_action' as latest_detection_handled,
-         de.latest_verification_event_id as latest_case_id
+         linked_case.id as latest_case_id
        from report_intakes ri
+       left join users target on target.discord_id = ri.confirmed_target_user_id
        left join lateral (
          select count(*) as evidence_count
          from report_intake_evidence rie
@@ -170,10 +173,15 @@ export class PostgresReportQueueDataAdapter implements ReportQueueDataAdapter {
          select id, user_id, metadata, latest_verification_event_id
          from detection_events
          where server_id = ri.server_id
+           and user_id = ri.confirmed_target_user_id
            and metadata ->> 'reportIntakeId' = ri.id::text
          order by detected_at desc nulls last
          limit 1
        ) de on true
+       left join verification_events linked_case
+         on linked_case.id = de.latest_verification_event_id
+         and linked_case.server_id = ri.server_id
+         and linked_case.user_id = ri.confirmed_target_user_id
        where ri.server_id = $1 and ri.status = 'submitted'
        order by ri.updated_at asc`,
       [guildId]
