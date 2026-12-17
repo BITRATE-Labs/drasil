@@ -1,4 +1,5 @@
 .page {
+  container: reviews / inline-size;
   max-width: 1040px;
   margin: 0 auto;
 }
@@ -13,7 +14,23 @@
 .reason {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--bl-control-gap);
+}
+.page svg {
+  width: var(--bl-icon-sm);
+  height: var(--bl-icon-sm);
+  flex: none;
+}
+.page .back,
+.pages a,
+.notice a {
+  min-height: var(--dr-dense);
+}
+.pages a,
+.notice a {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: underline;
 }
 .page .back {
   width: fit-content;
@@ -31,16 +48,21 @@
   gap: 14px;
 }
 .heading h1 {
-  font-size: clamp(26px, 3vw, 34px);
+  font-size: clamp(1.625rem, 3vw, 2.125rem);
   line-height: 1.25;
   letter-spacing: -0.028em;
 }
 .heading a {
   justify-content: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 6px;
+  flex: none;
+  width: var(--dr-dense);
+  height: var(--dr-dense);
+  border-radius: var(--bl-control-radius);
   color: var(--dr-muted);
+}
+.heading a svg {
+  width: var(--bl-icon-md);
+  height: var(--bl-icon-md);
 }
 .heading a:hover,
 .rows a:hover {
@@ -48,7 +70,7 @@
 }
 .pages {
   flex-wrap: wrap;
-  gap: 8px 20px;
+  gap: var(--bl-control-gap) 20px;
   margin-bottom: 16px;
   color: var(--dr-muted);
 }
@@ -58,20 +80,23 @@
 .controls {
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px 16px;
+  gap: var(--bl-control-gap) 16px;
   border-bottom: 1px solid var(--dr-line);
 }
 .controls select {
-  width: min(230px, 100%);
-  min-height: 38px;
+  width: min(14.375rem, 100%);
+  min-width: 0;
+  min-height: var(--dr-action);
+  font-size: var(--dr-field-text);
   margin-bottom: 8px;
-  padding-inline: 10px;
-  border: 1px solid var(--dr-boundary);
-  border-radius: 6px;
+  padding-inline: var(--bl-field-padding-x);
+  border: var(--bl-control-border-width) solid var(--dr-boundary);
+  border-radius: var(--bl-control-radius);
   color: var(--dr-text);
   background-color: var(--dr-surface);
 }
 .tabs {
+  max-width: 100%;
   gap: clamp(14px, 3vw, 28px);
   align-self: stretch;
 }
@@ -79,13 +104,14 @@
 .actions button {
   background: none;
   border: 0;
-  min-height: 44px;
-  font-weight: 600;
+  min-height: var(--dr-action);
+  font-weight: var(--bl-control-weight);
   padding: 0;
   color: var(--dr-muted-strong);
 }
 .tabs button {
   align-self: stretch;
+  text-wrap: balance;
   border-bottom: 2px solid transparent;
 }
 .tabs button[aria-pressed='true'] {
@@ -100,23 +126,26 @@
 .actions {
   padding-block: 20px;
   flex-wrap: wrap;
-  gap: 8px 20px;
+  gap: var(--bl-control-gap) 20px;
 }
 .actions p,
 .notice {
   color: var(--dr-muted);
 }
 .actions p {
-  font-size: 13px;
+  font-size: var(--dr-text-caption);
 }
 .actions .primary {
-  min-height: 44px;
-  padding: 8px 16px;
+  min-height: var(--dr-action);
+  max-width: 100%;
+  justify-content: center;
+  padding: var(--bl-control-gap) var(--bl-control-padding-x);
+  line-height: var(--bl-text-sm--line-height);
   background-color: var(--dr-positive-strong);
   color: var(--dr-surface);
-  border-radius: 6px;
+  border-radius: var(--bl-control-radius);
   text-decoration: none;
-  font-weight: 600;
+  font-weight: var(--bl-control-weight);
 }
 .actions .primary:hover {
   background-color: var(--dr-text);
@@ -131,14 +160,16 @@
 .columns,
 .rows .row {
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1.14fr) minmax(90px, 0.6fr) 16px;
+  grid-template-columns:
+    minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1.14fr) minmax(5.625rem, 0.6fr)
+    var(--bl-icon-sm);
   gap: 20px;
   align-items: center;
   padding: 14px 12px;
 }
 .columns {
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--bl-text-xs);
+  font-weight: var(--bl-control-weight);
   color: var(--dr-muted);
 }
 .rows {
@@ -158,28 +189,31 @@
 .subject span,
 .time,
 .row > svg {
-  font-size: 13px;
+  font-size: var(--dr-text-caption);
   color: var(--dr-muted);
-}
-.row svg {
-  flex: none;
 }
 .reason[data-urgent='true'] {
   color: var(--dr-danger);
-  font-weight: 600;
+  font-weight: var(--bl-control-weight);
 }
-@media (max-width: 760px) {
+@container reviews (max-width: 45rem) {
   .columns,
   .row > svg {
     display: none;
   }
   .rows .row {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    display: flex;
+    flex-wrap: wrap;
     gap: 8px 12px;
     padding-inline: 0;
   }
+  /* Keep at most two columns and let a reason use the row when text grows. */
+  .row > span {
+    flex: 1 1 max(45%, 8rem);
+    min-width: 0;
+  }
   .server {
-    font-size: 13px;
+    font-size: var(--dr-text-caption);
   }
   .controls select {
     width: 100%;
@@ -190,6 +224,10 @@
     align-items: start;
   }
   .reason svg {
-    margin-top: 3px;
+    margin-top: 0.2em;
+  }
+  .tabs button:last-child {
+    flex-shrink: 0;
+    max-width: 50%;
   }
 }

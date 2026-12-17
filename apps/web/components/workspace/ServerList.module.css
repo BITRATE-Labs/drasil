@@ -3,6 +3,7 @@
   margin: 0 auto;
 }
 .directory {
+  container: server-directory / inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 260px);
   align-items: center;
@@ -25,9 +26,15 @@
   line-height: 1.2;
 }
 .title a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--dr-dense);
   color: var(--dr-positive-strong);
   font-size: var(--bl-text-sm);
   text-underline-offset: 4px;
+}
+.title a:hover {
+  text-decoration: underline;
 }
 .title .refresh {
   display: inline-grid;
@@ -37,6 +44,10 @@
   margin-inline-start: -12px;
   color: var(--dr-muted-strong);
   border-radius: var(--bl-control-radius);
+}
+.title .refresh svg {
+  width: var(--bl-icon-md);
+  height: var(--bl-icon-md);
 }
 .title .refresh:hover {
   color: var(--dr-text);
@@ -134,6 +145,11 @@
   font-size: var(--bl-text-sm);
   line-height: 1.5;
   font-weight: 500;
+}
+.go svg {
+  flex: none;
+  min-width: 1em;
+  min-height: 1em;
 }
 .tile .go,
 .row .alternate {
@@ -253,6 +269,44 @@
 .reportServer a {
   gap: 10px;
 }
+@container server-directory (width < 41.25rem) {
+  .rows {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container server-directory (width < 17rem) {
+  .title {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px 12px;
+  }
+  .title .refresh {
+    margin-inline-start: 0;
+  }
+  .title a:not(.refresh) {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+  .row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 12px;
+  }
+  .row .setupLink {
+    display: grid;
+    grid-template-columns: subgrid;
+    grid-column: 1 / -1;
+    align-items: start;
+  }
+  .row .setupLink:has(+ .alternate) {
+    padding-bottom: 0;
+  }
+  .row .alternate {
+    grid-column: 2;
+    justify-self: start;
+    padding-inline: 0;
+  }
+}
 @media (max-width: 699px) {
   .directory {
     grid-template-columns: minmax(0, 1fr);
@@ -288,9 +342,6 @@
   .tile h2 {
     font-size: var(--bl-text-base);
     margin: 12px 0 4px;
-  }
-  .rows {
-    grid-template-columns: minmax(0, 1fr);
   }
   .row .setupLink {
     padding-block: 13px;
