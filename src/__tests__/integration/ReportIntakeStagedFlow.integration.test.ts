@@ -29,7 +29,7 @@ import type { IConfigService } from '../../config/ConfigService';
 import type { IThreadManager } from '../../services/ThreadManager';
 import type { IModerationQueueService } from '../../services/ModerationQueueService';
 import { getPrismaClient } from '../testDb';
-import { reportThreadCloseHandler } from '../fakes/reportIntakeMessages';
+import { reportResolutionHandlers } from '../fakes/reportIntakeMessages';
 
 const describeIntegration = process.env.JEST_INTEGRATION === '1' ? describe : describe.skip;
 const guildId = 'synthetic-journey';
@@ -306,16 +306,7 @@ describeIntegration('staged report journey through persisted boundaries', () => 
               promptMessageId: command.promptMessageId,
               currentMember: reportDirectoryMember(target),
             }),
-          reject: async () => {
-            throw new Error('not used');
-          },
-          close: reportThreadCloseHandler(service),
-          markSubmitted: async (_ctx, state) =>
-            service.markSubmitted({
-              intakeId: state.id,
-              targetUserId: state.confirmedTargetUserId!,
-              submittedById: reporterId,
-            }),
+          ...reportResolutionHandlers(service, reporterId),
         },
         threads: {
           create: async () => null,

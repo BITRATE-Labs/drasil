@@ -171,7 +171,7 @@ export function recoveryCases(context: McpContainmentContext): void {
     async (result) => {
       const { principal, caseId, pool, store, access } = getContext();
 
-      const previewReference = await completeQuarantinePreview('private');
+      const { executionId: previewReference } = await completeQuarantinePreview('private');
       const saved = await intents().prepareIntent(
         principal,
         invoke('quarantine_compromised_account', {

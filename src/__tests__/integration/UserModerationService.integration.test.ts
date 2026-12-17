@@ -15,11 +15,7 @@ import { INotificationManager } from '../../services/NotificationManager';
 import { IRoleManager } from '../../services/RoleManager';
 import { IThreadManager } from '../../services/ThreadManager';
 import { expectCaseResolution } from '../fakes/moderationAssertions';
-import {
-  captchaDeliveryMocks,
-  caseNotificationMocks,
-  threadMaintenanceMocks,
-} from '../fakes/moderationMocks';
+import { caseNotificationMocks, userModerationThreadMocks } from '../fakes/moderationMocks';
 
 const buildMember = (guildId: string, userId: string): GuildMember =>
   ({
@@ -76,17 +72,7 @@ describeIntegration('UserModerationService (integration)', () => {
       ...caseNotificationMocks(),
       upsertObservedDetectionNotification: jest.fn().mockResolvedValue({} as any),
     };
-    threadManager = {
-      ...threadMaintenanceMocks(),
-      ...captchaDeliveryMocks(),
-      createVerificationThread: jest.fn().mockResolvedValue({} as any),
-      createReportReviewThread: jest.fn().mockResolvedValue({} as any),
-      createPrivateEvidenceThread: jest.fn().mockResolvedValue({} as any),
-      createObservedEvidenceThread: jest.fn().mockResolvedValue({} as any),
-      createReportIntakeThread: jest.fn().mockResolvedValue({} as any),
-      resolveVerificationThread: jest.fn().mockResolvedValue(true),
-      reopenVerificationThread: jest.fn().mockResolvedValue(true),
-    };
+    threadManager = userModerationThreadMocks();
   });
 
   async function pendingModerationCase(guildId: string, userId: string) {

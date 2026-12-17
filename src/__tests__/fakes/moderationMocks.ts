@@ -55,6 +55,20 @@ export function threadMaintenanceMocks() {
   };
 }
 
+export function userModerationThreadMocks(): jest.Mocked<IThreadManager> {
+  return {
+    ...threadMaintenanceMocks(),
+    ...captchaDeliveryMocks(),
+    createVerificationThread: jest.fn().mockResolvedValue({}),
+    createReportReviewThread: jest.fn().mockResolvedValue({}),
+    createPrivateEvidenceThread: jest.fn().mockResolvedValue({}),
+    createObservedEvidenceThread: jest.fn().mockResolvedValue({}),
+    createReportIntakeThread: jest.fn().mockResolvedValue({}),
+    resolveVerificationThread: jest.fn().mockResolvedValue(true),
+    reopenVerificationThread: jest.fn().mockResolvedValue(true),
+  };
+}
+
 export function moderationActionMocks() {
   return {
     verifyUser: jest.fn().mockResolvedValue(true),

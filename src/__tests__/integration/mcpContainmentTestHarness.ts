@@ -5,6 +5,7 @@ import {
   createIntentService,
   createDelegatedAccess,
   type DelegatedPrincipal,
+  type ExecutionRecord,
   type IntentInvocation,
   type IntentRecord,
   decodeQueuedAction,
@@ -146,7 +147,10 @@ export function setupMcpContainment(driver: 'pg' | 'prisma') {
     return { execution, jobId, generation };
   }
 
-  async function completeQuarantinePreview(fingerprint: string): Promise<string> {
+  async function completeQuarantinePreview(
+    fingerprint: string,
+    plannedRoles: { role_id: string }[] = []
+  ): Promise<Pick<ExecutionRecord, 'executionId' | 'queueRequestId'>> {
     const preview = await intents().prepareIntent(
       principal,
       invoke('preview_account_quarantine', { caseId, targetUserId: 'target' })
@@ -164,13 +168,13 @@ export function setupMcpContainment(driver: 'pg' | 'prisma') {
           verification_event_id: caseId,
           target_user_id: 'target',
           containment_fingerprint: fingerprint,
-          planned_roles: [],
+          planned_roles: plannedRoles,
           retained_roles: [],
           can_contain: true,
         }),
       ]
     );
-    return execution.executionId;
+    return { executionId: execution.executionId, queueRequestId: execution.queueRequestId };
   }
 
   function containmentActions() {

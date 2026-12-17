@@ -21,7 +21,7 @@ import type { IReportCandidateService } from '../../services/ReportCandidateServ
 import type { IModerationQueueService } from '../../services/ModerationQueueService';
 import type { IThreadManager } from '../../services/ThreadManager';
 import { getPrismaClient } from '../testDb';
-import { reportThreadCloseHandler } from '../fakes/reportIntakeMessages';
+import { reportResolutionHandlers } from '../fakes/reportIntakeMessages';
 
 const describeIntegration = process.env.JEST_INTEGRATION === '1' ? describe : describe.skip;
 const context = userActionContext({
@@ -151,16 +151,7 @@ describeIntegration('staged report staff resolution', () => {
             expectedEvidenceRevision: command.expectedEvidenceRevision,
             promptMessageId: command.promptMessageId,
           }),
-        reject: async () => {
-          throw new Error('not used');
-        },
-        close: reportThreadCloseHandler(service),
-        markSubmitted: async (_ctx, state) =>
-          service.markSubmitted({
-            intakeId: state.id,
-            targetUserId: state.confirmedTargetUserId!,
-            submittedById: 'staff',
-          }),
+        ...reportResolutionHandlers(service, 'staff'),
       },
       threads: {
         prepareClose: async () => ({

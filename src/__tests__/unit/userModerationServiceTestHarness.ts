@@ -32,8 +32,7 @@ import type { ICaptchaChallengeRepository } from '../../repositories/CaptchaChal
 import { initialSuspiciousDetection } from '../fakes/detectionEvents';
 import {
   caseNotificationMocks,
-  captchaDeliveryMocks,
-  threadMaintenanceMocks,
+  userModerationThreadMocks,
   memberIdentity,
 } from '../fakes/moderationMocks';
 
@@ -288,17 +287,7 @@ export function setupUserModeration() {
       upsertObservedDetectionNotification: jest.fn().mockResolvedValue({} as any),
       updateCaptchaChallengePresentation: jest.fn().mockResolvedValue(true),
     };
-    threadManager = {
-      ...threadMaintenanceMocks(),
-      ...captchaDeliveryMocks(),
-      createVerificationThread: jest.fn().mockResolvedValue({} as any),
-      createReportReviewThread: jest.fn().mockResolvedValue({} as any),
-      createPrivateEvidenceThread: jest.fn().mockResolvedValue({} as any),
-      createObservedEvidenceThread: jest.fn().mockResolvedValue({} as any),
-      createReportIntakeThread: jest.fn().mockResolvedValue({} as any),
-      resolveVerificationThread: jest.fn().mockResolvedValue(true),
-      reopenVerificationThread: jest.fn().mockResolvedValue(true),
-    };
+    threadManager = userModerationThreadMocks();
   });
 
   function abandonedQuarantine() {
