@@ -486,10 +486,33 @@ describe('automatic response presentation', () => {
       metadata: { automatic_moderation_response: { ...response, outcome } },
     })!;
     expect(item.title).toBe('Automatic response needs review');
+    expect(item.sourceMetadata?.responseIssue).toBe(
+      outcome === 'unknown' ? 'kick_unknown' : outcome === 'failed' ? 'kick' : 'delivery'
+    );
     expect(item.summary).toContain(summary);
     expect(item.links).toEqual([]);
     expect(item.allowedActions).not.toContain('kick_user');
     expect(item.allowedActions).toEqual(['acknowledge', 'dismiss_no_action', 'view_history']);
+  });
+  it.each([
+    ['thread', 'thread_creation_failed', 'contact'],
+    ['notification', 'notification_delivery_failed', 'delivery'],
+    ['persistence', 'persistence_failed', 'record'],
+  ])('uses case priority for kick and %s steps without a final outcome', (step, code, issue) => {
+    const item = parseModerationQueueRow({
+      ...baseQueueRow,
+      detection_metadata: {
+        automatic_moderation_response: {
+          ...response,
+          outcome: 'pending',
+          failures: [
+            { step: 'kick', code: 'kick_rejected' },
+            { step, code },
+          ],
+        },
+      },
+    })!;
+    expect(item.sourceMetadata?.responseIssue).toBe(issue);
   });
   it('keeps acknowledged outcome truthful', () => {
     const item = parseModerationQueueRow({
@@ -498,6 +521,7 @@ describe('automatic response presentation', () => {
     })!;
     expect(item.summary).toContain('Member kicked. Notification delivery failed.');
     expect(item.statusLabel).toBe('Acknowledged, response incomplete');
+    expect(item.sourceMetadata?.responseIssue).toBe('acknowledged');
     expect(item.allowedActions).not.toContain('acknowledge');
   });
   it('does not offer acknowledgement for invalid response metadata', () => {

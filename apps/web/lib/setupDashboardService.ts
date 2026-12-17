@@ -715,8 +715,11 @@ export class SetupDashboardService {
     private readonly clock: Clock = () => new Date()
   ) {}
 
-  public async listManageableGuilds(accessToken: string): Promise<ManageableGuild[]> {
-    const guilds = (await fetchDiscordGuilds(accessToken)).filter((guild) => {
+  public async listManageableGuilds(
+    accessToken: string,
+    signal?: AbortSignal
+  ): Promise<ManageableGuild[]> {
+    const guilds = (await fetchDiscordGuilds(accessToken, signal)).filter((guild) => {
       return canManageGuild(guild.permissions, guild.owner);
     });
     const guildIds = guilds.map((guild) => guild.id);

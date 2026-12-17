@@ -52,6 +52,10 @@ const timeFormat = new Intl.DateTimeFormat('en-US', {
   timeZone: 'UTC',
 });
 
+export function useTimestampNow(): number | null {
+  return useContext(ClockContext);
+}
+
 export function TimestampClock({ children }: { readonly children: ReactNode }) {
   // Render the absolute time on the server and first client render to keep hydration stable.
   const [now, setNow] = useState<number | null>(null);
@@ -75,7 +79,7 @@ export function Timestamp({
   readonly prefix?: string;
   readonly compact?: boolean;
 }) {
-  const now = useContext(ClockContext);
+  const now = useTimestampNow();
   if (value === null) return <span>{prefix ? `${prefix} ` : null}Unknown date</span>;
   if (compact && now !== null) {
     const absolute = dateTimeFormat.format(new Date(value));

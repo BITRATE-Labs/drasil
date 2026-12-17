@@ -159,13 +159,16 @@ export async function fetchDiscordUser(accessToken: string): Promise<DiscordUser
   );
 }
 
-export async function fetchDiscordGuilds(accessToken: string): Promise<DiscordGuildSummary[]> {
+export async function fetchDiscordGuilds(
+  accessToken: string,
+  signal?: AbortSignal
+): Promise<DiscordGuildSummary[]> {
   // Discord caps non-bot users at 200 guilds, so a full page is already complete.
   const url = new URL(`${discordApiBaseUrl()}/users/@me/guilds`);
   url.searchParams.set('limit', String(DISCORD_GUILD_PAGE_LIMIT));
   return fetchDiscordRead(
     url,
-    { headers: { authorization: `Bearer ${accessToken}` }, cache: 'no-store' },
+    { headers: { authorization: `Bearer ${accessToken}` }, cache: 'no-store', signal },
     async (response) => {
       const guilds = await readDiscordJson<DiscordGuildSummary[]>(response);
       if (

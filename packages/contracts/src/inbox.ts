@@ -56,6 +56,17 @@ export const moderationInboxItemSchema = z.object({
   sourceMetadata: z
     .object({
       identityReview: z.boolean().optional(),
+      responseIssue: z
+        .enum([
+          'delivery',
+          'protection',
+          'kick',
+          'kick_unknown',
+          'record',
+          'contact',
+          'acknowledged',
+        ])
+        .optional(),
       attentionCleanupPending: z.boolean().optional(),
       subtype: z.enum(['support_reply', 'recovery_reply', 'quarantine_breach']).nullable(),
       caseId: z.string().nullable(),

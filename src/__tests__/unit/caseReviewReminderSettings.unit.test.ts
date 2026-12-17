@@ -10,6 +10,12 @@ describe('caseReviewReminderSettings (unit)', () => {
     });
   });
 
+  it('requires typed Discord settings and ignores unknown keys at runtime', () => {
+    // @ts-expect-error Misspelled reminder keys must fail type checking for Discord callers.
+    const settings = getCaseReviewReminderSettings({ case_review_reminder_stale_hour: 4 });
+    expect(settings.staleHours).toBe(24);
+  });
+
   it('coerces configured hours and days into safe bounds', () => {
     expect(
       getCaseReviewReminderSettings({
