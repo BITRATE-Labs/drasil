@@ -113,19 +113,10 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
-      - name: Use Ubuntu archive mirror
-        if: matrix.lane != 'native-database'
-        run: |
-          # Regional mirror downloads can stall before Chromium installation.
-          if [ -f /etc/apt/apt-mirrors.txt ]; then
-            sudo sed -i -E \
-              's#https?://(azure|[[:alnum:]-]+\.ec2)\.archive\.ubuntu\.com/ubuntu([/[:space:]]|$)#https://archive.ubuntu.com/ubuntu\2#g' \
-              /etc/apt/apt-mirrors.txt
-          fi
       - name: Install Playwright browsers
         if: matrix.lane != 'native-database'
         timeout-minutes: 10
-        run: npm exec --workspace apps/web -- playwright install --with-deps --only-shell chromium
+        run: bash scripts/install-ci-chromium.sh "${{ matrix.lane }}"
       - name: Restore Jest transforms
         if: matrix.lane == 'native-database'
         uses: actions/cache@v5
@@ -195,17 +186,9 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
-      - name: Use Ubuntu archive mirror
-        run: |
-          # Regional mirror downloads can stall before Chromium installation.
-          if [ -f /etc/apt/apt-mirrors.txt ]; then
-            sudo sed -i -E \
-              's#https?://(azure|[[:alnum:]-]+\.ec2)\.archive\.ubuntu\.com/ubuntu([/[:space:]]|$)#https://archive.ubuntu.com/ubuntu\2#g' \
-              /etc/apt/apt-mirrors.txt
-          fi
       - name: Install Playwright browsers
         timeout-minutes: 10
-        run: npm exec --workspace apps/web -- playwright install --with-deps --only-shell chromium
+        run: bash scripts/install-ci-chromium.sh smoke
       - name: Build application once
         run: npm run application:build
       - name: Persisted web coverage
@@ -246,17 +229,9 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
-      - name: Use Ubuntu archive mirror
-        run: |
-          # Regional mirror downloads can stall before Chromium installation.
-          if [ -f /etc/apt/apt-mirrors.txt ]; then
-            sudo sed -i -E \
-              's#https?://(azure|[[:alnum:]-]+\.ec2)\.archive\.ubuntu\.com/ubuntu([/[:space:]]|$)#https://archive.ubuntu.com/ubuntu\2#g' \
-              /etc/apt/apt-mirrors.txt
-          fi
       - name: Install Playwright browsers
         timeout-minutes: 10
-        run: npm exec --workspace apps/web -- playwright install --with-deps --only-shell chromium
+        run: bash scripts/install-ci-chromium.sh visual
       - name: Build application once
         run: npm run application:build
       - name: Full visual checks
