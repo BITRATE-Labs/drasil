@@ -8,7 +8,7 @@
 .memberId {
   flex-wrap: wrap;
   color: var(--dr-muted);
-  font-size: 13px;
+  font-size: var(--dr-text-caption);
   line-height: 1.25;
   row-gap: 0;
 }
@@ -16,7 +16,7 @@
   color: var(--dr-text);
   user-select: all;
   font-family: inherit;
-  font-size: 14px;
+  font-size: var(--bl-text-sm);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
   padding: 0;

@@ -1,4 +1,5 @@
 .settings {
+  container: settings / inline-size;
   margin: -10px auto 0;
   width: 100%;
   max-width: 1040px;
@@ -29,24 +30,24 @@
   align-items: baseline;
   min-width: 0;
   flex: 1 1 200px;
-  font-size: clamp(24px, 2.3vw, 30px);
+  font-size: clamp(var(--bl-text-2xl), 2.3vw, var(--bl-text-3xl));
   letter-spacing: -0.035em;
   line-height: 1.2;
 }
 .heading h1 span {
-  font-size: 16px;
+  font-size: var(--bl-text-base);
   color: var(--dr-muted);
   letter-spacing: normal;
   font-weight: 500;
 }
 .heading button {
-  min-height: 40px;
+  min-height: var(--dr-regular);
 }
 .settings :is(h1, h2, h3, p) {
   margin: 0;
 }
 .settings h2 {
-  font-size: 18px;
+  font-size: var(--bl-text-lg);
 }
 .settings a:not(:global(.button)),
 .diagnostics summary {
@@ -62,7 +63,7 @@
 .checkHeader time,
 .shortcuts,
 .diagnostics summary {
-  font-size: 14px;
+  font-size: var(--bl-text-sm);
 }
 .checkHeader time,
 .results p,
@@ -81,7 +82,7 @@
   list-style: none;
   margin: 0;
   padding: 0;
-  font-size: 14px;
+  font-size: var(--bl-text-sm);
 }
 .results > li {
   padding: 12px 0;
@@ -98,7 +99,7 @@
 .privacy h4 {
   margin: 0;
   font-weight: 600;
-  font-size: 14px;
+  font-size: var(--bl-text-sm);
 }
 .privacy ul {
   display: flex;
@@ -117,7 +118,7 @@
   width: fit-content;
 }
 .results h3 {
-  font-size: 15px;
+  font-size: var(--dr-text-body);
   font-weight: 650;
 }
 .results p {
@@ -132,6 +133,11 @@
 }
 .results strong[data-status='error'] {
   color: var(--dr-danger);
+}
+.topic > summary svg,
+.results svg {
+  width: var(--bl-icon-md);
+  height: var(--bl-icon-md);
 }
 .results svg {
   align-self: start;
@@ -150,7 +156,7 @@
   display: grid;
   grid-template-columns: minmax(216px, 31%) minmax(0, 1fr) auto;
   gap: 4px 16px;
-  font-size: 17px;
+  font-size: var(--dr-text-heading);
   font-weight: 650;
   align-items: center;
   padding-block: 20px;
@@ -160,7 +166,7 @@
   display: none;
 }
 .topic > summary span:nth-child(2) {
-  font-size: 14px;
+  font-size: var(--bl-text-sm);
   font-weight: 400;
 }
 .topic > summary svg {
@@ -184,7 +190,7 @@
   margin-top: 8px;
 }
 .fields :global(.form-grid) {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 248px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15.5rem), 1fr));
   align-items: start;
   gap: 20px;
 }
@@ -194,13 +200,13 @@
 .fields :global(.field) :is(textarea, input, select) {
   min-width: 0;
   max-width: 100%;
-  font-size: 15px;
+  font-size: var(--dr-text-body);
 }
 .fields :is(summary, button, select, input, textarea, a) {
   scroll-margin-top: 112px;
 }
 .fields :global(.muted) {
-  font-size: 14px;
+  font-size: var(--bl-text-sm);
   max-width: 84ch;
 }
 @media (max-width: 850px) {
@@ -222,21 +228,26 @@
     gap: 10px;
   }
   .heading h1 {
-    flex: 1 1 100px;
+    flex: 1 1 7rem;
   }
   .heading h1 span {
-    font-size: 13px;
+    font-size: var(--dr-text-caption);
   }
   .results > li {
     grid-template-columns: 1fr;
     gap: 2px;
   }
   .results > li:has(svg) {
-    grid-template-columns: 18px minmax(0, 1fr);
+    grid-template-columns: var(--bl-icon-md) minmax(0, 1fr);
     gap: 8px;
   }
   .fields :global(.field) :is(textarea, input, select) {
-    font-size: 16px;
+    font-size: var(--bl-text-base);
+  }
+}
+@container settings (width < 16rem) {
+  .heading {
+    position: static;
   }
 }
 @media (max-height: 540px) {

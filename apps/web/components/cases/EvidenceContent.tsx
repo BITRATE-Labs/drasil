@@ -79,10 +79,10 @@ export function EvidenceContent({
               <WorkspaceIcon name={screenshot ? 'image' : 'open'} size={16} />
               {screenshot ? 'Open screenshot' : 'Open attachment'}
               {file && (
-                <>
-                  {' '}
-                  · <bdi>{file}</bdi>
-                </>
+                <span className={styles.filename}>
+                  <span> · </span>
+                  <bdi>{file}</bdi>
+                </span>
               )}
               <WorkspaceIcon name="jump" size={14} />
               <span className={styles.srOnly}> in a new tab</span>

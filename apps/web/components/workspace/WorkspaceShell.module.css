@@ -1,6 +1,6 @@
 .workspace {
   display: grid;
-  grid-template-columns: clamp(190px, 16vw, 232px) minmax(0, 1fr);
+  grid-template-columns: max(9rem, clamp(190px, 16vw, 232px)) minmax(0, 1fr);
   min-height: 100dvh;
 }
 /* Focus can land in the menu before it is positioned. Keep its origin in view on long cases. */
@@ -38,8 +38,8 @@
   display: inline-flex;
   justify-content: center;
   align-items: center;
-  min-width: 34px;
-  height: 36px;
+  min-width: var(--dr-compact);
+  height: var(--dr-compact);
   padding: 0;
   border: 0;
   background: transparent;
@@ -47,9 +47,7 @@
   color: var(--dr-muted);
 }
 .brandRow :global(.theme-toggle) {
-  width: 32px;
-  height: 32px;
-  min-width: 32px;
+  width: var(--dr-compact);
   flex-shrink: 0;
 }
 .brandRow button:hover,
@@ -63,12 +61,13 @@
 }
 .workspaceLinks a {
   display: flex;
+  overflow-wrap: anywhere;
   align-items: center;
-  min-height: 44px;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: 5px;
-  font-size: 14px;
+  min-height: var(--dr-action);
+  gap: var(--bl-field-padding-x);
+  padding: 10px var(--bl-field-padding-x);
+  border-radius: var(--bl-control-radius);
+  font-size: var(--bl-text-sm);
   font-weight: 500;
   color: var(--dr-muted);
   text-decoration: none;
@@ -79,7 +78,7 @@
 }
 .workspaceLinks a[aria-current] {
   color: var(--dr-positive);
-  font-weight: 600;
+  font-weight: var(--bl-control-weight);
   background: color-mix(in srgb, var(--dr-positive) 12%, var(--dr-canvas));
 }
 .workspaceLinks hr {
@@ -95,15 +94,15 @@
 .mobileMenu > button {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  min-height: 44px;
+  gap: var(--bl-control-gap);
+  min-height: var(--dr-action);
   max-width: 150px;
-  padding: 8px;
+  padding: var(--bl-control-gap);
   background: transparent;
-  border: 1px solid var(--dr-line);
-  border-radius: 5px;
+  border: var(--bl-control-border-width) solid var(--dr-line);
+  border-radius: var(--bl-control-radius);
   color: var(--dr-text);
-  font-size: 12px;
+  font-size: var(--bl-text-xs);
 }
 .mobileMenu > button svg {
   flex-shrink: 0;
@@ -119,7 +118,7 @@
   padding: 8px;
   background: var(--dr-surface);
   border: 1px solid var(--dr-boundary);
-  border-radius: 6px;
+  border-radius: var(--bl-panel-radius);
 }
 
 .mobileMenuPanel hr {
@@ -136,7 +135,7 @@
   margin-top: auto;
   border-top: 1px solid var(--dr-line);
   padding: 12px 6px 0;
-  font-size: 13px;
+  font-size: var(--dr-text-caption);
   color: var(--dr-muted);
   overflow-wrap: anywhere;
 }
@@ -175,7 +174,7 @@
 }
 .account :global(.account-name) {
   color: var(--dr-muted);
-  font-size: 12px;
+  font-size: var(--bl-text-xs);
   font-weight: 500;
   white-space: normal;
   overflow-wrap: anywhere;
@@ -218,12 +217,13 @@
 }
 @media (max-width: 1099px) and (min-width: 700px) {
   .workspace {
-    grid-template-columns: 176px minmax(0, 1fr);
+    grid-template-columns: max(176px, 9rem) minmax(0, 1fr);
   }
   .sidebar {
     padding: 16px 10px;
   }
-  .account {
+  .account,
+  .account :global(.account-copy) {
     padding-inline: 0;
   }
   .brandRow {
@@ -244,7 +244,8 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    flex-direction: row;
+    flex-flow: row wrap;
+    container: workspace-header / inline-size;
     gap: 8px;
     height: auto;
     overflow: visible;
@@ -261,6 +262,9 @@
     height: 34px;
   }
   .brandRow a {
+    justify-content: center;
+    min-width: var(--dr-target);
+    min-height: var(--dr-target);
     font-size: 17px;
   }
   .brandRow a span {
@@ -274,7 +278,8 @@
     flex: none;
   }
   .mobileMenu > button {
-    width: 42px;
+    width: var(--bl-target-touch);
+    min-height: var(--bl-target-touch);
     justify-content: center;
   }
   .account {
@@ -283,5 +288,18 @@
   }
   .account :global(.account-control) {
     padding: 6px 10px;
+  }
+}
+
+/* Reserve a full second row for the server name at enlarged text sizes. */
+@container workspace-header (width < 18rem) {
+  .brandRow {
+    flex-basis: 100%;
+  }
+  .brandRow a span {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
   }
 }

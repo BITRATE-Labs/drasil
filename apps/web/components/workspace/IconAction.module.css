@@ -2,10 +2,10 @@
   display: inline-flex;
   justify-content: center;
   align-items: center;
-  width: 32px;
-  height: 32px;
+  width: var(--dr-compact);
+  height: var(--dr-compact);
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--bl-control-radius);
   padding: 0;
   background: transparent;
   color: inherit;
@@ -17,21 +17,19 @@
   background: var(--dr-raised, var(--panel-muted));
   color: var(--dr-positive, var(--accent));
 }
-@media (pointer: coarse) {
-  .icon {
-    min-width: 44px;
-    min-height: 44px;
-  }
+.icon > svg {
+  width: var(--bl-icon-sm);
+  height: var(--bl-icon-sm);
 }
 .hint {
   background: var(--text);
   color: var(--panel);
   max-width: 18rem;
-  border-radius: 6px;
+  border-radius: var(--bl-control-radius);
   padding: 5px 10px;
-  font-size: 13px;
+  font-size: var(--bl-text-sm);
   line-height: 1.45;
-  box-shadow: 0 2px 10px #0002;
+  box-shadow: var(--bl-shadow-md);
 }
 .hint > span,
 .hint > div {

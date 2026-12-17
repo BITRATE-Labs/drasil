@@ -55,6 +55,7 @@ export function InboxFilters({
           value={controls.searchQuery}
           onChange={(event) => onChange({ ...controls, searchQuery: event.target.value })}
         />
+        <span aria-hidden="true">Search</span>
       </label>
       <button
         type="button"

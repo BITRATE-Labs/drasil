@@ -17,23 +17,10 @@
   font-display: swap;
 }
 .root {
-  --dr-canvas: light-dark(#f5f5f7, #141416);
-  --dr-surface: light-dark(#fff, #1a1a1d);
-  --dr-raised: light-dark(#ededf1, #222225);
-  --dr-selected: light-dark(#e3e3e8, #2b2b2f);
-  --dr-text: light-dark(#202024, #f1f1f3);
-  --dr-muted: light-dark(#606068, #b2b2bc);
-  --dr-line: light-dark(#bdbdc7, #3c3c43);
-  --dr-boundary: light-dark(#93939e, #676771);
-  --dr-positive: light-dark(#286446, #a5d2b4);
-  --dr-positive-strong: light-dark(#26503c, var(--dr-positive));
-  --dr-muted-strong: light-dark(#4d4d54, var(--dr-muted));
-  --dr-warning: light-dark(#78500c, #ebc889);
-  --dr-danger: light-dark(#a12632, #f2a0a0);
   background: var(--dr-canvas);
   color: var(--dr-text);
   font:
-    400 14px/1.6 'Drasil Manrope',
+    400 var(--bl-text-sm)/1.6 'Drasil Manrope',
     system-ui,
     sans-serif;
   min-height: 100vh;
@@ -54,12 +41,12 @@
 .root :where(h1, h2, h3, p, ul, ol, dl, dd, blockquote) {
   margin: 0;
 }
-.root :where(button, input, select, textarea) {
+:where(.root) :where(button, input, select, textarea) {
   font: inherit;
 }
 .root :where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
-  outline: 2px solid var(--dr-positive);
-  outline-offset: 4px;
+  outline: var(--bl-focus-width) solid var(--dr-focus);
+  outline-offset: var(--bl-focus-offset);
 }
 .root :where(a) {
   color: var(--dr-positive);
@@ -86,27 +73,31 @@
 }
 .button > svg {
   flex: none;
+  width: var(--bl-icon-sm);
+  height: var(--bl-icon-sm);
 }
 .button {
-  gap: 7px;
+  gap: var(--bl-control-gap);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 44px;
-  padding: 9px 15px;
-  border: 1px solid var(--dr-boundary);
-  border-radius: 5px;
+  min-height: var(--dr-action);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding: var(--bl-control-gap) var(--bl-control-padding-x);
+  border: var(--bl-control-border-width) solid var(--dr-boundary);
+  border-radius: var(--bl-control-radius);
   background: transparent;
   color: var(--dr-text);
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 20px;
+  font-size: var(--bl-text-sm);
+  font-weight: var(--bl-control-weight);
+  line-height: var(--bl-text-sm--line-height);
 }
 .button:hover:not(:disabled) {
   background: var(--dr-raised);
 }
 .button:disabled {
-  opacity: 0.55;
+  opacity: var(--bl-control-disabled-opacity);
 }
 .button[data-tone='positive'] {
   color: var(--dr-positive);

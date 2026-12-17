@@ -4,13 +4,14 @@
   min-height: 28px;
   flex-wrap: wrap;
   align-items: baseline;
-  font-size: 13px;
+  font-size: var(--dr-text-caption);
   color: var(--dr-muted);
 }
 .facts > span {
   min-width: 0;
 }
 .facts summary {
+  min-height: var(--dr-target);
   cursor: pointer;
   padding: 5px 0;
   width: fit-content;
@@ -26,7 +27,7 @@
 }
 .facts details p {
   margin-block: 5px;
-  font-size: 12px;
+  font-size: var(--bl-text-xs);
 }
 .status,
 .body > section > h2,
@@ -34,6 +35,12 @@
   display: flex;
   align-items: center;
   gap: 7px;
+}
+.status svg,
+.body > section > a svg {
+  flex: none;
+  width: var(--bl-icon-sm);
+  height: var(--bl-icon-sm);
 }
 .status svg {
   color: var(--dr-muted);
@@ -98,14 +105,19 @@
   max-width: 76ch;
 }
 .body > section > h2 {
-  font-size: 17px;
+  font-size: var(--dr-text-heading);
   font-weight: 600;
   margin-bottom: 8px;
 }
+.body > section > h2 svg {
+  flex: none;
+  width: var(--bl-icon-md);
+  height: var(--bl-icon-md);
+}
 .body > section > a {
   width: fit-content;
-  min-height: 40px;
-  font-size: 13px;
+  min-height: var(--dr-regular);
+  font-size: var(--dr-text-caption);
 }
 .body > section > p,
 .body > section > ul {
@@ -124,13 +136,13 @@
 .body dt,
 .reply > p {
   color: var(--dr-muted);
-  font-size: 13px;
+  font-size: var(--dr-text-caption);
 }
 .reason,
 .match,
 .reviewStatus,
 .reviewDetails {
-  font-size: 13px;
+  font-size: var(--dr-text-caption);
   color: var(--dr-muted);
 }
 .reason {
@@ -140,7 +152,7 @@
   margin: 20px 0 12px;
 }
 .candidates h3 {
-  font-size: 14px;
+  font-size: var(--bl-text-sm);
   font-weight: 600;
 }
 .candidates ul {
@@ -160,7 +172,7 @@
   flex-wrap: wrap;
 }
 .names > bdi {
-  font-size: 13px;
+  font-size: var(--dr-text-caption);
   color: var(--dr-muted);
 }
 .match {
@@ -171,6 +183,7 @@
 }
 .match summary,
 .reviewDetails summary {
+  min-height: var(--dr-target);
   cursor: pointer;
   color: var(--dr-positive);
   padding-block: 5px;
@@ -193,19 +206,19 @@
     margin-inline: 22px;
   }
   .actionBar > section {
-    gap: 8px;
+    gap: var(--bl-control-gap);
   }
   .actionBar > section > a {
     flex: 1 1 auto;
   }
   .actionBar > section > div:has(> button) {
-    flex: 1 1 40%;
+    flex: 1 1 max(40%, 8rem);
     min-width: 0;
   }
   .actionBar > section > div > button {
     width: 100%;
-    padding-inline: 6px;
-    gap: 5px;
+    padding-inline: var(--bl-spacing);
+    gap: var(--bl-spacing);
   }
   .body dl {
     grid-template-columns: minmax(0, 1fr);

@@ -23,16 +23,16 @@
 .operations h1 {
   line-height: 1.2;
   letter-spacing: -0.035em;
-  font-size: clamp(24px, 2.3vw, 30px);
+  font-size: clamp(var(--bl-text-2xl), 2.3vw, var(--bl-text-3xl));
 }
 .operations h2 {
-  font-size: 18px;
+  font-size: var(--bl-text-lg);
   scroll-margin-top: 12px;
 }
 .operations header p,
 .summary p,
 .operations :global(.muted) {
-  font-size: 14px;
+  font-size: var(--bl-text-sm);
   color: var(--dr-muted);
 }
 .operations header strong {
@@ -40,15 +40,18 @@
 }
 .operations nav {
   padding: 20px 0;
-  font-size: 14px;
+  font-size: var(--bl-text-sm);
 }
 .operations nav a,
 .operations summary:not(:global(.button)) {
+  min-height: var(--dr-target);
   color: var(--dr-positive);
   text-underline-offset: 4px;
   cursor: pointer;
 }
 .operations nav a {
+  display: inline-flex;
+  align-items: center;
   padding-block: 4px;
 }
 .operations :global(.panel) {
@@ -59,7 +62,7 @@
 }
 .operations :global(.integrity-finding-row) details,
 .operations :global(.request-row) details {
-  font-size: 13px;
+  font-size: var(--dr-text-caption);
   margin-top: 6px;
 }
 .operations :global(.integrity-finding-row),
@@ -79,11 +82,11 @@
   background: none;
 }
 .findings {
-  font-size: 15px;
+  font-size: var(--dr-text-body);
 }
 .counts,
 .guides {
-  font-size: 15px;
+  font-size: var(--dr-text-body);
 }
 .guides {
   padding: 16px 0;

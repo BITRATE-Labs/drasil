@@ -25,10 +25,13 @@
   gap: 12px;
 }
 .links h2 {
-  font-size: 18px;
+  font-size: var(--bl-text-lg);
   font-weight: 600;
 }
 @media (max-width: 699px) {
+  .introduction :global(.button) {
+    flex: 1 1 auto;
+  }
   .links {
     grid-template-columns: 1fr;
   }

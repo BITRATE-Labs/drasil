@@ -24,8 +24,11 @@
 .options select {
   color: inherit;
   background: var(--dr-surface, var(--panel));
-  border: 1px solid var(--dr-line, var(--line));
-  padding: 0.6rem;
+  border: var(--bl-control-border-width) solid var(--dr-boundary);
+  padding: var(--bl-control-gap) var(--bl-field-padding-x);
+  min-height: var(--dr-action);
+  font-size: var(--dr-field-text);
+  border-radius: var(--bl-control-radius);
   max-width: 100%;
 }
 .coverage,
@@ -53,5 +56,5 @@
 .explanation {
   max-width: 64ch;
   color: var(--dr-muted);
-  font-size: 14px;
+  font-size: var(--bl-text-sm);
 }

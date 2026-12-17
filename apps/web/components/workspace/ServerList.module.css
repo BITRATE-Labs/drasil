@@ -21,22 +21,22 @@
   letter-spacing: -0.028em;
 }
 .title h1 {
-  font-size: clamp(26px, 3vw, 34px);
+  font-size: clamp(1.625rem, 3vw, 2.125rem);
   line-height: 1.2;
 }
 .title a {
   color: var(--dr-positive-strong);
-  font-size: 14px;
+  font-size: var(--bl-text-sm);
   text-underline-offset: 4px;
 }
 .title .refresh {
   display: inline-grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: var(--dr-dense);
+  height: var(--dr-dense);
   margin-inline-start: -12px;
   color: var(--dr-muted-strong);
-  border-radius: 8px;
+  border-radius: var(--bl-control-radius);
 }
 .title .refresh:hover {
   color: var(--dr-text);
@@ -98,7 +98,7 @@
 }
 .tile:only-child h2 {
   margin: 0;
-  font-size: 21px;
+  font-size: 1.3125rem;
 }
 .tile a,
 .placeholder {
@@ -109,7 +109,7 @@
   padding: 24px 12px 20px;
   min-height: 192px;
   height: 100%;
-  border-radius: 14px;
+  border-radius: var(--bl-panel-radius);
   border: 1px solid var(--dr-line);
   background: var(--dr-surface);
   text-align: center;
@@ -123,15 +123,15 @@
 .tile h2 {
   margin: 14px 0 6px;
   max-width: 100%;
-  font-size: 18px;
+  font-size: var(--bl-text-lg);
   line-height: 1.35;
 }
 .go,
 .alternate {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  font-size: 14px;
+  gap: var(--bl-control-gap);
+  font-size: var(--bl-text-sm);
   line-height: 1.5;
   font-weight: 500;
 }
@@ -149,7 +149,7 @@
 }
 .setup h2,
 .empty h2 {
-  font-size: 20px;
+  font-size: var(--bl-text-xl);
 }
 .rows {
   display: grid;
@@ -175,15 +175,17 @@
 }
 .row .alternate {
   padding: 12px 4px;
+  min-height: var(--dr-target);
+  min-width: var(--dr-target);
 }
 .row h3,
 .reportServer h2 {
-  font-size: 17px;
+  font-size: var(--dr-text-heading);
   line-height: 1.4;
 }
 .row .go {
   margin-top: 3px;
-  font-size: 13px;
+  font-size: var(--dr-text-caption);
   color: var(--dr-muted-strong);
 }
 .row a:hover .go,
@@ -225,7 +227,7 @@
     }
   }
   .go svg {
-    transition: transform 0.14s;
+    transition: transform var(--bl-duration-fast) var(--bl-ease-standard);
   }
   .servers a:hover .go svg {
     transform: translateX(3px);
@@ -239,7 +241,7 @@
 .intro {
   margin: 0;
   max-width: 62ch;
-  font-size: 15px;
+  font-size: var(--dr-text-body);
   color: var(--dr-muted-strong);
 }
 .reportServer {
@@ -273,7 +275,7 @@
   }
   .tile:only-child h2 {
     align-self: end;
-    font-size: 17px;
+    font-size: var(--dr-text-heading);
   }
   .tile:only-child .go {
     align-self: start;
@@ -284,7 +286,7 @@
     padding: 16px 8px;
   }
   .tile h2 {
-    font-size: 16px;
+    font-size: var(--bl-text-base);
     margin: 12px 0 4px;
   }
   .rows {
@@ -295,7 +297,7 @@
     gap: 12px;
   }
   .row h3 {
-    font-size: 16px;
+    font-size: var(--bl-text-base);
   }
   .reportServer {
     display: grid;

@@ -10,13 +10,13 @@
   margin-bottom: 16px;
 }
 .history h2 {
-  font-size: 14px;
+  font-size: var(--bl-text-sm);
   font-weight: 600;
   scroll-margin-top: var(--case-command-offset, 88px);
 }
 .history header > span {
   color: var(--dr-muted);
-  font-size: 11px;
+  font-size: var(--bl-text-xs);
 }
 .history ol {
   padding: 0;
@@ -30,17 +30,17 @@
   margin-top: 20px;
 }
 .history h3 {
-  font-size: 13px;
+  font-size: var(--bl-text-sm);
   font-weight: 500;
 }
 .history time,
 .history p {
   color: var(--dr-muted);
-  font-size: 11px;
+  font-size: var(--bl-text-xs);
   margin-top: 4px;
 }
 .history .reason {
   color: var(--dr-text);
-  font-size: 12px;
+  font-size: var(--bl-text-xs);
   margin-top: 8px;
 }
