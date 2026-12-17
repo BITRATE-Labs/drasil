@@ -380,13 +380,14 @@ describeIntegration('MessageDeletionJobRepository (integration)', () => {
   it('fails interrupted setup requests and preserves the original actor when retrying a submission', async () => {
     const servers = new ServerRepository(prisma);
     await servers.getOrCreateServer('guild-1');
-    const request = await requests.enqueue({
+    const setupRequest = (actorId: string, submissionId: string) => ({
       serverId: 'guild-1',
       actionType: ModerationActionRequestType.COMPLETE_SETUP_VERIFICATION,
-      actorId: 'administrator-1',
+      actorId,
       actorSurface: 'web',
-      idempotencyKey: 'web:setup:complete_setup_verification:guild-1:submission-1',
+      idempotencyKey: `web:setup:complete_setup_verification:guild-1:${submissionId}`,
     });
+    const request = await requests.enqueue(setupRequest('administrator-1', 'submission-1'));
     await requests.claimNext();
     await prisma.$executeRaw`
       update moderation_action_requests
@@ -401,13 +402,7 @@ describeIntegration('MessageDeletionJobRepository (integration)', () => {
     });
 
     await expect(
-      requests.enqueue({
-        serverId: 'guild-1',
-        actionType: ModerationActionRequestType.COMPLETE_SETUP_VERIFICATION,
-        actorId: 'administrator-2',
-        actorSurface: 'web',
-        idempotencyKey: 'web:setup:complete_setup_verification:guild-1:submission-1',
-      })
+      requests.enqueue(setupRequest('administrator-2', 'submission-1'))
     ).resolves.toMatchObject({
       id: request.id,
       actor_id: 'administrator-1',
@@ -420,26 +415,16 @@ describeIntegration('MessageDeletionJobRepository (integration)', () => {
     });
 
     await expect(
-      requests.enqueue({
-        serverId: 'guild-1',
-        actionType: ModerationActionRequestType.COMPLETE_SETUP_VERIFICATION,
-        actorId: 'administrator-1',
-        actorSurface: 'web',
-        idempotencyKey: 'web:setup:complete_setup_verification:guild-1:submission-1',
-      })
+      requests.enqueue(setupRequest('administrator-1', 'submission-1'))
     ).resolves.toMatchObject({
       id: request.id,
       actor_id: 'administrator-1',
       status: ModerationActionRequestStatus.QUEUED,
     });
 
-    const newActorSubmission = await requests.enqueue({
-      serverId: 'guild-1',
-      actionType: ModerationActionRequestType.COMPLETE_SETUP_VERIFICATION,
-      actorId: 'administrator-2',
-      actorSurface: 'web',
-      idempotencyKey: 'web:setup:complete_setup_verification:guild-1:submission-2',
-    });
+    const newActorSubmission = await requests.enqueue(
+      setupRequest('administrator-2', 'submission-2')
+    );
     expect(newActorSubmission).toMatchObject({
       actor_id: 'administrator-2',
       status: ModerationActionRequestStatus.QUEUED,

@@ -1,9 +1,7 @@
 import { CaptchaChallengeRepository } from '../../repositories/CaptchaChallengeRepository';
 import { ModerationActionRequestRepository } from '../../repositories/ModerationActionRequestRepository';
 import {
-  CaptchaChallengePassEffect,
   CaptchaChallengeRequestOutcome,
-  CaptchaChallengeRequestSource,
   CaptchaChallengeStatus,
   ModerationActionRequestType,
 } from '../../repositories/types';
@@ -17,6 +15,7 @@ describeIntegration('CaptchaChallengeRepository (integration)', () => {
     getContext,
     createCase,
     challengeInput,
+    automaticJoinChallenge,
     enableAutomaticCaptchaResolution,
     enableManualCaptcha,
     attentionRequest,
@@ -29,12 +28,7 @@ describeIntegration('CaptchaChallengeRepository (integration)', () => {
     const challenges = new CaptchaChallengeRepository(prisma);
     await enableAutomaticCaptchaResolution(verification.server_id);
     const challenge = await challenges.create(
-      challengeInput(verification, {
-        requestSource: CaptchaChallengeRequestSource.AUTOMATIC_SUSPICIOUS_JOIN,
-        passEffect: CaptchaChallengePassEffect.VERIFY_JOIN_ONLY,
-        tokenHash: 'expiry-hash',
-        expiresAt: new Date(Date.now() - 60_000),
-      })
+      automaticJoinChallenge(verification, 'expiry-hash', new Date(Date.now() - 60_000))
     );
 
     await expect(challenges.expirePending(new Date(), 10)).resolves.toEqual([

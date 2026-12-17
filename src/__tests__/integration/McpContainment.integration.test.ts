@@ -28,6 +28,7 @@ integration.each(['pg', 'prisma'] as const)('MCP containment via %s', (driver) =
     intents,
     prepareCleanup,
     completePreview,
+    completeQuarantinePreview,
   } = context;
 
   it.each(['request_captcha_challenge', 'quarantine_compromised_account'] as const)(
@@ -36,36 +37,10 @@ integration.each(['pg', 'prisma'] as const)('MCP containment via %s', (driver) =
       const { store, principal, caseId, pool } = getContext();
 
       const { effects, service } = containmentActions();
-      let previewReference: string | undefined;
-      if (workflowId === 'quarantine_compromised_account') {
-        const preview = await intents().prepareIntent(
-          principal,
-          invoke('preview_account_quarantine', { caseId, targetUserId: 'target' })
-        );
-        const execution = await intents().acceptWithoutConfirmation(
-          principal,
-          preview.confirmationId
-        );
-        previewReference = execution.executionId;
-        await pool.query('update mcp_executions set started_at=now() where id=$1', [
-          execution.executionId,
-        ]);
-        await pool.query(
-          `update moderation_action_requests set status='completed',completed_at=now(),result=$2::jsonb where id=$1`,
-          [
-            execution.queueRequestId,
-            JSON.stringify({
-              action_type: 'preview_account_quarantine',
-              verification_event_id: caseId,
-              target_user_id: 'target',
-              containment_fingerprint: 'private-fingerprint',
-              planned_roles: [],
-              retained_roles: [],
-              can_contain: true,
-            }),
-          ]
-        );
-      }
+      const previewReference =
+        workflowId === 'quarantine_compromised_account'
+          ? await completeQuarantinePreview('private-fingerprint')
+          : undefined;
       const prepared = await service.submit(
         principal,
         invoke(workflowId, {

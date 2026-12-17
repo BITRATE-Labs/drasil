@@ -1,4 +1,5 @@
 import { PermissionFlagsBits, type Guild, type User, type GuildMember } from 'discord.js';
+import type { IThreadManager, VerificationThreadRepairResult } from '../../services/ThreadManager';
 
 export function memberIdentity(guildId: string, userId: string) {
   return {
@@ -31,17 +32,23 @@ export function captchaDeliveryMocks() {
   };
 }
 
+export function existingThreadRepairMock(
+  threadId: string
+): jest.MockedFunction<IThreadManager['repairVerificationThread']> {
+  return jest.fn().mockResolvedValue({
+    threadId,
+    threadCreated: false,
+    userAdded: true,
+    promptSent: true,
+    promptAlreadyPresent: false,
+  } satisfies VerificationThreadRepairResult);
+}
+
 export function threadMaintenanceMocks() {
   return {
     activateReportIntakeThread: jest.fn().mockResolvedValue(true),
     retireReportConfirmationPrompts: jest.fn().mockResolvedValue(undefined),
-    repairVerificationThread: jest.fn().mockResolvedValue({
-      threadId: 'thread-1',
-      threadCreated: false,
-      userAdded: true,
-      promptSent: true,
-      promptAlreadyPresent: false,
-    }),
+    repairVerificationThread: existingThreadRepairMock('thread-1'),
     closeResolvedVerificationThreads: jest
       .fn()
       .mockResolvedValue({ closedAny: false, results: [] }),
