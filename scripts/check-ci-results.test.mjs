@@ -4,6 +4,54 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { assertCiResults } from './check-ci-results.mjs';
 
+test('functional CI checks require a successful Chromium launch and visual checks install fonts', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  const command = 'bash scripts/install-ci-chromium.sh';
+  assert.deepEqual(
+    workflow
+      .split('\n')
+      .filter((line) => line.includes(command))
+      .map((line) => line.trim()),
+    [
+      'run: ' + command + ' "${{ matrix.lane }}"',
+      'run: ' + command + ' smoke',
+      'run: ' + command + ' visual',
+    ]
+  );
+  const script = readFileSync(new URL('install-ci-chromium.sh', import.meta.url), 'utf8');
+  for (const [lane, state, code, expected] of [
+    ['mcp', 'ready', 0, 'shell probe'],
+    ['smoke', 'missing', 0, 'shell probe full probe'],
+    ['smoke', 'broken', 1, 'shell probe full probe'],
+    ['mcp', 'failed-install', 7, 'shell probe full'],
+    ['workspace', 'ready', 0, 'full probe'],
+    ['visual', 'ready', 0, 'full probe'],
+    ['unknown', 'ready', 2, ''],
+  ]) {
+    const result = spawnSync('bash', ['-s', '--', lane], {
+      encoding: 'utf8',
+      cwd: new URL('../', import.meta.url),
+      input: `PATH=/empty
+state=${state}
+repaired=false
+sudo() { :; }
+npm() {
+  if [[ "$*" != *--with-deps* ]]; then echo shell; return 0; fi
+  echo full
+  if [[ "$state" == failed-install ]]; then return 7; fi
+  repaired=true
+}
+node() {
+  echo probe
+  [[ "$state" == ready || ( "$state" == missing && "$repaired" == true ) ]]
+}
+${script}`,
+    });
+    assert.equal(result.status, code, result.stderr);
+    assert.equal(result.stdout.trim().split(/\s+/).join(' '), expected, lane);
+  }
+});
+
 const jobs = ['static-unit', 'database-acceptance', 'browser-smoke', 'package-smoke'];
 const successful = () => Object.fromEntries(jobs.map((job) => [job, { result: 'success' }]));
 
