@@ -1,3 +1,4 @@
+import { cachedValues } from '../utils/cachedValues';
 import {
   selectSetupCandidate,
   setupProvisioningDetectionMode,
@@ -12,7 +13,7 @@ import { getCaseResponderSettings } from '../utils/caseResponderSettings';
 import { getManualIntakeSettings } from '../utils/manualIntakeSettings';
 import { getModerationQueueSettings } from '../utils/moderationQueueSettings';
 import { getRoleGateSettings } from '../utils/roleGateSettings';
-import { ISetupDiagnosticsService } from './SetupDiagnosticsService';
+import { ISetupDiagnosticsService, type SetupDiagnosticReport } from './SetupDiagnosticsService';
 import { SetupWorkflowService, type SetupWorkflowResult } from './SetupWorkflowService';
 
 export const DEFAULT_CASE_ROLE_NAME = 'Drasil Case';
@@ -95,6 +96,46 @@ type VerificationChannelCandidate =
     }
   | { invalidDetail: string };
 
+type SelectedChannel = Exclude<VerificationChannelCandidate, { invalidDetail: string }>;
+type SelectedRole = Exclude<CaseRoleCandidate, { invalidDetail: string }>;
+
+function setupSelection(
+  caseRoleCandidate: SelectedRole,
+  verificationCandidate: SelectedChannel,
+  detectionResponseMode: DetectionResponseMode | undefined
+): SetupProvisioningSelection {
+  return {
+    role: caseRoleCandidate.role
+      ? { kind: 'reuse', id: caseRoleCandidate.role.id, name: caseRoleCandidate.roleName }
+      : { kind: 'create', name: caseRoleCandidate.roleName },
+    verification: verificationCandidate.channelId
+      ? {
+          kind: 'reuse',
+          id: verificationCandidate.channelId,
+          name: verificationCandidate.channelName ?? DEFAULT_VERIFICATION_CHANNEL_NAME,
+        }
+      : { kind: 'create', name: DEFAULT_VERIFICATION_CHANNEL_NAME },
+    detectionResponseMode: detectionResponseMode ?? null,
+  };
+}
+
+async function setupCandidates<T extends { id: string }>(
+  explicitValue: T | null,
+  explicitId: string | null,
+  configuredId: () => string | null | undefined,
+  fetch: (id: string) => Promise<T | null>,
+  cached: () => T[]
+): Promise<{ candidates: Map<string, T>; configured: T | null }> {
+  const explicit = explicitValue ?? (explicitId ? await fetch(explicitId) : null);
+  const configuredKey = !explicitValue && !explicitId ? configuredId() : null;
+  const configured = configuredKey ? await fetch(configuredKey) : null;
+  const candidates = new Map(cached().map((value) => [value.id, value]));
+  if (explicit) candidates.set(explicit.id, explicit);
+  if (configured) candidates.set(configured.id, configured);
+  if (explicitId && !explicit) candidates.delete(explicitId);
+  return { candidates, configured };
+}
+
 export class SetupProvisioningService {
   public constructor(
     private readonly configService: Pick<IConfigService, 'getServerConfig'>,
@@ -155,7 +196,7 @@ export class SetupProvisioningService {
 
   private async provisionWithCaseRole(
     input: ProvisionSetupInput,
-    caseRoleCandidate: Exclude<CaseRoleCandidate, { invalidDetail: string }>,
+    caseRoleCandidate: SelectedRole,
     detectionResponseMode: DetectionResponseMode | undefined,
     existingConfig: Server
   ): Promise<SetupProvisioningResult> {
@@ -183,19 +224,9 @@ export class SetupProvisioningService {
       return { status: 'invalid_selection', detail: channelSelectionError };
     }
 
-    await input.assertSelection?.({
-      role: caseRoleCandidate.role
-        ? { kind: 'reuse', id: caseRoleCandidate.role.id, name: caseRoleCandidate.roleName }
-        : { kind: 'create', name: caseRoleCandidate.roleName },
-      verification: verificationCandidate.channelId
-        ? {
-            kind: 'reuse',
-            id: verificationCandidate.channelId,
-            name: verificationCandidate.channelName ?? DEFAULT_VERIFICATION_CHANNEL_NAME,
-          }
-        : { kind: 'create', name: DEFAULT_VERIFICATION_CHANNEL_NAME },
-      detectionResponseMode: detectionResponseMode ?? null,
-    });
+    await input.assertSelection?.(
+      setupSelection(caseRoleCandidate, verificationCandidate, detectionResponseMode)
+    );
     const candidateReport = await this.setupDiagnosticsService.validateSetupCandidate(input.guild, {
       caseRoleId: caseRoleCandidate.role?.id ?? null,
       willCreateCaseRole: !caseRoleCandidate.role,
@@ -211,6 +242,24 @@ export class SetupProvisioningService {
       return { status: 'candidate_validation_failed', report: candidateReport };
     }
 
+    return this.completeValidatedSetup(
+      input,
+      caseRoleCandidate,
+      verificationCandidate,
+      detectionResponseMode,
+      existingConfig,
+      candidateReport
+    );
+  }
+
+  private async completeValidatedSetup(
+    input: ProvisionSetupInput,
+    caseRoleCandidate: SelectedRole,
+    verificationCandidate: SelectedChannel,
+    detectionResponseMode: DetectionResponseMode | undefined,
+    existingConfig: Server,
+    candidateReport: SetupDiagnosticReport
+  ): Promise<SetupProvisioningResult> {
     let createdCaseRole: Role | null = null;
     let caseRole = caseRoleCandidate.role;
     if (!caseRole) {
@@ -264,7 +313,7 @@ export class SetupProvisioningService {
 
   private getChannelSelectionError(
     input: ProvisionSetupInput,
-    verificationCandidate: Exclude<VerificationChannelCandidate, { invalidDetail: string }>,
+    verificationCandidate: SelectedChannel,
     serverConfig: Server
   ): string | null {
     const channelId = verificationCandidate.channelId;
@@ -327,21 +376,13 @@ export class SetupProvisioningService {
     requestedRoleName: string | null,
     serverConfig: Server
   ): Promise<CaseRoleCandidate> {
-    const explicit =
-      explicitCaseRole ??
-      (explicitCaseRoleId ? await this.fetchRole(guild, explicitCaseRoleId) : null);
-    const configured =
-      !explicitCaseRole && !explicitCaseRoleId && serverConfig.case_role_id
-        ? await this.fetchRole(guild, serverConfig.case_role_id)
-        : null;
-    const candidates = new Map(
-      this.cachedValues<Role>((guild as { roles?: { cache?: unknown } }).roles?.cache).map(
-        (role) => [role.id, role]
-      )
+    const { candidates, configured } = await setupCandidates(
+      explicitCaseRole,
+      explicitCaseRoleId,
+      () => serverConfig.case_role_id,
+      (id) => this.fetchRole(guild, id),
+      () => cachedValues<Role>((guild as { roles?: { cache?: unknown } }).roles?.cache)
     );
-    if (explicit) candidates.set(explicit.id, explicit);
-    if (configured) candidates.set(configured.id, configured);
-    if (explicitCaseRoleId && !explicit) candidates.delete(explicitCaseRoleId);
     const selected = selectSetupCandidate({
       explicitId: explicitCaseRole?.id ?? explicitCaseRoleId,
       configuredId: configured?.id,
@@ -370,23 +411,16 @@ export class SetupProvisioningService {
     explicitChannelId: string | null,
     serverConfig: Server
   ): Promise<VerificationChannelCandidate> {
-    const explicit =
-      explicitChannel ??
-      (explicitChannelId ? await this.fetchVerificationChannel(guild, explicitChannelId) : null);
-    const configured =
-      !explicitChannel && !explicitChannelId && serverConfig.verification_channel_id
-        ? await this.fetchVerificationChannel(guild, serverConfig.verification_channel_id)
-        : null;
-    const candidates = new Map(
-      this.cachedValues<GuildBasedChannel>(
-        (guild as { channels?: { cache?: unknown } }).channels?.cache
-      )
-        .filter((c): c is TextChannel => c.type === ChannelType.GuildText)
-        .map((c) => [c.id, c])
+    const { candidates, configured } = await setupCandidates(
+      explicitChannel,
+      explicitChannelId,
+      () => serverConfig.verification_channel_id,
+      (id) => this.fetchVerificationChannel(guild, id),
+      () =>
+        cachedValues<GuildBasedChannel>(
+          (guild as { channels?: { cache?: unknown } }).channels?.cache
+        ).filter((c): c is TextChannel => c.type === ChannelType.GuildText)
     );
-    if (explicit) candidates.set(explicit.id, explicit);
-    if (configured) candidates.set(configured.id, configured);
-    if (explicitChannelId && !explicit) candidates.delete(explicitChannelId);
     const selected = selectSetupCandidate({
       explicitId: explicitChannel?.id ?? explicitChannelId,
       configuredId: configured?.id,
@@ -405,11 +439,6 @@ export class SetupProvisioningService {
       willSyncPermissions: selected.kind === 'reuse',
       ambiguousChannelIds: [],
     };
-  }
-
-  private cachedValues<T>(cache: { values(): IterableIterator<T> } | unknown): T[] {
-    const candidate = cache as { values?: () => IterableIterator<T> } | null;
-    return typeof candidate?.values === 'function' ? [...candidate.values()] : [];
   }
 
   private async fetchVerificationChannel(
@@ -436,7 +465,7 @@ export class SetupProvisioningService {
     const roleManager = guild.roles as { fetch?: (id: string) => Promise<Role | null> };
     if (typeof roleManager.fetch !== 'function') {
       return (
-        this.cachedValues<Role>((guild.roles as { cache?: unknown }).cache).find(
+        cachedValues<Role>((guild.roles as { cache?: unknown }).cache).find(
           (role) => role.id === roleId
         ) ?? null
       );

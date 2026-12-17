@@ -95,6 +95,26 @@ export function classifyReadFailure(
   return { dependency: 'internal', category: 'unknown', status: null };
 }
 
+function timingAndStatus(event: ReadDependencyEvent) {
+  return {
+    status:
+      typeof event.status === 'number' &&
+      Number.isInteger(event.status) &&
+      event.status >= 100 &&
+      event.status <= 599
+        ? event.status
+        : null,
+    latencyMs:
+      event.latencyMs !== null && Number.isFinite(event.latencyMs) && event.latencyMs >= 0
+        ? Math.round(event.latencyMs)
+        : null,
+    attempt:
+      Number.isInteger(event.attempt) && event.attempt > 0 && event.attempt <= 2
+        ? event.attempt
+        : 1,
+  };
+}
+
 /** Select each field explicitly; never serialize an Error or backend object. */
 export function recordReadDependency(
   event: ReadDependencyEvent,
@@ -114,21 +134,9 @@ export function recordReadDependency(
         dependency: dependencies.includes(event.dependency) ? event.dependency : 'internal',
         category: categories.includes(event.category) ? event.category : 'unknown',
         boundary: boundaries.includes(event.boundary) ? event.boundary : 'query',
-        status:
-          typeof event.status === 'number' &&
-          Number.isInteger(event.status) &&
-          event.status >= 100 &&
-          event.status <= 599
-            ? event.status
-            : null,
-        latencyMs:
-          event.latencyMs !== null && Number.isFinite(event.latencyMs) && event.latencyMs >= 0
-            ? Math.round(event.latencyMs)
-            : null,
-        attempt:
-          Number.isInteger(event.attempt) && event.attempt > 0 && event.attempt <= 2
-            ? event.attempt
-            : 1,
+
+        ...timingAndStatus(event),
+
         ...(event.sqlState && sqlStates.has(event.sqlState) ? { sqlState: event.sqlState } : {}),
       })
     );

@@ -11,16 +11,25 @@ export const principal: DelegatedPrincipal = {
   grantVersion: 1,
   scopes: ['drasil:read'],
 };
-export function accessFixture(guildIds: readonly string[] = [guildId]) {
-  const state = { owner: true, permissions: '0', present: true };
-  const excludedGuilds = new Set<string>();
-  const grant: { -readonly [K in keyof ConnectionGrant]: ConnectionGrant[K] } = {
-    ...principal,
+
+export function grantFor(actor: DelegatedPrincipal): {
+  -readonly [K in keyof ConnectionGrant]: ConnectionGrant[K];
+} {
+  return {
+    ...actor,
     version: 1,
     selection: { mode: 'all_eligible' },
     createdAt: new Date(),
     revokedAt: null,
   };
+}
+
+export function accessFixture(guildIds: readonly string[] = [guildId]) {
+  const state = { owner: true, permissions: '0', present: true };
+  const excludedGuilds = new Set<string>();
+
+  const grant = grantFor(principal);
+
   const authority = {
     loadFresh: async (guildId: string, userId: string) => ({
       guildId,

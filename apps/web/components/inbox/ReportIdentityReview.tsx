@@ -65,6 +65,70 @@ function PossibleMember({ candidate, guildId }: { candidate: Candidate; guildId:
   );
 }
 
+function renderReviewStatus(review: Review) {
+  return (
+    <div className={styles.reviewStatus}>
+      {review.phase !== 'resolved' && (
+        <span>
+          {review.phase === 'acknowledged'
+            ? 'Acknowledged, review remains open'
+            : 'Awaiting staff review'}
+        </span>
+      )}
+      <span>
+        {review.delivery === 'delivered'
+          ? 'Moderator notification delivered'
+          : review.delivery === 'pending'
+            ? 'Moderator notification pending'
+            : 'Notification delivery unknown'}
+      </span>
+      <span>
+        {review.receipt === 'sent'
+          ? 'Reporter receipt sent'
+          : review.receipt === 'pending'
+            ? 'Reporter receipt pending'
+            : 'Reporter receipt unknown'}
+      </span>
+    </div>
+  );
+}
+function renderReviewDetails(review: Review, guildId: string) {
+  return (
+    <details className={styles.reviewDetails}>
+      <summary>Review details</summary>
+      {review.acknowledgedAt && (
+        <p>
+          <Timestamp value={review.acknowledgedAt} prefix="Acknowledged" />
+          {review.acknowledgedBy && (
+            <>
+              {' '}
+              by <PersonLink guildId={guildId} userId={review.acknowledgedBy} />
+            </>
+          )}
+        </p>
+      )}
+      {review.resolvedAt && (
+        <p>
+          <Timestamp value={review.resolvedAt} prefix="Resolved" />
+          {review.resolvedBy && (
+            <>
+              {' '}
+              by <PersonLink guildId={guildId} userId={review.resolvedBy} />
+            </>
+          )}
+        </p>
+      )}
+      <dl>
+        <dt>Member lookup</dt>
+        <dd>{review.coverageKind ? coverage[review.coverageKind] : 'Not established'}</dd>
+        <dt>Possible matches</dt>
+        <dd>{review.candidateCount ?? 'Not established'}</dd>
+        <dt>Evidence revision</dt>
+        <dd>{review.evidenceRevision ?? 'Unknown'}</dd>
+      </dl>
+    </details>
+  );
+}
 export function ReportIdentityReview({
   review,
   guildId,
@@ -97,62 +161,8 @@ export function ReportIdentityReview({
           </ul>
         </div>
       )}
-      <div className={styles.reviewStatus}>
-        {review.phase !== 'resolved' && (
-          <span>
-            {review.phase === 'acknowledged'
-              ? 'Acknowledged, review remains open'
-              : 'Awaiting staff review'}
-          </span>
-        )}
-        <span>
-          {review.delivery === 'delivered'
-            ? 'Moderator notification delivered'
-            : review.delivery === 'pending'
-              ? 'Moderator notification pending'
-              : 'Notification delivery unknown'}
-        </span>
-        <span>
-          {review.receipt === 'sent'
-            ? 'Reporter receipt sent'
-            : review.receipt === 'pending'
-              ? 'Reporter receipt pending'
-              : 'Reporter receipt unknown'}
-        </span>
-      </div>
-      <details className={styles.reviewDetails}>
-        <summary>Review details</summary>
-        {review.acknowledgedAt && (
-          <p>
-            <Timestamp value={review.acknowledgedAt} prefix="Acknowledged" />
-            {review.acknowledgedBy && (
-              <>
-                {' '}
-                by <PersonLink guildId={guildId} userId={review.acknowledgedBy} />
-              </>
-            )}
-          </p>
-        )}
-        {review.resolvedAt && (
-          <p>
-            <Timestamp value={review.resolvedAt} prefix="Resolved" />
-            {review.resolvedBy && (
-              <>
-                {' '}
-                by <PersonLink guildId={guildId} userId={review.resolvedBy} />
-              </>
-            )}
-          </p>
-        )}
-        <dl>
-          <dt>Member lookup</dt>
-          <dd>{review.coverageKind ? coverage[review.coverageKind] : 'Not established'}</dd>
-          <dt>Possible matches</dt>
-          <dd>{review.candidateCount ?? 'Not established'}</dd>
-          <dt>Evidence revision</dt>
-          <dd>{review.evidenceRevision ?? 'Unknown'}</dd>
-        </dl>
-      </details>
+      {renderReviewStatus(review)}
+      {renderReviewDetails(review, guildId)}
     </section>
   );
 }

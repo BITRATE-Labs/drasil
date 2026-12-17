@@ -2,6 +2,14 @@ import { runEvaluation, evaluateLabels } from '../../scripts/evaluateReportIntak
 import { GPTService } from '../../services/GPTService';
 import { associatedOutput } from '../fixtures/report-intake/source-associated';
 
+function extractedEvidence() {
+  return {
+    kind: 'extracted' as const,
+    ...associatedOutput(),
+    includedEvidenceIds: ['evidence-text'],
+    excludedEvidenceIds: [],
+  };
+}
 describe('synthetic report evaluation', () => {
   it('validates all bundled images without provider opt-in or credentials', async () => {
     const extract = jest.spyOn(GPTService.prototype, 'extractReportIdentityFixture');
@@ -23,12 +31,7 @@ describe('synthetic report evaluation', () => {
     await expect(runEvaluation(['--execute'])).rejects.toThrow('Usage:');
   });
   it('checks subject roles and readability without requiring exact prose', () => {
-    const extraction = {
-      kind: 'extracted' as const,
-      ...associatedOutput(),
-      includedEvidenceIds: ['evidence-text'],
-      excludedEvidenceIds: [],
-    };
+    const extraction = extractedEvidence();
     const label = {
       subjects: [{ role: 'target' as const, readableNames: ['Alder'] }],
       contextLabels: ['Synthetic workshop'],
@@ -40,12 +43,7 @@ describe('synthetic report evaluation', () => {
     expect(evaluateLabels(extraction, label)).toContain('missing target: Alder');
   });
   it('fails uncertain labels when an extraction invents certainty', () => {
-    const extraction = {
-      kind: 'extracted' as const,
-      ...associatedOutput(),
-      includedEvidenceIds: ['evidence-text'],
-      excludedEvidenceIds: [],
-    };
+    const extraction = extractedEvidence();
     expect(
       evaluateLabels(extraction, {
         subjects: [],
@@ -56,12 +54,7 @@ describe('synthetic report evaluation', () => {
     ).toContain('missing target uncertainty');
   });
   it('rejects a bystander name attached to the target as well as the correct subject', () => {
-    const extraction = {
-      kind: 'extracted' as const,
-      ...associatedOutput(),
-      includedEvidenceIds: ['evidence-text'],
-      excludedEvidenceIds: [],
-    };
+    const extraction = extractedEvidence();
     extraction.subjects[0].displayNames.push('Finch');
     expect(
       evaluateLabels(extraction, {

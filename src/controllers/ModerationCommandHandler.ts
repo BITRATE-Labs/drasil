@@ -1,5 +1,4 @@
 import {
-  MODERATION_REASON_MAX_LENGTH,
   operationConfirmationCommand,
   type ConfirmationBinding,
   type CaseThreadClosureSweepReport,
@@ -25,25 +24,29 @@ import {
 } from 'discord.js';
 import { IConfigService } from '../config/ConfigService';
 import { ICaseThreadClosureSweepService } from '../services/CaseThreadClosureSweepService';
-import {
-  IIntegrityAuditService,
-  IntegrityAuditFinding,
-  IntegrityAuditReport,
-} from '../services/IntegrityAuditService';
+import { IIntegrityAuditService } from '../services/IntegrityAuditService';
 import { ISecurityActionService } from '../services/SecurityActionService';
 import { getDetectionResponseSettings } from '../utils/detectionResponseSettings';
 import { moderationIdentity, type ModeratorUserAction } from '../utils/moderationReasonForms';
 import { BanTargetError } from '../services/UserModerationService';
-import { DISCORD_UNKNOWN_MEMBER_ERROR_CODE, getDiscordErrorCode } from '../utils/discordErrors';
+import { getDiscordErrorCode } from '../utils/discordErrors';
 import { requestSlashCommandConfirmation } from '../utils/slashCommandConfirmations';
+import {
+  formatIntegrityAuditReport,
+  formatThreadClosureSweepReport,
+} from './moderationAuditReports';
+import {
+  type ModerationCommandInteraction,
+  banTargetError,
+  banReasonError,
+  canUseModeratorAction,
+  hasChannelPermission,
+  hasGuildPermission,
+  isProtectedTarget,
+  checkContextTarget,
+} from './moderationCommandAccess';
 
-type ModerationCommandInteraction =
-  | ChatInputCommandInteraction
-  | UserContextMenuCommandInteraction
-  | MessageContextMenuCommandInteraction;
 type ReplyGuildInstallRequired = (interaction: ModerationCommandInteraction) => Promise<void>;
-
-const AUDIT_INTEGRITY_RESPONSE_MAX_LENGTH = 1900;
 
 export class ModerationCommandHandler {
   public constructor(
@@ -118,22 +121,31 @@ export class ModerationCommandHandler {
     }
   }
 
-  public async handleBanCommand(interaction: ChatInputCommandInteraction): Promise<void> {
-    let targetUser = interaction.options.getUser('user');
-    const rawId = interaction.options.getString('user-id')?.trim();
-    if (Boolean(targetUser) === Boolean(rawId)) {
-      await interaction.reply({
-        content: 'Specify exactly one target: user or user-id.',
-        flags: MessageFlags.Ephemeral,
+  private async fetchBanTarget(
+    interaction: ChatInputCommandInteraction,
+    guild: Guild,
+    rawId: string
+  ): Promise<UserContextMenuCommandInteraction['targetUser'] | null> {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    try {
+      return await guild.client.users.fetch(rawId, { force: true });
+    } catch (error) {
+      await interaction.editReply({
+        content:
+          getDiscordErrorCode(error) === 10013
+            ? 'No Discord user exists with that ID.'
+            : 'Could not look up that Discord user. No ban was attempted.',
       });
-      return;
+      return null;
     }
+  }
 
-    if (rawId && (!/^[1-9]\d{0,19}$/.test(rawId) || BigInt(rawId) > 18446744073709551615n)) {
-      await interaction.reply({
-        content: 'Enter a valid Discord user ID using digits only.',
-        flags: MessageFlags.Ephemeral,
-      });
+  public async handleBanCommand(interaction: ChatInputCommandInteraction): Promise<void> {
+    const targetUser = interaction.options.getUser('user');
+    const rawId = interaction.options.getString('user-id')?.trim();
+    const targetError = banTargetError(targetUser, rawId);
+    if (targetError) {
+      await interaction.reply({ content: targetError, flags: MessageFlags.Ephemeral });
       return;
     }
 
@@ -144,15 +156,7 @@ export class ModerationCommandHandler {
       return;
     }
 
-    let hasBanPermission = interaction.memberPermissions?.has(PermissionFlagsBits.BanMembers);
-    if (hasBanPermission === undefined) {
-      const invokingMember = await guild.members.fetch(interaction.user.id).catch(() => null);
-      hasBanPermission = invokingMember
-        ? invokingMember.permissionsIn(interaction.channelId).has(PermissionFlagsBits.BanMembers)
-        : false;
-    }
-
-    if (!hasBanPermission) {
+    if (!(await hasChannelPermission(interaction, guild, PermissionFlagsBits.BanMembers))) {
       await interaction.reply({
         content: 'You need Ban Members permission to use this command.',
         flags: MessageFlags.Ephemeral,
@@ -160,7 +164,7 @@ export class ModerationCommandHandler {
       return;
     }
 
-    if (!(await this.canUseModeratorBanAction(guild))) {
+    if (!(await canUseModeratorAction(this.configService, guild, 'ban'))) {
       await interaction.reply({
         content:
           'Drasil ban actions are disabled for this server or the bot lacks Ban Members permission.',
@@ -171,42 +175,19 @@ export class ModerationCommandHandler {
 
     const serverConfig = await this.configService.getServerConfig(guild.id);
     const settings = getDetectionResponseSettings(serverConfig.settings);
-    if (!rawId && providedReason && providedReason.length > MODERATION_REASON_MAX_LENGTH) {
-      await interaction.reply({
-        content: `Use a ban reason of ${MODERATION_REASON_MAX_LENGTH} characters or fewer.`,
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-    if (rawId && settings.moderatorBanActionRequiresReason && !providedReason) {
-      await interaction.reply({
-        content: 'A ban reason is required.',
-        flags: MessageFlags.Ephemeral,
-      });
+    const reasonError = banReasonError(
+      rawId,
+      providedReason,
+      settings.moderatorBanActionRequiresReason
+    );
+    if (reasonError) {
+      await interaction.reply({ content: reasonError, flags: MessageFlags.Ephemeral });
       return;
     }
 
-    if (rawId) {
-      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-      try {
-        targetUser = await guild.client.users.fetch(rawId, { force: true });
-      } catch (error) {
-        await interaction.editReply({
-          content:
-            getDiscordErrorCode(error) === 10013
-              ? 'No Discord user exists with that ID.'
-              : 'Could not look up that Discord user. No ban was attempted.',
-        });
-        return;
-      }
-    }
-    if (!targetUser) return;
-    const target = targetUser;
-    if (
-      target.id === interaction.user.id ||
-      target.id === guild.ownerId ||
-      target.id === guild.client.user.id
-    ) {
+    const target = rawId ? await this.fetchBanTarget(interaction, guild, rawId) : targetUser;
+    if (!target) return;
+    if (isProtectedTarget(interaction, guild, target)) {
       const response = { content: 'You cannot ban yourself, the server owner or Drasil.' };
       if (interaction.deferred) await interaction.editReply(response);
       else await interaction.reply({ ...response, flags: MessageFlags.Ephemeral });
@@ -348,11 +329,7 @@ export class ModerationCommandHandler {
     sourceChannelId?: string,
     sourceMessageId?: string
   ): Promise<void> {
-    if (
-      targetUser.id === interaction.user.id ||
-      targetUser.id === guild.ownerId ||
-      targetUser.id === guild.client.user.id
-    ) {
+    if (isProtectedTarget(interaction, guild, targetUser)) {
       await interaction.reply({
         content: `You cannot ${action} yourself, the server owner or Drasil.`,
         flags: MessageFlags.Ephemeral,
@@ -363,7 +340,7 @@ export class ModerationCommandHandler {
     const requiredPermission =
       action === 'ban' ? PermissionFlagsBits.BanMembers : PermissionFlagsBits.KickMembers;
     const permissionName = action === 'ban' ? 'Ban Members' : 'Kick Members';
-    const hasPermission = await this.hasGuildPermission(interaction, guild, requiredPermission);
+    const hasPermission = await hasGuildPermission(interaction, guild, requiredPermission);
     if (!hasPermission) {
       await interaction.reply({
         content: `You need ${permissionName} permission to ${action} a user.`,
@@ -372,52 +349,28 @@ export class ModerationCommandHandler {
       return;
     }
 
-    let departed = false;
-    if (action === 'ban') {
-      if (!(await this.canUseModeratorBanAction(guild))) {
-        await interaction.reply({
-          content:
-            'Drasil ban actions are disabled for this server or the bot lacks Ban Members permission.',
-          flags: MessageFlags.Ephemeral,
-        });
-        return;
-      }
-      if (sourceMessageId) {
-        // Message context commands identify the author but do not supply targetMember.
-        try {
-          await guild.members.fetch({ user: targetUser.id, force: true });
-        } catch (error) {
-          if (getDiscordErrorCode(error) !== DISCORD_UNKNOWN_MEMBER_ERROR_CODE) {
-            await interaction.reply({
-              content: 'Could not verify the message author’s membership. No ban was sent.',
-              flags: MessageFlags.Ephemeral,
-            });
-            return;
-          }
-          departed = true;
-        }
-      } else {
-        departed = 'targetMember' in interaction && interaction.targetMember === null;
-      }
-    } else {
-      if (!(await this.canUseModeratorKickAction(guild))) {
-        await interaction.reply({
-          content:
-            'Drasil kick actions are disabled for this server or the bot lacks Kick Members permission.',
-          flags: MessageFlags.Ephemeral,
-        });
-        return;
-      }
-
-      const targetMember = await guild.members.fetch(targetUser.id).catch(() => null);
-      if (!targetMember) {
-        await interaction.reply({
-          content: `Could not find user ${targetUser.tag} in this server.`,
-          flags: MessageFlags.Ephemeral,
-        });
-        return;
-      }
+    if (!(await canUseModeratorAction(this.configService, guild, action))) {
+      await interaction.reply({
+        content:
+          action === 'ban'
+            ? 'Drasil ban actions are disabled for this server or the bot lacks Ban Members permission.'
+            : 'Drasil kick actions are disabled for this server or the bot lacks Kick Members permission.',
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
     }
+    const membership = await checkContextTarget(
+      interaction,
+      guild,
+      action,
+      targetUser,
+      sourceMessageId
+    );
+    if (!membership.allowed) {
+      await interaction.reply({ content: membership.message, flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const { departed } = membership;
 
     const serverConfig = await this.configService.getServerConfig(guild.id);
     const settings = getDetectionResponseSettings(serverConfig.settings);
@@ -450,28 +403,6 @@ export class ModerationCommandHandler {
     );
   }
 
-  private async hasGuildPermission(
-    interaction: ModerationCommandInteraction,
-    guild: Guild,
-    permission: bigint
-  ): Promise<boolean> {
-    if (
-      interaction.memberPermissions?.has(PermissionFlagsBits.Administrator) ||
-      interaction.memberPermissions?.has(permission)
-    ) {
-      return true;
-    }
-    if (interaction.memberPermissions) {
-      return false;
-    }
-
-    const member = await guild.members.fetch(interaction.user.id).catch(() => null);
-    return (
-      member?.permissions.has(PermissionFlagsBits.Administrator) === true ||
-      member?.permissions.has(permission) === true
-    );
-  }
-
   public async handleAuditCommand(interaction: ChatInputCommandInteraction): Promise<void> {
     const guild = interaction.guild;
     if (!guild) {
@@ -479,17 +410,7 @@ export class ModerationCommandHandler {
       return;
     }
 
-    let hasManageGuildPermission = interaction.memberPermissions?.has(
-      PermissionFlagsBits.ManageGuild
-    );
-    if (hasManageGuildPermission === undefined) {
-      const invokingMember = await guild.members.fetch(interaction.user.id).catch(() => null);
-      hasManageGuildPermission = invokingMember
-        ? invokingMember.permissionsIn(interaction.channelId).has(PermissionFlagsBits.ManageGuild)
-        : false;
-    }
-
-    if (!hasManageGuildPermission) {
+    if (!(await hasChannelPermission(interaction, guild, PermissionFlagsBits.ManageGuild))) {
       await interaction.reply({
         content: 'You need Manage Server permission to audit detection accounting.',
         flags: MessageFlags.Ephemeral,
@@ -644,36 +565,6 @@ export class ModerationCommandHandler {
     });
   }
 
-  private async canUseModeratorBanAction(guild: Guild): Promise<boolean> {
-    const serverConfig = await this.configService.getServerConfig(guild.id);
-    const settings = getDetectionResponseSettings(serverConfig.settings);
-    if (!settings.moderatorBanActionEnabled) {
-      return false;
-    }
-
-    const botMember =
-      guild.members.me ??
-      (typeof guild.members.fetchMe === 'function'
-        ? await guild.members.fetchMe().catch(() => null)
-        : null);
-    return botMember?.permissions.has(PermissionFlagsBits.BanMembers) ?? false;
-  }
-
-  private async canUseModeratorKickAction(guild: Guild): Promise<boolean> {
-    const serverConfig = await this.configService.getServerConfig(guild.id);
-    const settings = getDetectionResponseSettings(serverConfig.settings);
-    if (!settings.moderatorKickActionEnabled) {
-      return false;
-    }
-
-    const botMember =
-      guild.members.me ??
-      (typeof guild.members.fetchMe === 'function'
-        ? await guild.members.fetchMe().catch(() => null)
-        : null);
-    return botMember?.permissions.has(PermissionFlagsBits.KickMembers) ?? false;
-  }
-
   private async handleIntegrityAuditCommand(
     interaction: ChatInputCommandInteraction,
     guild: Guild
@@ -709,7 +600,7 @@ export class ModerationCommandHandler {
       if (outcome.kind !== 'audit_integrity') throw new Error('Operation outcome mismatch.');
       const report = outcome.report;
 
-      await interaction.editReply({ content: this.formatIntegrityAuditReport(report) });
+      await interaction.editReply({ content: formatIntegrityAuditReport(report) });
     } catch (error) {
       console.error(`Failed to run integrity audit for guild ${guild.id}:`, error);
       await interaction.editReply({
@@ -774,7 +665,7 @@ export class ModerationCommandHandler {
     if (!execute) {
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       const report = await runSweep(interaction.id);
-      await interaction.editReply({ content: this.formatThreadClosureSweepReport(report) });
+      await interaction.editReply({ content: formatThreadClosureSweepReport(report) });
       return;
     }
 
@@ -789,104 +680,8 @@ export class ModerationCommandHandler {
           components: [],
         });
         const report = await runSweep(buttonInteraction.id, evidence);
-        await buttonInteraction.editReply({ content: this.formatThreadClosureSweepReport(report) });
+        await buttonInteraction.editReply({ content: formatThreadClosureSweepReport(report) });
       },
     });
-  }
-
-  private formatIntegrityAuditReport(report: IntegrityAuditReport): string {
-    const severityCounts = this.countFindingsBySeverity(report.findings);
-    const lines = [
-      'Moderation integrity audit complete. No repair actions were applied.',
-      `Scope: ${report.scope}; lookback: ${report.days} days; limit: ${report.limit}${report.userId ? `; user: <@${report.userId}>` : ''}.`,
-      `Checked: ${report.candidateCounts.pendingCases} pending cases, ${report.candidateCounts.recentResolvedCases} recent resolved cases, ${report.candidateCounts.caseRoleMembers} case-role members, ${report.candidateCounts.activeRoleQuarantines} active role quarantines, ${report.candidateCounts.queueItems} queue items.`,
-      `Findings: ${severityCounts.error} errors, ${severityCounts.warning} warnings, ${severityCounts.info} info.`,
-    ];
-
-    if (report.findings.length === 0) {
-      lines.push('No integrity findings found for the selected scope.');
-      return lines.join('\n');
-    }
-
-    lines.push('', 'Top findings:');
-    for (const finding of report.findings.slice(0, 12)) {
-      lines.push(this.formatIntegrityFinding(finding));
-    }
-    if (report.findings.length > 12) {
-      lines.push(`...and ${report.findings.length - 12} more findings.`);
-    }
-
-    const response = lines.join('\n');
-    return response.length <= AUDIT_INTEGRITY_RESPONSE_MAX_LENGTH
-      ? response
-      : `${response.slice(0, AUDIT_INTEGRITY_RESPONSE_MAX_LENGTH - 3)}...`;
-  }
-
-  private formatIntegrityFinding(finding: IntegrityAuditFinding): string {
-    return `- [${finding.severity}] ${finding.code}: ${finding.subject} - ${finding.detail}`;
-  }
-
-  private formatThreadClosureSweepReport(report: CaseThreadClosureSweepReport): string {
-    const lines = [
-      report.execute
-        ? 'Resolved case thread sweep complete.'
-        : 'Resolved case thread sweep dry-run complete. No repair actions were applied.',
-      `Lookback: ${report.days} days; limit: ${report.limit}.`,
-      `Checked: ${report.checkedCases} case(s), ${report.checkedThreads} thread(s).`,
-      report.execute
-        ? `Closed: ${report.closedThreads}; already closed: ${report.alreadyClosedThreads}; missing: ${report.missingThreads}; failed: ${report.failedThreads}.`
-        : `Would close: ${report.wouldCloseThreads}; already closed: ${report.alreadyClosedThreads}; missing: ${report.missingThreads}; failed: ${report.failedThreads}.`,
-    ];
-
-    const notableCases = report.cases
-      .filter((caseResult) =>
-        caseResult.threadResults.some(
-          (threadResult) => threadResult.wouldClose || threadResult.missing || threadResult.error
-        )
-      )
-      .slice(0, 8);
-
-    if (notableCases.length > 0) {
-      lines.push('', 'Notable cases:');
-      for (const caseResult of notableCases) {
-        const threadSummary = caseResult.threadResults
-          .map((threadResult) => {
-            if (threadResult.error) {
-              return `${threadResult.threadKind} failed`;
-            }
-            if (threadResult.missing) {
-              return `${threadResult.threadKind} missing`;
-            }
-            if (threadResult.closed) {
-              return `${threadResult.threadKind} closed`;
-            }
-            if (threadResult.wouldClose) {
-              return `${threadResult.threadKind} would close`;
-            }
-            return `${threadResult.threadKind} already closed`;
-          })
-          .join(', ');
-        lines.push(
-          `- ${caseResult.verificationEventId} for <@${caseResult.userId}>: ${threadSummary}`
-        );
-      }
-    }
-
-    const response = lines.join('\n');
-    return response.length <= AUDIT_INTEGRITY_RESPONSE_MAX_LENGTH
-      ? response
-      : `${response.slice(0, AUDIT_INTEGRITY_RESPONSE_MAX_LENGTH - 3)}...`;
-  }
-
-  private countFindingsBySeverity(
-    findings: IntegrityAuditFinding[]
-  ): Record<'error' | 'warning' | 'info', number> {
-    return findings.reduce(
-      (counts, finding) => ({
-        ...counts,
-        [finding.severity]: counts[finding.severity] + 1,
-      }),
-      { error: 0, warning: 0, info: 0 }
-    );
   }
 }

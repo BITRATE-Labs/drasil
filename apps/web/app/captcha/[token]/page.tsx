@@ -22,6 +22,14 @@ const resultMessages = new Map([
   ['stale', 'This CAPTCHA has changed. Open the latest link in Discord.'],
 ]);
 
+function challengeMessage(query: { auth?: string; result?: string }) {
+  return query.auth === 'mismatch'
+    ? 'This CAPTCHA belongs to a different Discord account.'
+    : query.auth === 'failed'
+      ? 'Discord sign-in failed. Try again.'
+      : resultMessages.get(query.result ?? '');
+}
+
 export default async function CaptchaChallengePage({
   params,
   searchParams,
@@ -82,12 +90,9 @@ export default async function CaptchaChallengePage({
     identity?.challengeId === challenge.id &&
     identity.generation === challenge.generation &&
     identity.userId === challenge.userId;
-  const message =
-    query.auth === 'mismatch'
-      ? 'This CAPTCHA belongs to a different Discord account.'
-      : query.auth === 'failed'
-        ? 'Discord sign-in failed. Try again.'
-        : resultMessages.get(query.result ?? '');
+
+  const message = challengeMessage(query);
+
   const formConfiguration = identityMatches
     ? getCaptchaFormConfiguration(challenge.id, challenge.generation)
     : null;

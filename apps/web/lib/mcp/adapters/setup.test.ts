@@ -1,3 +1,4 @@
+import { userActionContext } from '../../../../../packages/application/testing/userActionContext';
 import { describe, expect, it, vi } from 'vitest';
 import { createApprovedSetupExecutor } from './setup';
 import { setupServerRecordSchema } from '@drasil/application';
@@ -16,12 +17,7 @@ const state = setupServerRecordSchema.parse({
   settings: {},
   is_active: true,
 });
-const context = {
-  guildId: 'guild',
-  requestId: 'execution',
-  source: 'mcp',
-  actor: { kind: 'user' as const, userId: 'actor' },
-};
+const context = userActionContext({ userId: 'actor', source: 'mcp', requestId: 'execution' });
 describe('approved setup executor', () => {
   it('passes the exact full approved state to the narrow atomic web write', async () => {
     const updateGuildSetup = vi.fn(async () => state);

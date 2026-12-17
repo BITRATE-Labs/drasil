@@ -3,6 +3,7 @@ import type { AuthorityPort } from '@drasil/application';
 import { buildCaseApplication } from './caseApplicationTestHarness';
 import { CommandHandler } from '../../controllers/CommandHandler';
 import { InteractionHandler } from '../../controllers/InteractionHandler';
+import { setupDiagnostics } from '../fakes/setupDiagnostics';
 
 export function restoreUserInstallReportingEnvAfterEach(): void {
   const originalUserInstallReportingEnabled = process.env.DRASIL_USER_INSTALL_REPORTING_ENABLED;
@@ -50,18 +51,12 @@ export type HandlerOverrides = Partial<{
   detectionEventsRepository: any;
 }>;
 
-export const buildHandler = (overrides: HandlerOverrides = {}) => {
-  const userModerationService = {
-    banUser: overrides.banUser ?? jest.fn().mockResolvedValue(true),
-    banUserById: overrides.banUserById ?? jest.fn().mockResolvedValue(true),
-    kickUser: jest.fn().mockResolvedValue(true),
-  } as any;
-
+function buildCommandConfig(overrides: HandlerOverrides) {
   const updateSetupConfiguration =
     overrides.updateSetupConfiguration ??
     overrides.updateServerConfig ??
     jest.fn().mockResolvedValue({});
-  const configService = {
+  return {
     updateSetupConfiguration,
     updateSetupIfUnchanged:
       overrides.updateSetupIfUnchanged ?? jest.fn().mockResolvedValue({ settings: {} }),
@@ -97,8 +92,10 @@ export const buildHandler = (overrides: HandlerOverrides = {}) => {
         suspiciousKeywords: ['free nitro'],
       }),
   } as any;
+}
 
-  const securityActionService = {
+function buildCommandSecurityActions(overrides: HandlerOverrides) {
+  return {
     prepareReportBanReview:
       overrides.prepareReportBanReview ??
       jest.fn().mockResolvedValue({
@@ -163,35 +160,34 @@ export const buildHandler = (overrides: HandlerOverrides = {}) => {
     restoreDetectionAccounting:
       overrides.restoreDetectionAccounting ?? jest.fn().mockResolvedValue({ id: 'det-1' }),
   } as any;
+}
 
+function buildSetupDiagnostics(overrides: HandlerOverrides) {
+  return overrides.setupDiagnosticsService === null
+    ? undefined
+    : ({
+        validateGuildSetup:
+          overrides.validateGuildSetup ?? jest.fn().mockResolvedValue(setupDiagnostics()),
+        validateSetupCandidate:
+          overrides.validateSetupCandidate ?? jest.fn().mockResolvedValue(setupDiagnostics()),
+      } as any);
+}
+
+export const buildHandler = (overrides: HandlerOverrides = {}) => {
+  const userModerationService = {
+    banUser: overrides.banUser ?? jest.fn().mockResolvedValue(true),
+    banUserById: overrides.banUserById ?? jest.fn().mockResolvedValue(true),
+    kickUser: jest.fn().mockResolvedValue(true),
+  } as any;
+
+  const configService = buildCommandConfig(overrides);
+  const securityActionService = buildCommandSecurityActions(overrides);
   const notificationManager = {
     setupVerificationChannel:
       overrides.setupVerificationChannel ??
       jest.fn().mockImplementation(async (...args: unknown[]) => args[4] ?? 'created-channel-1'),
   } as any;
-  const setupDiagnosticsService =
-    overrides.setupDiagnosticsService === null
-      ? undefined
-      : ({
-          validateGuildSetup:
-            overrides.validateGuildSetup ??
-            jest.fn().mockResolvedValue({
-              guildId: 'guild-1',
-              checkedAt: new Date('2026-01-01T00:00:00.000Z'),
-              issues: [],
-              errorCount: 0,
-              warningCount: 0,
-            }),
-          validateSetupCandidate:
-            overrides.validateSetupCandidate ??
-            jest.fn().mockResolvedValue({
-              guildId: 'guild-1',
-              checkedAt: new Date('2026-01-01T00:00:00.000Z'),
-              issues: [],
-              errorCount: 0,
-              warningCount: 0,
-            }),
-        } as any);
+  const setupDiagnosticsService = buildSetupDiagnostics(overrides);
   const client =
     overrides.client ??
     ({
@@ -304,6 +300,33 @@ export const buildHandler = (overrides: HandlerOverrides = {}) => {
   };
 };
 
+export function adminGuild() {
+  return {
+    id: 'guild-1',
+    members: {
+      fetch: jest.fn().mockResolvedValue({ permissions: { has: jest.fn().mockReturnValue(true) } }),
+    },
+  };
+}
+
+export function commandReplies() {
+  return {
+    reply: jest.fn().mockResolvedValue(undefined),
+    deferReply: jest.fn().mockResolvedValue(undefined),
+    editReply: jest.fn().mockResolvedValue(undefined),
+  };
+}
+
+export function adminChannelPrivacyWarnings(count: number) {
+  return Array.from({ length: count }, (_, index) => ({
+    severity: 'warning' as const,
+    code: 'admin-channel-non-moderator-view',
+    message:
+      `Privacy: Admin notification channel <#admin-channel-1> grants View Channel to ` +
+      `<@&ordinary-role-${index}>. Members of that role may be able to see moderation alerts and evidence.`,
+  }));
+}
+
 export function configurationResponseMocks(): {
   deferred: boolean;
   deferReply: jest.Mock;
@@ -316,4 +339,24 @@ export function configurationResponseMocks(): {
     }),
     editReply: jest.fn().mockResolvedValue(undefined),
   };
+}
+
+export function configurationCommand(
+  guild: unknown,
+  group: 'detection' | 'verification',
+  command: string,
+  readers: Record<string, jest.Mock> = {}
+) {
+  return {
+    commandName: 'config',
+    user: { id: 'admin-1' },
+    guild,
+    options: {
+      getSubcommandGroup: jest.fn().mockReturnValue(group),
+      getSubcommand: jest.fn().mockReturnValue(command),
+      ...readers,
+    },
+    reply: jest.fn().mockResolvedValue(undefined),
+    ...configurationResponseMocks(),
+  } as any;
 }

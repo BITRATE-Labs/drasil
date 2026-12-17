@@ -1,12 +1,12 @@
+import { userActionContext } from '../testing/userActionContext';
 import { confirmationBindingFor, matchesConfirmation, type ConfirmationCommand } from './index';
 import type { ActionContext } from './context';
 
-const context: ActionContext = {
-  guildId: 'guild',
-  requestId: 'submission',
+const context: ActionContext = userActionContext({
+  userId: 'actor',
   source: 'web',
-  actor: { kind: 'user', userId: 'actor' },
-};
+  requestId: 'submission',
+});
 
 it('projects each confirmation target category', () => {
   const commands: ConfirmationCommand[] = [

@@ -100,6 +100,21 @@ const repeatQuestion: ProtocolEditResult = {
   question: 'How many distinct pitches in what time window should trigger review?',
 };
 
+function explicitRepeat(explicit: RegExpExecArray): ProtocolEditResult {
+  const [, count, amount, unit] = explicit;
+  const minutes = unit.startsWith('d') ? 1440 : unit.startsWith('h') ? 60 : 1;
+  const parsed = repeatSchema.safeParse({
+    count: Number(count),
+    windowMinutes: Number(amount) * minutes,
+  });
+  if (!parsed.success)
+    return {
+      kind: 'unsupported',
+      message: 'Choose 2 to 20 pitches and a window between one minute and 30 days.',
+    };
+  return { kind: 'edit', edit: { kind: 'repeat', ...parsed.data } };
+}
+
 function repeatRequest(
   sentence: string,
   answer: ProtocolEditRequest['repeat'],
@@ -119,21 +134,9 @@ function repeatRequest(
     };
   if (change)
     return answer ? { kind: 'edit', edit: { kind: 'repeat', ...answer } } : repeatQuestion;
-  if (explicit) {
-    if (answer) return unsupported;
-    const [, count, amount, unit] = explicit;
-    const minutes = unit.startsWith('d') ? 1440 : unit.startsWith('h') ? 60 : 1;
-    const parsed = repeatSchema.safeParse({
-      count: Number(count),
-      windowMinutes: Number(amount) * minutes,
-    });
-    if (!parsed.success)
-      return {
-        kind: 'unsupported',
-        message: 'Choose 2 to 20 pitches and a window between one minute and 30 days.',
-      };
-    return { kind: 'edit', edit: { kind: 'repeat', ...parsed.data } };
-  }
+
+  if (explicit) return answer ? unsupported : explicitRepeat(explicit);
+
   if (
     !answer ||
     answer.count > previous.count ||
@@ -222,6 +225,33 @@ const directRequest = (
   return null;
 };
 
+function advertisingEdit(
+  input: ProtocolEditRequest,
+  selected: ProtocolChannel,
+  existing: ProtocolRule['advertising']
+): ProtocolEditResult {
+  const { invitedReplies, repeat } = input;
+  const invited = invitedReplies ?? existing?.invitedReplies;
+  if (!invited)
+    return {
+      kind: 'question',
+      field: 'invitedReplies',
+      question:
+        'Should staff review replies to commission requests in any channel, including the selected one?',
+    };
+  const threshold = repeat ?? existing?.repeat;
+  if (!threshold) return repeatQuestion;
+  return {
+    kind: 'edit',
+    edit: {
+      kind: 'advertising',
+      channelId: selected.id,
+      invitedReplies: invited,
+      repeat: threshold,
+    },
+  };
+}
+
 function advertisingRequest(
   input: ProtocolEditRequest,
   channels: readonly ProtocolChannel[],
@@ -252,25 +282,8 @@ function advertisingRequest(
         ? 'Which channel should allow portfolio posts?'
         : 'Which channel with that name should allow portfolio posts?',
     };
-  const invited = invitedReplies ?? existing?.invitedReplies;
-  if (!invited)
-    return {
-      kind: 'question',
-      field: 'invitedReplies',
-      question:
-        'Should staff review replies to commission requests in any channel, including the selected one?',
-    };
-  const threshold = repeat ?? existing?.repeat;
-  if (!threshold) return repeatQuestion;
-  return {
-    kind: 'edit',
-    edit: {
-      kind: 'advertising',
-      channelId: selected.id,
-      invitedReplies: invited,
-      repeat: threshold,
-    },
-  };
+
+  return advertisingEdit(input, selected, existing);
 }
 
 // Match complete requests only. Guidance is data for contextual assessment and never an action.

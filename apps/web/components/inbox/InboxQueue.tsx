@@ -31,16 +31,17 @@ export function itemLabel(item: ModerationInboxItem): string {
   }
 }
 function sourceDate(item: ModerationInboxItem): { label: string; value: string | null } {
+  const eventAt = item.sourceMetadata?.eventAt ?? null;
   switch (item.kind) {
     case 'support_attention':
       return {
         label: item.sourceMetadata?.subtype === 'quarantine_breach' ? 'Posted' : 'Reply sent',
-        value: item.sourceMetadata?.eventAt ?? null,
+        value: eventAt,
       };
     case 'report_attention':
-      return { label: 'Reply sent', value: item.sourceMetadata?.eventAt ?? null };
+      return { label: 'Reply sent', value: eventAt };
     case 'observed_alert':
-      return { label: 'Detected', value: item.sourceMetadata?.eventAt ?? null };
+      return { label: 'Detected', value: eventAt };
     case 'pending_screening':
       return { label: 'Pending since', value: item.sourceMetadata?.pendingSince ?? null };
     case 'case':
@@ -48,6 +49,50 @@ function sourceDate(item: ModerationInboxItem): { label: string; value: string |
     case 'submitted_report':
       return { label: 'Report created', value: item.createdAt };
   }
+}
+function queueTime(item: ModerationInboxItem) {
+  const date = sourceDate(item);
+  // Reply and alert times can be missing or far older than their queue update.
+  const showUpdate =
+    item.updatedAt &&
+    (!date.value ||
+      (item.kind !== 'submitted_report' &&
+        item.kind !== 'case' &&
+        Math.abs(Date.parse(item.updatedAt) - Date.parse(date.value)) >= 60_000));
+  return { date, showUpdate };
+}
+function renderRowMeta(item: ModerationInboxItem) {
+  const breach = item.sourceMetadata?.subtype === 'quarantine_breach';
+  const status = recordLabel(item.statusLabel);
+  const repeated =
+    status.toLowerCase() === itemLabel(item).toLowerCase() ||
+    (item.kind === 'case' && item.statusLabel === 'pending') ||
+    (item.kind === 'submitted_report' && item.statusLabel === 'submitted');
+  const { date, showUpdate } = queueTime(item);
+  return (
+    <span className={styles.rowMeta}>
+      {!repeated && (
+        <span className={styles.rowStatus} data-severity={breach ? 'danger' : undefined}>
+          {status}
+        </span>
+      )}
+      {item.stale && (
+        <span className={styles.rowStatus} data-severity="warning">
+          Stale
+        </span>
+      )}
+      {(date.value || !showUpdate) && (
+        <span className={styles.rowDate}>
+          <Timestamp compact prefix={date.label} value={date.value} />
+        </span>
+      )}
+      {showUpdate && (
+        <span className={styles.rowDate}>
+          <Timestamp compact prefix="Queue updated" value={item.updatedAt} />
+        </span>
+      )}
+    </span>
+  );
 }
 export function isPlainInboxClick(event: MouseEvent<HTMLAnchorElement>): boolean {
   return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
@@ -66,26 +111,12 @@ export function InboxQueue({ guildId, items, location, onSelect }: InboxQueuePro
       ) : (
         <ul className={styles.queueList}>
           {items.map((item) => {
-            const date = sourceDate(item);
             const name = item.subject.displayLabel;
             const userId = item.subject.userId;
             const label = memberHeading(name, userId);
             const linked =
               item.kind === 'submitted_report' &&
               item.links.some((link) => link.label === 'Linked case');
-            const breach = item.sourceMetadata?.subtype === 'quarantine_breach';
-            const status = recordLabel(item.statusLabel);
-            const repeated =
-              status.toLowerCase() === itemLabel(item).toLowerCase() ||
-              (item.kind === 'case' && item.statusLabel === 'pending') ||
-              (item.kind === 'submitted_report' && item.statusLabel === 'submitted');
-            // Reply and alert times can be missing or far older than their queue update.
-            const showUpdate =
-              item.updatedAt &&
-              (!date.value ||
-                (item.kind !== 'submitted_report' &&
-                  item.kind !== 'case' &&
-                  Math.abs(Date.parse(item.updatedAt) - Date.parse(date.value)) >= 60_000));
             return (
               <li key={item.id}>
                 <a
@@ -136,31 +167,7 @@ export function InboxQueue({ guildId, items, location, onSelect }: InboxQueuePro
                       </span>
                     ) : null}
                   </span>
-                  <span className={styles.rowMeta}>
-                    {!repeated && (
-                      <span
-                        className={styles.rowStatus}
-                        data-severity={breach ? 'danger' : undefined}
-                      >
-                        {status}
-                      </span>
-                    )}
-                    {item.stale && (
-                      <span className={styles.rowStatus} data-severity="warning">
-                        Stale
-                      </span>
-                    )}
-                    {(date.value || !showUpdate) && (
-                      <span className={styles.rowDate}>
-                        <Timestamp compact prefix={date.label} value={date.value} />
-                      </span>
-                    )}
-                    {showUpdate && (
-                      <span className={styles.rowDate}>
-                        <Timestamp compact prefix="Queue updated" value={item.updatedAt} />
-                      </span>
-                    )}
-                  </span>
+                  {renderRowMeta(item)}
                   <span className={styles.rowArrow}>
                     <WorkspaceIcon name="chevron" size={16} />
                   </span>

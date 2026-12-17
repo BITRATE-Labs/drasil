@@ -13,6 +13,7 @@ import { getPrismaClient } from '../testDb';
 import { INotificationManager } from '../../services/NotificationManager';
 import { IRoleManager } from '../../services/RoleManager';
 import { IThreadManager } from '../../services/ThreadManager';
+import { expectCaseResolution } from '../fakes/moderationAssertions';
 
 const buildMember = (guildId: string, userId: string): GuildMember =>
   ({
@@ -208,13 +209,10 @@ describeIntegration('UserModerationService (integration)', () => {
     expect(adminActions[0].action_type).toBe(AdminActionType.VERIFY);
 
     expect(roleManager.removeCaseRole).toHaveBeenCalled();
-    expect(threadManager.resolveVerificationThread).toHaveBeenCalledWith(
-      expect.objectContaining({ id: verificationEvent.id }),
-      VerificationStatus.VERIFIED,
-      moderator.id
+    expectCaseResolution(
+      { threadManager, verificationEvent, moderator, notificationManager },
+      VerificationStatus.VERIFIED
     );
-    expect(notificationManager.logActionToMessage).toHaveBeenCalled();
-    expect(notificationManager.updateNotificationButtons).toHaveBeenCalled();
   });
 
   it('bans a user and records admin action', async () => {
@@ -273,12 +271,9 @@ describeIntegration('UserModerationService (integration)', () => {
     expect(adminActions[0].notes).toBe('banned in test');
 
     expect((member.ban as jest.Mock).mock.calls).toHaveLength(1);
-    expect(threadManager.resolveVerificationThread).toHaveBeenCalledWith(
-      expect.objectContaining({ id: verificationEvent.id }),
-      VerificationStatus.BANNED,
-      moderator.id
+    expectCaseResolution(
+      { threadManager, verificationEvent, moderator, notificationManager },
+      VerificationStatus.BANNED
     );
-    expect(notificationManager.logActionToMessage).toHaveBeenCalled();
-    expect(notificationManager.updateNotificationButtons).toHaveBeenCalled();
   });
 });

@@ -31,16 +31,15 @@ const matchesTrapMember = (
   );
 };
 
-async function canDeliverTrapCheck(
+function canUseTrapChannels(
   bot: GuildMember,
   member: GuildMember,
   trap: TrapCheckBinding,
   admin: GuildBasedChannel | null,
-  parent: GuildBasedChannel | null,
-  thread: GuildBasedChannel | null
-): Promise<boolean> {
+  parent: GuildBasedChannel | null
+): boolean {
   const staffPermissions = [P.ViewChannel, P.SendMessages, P.EmbedLinks];
-  if (
+  return !(
     !admin ||
     admin.id !== trap.adminChannelId ||
     admin.guildId !== trap.serverId ||
@@ -58,7 +57,21 @@ async function canDeliverTrapCheck(
         P.CreatePrivateThreads,
         P.SendMessagesInThreads,
       ]) ||
-    !parent.permissionsFor(member).has(P.ViewChannel) ||
+    !parent.permissionsFor(member).has(P.ViewChannel)
+  );
+}
+
+async function canDeliverTrapCheck(
+  bot: GuildMember,
+  member: GuildMember,
+  trap: TrapCheckBinding,
+  admin: GuildBasedChannel | null,
+  parent: GuildBasedChannel | null,
+  thread: GuildBasedChannel | null
+): Promise<boolean> {
+  if (
+    !canUseTrapChannels(bot, member, trap, admin, parent) ||
+    !parent ||
     !thread ||
     thread.id !== trap.threadId ||
     thread.guildId !== trap.serverId ||

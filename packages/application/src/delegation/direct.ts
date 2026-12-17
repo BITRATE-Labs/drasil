@@ -19,25 +19,32 @@ export function createDelegatedDirectExecutor(
   },
   setup?: ApprovedSetupExecutor
 ): DirectActionExecutor {
+  async function acknowledgeBatch(
+    context: ActionContext,
+    command: Extract<HumanCommand, { kind: 'acknowledge_attention' }>
+  ): Promise<HumanOutcome> {
+    const items = [];
+    for (const itemId of command.itemIds) {
+      try {
+        const result = await app.attention.acknowledge(context, { itemId });
+        items.push(
+          result.kind === 'denied'
+            ? { itemId, state: 'denied' as const }
+            : { itemId, state: 'completed' as const, status: result.outcome.status }
+        );
+      } catch {
+        items.push({ itemId, state: 'uncertain' as const });
+      }
+    }
+    return { kind: 'attention_batch', items };
+  }
+
   return {
     async execute(context, command, preconditions): Promise<HumanOutcome> {
       switch (command.kind) {
-        case 'acknowledge_attention': {
-          const items = [];
-          for (const itemId of command.itemIds) {
-            try {
-              const result = await app.attention.acknowledge(context, { itemId });
-              items.push(
-                result.kind === 'denied'
-                  ? { itemId, state: 'denied' as const }
-                  : { itemId, state: 'completed' as const, status: result.outcome.status }
-              );
-            } catch {
-              items.push({ itemId, state: 'uncertain' as const });
-            }
-          }
-          return { kind: 'attention_batch', items };
-        }
+        case 'acknowledge_attention':
+          return acknowledgeBatch(context, command);
+
         case 'close_submitted_report': {
           const result = await app.reportReview.close(context, {
             reportId: command.reportId,

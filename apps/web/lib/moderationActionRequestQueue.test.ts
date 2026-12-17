@@ -17,15 +17,19 @@ import {
   insertSerializedSetupRequestWithReceipt,
 } from './moderationActionRequestQueue';
 
-const sharedStatement = buildEnqueueStatement({
-  actionType: 'complete_setup_verification',
-  serverId: 'guild-1',
-  actorId: 'admin-2',
-  actorSurface: 'web',
-  targetUserId: null,
-  idempotencyKey: 'setup-2',
-  metadata: {},
-});
+function setupRequest() {
+  return {
+    actionType: 'complete_setup_verification' as const,
+    serverId: 'guild-1',
+    actorId: 'admin-2',
+    actorSurface: 'web' as const,
+    targetUserId: null,
+    idempotencyKey: 'setup-2',
+    metadata: {},
+  };
+}
+
+const sharedStatement = buildEnqueueStatement(setupRequest());
 
 describe('insertSerializedSetupRequestWithReceipt', () => {
   beforeEach(() => {
@@ -42,15 +46,7 @@ describe('insertSerializedSetupRequestWithReceipt', () => {
       })
       .mockResolvedValueOnce({ rows: [] });
 
-    const result = await insertSerializedSetupRequestWithReceipt(getPostgresPool(), {
-      actionType: 'complete_setup_verification',
-      actorId: 'admin-2',
-      actorSurface: 'web',
-      idempotencyKey: 'setup-2',
-      serverId: 'guild-1',
-      targetUserId: null,
-      metadata: {},
-    });
+    const result = await insertSerializedSetupRequestWithReceipt(getPostgresPool(), setupRequest());
 
     expect(result).toEqual({ id: 'active-1', status: 'processing' });
     expect(mocks.query.mock.calls.map(([sql]) => sql)).toEqual([
@@ -75,15 +71,7 @@ describe('insertSerializedSetupRequestWithReceipt', () => {
       .mockResolvedValueOnce({ rows: [] });
 
     await expect(
-      insertSerializedSetupRequestWithReceipt(getPostgresPool(), {
-        actionType: 'complete_setup_verification',
-        actorId: 'admin-2',
-        actorSurface: 'web',
-        idempotencyKey: 'setup-2',
-        serverId: 'guild-1',
-        targetUserId: null,
-        metadata: {},
-      })
+      insertSerializedSetupRequestWithReceipt(getPostgresPool(), setupRequest())
     ).rejects.toThrow('Another Drasil setup is already in progress for this server.');
 
     expect(mocks.query).toHaveBeenLastCalledWith('rollback');
@@ -98,15 +86,7 @@ describe('insertSerializedSetupRequestWithReceipt', () => {
       .mockResolvedValueOnce({ rows: [{ id: 'request-2', status: 'queued' }] })
       .mockResolvedValueOnce({ rows: [] });
 
-    const result = await insertSerializedSetupRequestWithReceipt(getPostgresPool(), {
-      actionType: 'complete_setup_verification',
-      actorId: 'admin-2',
-      actorSurface: 'web',
-      idempotencyKey: 'setup-2',
-      serverId: 'guild-1',
-      targetUserId: null,
-      metadata: {},
-    });
+    const result = await insertSerializedSetupRequestWithReceipt(getPostgresPool(), setupRequest());
 
     expect(result).toEqual({ id: 'request-2', status: 'queued' });
     const insertSql = String(mocks.query.mock.calls[3]?.[0]);
@@ -141,8 +121,19 @@ describe('insertModerationActionRequestWithReceipt', () => {
     expect(statement).toBe(sharedStatement.text);
   });
 
-  it('delegates queued resubmissions to the shared statement', async () => {
-    mocks.query.mockResolvedValueOnce({ rows: [{ id: 'active-1', status: 'queued' }] });
+  it.each([
+    {
+      title: 'delegates queued resubmissions to the shared statement',
+      status: 'queued',
+      reason: 'Corrected reason',
+    },
+    {
+      title: 'leaves processing non-CAPTCHA request payloads untouched',
+      status: 'processing',
+      reason: 'Different reason',
+    },
+  ])('$title', async ({ status, reason }) => {
+    mocks.query.mockResolvedValueOnce({ rows: [{ id: 'active-1', status }] });
 
     await expect(
       insertModerationActionRequestWithReceipt({ query: mocks.query } as never, {
@@ -150,30 +141,11 @@ describe('insertModerationActionRequestWithReceipt', () => {
         actorId: 'moderator-2',
         actorSurface: 'web',
         idempotencyKey: 'web:case-action:ban:guild-1:case-1',
-        metadata: { reason: 'Corrected reason' },
+        metadata: { reason },
         serverId: 'guild-1',
         targetUserId: null,
       })
-    ).resolves.toEqual({ id: 'active-1', status: 'queued' });
-
-    const statement = String(mocks.query.mock.calls[0]?.[0]);
-    expect(statement).toBe(sharedStatement.text);
-  });
-
-  it('leaves processing non-CAPTCHA request payloads untouched', async () => {
-    mocks.query.mockResolvedValueOnce({ rows: [{ id: 'active-1', status: 'processing' }] });
-
-    await expect(
-      insertModerationActionRequestWithReceipt({ query: mocks.query } as never, {
-        actionType: 'ban_case_user',
-        actorId: 'moderator-2',
-        actorSurface: 'web',
-        idempotencyKey: 'web:case-action:ban:guild-1:case-1',
-        metadata: { reason: 'Different reason' },
-        serverId: 'guild-1',
-        targetUserId: null,
-      })
-    ).resolves.toEqual({ id: 'active-1', status: 'processing' });
+    ).resolves.toEqual({ id: 'active-1', status });
 
     const statement = String(mocks.query.mock.calls[0]?.[0]);
     expect(statement).toBe(sharedStatement.text);

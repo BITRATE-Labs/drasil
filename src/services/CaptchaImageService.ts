@@ -18,16 +18,19 @@ export interface ImageChallengeReference {
   challengeId: string;
   generation: number;
 }
+
 export type ImageOpenOutcome =
   { kind: 'ready'; png: Buffer } | { kind: 'denied' | 'stale' | 'unavailable' };
 export type ImageSubmitOutcome =
   | { kind: 'invalid'; remainingAttempts: number }
   | { kind: 'passed' | 'failed' | 'denied' | 'stale' | 'rate_limited' | 'unavailable' };
 export type ImageAssistanceOutcome = { kind: 'queued' | 'denied' | 'stale' | 'unavailable' };
+
 export interface ImageSubmitInput extends ImageChallengeReference {
   interactionId: string;
   answer: string;
 }
+
 export interface ICaptchaImageService {
   requestAssistance(
     context: ActionContext,
@@ -36,6 +39,7 @@ export interface ICaptchaImageService {
   open(context: ActionContext, reference: ImageChallengeReference): Promise<ImageOpenOutcome>;
   submit(context: ActionContext, input: ImageSubmitInput): Promise<ImageSubmitOutcome>;
 }
+
 export interface CaptchaImageDependencies {
   challenges: Pick<
     ICaptchaChallengeRepository,
@@ -50,6 +54,7 @@ export interface CaptchaImageDependencies {
   renderer: CaptchaImageRenderer;
   secret(): string | undefined;
 }
+
 function bindingFor(challenge: CaptchaChallenge): CaptchaImageBinding {
   return {
     challengeId: challenge.id,
@@ -61,6 +66,19 @@ function bindingFor(challenge: CaptchaChallenge): CaptchaImageBinding {
     methodRevision: challenge.method_revision,
   };
 }
+
+function authorizeImageAttempt(
+  attempt: Awaited<ReturnType<CaptchaCompletionStore['beginAttempt']>>
+): { attemptId: string } | ImageSubmitOutcome {
+  if (attempt.state === 'identity_mismatch') return { kind: 'denied' };
+  if (attempt.state === 'rate_limited') return { kind: 'rate_limited' };
+  if (attempt.state === 'stale') return { kind: 'stale' };
+  if (!attempt.attemptId || attempt.state === 'unavailable') return { kind: 'unavailable' };
+  if (attempt.state === 'duplicate' && attempt.previousState !== 'invalid')
+    return { kind: attempt.previousState === 'stale' ? 'stale' : 'unavailable' };
+  return { attemptId: attempt.attemptId };
+}
+
 /**
  * Only the active canonical-base64 image secret is loaded. Its decoded bytes
  * identify the key by SHA-256; no previous-key registry is retained. On access,
@@ -180,12 +198,8 @@ export class CaptchaImageService implements ICaptchaImageService {
         provider: 'discord_image',
         idempotencyKey: `discord-image:${createHash('sha256').update(input.interactionId).digest('hex')}`,
       });
-      if (attempt.state === 'identity_mismatch') return { kind: 'denied' };
-      if (attempt.state === 'rate_limited') return { kind: 'rate_limited' };
-      if (attempt.state === 'stale') return { kind: 'stale' };
-      if (!attempt.attemptId || attempt.state === 'unavailable') return { kind: 'unavailable' };
-      if (attempt.state === 'duplicate' && attempt.previousState !== 'invalid')
-        return { kind: attempt.previousState === 'stale' ? 'stale' : 'unavailable' };
+      const submission = authorizeImageAttempt(attempt);
+      if ('kind' in submission) return submission;
       const passed = verifyImageAnswer(
         { ...authorized.binding, caseId: authorized.binding.verificationEventId },
         input.answer,
@@ -196,7 +210,7 @@ export class CaptchaImageService implements ICaptchaImageService {
         provider: 'discord_image',
         challengeId: input.challengeId,
         generation: input.generation,
-        attemptId: attempt.attemptId,
+        attemptId: submission.attemptId,
         imageIssuance: {
           keyVersion,
           answerDigest: Buffer.from(material.answer_digest).toString('hex'),

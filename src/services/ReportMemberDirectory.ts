@@ -6,6 +6,7 @@ const PAGE_SIZE = 1000;
 const MAX_PAGES = 10;
 const SCAN_DEADLINE_MS = 15000;
 const SNAPSHOT_LIFETIME_MS = 5 * 60 * 1000;
+
 export interface ReportDirectoryMember {
   id: string;
   username: string;
@@ -13,20 +14,24 @@ export interface ReportDirectoryMember {
   nickname: string | null;
   displayName: string;
 }
+
 export interface ReportDirectorySnapshot {
   coverage: ReportDirectoryCoverage;
   members: readonly ReportDirectoryMember[];
 }
+
 export interface IReportMemberDirectory {
   snapshot(guild: Guild, signal: AbortSignal): Promise<ReportDirectorySnapshot>;
   invalidate(guildId?: string): void;
 }
+
 interface Scan {
   controller: AbortController;
   promise: Promise<ReportDirectorySnapshot>;
   snapshot?: ReportDirectorySnapshot;
   outstanding?: Promise<unknown>;
 }
+
 export function reportDirectoryMember(member: GuildMember): ReportDirectoryMember {
   return {
     id: member.id,
@@ -50,6 +55,43 @@ export async function awaitReportLookup<T>(operation: Promise<T>, signal: AbortS
   } finally {
     signal.removeEventListener('abort', abort);
   }
+}
+
+function collectMembers(
+  members: Map<string, ReportDirectoryMember>,
+  page: Iterable<GuildMember>
+): void {
+  for (const member of page) {
+    if (!member.user.bot) members.set(member.id, reportDirectoryMember(member));
+  }
+}
+
+function trackPage(scan: Scan, request: Promise<unknown>): void {
+  scan.outstanding = request;
+  const clear = (): void => {
+    if (scan.outstanding === request) scan.outstanding = undefined;
+  };
+  void request.then(clear, clear);
+}
+
+function failedLookupCoverage(error: unknown): ReportDirectoryCoverage {
+  const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+  const status = error && typeof error === 'object' && 'status' in error ? error.status : undefined;
+  return {
+    kind: 'unavailable',
+    reason:
+      code === 50013 || code === 50001 || status === 403
+        ? 'permissions'
+        : status === 429
+          ? 'rate_limited'
+          : 'transport',
+  };
+}
+
+function nextCursor(keys: Iterable<string>, after: string | undefined): string {
+  const next = [...keys].reduce((max, id) => (BigInt(id) > BigInt(max) ? id : max), after ?? '0');
+  if (next === after) throw new Error('Directory cursor did not advance');
+  return next;
 }
 
 @injectable()
@@ -100,6 +142,19 @@ export class ReportMemberDirectory implements IReportMemberDirectory {
     };
   }
 
+  private settleScan(guild: Guild, scan: Scan, result: ReportDirectorySnapshot): void {
+    if (result.coverage.kind === 'complete' && !scan.controller.signal.aborted)
+      scan.snapshot = result;
+    else {
+      const release = (): void => {
+        if (this.scans.get(guild.id) === scan) this.scans.delete(guild.id);
+      };
+      // Keep the failed generation coalesced until its uncancellable request settles.
+      if (scan.outstanding) void scan.outstanding.then(release, release);
+      else release();
+    }
+  }
+
   private async load(guild: Guild, scan: Scan): Promise<ReportDirectorySnapshot> {
     const started = Date.now();
     const members = new Map<string, ReportDirectoryMember>();
@@ -125,31 +180,16 @@ export class ReportMemberDirectory implements IReportMemberDirectory {
           cache: false,
           ...(after ? { after } : {}),
         });
-        scan.outstanding = request;
-        void request.then(
-          () => {
-            if (scan.outstanding === request) scan.outstanding = undefined;
-          },
-          () => {
-            if (scan.outstanding === request) scan.outstanding = undefined;
-          }
-        );
+        trackPage(scan, request);
         const listed = await awaitReportLookup(request, scan.controller.signal);
         if (scan.controller.signal.aborted) throw new Error('Invalidated directory');
         memberCount += listed.size;
-        for (const member of listed.values()) {
-          if (!member.user.bot) members.set(member.id, reportDirectoryMember(member));
-        }
+        collectMembers(members, listed.values());
         if (listed.size < PAGE_SIZE) {
           complete = true;
           break;
         }
-        const next = [...listed.keys()].reduce(
-          (max, id) => (BigInt(id) > BigInt(max) ? id : max),
-          after ?? '0'
-        );
-        if (next === after) throw new Error('Directory cursor did not advance');
-        after = next;
+        after = nextCursor(listed.keys(), after);
       }
       result = {
         members: [...members.values()],
@@ -164,35 +204,12 @@ export class ReportMemberDirectory implements IReportMemberDirectory {
           ),
         };
       else {
-        const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
-        const status =
-          error && typeof error === 'object' && 'status' in error ? error.status : undefined;
-        result = {
-          members: [...members.values()],
-          coverage: {
-            kind: 'unavailable',
-            reason:
-              code === 50013 || code === 50001 || status === 403
-                ? 'permissions'
-                : status === 429
-                  ? 'rate_limited'
-                  : 'transport',
-          },
-        };
+        result = { members: [...members.values()], coverage: failedLookupCoverage(error) };
       }
     } finally {
       clearTimeout(timer);
     }
-    if (result.coverage.kind === 'complete' && !scan.controller.signal.aborted)
-      scan.snapshot = result;
-    else {
-      const release = (): void => {
-        if (this.scans.get(guild.id) === scan) this.scans.delete(guild.id);
-      };
-      // Keep the failed generation coalesced until its uncancellable request settles.
-      if (scan.outstanding) void scan.outstanding.then(release, release);
-      else release();
-    }
+    this.settleScan(guild, scan, result);
     return result;
   }
 }

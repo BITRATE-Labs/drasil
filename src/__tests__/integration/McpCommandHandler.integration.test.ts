@@ -10,6 +10,7 @@ import { createDelegationStore, createActorApprovalStore } from '@drasil/applica
 import { createWebDelegationDatabase } from '../../../apps/web/lib/mcp/adapters/database';
 import { createBotDelegationDatabase } from '../../application/adapters/delegation';
 import { getPrismaClient } from '../testDb';
+import { singleGuildDirectory } from '../fakes/delegatedGuildDirectory';
 jest.mock('../../../apps/web/lib/setupDataAdapter', () => ({ getPostgresPool: jest.fn() }));
 const integration = process.env.JEST_INTEGRATION === '1' ? describe : describe.skip;
 integration.each(['pg', 'prisma'] as const)(
@@ -64,11 +65,7 @@ integration.each(['pg', 'prisma'] as const)(
             roleIds: [],
           }),
         },
-        staffRoles: { loadRoleIds: async () => [] },
-        guilds: {
-          isActive: async () => true,
-          listActive: async () => ({ guildIds: ['guild'], nextCursor: null }),
-        },
+        ...singleGuildDirectory(),
       });
     });
     afterAll(() => pool.end());

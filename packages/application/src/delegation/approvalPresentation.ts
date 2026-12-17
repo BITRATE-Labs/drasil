@@ -18,6 +18,25 @@ function status(value: string): string {
     ? statusLabels[value]
     : words(value);
 }
+
+function addOutcome(lines: string[], outcome: NonNullable<PublicActionResult['outcome']>): void {
+  if (outcome.status) lines.push(status(outcome.status));
+  if (outcome.queueCleanupStatus) lines.push(`Queue cleanup ${words(outcome.queueCleanupStatus)}`);
+  if (outcome.succeeded !== undefined) lines.push(`Succeeded: ${outcome.succeeded ? 'yes' : 'no'}`);
+  if (outcome.count !== undefined) lines.push(`Count: ${outcome.count}`);
+  for (const [key, value] of Object.entries(outcome.details ?? {})) {
+    const label = words(key);
+    lines.push(
+      `${label.charAt(0).toUpperCase()}${label.slice(1)}: ${value === null ? 'none' : value}`
+    );
+  }
+  for (const item of outcome.items ?? []) {
+    lines.push(
+      `Item ${item.itemId}: ${item.state}${item.status ? ` — ${status(item.status)}` : ''}`
+    );
+  }
+}
+
 /** Plain text only, from the shared public projection. Renderers must escape for their surface.
  * Deliberately select outcome fields; never serialize a domain record or exception. */
 export function presentApprovalResult(result: PublicActionResult): readonly string[] {
@@ -25,22 +44,9 @@ export function presentApprovalResult(result: PublicActionResult): readonly stri
   if (result.executionId) lines.push(`Execution: ${result.executionId}`);
   if (result.code && result.code !== 'cancelled') lines.push(`Code: ${result.code}`);
   const outcome = result.outcome;
-  if (outcome?.status) lines.push(status(outcome.status));
-  if (outcome?.queueCleanupStatus) lines.push(`Queue cleanup ${words(outcome.queueCleanupStatus)}`);
-  if (outcome?.succeeded !== undefined)
-    lines.push(`Succeeded: ${outcome.succeeded ? 'yes' : 'no'}`);
-  if (outcome?.count !== undefined) lines.push(`Count: ${outcome.count}`);
-  for (const [key, value] of Object.entries(outcome?.details ?? {})) {
-    const label = words(key);
-    lines.push(
-      `${label.charAt(0).toUpperCase()}${label.slice(1)}: ${value === null ? 'none' : value}`
-    );
-  }
-  for (const item of outcome?.items ?? []) {
-    lines.push(
-      `Item ${item.itemId}: ${item.state}${item.status ? ` — ${status(item.status)}` : ''}`
-    );
-  }
+
+  if (outcome) addOutcome(lines, outcome);
+
   if (result.state === 'uncertain' || outcome?.items?.some((item) => item.state === 'uncertain'))
     lines.push(
       'The outcome is uncertain. Keep this execution reference and check its status before starting another action.'

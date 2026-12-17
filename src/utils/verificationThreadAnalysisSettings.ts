@@ -1,3 +1,4 @@
+import { clampConfidence } from './confidence';
 import type { ServerSettings } from '../repositories/types';
 
 export const VERIFICATION_AI_THREAD_ANALYSIS_ENABLED_SETTING_KEY =
@@ -33,14 +34,6 @@ function coercePositiveInteger(value: unknown, fallback: number): number {
   return Math.min(value, MAX_VERIFICATION_AI_THREAD_ANALYSIS_MESSAGE_LIMIT);
 }
 
-function coerceThreshold(value: unknown, fallback: number): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    return fallback;
-  }
-
-  return Math.min(Math.max(value, 0), 1);
-}
-
 export function isVerificationAiMaxAction(value: unknown): value is VerificationAiMaxAction {
   return (
     typeof value === 'string' &&
@@ -64,7 +57,7 @@ export function getVerificationThreadAnalysisSettings(
       DEFAULT_VERIFICATION_AI_THREAD_ANALYSIS_MESSAGE_LIMIT
     ),
     maxAction,
-    restrictThreshold: coerceThreshold(
+    restrictThreshold: clampConfidence(
       settings[VERIFICATION_AI_RESTRICT_THRESHOLD_SETTING_KEY],
       DEFAULT_VERIFICATION_AI_RESTRICT_THRESHOLD
     ),

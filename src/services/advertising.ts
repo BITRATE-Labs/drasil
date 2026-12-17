@@ -46,6 +46,7 @@ export interface AdvertisingTrace {
 }
 
 type Reference = AdvertisingFacts['message'];
+
 interface Evidence {
   ref: Reference;
   text: string;
@@ -166,6 +167,43 @@ export function advertisingProfile(
   };
 }
 
+function collectAdvertisingEvidence(
+  source: AdvertisingSource,
+  guildId: string,
+  userId: string,
+  content: string,
+  current: Evidence,
+  evidence: Evidence[]
+): boolean {
+  let complete =
+    source.history !== undefined &&
+    source.message.guildId === guildId &&
+    current.ref.authorId === userId &&
+    current.text === content.trim() &&
+    !current.truncated;
+  function add(item: Evidence): void {
+    if (item.ref.id === current.ref.id || !item.text.trim() || item.ref.at >= current.ref.at)
+      return;
+    const previous = evidence.find(({ ref }) => ref.id === item.ref.id);
+    if (previous) {
+      if (!sameEvidence(previous, item)) complete = false;
+      return;
+    }
+    evidence.push(item);
+  }
+  earlierSenderEvidence(source.history ?? [], guildId, current.ref).forEach(add);
+  for (const message of source.channel) {
+    if (
+      message.guildId === guildId &&
+      message.channelId === current.ref.channelId &&
+      message.author.id !== userId &&
+      !message.author.bot
+    )
+      add(discordEvidence(message));
+  }
+  return complete;
+}
+
 export async function prepareAdvertising(
   source: AdvertisingSource,
   guildId: string,
@@ -199,32 +237,7 @@ export async function prepareAdvertising(
       complete: false,
       repeatHistoryComplete: false,
     };
-  let complete =
-    source.history !== undefined &&
-    source.message.guildId === guildId &&
-    current.ref.authorId === userId &&
-    current.text === content.trim() &&
-    !current.truncated;
-  function add(item: Evidence): void {
-    if (item.ref.id === current.ref.id || !item.text.trim() || item.ref.at >= current.ref.at)
-      return;
-    const previous = evidence.find(({ ref }) => ref.id === item.ref.id);
-    if (previous) {
-      if (!sameEvidence(previous, item)) complete = false;
-      return;
-    }
-    evidence.push(item);
-  }
-  earlierSenderEvidence(source.history ?? [], guildId, current.ref).forEach(add);
-  for (const message of source.channel) {
-    if (
-      message.guildId === guildId &&
-      message.channelId === current.ref.channelId &&
-      message.author.id !== userId &&
-      !message.author.bot
-    )
-      add(discordEvidence(message));
-  }
+  const complete = collectAdvertisingEvidence(source, guildId, userId, content, current, evidence);
   const windowStart = policy.rule.advertising
     ? current.ref.at - policy.rule.advertising.repeat.windowMinutes * 60_000
     : undefined;
@@ -312,6 +325,29 @@ function evidenceCurrent(
   );
 }
 
+function citedContext(scan: AdvertisingScan, assessment: AdvertisingAssessment): Evidence[] {
+  return assessment.kind === 'pitch'
+    ? scan.evidence.filter(
+        ({ ref }) => ref.id === assessment.invitationId || assessment.priorPitchIds.includes(ref.id)
+      )
+    : [];
+}
+
+function pitchTrace(
+  revision: number,
+  decision: ReturnType<typeof evaluateAdvertising>,
+  independent: 'clear' | 'fraud' | 'other',
+  message: Reference
+): AdvertisingTrace {
+  return {
+    revision,
+    outcome: independent === 'clear' && decision.outcome === 'allow' ? 'allow' : 'staff',
+    reason:
+      independent === 'other' ? 'Separate suspicious activity needs review.' : decision.reason,
+    evidenceIds: decision.evidenceIds.length ? decision.evidenceIds : [message.id],
+  };
+}
+
 export async function decidePitch(
   scan: AdvertisingScan,
   observation: AdvertisingObservation,
@@ -320,13 +356,7 @@ export async function decidePitch(
   const { source, guildId, revision } = scan;
   const message = scan.evidence[0].ref;
   const assessment = resolveObservation(scan, observation);
-  const context =
-    assessment.kind === 'pitch'
-      ? scan.evidence.filter(
-          ({ ref }) =>
-            ref.id === assessment.invitationId || assessment.priorPitchIds.includes(ref.id)
-        )
-      : [];
+  const context = citedContext(scan, assessment);
   if (revision === null)
     return {
       revision,
@@ -373,13 +403,7 @@ export async function decidePitch(
     evidenceCurrent: verified,
     repeatHistoryComplete,
   });
-  return {
-    revision,
-    outcome: independent === 'clear' && decision.outcome === 'allow' ? 'allow' : 'staff',
-    reason:
-      independent === 'other' ? 'Separate suspicious activity needs review.' : decision.reason,
-    evidenceIds: decision.evidenceIds.length ? decision.evidenceIds : [message.id],
-  };
+  return pitchTrace(revision, decision, independent, message);
 }
 
 // Broad calls to action and contact requests can be part of an ordinary portfolio pitch.
@@ -418,6 +442,47 @@ function messageOnlyConcern(
   );
 }
 
+function promotionSignals(
+  scan: AdvertisingScan,
+  flagged: JevProfileAnalysis | undefined
+): { profilePromotion: boolean; currentPromotion: boolean; unclassified: boolean } {
+  if (!flagged) return { profilePromotion: false, currentPromotion: false, unclassified: false };
+  const profilePromotion =
+    flagged.reasonCodes.length === 1 && flagged.reasonCodes[0] === 'unsolicited_promotion';
+  const currentPromotion =
+    !!scan.prompt && flagged.reasonCodes.includes('current_message_promotion');
+  return {
+    profilePromotion,
+    currentPromotion,
+    unclassified: !profilePromotion && !currentPromotion,
+  };
+}
+
+function pitchObservation(gpt: GPTProfileAnalysis, ambiguous: boolean): AdvertisingObservation {
+  let observation: AdvertisingObservation =
+    gpt.isFallback || !gpt.advertising ? { kind: 'unavailable' } : gpt.advertising;
+  if (ambiguous && observation.kind !== 'unavailable')
+    observation = {
+      kind: 'uncertain',
+      current_index: 0,
+      prior_pitch_indices: [],
+      invitation_index: null,
+    };
+  return observation;
+}
+
+function needsPitchAssessment(
+  scan: AdvertisingScan,
+  gpt: GPTProfileAnalysis,
+  gptFlagged: boolean,
+  currentPromotion: boolean
+): boolean {
+  return !(
+    !scan.evidence[0].text ||
+    (!currentPromotion && !gpt.advertising && !messageOnlyConcern(scan, gpt, gptFlagged))
+  );
+}
+
 export function separatePromotion(
   scan: AdvertisingScan | undefined,
   gpt: GPTProfileAnalysis,
@@ -432,10 +497,10 @@ export function separatePromotion(
   const jevSuspicious = jev?.result === 'SUSPICIOUS';
   if (!scan) return { gptFlagged: gptSuspicious, jevFlagged: jevSuspicious };
 
-  const profilePromotion =
-    jevSuspicious && jev.reasonCodes.length === 1 && jev.reasonCodes[0] === 'unsolicited_promotion';
-  const currentPromotion =
-    !!scan.prompt && jevSuspicious && jev.reasonCodes.includes('current_message_promotion');
+  const { profilePromotion, currentPromotion, unclassified } = promotionSignals(
+    scan,
+    jevSuspicious ? jev : undefined
+  );
   const unrelated = !gpt.isFallback && gpt.advertising?.kind === 'unrelated';
   if (unrelated && !currentPromotion)
     return { gptFlagged: gptSuspicious, jevFlagged: jevSuspicious && !profilePromotion };
@@ -444,22 +509,9 @@ export function separatePromotion(
   const { flagged: gptFlagged, fraud: gptFraud } = independentRisk(gpt);
   const { flagged: jevFlagged, fraud: jevFraud } = independentRisk(jev);
   const fraud = gptFraud || jevFraud;
-  const ambiguous =
-    (gptSuspicious && !gptFlagged) ||
-    (jevSuspicious && !jevFlagged && !profilePromotion && !currentPromotion);
-  if (
-    !scan.evidence[0].text ||
-    (!currentPromotion && !gpt.advertising && !messageOnlyConcern(scan, gpt, gptFlagged))
-  )
+  const ambiguous = (gptSuspicious && !gptFlagged) || (unclassified && !jevFlagged);
+  if (!needsPitchAssessment(scan, gpt, gptFlagged, currentPromotion))
     return { gptFlagged, jevFlagged };
-  let observation: AdvertisingObservation =
-    gpt.isFallback || !gpt.advertising ? { kind: 'unavailable' } : gpt.advertising;
-  if (ambiguous && observation.kind !== 'unavailable')
-    observation = {
-      kind: 'uncertain',
-      current_index: 0,
-      prior_pitch_indices: [],
-      invitation_index: null,
-    };
+  const observation = pitchObservation(gpt, ambiguous);
   return { observation, fraud, gptFlagged, jevFlagged };
 }

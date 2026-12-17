@@ -21,6 +21,61 @@ const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 const MESSAGE_LIMIT = 500;
 
+interface ShadowReceipt {
+  verdict: z.infer<typeof VERDICT> | 'unavailable' | 'timeout';
+  elapsedMs: number;
+  inputTokens?: number;
+  httpStatus?: number;
+  failure?: 'http_error' | 'invalid_response' | 'network_error' | 'timeout';
+}
+
+function buildShadowRequest(
+  isJev: boolean,
+  input: string | Record<string, unknown>
+): { url: string; body: Record<string, unknown> } {
+  const url = isJev
+    ? 'https://api.typesafe.ai/v1/systemone'
+    : 'https://api.openai.com/v1/decisions';
+  const body = isJev
+    ? {
+        model: JEV_MODEL,
+        state: input,
+        questions: { verdict: { type: 'choice', instructions, criteria: choices } },
+      }
+    : {
+        model: 'gpt-6-luna',
+        input,
+        questions: [
+          {
+            name: 'verdict',
+            type: 'choice',
+            instructions,
+            choices: Object.entries(choices).map(([value, description]) => ({
+              value,
+              description,
+            })),
+          },
+        ],
+      };
+  return { url, body };
+}
+
+function readInputTokens(data: unknown): number | undefined {
+  const usage = z
+    .object({
+      usage: z.object({ input_tokens: z.number().int().nonnegative() }),
+    })
+    .safeParse(data);
+  return usage.success ? usage.data.usage.input_tokens : undefined;
+}
+
+function readVerdict(data: unknown, isJev: boolean): z.infer<typeof VERDICT> | 'unavailable' {
+  return isJev
+    ? jevAnswer.parse(data).answers.verdict.choice
+    : (lunaAnswer.parse(data).answers.find((answer) => answer.name === 'verdict')?.choice ??
+        'unavailable');
+}
+
 export class MessageScamShadow {
   private readonly guildId = process.env.DRASIL_MESSAGE_SCAM_SHADOW_GUILD_ID;
   private readonly hourlyLimit = Number(process.env.DRASIL_MESSAGE_SCAM_SHADOW_HOURLY_LIMIT);
@@ -117,13 +172,7 @@ export class MessageScamShadow {
     provider: 'jev' | 'luna',
     input: string | Record<string, unknown>,
     signal: AbortSignal
-  ): Promise<{
-    verdict: z.infer<typeof VERDICT> | 'unavailable' | 'timeout';
-    elapsedMs: number;
-    inputTokens?: number;
-    httpStatus?: number;
-    failure?: 'http_error' | 'invalid_response' | 'network_error' | 'timeout';
-  }> {
+  ): Promise<ShadowReceipt> {
     const started = performance.now();
     const isJev = provider === 'jev';
     const key = isJev ? this.jevKey : this.lunaKey;
@@ -131,71 +180,40 @@ export class MessageScamShadow {
     let inputTokens: number | undefined;
     let httpStatus: number | undefined;
     let failure: 'http_error' | 'invalid_response' | 'network_error' | 'timeout' | undefined;
-    if (key) {
-      try {
-        const url = isJev
-          ? 'https://api.typesafe.ai/v1/systemone'
-          : 'https://api.openai.com/v1/decisions';
-        const body = isJev
-          ? {
-              model: JEV_MODEL,
-              state: input,
-              questions: { verdict: { type: 'choice', instructions, criteria: choices } },
-            }
-          : {
-              model: 'gpt-6-luna',
-              input,
-              questions: [
-                {
-                  name: 'verdict',
-                  type: 'choice',
-                  instructions,
-                  choices: Object.entries(choices).map(([value, description]) => ({
-                    value,
-                    description,
-                  })),
-                },
-              ],
-            };
-        const response = await fetch(url, {
-          method: 'POST',
-          headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-          body: JSON.stringify(body),
-          redirect: 'error',
-          signal,
-        });
-        httpStatus = response.status;
-        if (response.ok) {
-          const data: unknown = await response.json();
-          const usage = z
-            .object({
-              usage: z.object({ input_tokens: z.number().int().nonnegative() }),
-            })
-            .safeParse(data);
-          inputTokens = usage.success ? usage.data.usage.input_tokens : undefined;
-          verdict = isJev
-            ? jevAnswer.parse(data).answers.verdict.choice
-            : (lunaAnswer.parse(data).answers.find((answer) => answer.name === 'verdict')?.choice ??
-              'unavailable');
-          if (verdict === 'unavailable') failure = 'invalid_response';
-        } else {
-          failure = 'http_error';
-        }
-      } catch {
-        if (signal.aborted) {
-          verdict = 'timeout';
-          failure = 'timeout';
-        } else {
-          failure = httpStatus === undefined ? 'network_error' : 'invalid_response';
-        }
-      }
-    }
-    return {
+    const receipt = (): ShadowReceipt => ({
       verdict,
       elapsedMs: Math.round(performance.now() - started),
       inputTokens,
       httpStatus,
       failure,
-    };
+    });
+    if (!key) return receipt();
+    try {
+      const { url, body } = buildShadowRequest(isJev, input);
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+        redirect: 'error',
+        signal,
+      });
+      httpStatus = response.status;
+      if (response.ok) {
+        const data: unknown = await response.json();
+        inputTokens = readInputTokens(data);
+        verdict = readVerdict(data, isJev);
+        if (verdict === 'unavailable') failure = 'invalid_response';
+      } else {
+        failure = 'http_error';
+      }
+    } catch {
+      if (signal.aborted) {
+        verdict = 'timeout';
+        failure = 'timeout';
+      } else {
+        failure = httpStatus === undefined ? 'network_error' : 'invalid_response';
+      }
+    }
+    return receipt();
   }
 }

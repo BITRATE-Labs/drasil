@@ -1,3 +1,4 @@
+import { submitReportBan } from './submitReportBan';
 import { expect, test, fixtures } from './workspaceTest';
 import { workspaceIds as id } from './workspaceFixtures';
 
@@ -14,19 +15,9 @@ test('direct report ban confirms the server-side target and persists a receipt w
   await dialog.getByLabel('Reason', { exact: true }).fill('Reviewed the complete report.');
   await expect(dialog.getByRole('checkbox')).toHaveCount(0);
   await expect(dialog).toContainText(`Report ID ${id.report}`);
-  await dialog.getByRole('button', { name: 'Ban member', exact: true }).click();
-  await expect
-    .poll(async () =>
-      Number(
-        (
-          await fixtures.pool.query(
-            'select count(*) from moderation_action_requests where server_id=$1 and report_intake_id=$2',
-            [id.guild, id.report]
-          )
-        ).rows[0].count
-      )
-    )
-    .toBe(1);
+
+  await submitReportBan(dialog);
+
   const row = (
     await fixtures.pool.query(
       'select * from moderation_action_requests where server_id=$1 and report_intake_id=$2',

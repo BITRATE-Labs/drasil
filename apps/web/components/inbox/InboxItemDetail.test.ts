@@ -3,25 +3,71 @@ import { reportQueueItemToInboxItem } from '@/lib/moderationInboxDataAdapter';
 import { fixtureCaseDetails } from '@/lib/caseFixtures';
 import { fixtureModerationInboxItems } from '@/lib/inboxFixtures';
 import { fixtureMemberProfile } from '@/lib/memberProfileFixtures';
-import { workspaceItemDetailSchema } from '@/lib/moderationWorkspaceTypes';
+import {
+  workspaceItemDetailSchema,
+  type WorkspaceActionPolicy,
+} from '@/lib/moderationWorkspaceTypes';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
-import { InboxItemDetail, matchingInboxRequests } from './InboxItemDetail';
-import type { WorkspaceActions } from '@/lib/workspaceActionTypes';
+import {
+  InboxItemDetail,
+  matchingInboxRequests,
+  type InboxItemDetailProps,
+} from './InboxItemDetail';
+import { ReportIdentityReview } from './ReportIdentityReview';
+import { projectReportIdentityReview } from '@drasil/contracts';
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh() {} }) }));
 
-it('distinguishes embedded and standalone case navigation and links to future rules for that case', () => {
+function caseFixture() {
   const item = fixtureModerationInboxItems().find((item) => item.kind === 'case')!;
   const detail = fixtureCaseDetails.find((detail) => detail.id === item.sourceId)!;
-  const policy = {
+  return { item, detail };
+}
+
+function policyFixture(overrides: Partial<WorkspaceActionPolicy> = {}): WorkspaceActionPolicy {
+  return {
     allowedActions: [],
     canQueueCaseActions: false,
     canOpenReportCases: false,
     canManageCleanup: false,
     kickReasonRequired: false,
     banReasonRequired: false,
+    ...overrides,
   };
+}
+
+function inboxFixture() {
+  const submit = vi.fn();
+  function renderDetail({
+    detail,
+    loadedAt = '2026-10-25T12:00:00Z',
+    ...options
+  }: Pick<InboxItemDetailProps, 'detail' | 'embedded' | 'queueItem' | 'guildName'> &
+    Partial<Pick<InboxItemDetailProps, 'loadedAt'>>) {
+    return renderToStaticMarkup(
+      createElement(InboxItemDetail, {
+        detail,
+        ...options,
+        loadedAt,
+        returnHref: '/inbox',
+        trackedRequestId: null,
+        onTrackedRequest() {},
+        actions: {
+          caseAction: submit,
+          observedAction: submit,
+          reportAction: submit,
+          attentionAction: submit,
+        },
+      })
+    );
+  }
+  return { submit, renderDetail };
+}
+
+it('distinguishes embedded and standalone case navigation and links to future rules for that case', () => {
+  const { item, detail } = caseFixture();
+  const policy = policyFixture();
   const model = workspaceItemDetailSchema.parse({
     kind: 'case',
     item,
@@ -36,24 +82,9 @@ it('distinguishes embedded and standalone case navigation and links to future ru
       requests: [],
     },
   });
-  const submit = vi.fn();
+  const { submit, renderDetail } = inboxFixture();
   function render(embedded: boolean) {
-    return renderToStaticMarkup(
-      createElement(InboxItemDetail, {
-        detail: model,
-        embedded,
-        loadedAt: '2026-10-25T12:00:00Z',
-        returnHref: '/inbox',
-        trackedRequestId: null,
-        onTrackedRequest() {},
-        actions: {
-          caseAction: submit,
-          observedAction: submit,
-          reportAction: submit,
-          attentionAction: submit,
-        },
-      })
-    );
+    return renderDetail({ detail: model, embedded });
   }
   const embedded = render(true);
   expect(embedded).not.toContain('Back to inbox');
@@ -75,36 +106,17 @@ it('uses a matching queue name for observed decisions when the detail contains o
   const detail = workspaceItemDetailSchema.parse({
     kind: 'observed_alert',
     item: { ...queueItem, subject: { ...queueItem.subject, displayLabel: userId } },
-    policy: {
+    policy: policyFixture({
       allowedActions: ['kick_user', 'ban_user'],
       canQueueCaseActions: true,
-      canOpenReportCases: false,
-      canManageCleanup: false,
       kickReasonRequired: true,
-      banReasonRequired: false,
-    },
+    }),
     detection: fixtureMemberProfile('guild-1', 'user-500')!.detections[0],
     requests: [],
   });
-  const submit = vi.fn();
+  const { renderDetail } = inboxFixture();
   function render(item: typeof queueItem) {
-    return renderToStaticMarkup(
-      createElement(InboxItemDetail, {
-        detail,
-        queueItem: item,
-        guildName: 'Example server',
-        loadedAt: '2026-10-25T12:00:00Z',
-        returnHref: '/inbox',
-        trackedRequestId: null,
-        onTrackedRequest() {},
-        actions: {
-          caseAction: submit,
-          observedAction: submit,
-          reportAction: submit,
-          attentionAction: submit,
-        },
-      })
-    );
+    return renderDetail({ detail, queueItem: item, guildName: 'Example server' });
   }
   const html = render(queueItem);
   expect(html).toContain('<h1><bdi>Observed User</bdi></h1>');
@@ -130,16 +142,8 @@ it('uses a matching queue name for observed decisions when the detail contains o
 });
 
 it('retains a completed maintenance receipt after reload even when the action is no longer eligible', () => {
-  const item = fixtureModerationInboxItems().find((item) => item.kind === 'case')!;
-  const detail = fixtureCaseDetails.find((detail) => detail.id === item.sourceId)!;
-  const policy = {
-    allowedActions: [],
-    canQueueCaseActions: true,
-    canOpenReportCases: true,
-    canManageCleanup: false,
-    kickReasonRequired: false,
-    banReasonRequired: false,
-  };
+  const { item, detail } = caseFixture();
+  const policy = policyFixture({ canQueueCaseActions: true, canOpenReportCases: true });
   const model = workspaceItemDetailSchema.parse({
     kind: 'case',
     item: { ...item, allowedActions: [] },
@@ -175,22 +179,8 @@ it('retains a completed maintenance receipt after reload even when the action is
       ],
     },
   });
-  const submit = vi.fn();
-  const html = renderToStaticMarkup(
-    createElement(InboxItemDetail, {
-      detail: model,
-      loadedAt: '2026-10-25T12:00:00Z',
-      returnHref: '/inbox',
-      trackedRequestId: null,
-      onTrackedRequest() {},
-      actions: {
-        caseAction: submit,
-        observedAction: submit,
-        reportAction: submit,
-        attentionAction: submit,
-      },
-    })
-  );
+  const { submit, renderDetail } = inboxFixture();
+  const html = renderDetail({ detail: model });
   expect(html).toContain('Request historical-maintenance');
   expect(html).toContain('Alert updated');
   expect(html).toContain('Discord alert updated for this case.');
@@ -199,8 +189,7 @@ it('retains a completed maintenance receipt after reload even when the action is
 });
 
 it('keeps dedicated cleanup requests in the selected case polling scope', () => {
-  const item = fixtureModerationInboxItems().find((item) => item.kind === 'case')!;
-  const detail = fixtureCaseDetails.find((detail) => detail.id === item.sourceId)!;
+  const { item, detail } = caseFixture();
   const request = {
     id: 'cleanup-request',
     actionType: 'preview_case_message_deletion',
@@ -219,14 +208,13 @@ it('keeps dedicated cleanup requests in the selected case polling scope', () => 
     updatedAt: '2026-10-25T12:00:00Z',
     status: 'queued',
   };
-  const policy = {
-    allowedActions: [],
+  const policy = policyFixture({
     canQueueCaseActions: true,
     canOpenReportCases: true,
     canManageCleanup: true,
     kickReasonRequired: true,
     banReasonRequired: true,
-  };
+  });
   const model = workspaceItemDetailSchema.parse({
     kind: 'case',
     item,
@@ -254,17 +242,13 @@ function renderReviewCase(
     readonly effect: 'evidence_only' | 'verify_trap_only';
   }
 ) {
-  const item = fixtureModerationInboxItems().find((item) => item.kind === 'case')!;
-  const source = fixtureCaseDetails.find((detail) => detail.id === item.sourceId)!;
-  const allowedActions = ['verify_user', 'close_no_action'];
-  const policy = {
+  const { item, detail: source } = caseFixture();
+  const allowedActions = ['verify_user', 'close_no_action'] as const;
+  const policy = policyFixture({
     allowedActions,
     canQueueCaseActions: true,
     canOpenReportCases: true,
-    canManageCleanup: false,
-    kickReasonRequired: false,
-    banReasonRequired: false,
-  };
+  });
   const model = workspaceItemDetailSchema.parse({
     kind: 'case',
     item: { ...item, allowedActions },
@@ -315,24 +299,8 @@ function renderReviewCase(
       loadedAt: '2026-10-25T12:00:00Z',
     },
   });
-  const submit = vi.fn();
-  const actions: WorkspaceActions = {
-    caseAction: submit,
-    reportAction: submit,
-    observedAction: submit,
-    attentionAction: submit,
-  };
-  const html = renderToStaticMarkup(
-    createElement(InboxItemDetail, {
-      detail: model,
-      actions,
-      loadedAt: '2026-10-25T12:00:00Z',
-      returnHref: '/inbox',
-      trackedRequestId: null,
-      onTrackedRequest() {},
-    })
-  );
-  return html;
+  const { renderDetail } = inboxFixture();
+  return renderDetail({ detail: model });
 }
 
 it.each([
@@ -402,31 +370,10 @@ it.each([
     report,
     item: reportQueueItemToInboxItem({ ...fixtureReportQueueItems[0], allowedActions: [] }),
     requests: [request],
-    policy: {
-      allowedActions: [],
-      canQueueCaseActions: true,
-      canOpenReportCases: true,
-      canManageCleanup: false,
-      kickReasonRequired: false,
-      banReasonRequired: false,
-    },
+    policy: policyFixture({ canQueueCaseActions: true, canOpenReportCases: true }),
   });
-  const submit = vi.fn();
-  const html = renderToStaticMarkup(
-    createElement(InboxItemDetail, {
-      detail,
-      loadedAt: '2026-10-25T12:00:00Z',
-      returnHref: '/inbox',
-      trackedRequestId: null,
-      onTrackedRequest() {},
-      actions: {
-        caseAction: submit,
-        reportAction: submit,
-        observedAction: submit,
-        attentionAction: submit,
-      },
-    })
-  );
+  const { renderDetail } = inboxFixture();
+  const html = renderDetail({ detail });
   if (scope === 'matching') {
     expect(html).toContain('Request claimed-ban');
     expect(html).toContain('/review-report-ban operation:claimed-ban');
@@ -451,14 +398,7 @@ function renderIdentityReview(closed: boolean) {
   const model = workspaceItemDetailSchema.parse({
     kind: 'report_attention',
     item,
-    policy: {
-      allowedActions: [],
-      canQueueCaseActions: false,
-      canOpenReportCases: false,
-      canManageCleanup: false,
-      kickReasonRequired: true,
-      banReasonRequired: true,
-    },
+    policy: policyFixture({ kickReasonRequired: true, banReasonRequired: true }),
     intake: {
       ...report,
       targetUserId: null,
@@ -483,23 +423,8 @@ function renderIdentityReview(closed: boolean) {
     },
     reply: { kind: 'unavailable', sourceUrl: null },
   });
-  const submit = vi.fn();
-  const html = renderToStaticMarkup(
-    createElement(InboxItemDetail, {
-      detail: model,
-      loadedAt: '2026-11-03T00:00:00Z',
-      returnHref: '/inbox',
-      trackedRequestId: null,
-      onTrackedRequest() {},
-      actions: {
-        caseAction: submit,
-        reportAction: submit,
-        observedAction: submit,
-        attentionAction: submit,
-      },
-    })
-  );
-  return html;
+  const { renderDetail } = inboxFixture();
+  return renderDetail({ detail: model, loadedAt: '2026-11-03T00:00:00Z' });
 }
 
 it('shows who closed the report even when its identity review is resolved', () => {
@@ -517,8 +442,6 @@ it('shows acknowledged review without claiming notification or exposing enforcem
   expect(html).not.toMatch(/Ban member|Open case|Create case|Report submitted/);
 });
 
-import { ReportIdentityReview } from './ReportIdentityReview';
-import { projectReportIdentityReview } from '@drasil/contracts';
 it('renders a completed identity handoff as review resolved without claiming staff report closure', () => {
   const review = projectReportIdentityReview({
     status: 'submitted',
@@ -681,22 +604,8 @@ it.each([
             ]
           : [],
     });
-    const submit = vi.fn();
-    const html = renderToStaticMarkup(
-      createElement(InboxItemDetail, {
-        detail: model,
-        loadedAt: '2026-11-11T00:00:00Z',
-        returnHref: '/inbox',
-        trackedRequestId: null,
-        onTrackedRequest() {},
-        actions: {
-          caseAction: submit,
-          observedAction: submit,
-          reportAction: submit,
-          attentionAction: submit,
-        },
-      })
-    );
+    const { renderDetail } = inboxFixture();
+    const html = renderDetail({ detail: model, loadedAt: '2026-11-11T00:00:00Z' });
     if (state === 'failed response')
       expect(html).toContain('Check Member history for an existing case before creating another.');
     else expect(html).toContain('Member kicked. Notification delivery failed.');

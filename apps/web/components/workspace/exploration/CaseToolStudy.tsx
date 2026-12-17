@@ -101,6 +101,107 @@ function QuarantineStudy({
 }) {
   const incomplete = state === 'incomplete';
   const parked = state === 'parked';
+
+  const renderContainmentNotice = () => (
+    <div className={styles.notice} data-tone={incomplete ? 'danger' : 'positive'}>
+      <strong>
+        {parked
+          ? 'Contained · Parked'
+          : incomplete
+            ? 'Needs review · Not parked'
+            : 'Ready for containment'}
+      </strong>
+      <p>
+        {parked
+          ? 'A reply requests moderator review. Release still requires verification.'
+          : incomplete
+            ? 'Two roles were removed. A retained role and channel permission still allow access.'
+            : 'Three roles can be removed, including one privileged role. No permission bypasses found.'}
+      </p>
+    </div>
+  );
+
+  const renderContainmentFacts = () => (
+    <dl className={styles.facts}>
+      <Fact label={parked ? 'Parked' : incomplete ? 'Attempted' : 'Live preview'}>
+        <Timestamp
+          value={
+            state === 'preview'
+              ? (quarantinePreview.previewedAt ?? '2026-10-23T15:14:00.000Z')
+              : '2026-10-23T14:32:00.000Z'
+          }
+        />
+        {state !== 'preview' ? ' by moderator-1' : null}
+      </Fact>
+      <Fact label="Case role">Under review · retained</Fact>
+      <Fact label="Recovery thread">#account-recovery-1842 · open</Fact>
+      <Fact label="Admin notification">Available</Fact>
+    </dl>
+  );
+
+  const renderQuarantineDecision = () => (
+    <section className={styles.section}>
+      <h3>{parked ? 'Release and resolve' : 'Confirm containment'}</h3>
+      <p>
+        {parked
+          ? 'Verification removes the case role, restores eligible saved roles and resolves the case and its threads. Roles that are no longer safe to restore are skipped and reported.'
+          : 'Quarantine parks the case only after containment succeeds. Partial removals remain in place if containment is incomplete.'}
+      </p>
+      <div className={styles.actions}>
+        {parked ? (
+          <ToolAction
+            onAction={onAction}
+            action={{
+              id: 'quarantine-release',
+              label: 'Verify and release',
+              tone: 'positive',
+              effect:
+                'End this account quarantine, remove the case role, restore eligible saved roles and resolve the open verification case and its threads.',
+            }}
+          />
+        ) : (
+          <ToolAction
+            onAction={onAction}
+            action={
+              incomplete
+                ? {
+                    id: 'quarantine-refresh',
+                    label: 'Preview containment again',
+                    effect:
+                      'Read current roles, recovery-thread readiness and permission blockers for a new quarantine preview.',
+                  }
+                : {
+                    id: 'quarantine-execute',
+                    label: 'Quarantine account',
+                    tone: 'warning',
+                    reason: 'required',
+                    effect:
+                      'Remove Member, Event access and Community helper, including Manage Messages. Retain the case role and recovery thread. Park the open case only if containment succeeds.',
+                  }
+            }
+          />
+        )}
+        {state === 'preview' ? (
+          <ToolAction
+            onAction={onAction}
+            action={{
+              id: 'quarantine-preview-refresh',
+              label: 'Refresh preview',
+              effect:
+                'Read current role and permission state. Replace the displayed quarantine preview.',
+            }}
+          />
+        ) : null}
+      </div>
+      {state === 'preview' ? (
+        <p className={styles.footnote}>
+          Preview expires after 10 minutes. Role, permission or thread changes require a new
+          preview.
+        </p>
+      ) : null}
+    </section>
+  );
+
   return (
     <section className={styles.document} aria-label="Account quarantine">
       <header className={styles.heading}>
@@ -118,37 +219,8 @@ function QuarantineStudy({
             : 'Remove server access while keeping the recovery thread open.'}
         </p>
       </header>
-      <div className={styles.notice} data-tone={incomplete ? 'danger' : 'positive'}>
-        <strong>
-          {parked
-            ? 'Contained · Parked'
-            : incomplete
-              ? 'Needs review · Not parked'
-              : 'Ready for containment'}
-        </strong>
-        <p>
-          {parked
-            ? 'A reply requests moderator review. Release still requires verification.'
-            : incomplete
-              ? 'Two roles were removed. A retained role and channel permission still allow access.'
-              : 'Three roles can be removed, including one privileged role. No permission bypasses found.'}
-        </p>
-      </div>
-      <dl className={styles.facts}>
-        <Fact label={parked ? 'Parked' : incomplete ? 'Attempted' : 'Live preview'}>
-          <Timestamp
-            value={
-              state === 'preview'
-                ? (quarantinePreview.previewedAt ?? '2026-10-23T15:14:00.000Z')
-                : '2026-10-23T14:32:00.000Z'
-            }
-          />
-          {state !== 'preview' ? ' by moderator-1' : null}
-        </Fact>
-        <Fact label="Case role">Under review · retained</Fact>
-        <Fact label="Recovery thread">#account-recovery-1842 · open</Fact>
-        <Fact label="Admin notification">Available</Fact>
-      </dl>
+      {renderContainmentNotice()}
+      {renderContainmentFacts()}
       {parked ? (
         <section className={styles.section}>
           <h3>Recovery report</h3>
@@ -197,66 +269,7 @@ function QuarantineStudy({
           )}
         </section>
       )}
-      <section className={styles.section}>
-        <h3>{parked ? 'Release and resolve' : 'Confirm containment'}</h3>
-        <p>
-          {parked
-            ? 'Verification removes the case role, restores eligible saved roles and resolves the case and its threads. Roles that are no longer safe to restore are skipped and reported.'
-            : 'Quarantine parks the case only after containment succeeds. Partial removals remain in place if containment is incomplete.'}
-        </p>
-        <div className={styles.actions}>
-          {parked ? (
-            <ToolAction
-              onAction={onAction}
-              action={{
-                id: 'quarantine-release',
-                label: 'Verify and release',
-                tone: 'positive',
-                effect:
-                  'End this account quarantine, remove the case role, restore eligible saved roles and resolve the open verification case and its threads.',
-              }}
-            />
-          ) : (
-            <ToolAction
-              onAction={onAction}
-              action={
-                incomplete
-                  ? {
-                      id: 'quarantine-refresh',
-                      label: 'Preview containment again',
-                      effect:
-                        'Read current roles, recovery-thread readiness and permission blockers for a new quarantine preview.',
-                    }
-                  : {
-                      id: 'quarantine-execute',
-                      label: 'Quarantine account',
-                      tone: 'warning',
-                      reason: 'required',
-                      effect:
-                        'Remove Member, Event access and Community helper, including Manage Messages. Retain the case role and recovery thread. Park the open case only if containment succeeds.',
-                    }
-              }
-            />
-          )}
-          {state === 'preview' ? (
-            <ToolAction
-              onAction={onAction}
-              action={{
-                id: 'quarantine-preview-refresh',
-                label: 'Refresh preview',
-                effect:
-                  'Read current role and permission state. Replace the displayed quarantine preview.',
-              }}
-            />
-          ) : null}
-        </div>
-        {state === 'preview' ? (
-          <p className={styles.footnote}>
-            Preview expires after 10 minutes. Role, permission or thread changes require a new
-            preview.
-          </p>
-        ) : null}
-      </section>
+      {renderQuarantineDecision()}
     </section>
   );
 }
@@ -296,6 +309,55 @@ function SecurityStudy({
   readonly state: Extract<ToolView, { kind: 'security' }>['state'];
 }) {
   const copy = checkStateCopy[state];
+
+  const renderCheckFacts = () => (
+    <dl className={styles.facts}>
+      <Fact label="Requested by">
+        moderator-1 ·{' '}
+        <Timestamp value={state === 'expired' ? '2026-10-22T14:20:00.000Z' : check.requestedAt} />
+      </Fact>
+      <Fact label="Generation">
+        {check.generation} · {state === 'delivery_failed' ? '0' : check.submissionCount} submissions
+        recorded
+      </Fact>
+      <Fact label="Delivery">
+        {state === 'delivery_failed' ? (
+          'Not delivered'
+        ) : (
+          <>
+            <span>#account-review-1842 · </span>
+            <Timestamp
+              value={
+                state === 'expired'
+                  ? '2026-10-22T14:20:02.000Z'
+                  : (check.deliveredAt ?? check.requestedAt)
+              }
+            />
+          </>
+        )}
+      </Fact>
+      <Fact
+        label={state === 'expired' ? 'Expired' : state === 'passed' ? 'Passed' : 'Link expires'}
+      >
+        <Timestamp
+          value={
+            state === 'passed'
+              ? '2026-10-23T14:25:00.000Z'
+              : state === 'expired'
+                ? '2026-10-23T14:20:00.000Z'
+                : check.expiresAt
+          }
+        />
+      </Fact>
+      <Fact label="Pass effect">Evidence only · moderator decision required</Fact>
+      {state === 'bypassed' ? (
+        <Fact label="Bypass">
+          moderator-1 · <Timestamp value="2026-10-23T14:28:00.000Z" />
+        </Fact>
+      ) : null}
+    </dl>
+  );
+
   return (
     <section className={styles.document} aria-label="Browser security check">
       <header className={styles.heading}>
@@ -306,51 +368,7 @@ function SecurityStudy({
         <strong>{copy.status}</strong>
         <p>{copy.text}</p>
       </div>
-      <dl className={styles.facts}>
-        <Fact label="Requested by">
-          moderator-1 ·{' '}
-          <Timestamp value={state === 'expired' ? '2026-10-22T14:20:00.000Z' : check.requestedAt} />
-        </Fact>
-        <Fact label="Generation">
-          {check.generation} · {state === 'delivery_failed' ? '0' : check.submissionCount}{' '}
-          submissions recorded
-        </Fact>
-        <Fact label="Delivery">
-          {state === 'delivery_failed' ? (
-            'Not delivered'
-          ) : (
-            <>
-              <span>#account-review-1842 · </span>
-              <Timestamp
-                value={
-                  state === 'expired'
-                    ? '2026-10-22T14:20:02.000Z'
-                    : (check.deliveredAt ?? check.requestedAt)
-                }
-              />
-            </>
-          )}
-        </Fact>
-        <Fact
-          label={state === 'expired' ? 'Expired' : state === 'passed' ? 'Passed' : 'Link expires'}
-        >
-          <Timestamp
-            value={
-              state === 'passed'
-                ? '2026-10-23T14:25:00.000Z'
-                : state === 'expired'
-                  ? '2026-10-23T14:20:00.000Z'
-                  : check.expiresAt
-            }
-          />
-        </Fact>
-        <Fact label="Pass effect">Evidence only · moderator decision required</Fact>
-        {state === 'bypassed' ? (
-          <Fact label="Bypass">
-            moderator-1 · <Timestamp value="2026-10-23T14:28:00.000Z" />
-          </Fact>
-        ) : null}
-      </dl>
+      {renderCheckFacts()}
       <section className={styles.section}>
         <h3>{state === 'bypassed' ? 'Recorded reason' : 'Member instructions'}</h3>
         <blockquote>
@@ -424,27 +442,172 @@ function CleanupStudy({
   if (!job) return null;
   const selectedScope =
     cleanupScopes.find((option) => option.value === scope)?.label ?? 'Source message';
+
+  const renderCleanupHeading = () => (
+    <header className={styles.heading}>
+      <span className={styles.eyebrow}>Case-linked messages</span>
+      <h2>
+        {state === 'scope'
+          ? 'Message cleanup'
+          : state === 'blocked'
+            ? 'Preview incomplete'
+            : state === 'results'
+              ? 'Cleanup results'
+              : state === 'finalization'
+                ? 'Case updates incomplete'
+                : 'Review frozen preview'}
+      </h2>
+      <p>
+        {finished
+          ? 'Ban, deletion and case updates have separate recorded outcomes.'
+          : 'Review the exact messages before deleting them. Evidence is preserved first.'}
+      </p>
+    </header>
+  );
+
+  const renderCleanupStatus = () => (
+    <div
+      className={styles.notice}
+      data-tone={state === 'blocked' || state === 'finalization' ? 'warning' : 'positive'}
+    >
+      <strong>
+        {state === 'blocked'
+          ? 'Partial coverage · Deletion blocked'
+          : state === 'preview'
+            ? 'One source message · Ready to execute'
+            : state === 'finalization'
+              ? 'Ban succeeded · Case finalization failed'
+              : 'Cleanup completed · One message could not be deleted'}
+      </strong>
+      <p>
+        {state === 'blocked'
+          ? 'Discord search did not return complete coverage for the last 24 hours. A time-window cleanup cannot execute from this preview.'
+          : state === 'preview'
+            ? 'The single-source exception permits this partial-coverage preview. Only the frozen message below will be considered.'
+            : state === 'finalization'
+              ? 'The member is banned. Closing the case threads failed. Retry only the case updates.'
+              : 'One message was preserved and deleted. Drasil lacked permission to delete the other message.'}
+      </p>
+    </div>
+  );
+
+  const renderCleanupFacts = () => (
+    <dl className={styles.facts}>
+      <Fact label="Operation">{finished ? 'Ban and delete messages' : 'Delete messages only'}</Fact>
+      <Fact label="Scope">
+        {state === 'blocked' || finished ? 'Last 24 hours' : 'Source message'}
+      </Fact>
+      <Fact label="Previewed">
+        <Timestamp value={job.previewedAt ?? job.createdAt} />
+      </Fact>
+      <Fact label="Reason">
+        {state === 'blocked' ? 'Remove reviewed messages from the last 24 hours.' : job.reason}
+      </Fact>
+      <Fact label="Evidence">Case evidence thread</Fact>
+      {finished ? (
+        <>
+          <Fact label="Ban">Succeeded</Fact>
+          <Fact label="Case finalization">Failed · threads remain unresolved</Fact>
+        </>
+      ) : null}
+    </dl>
+  );
+
+  const renderCleanupMessages = () => (
+    <section className={styles.section}>
+      <h3>{finished ? 'Message outcomes' : 'Frozen candidates'}</h3>
+      <div className={styles.messages}>
+        {job.items.map((item) => (
+          <article className={styles.message} key={item.id}>
+            <div className={styles.messageHeader}>
+              <strong>Channel {item.channelId}</strong>
+              <Timestamp value={item.messageCreatedAt} />
+              <span className={item.status === 'permission_denied' ? styles.danger : styles.muted}>
+                {item.status === 'pending'
+                  ? 'Awaiting execution'
+                  : item.status === 'permission_denied'
+                    ? 'Permission denied'
+                    : 'Deleted'}
+              </span>
+            </div>
+            <p>{item.contentPreview}</p>
+            <div className={styles.messageMeta}>
+              <span>{item.attachmentCount} attachments</span>
+              <span>
+                {item.evidenceStatus === 'preserved'
+                  ? 'Evidence preserved'
+                  : 'Evidence not yet preserved'}
+              </span>
+            </div>
+            <div className={styles.messageLinks}>
+              {item.sourceMessageUrl ? (
+                <a href={item.sourceMessageUrl} target="_blank" rel="noreferrer">
+                  Open source message
+                </a>
+              ) : null}
+              {item.evidenceMessageUrl ? (
+                <a href={item.evidenceMessageUrl} target="_blank" rel="noreferrer">
+                  Open preserved evidence
+                </a>
+              ) : null}
+            </div>
+            {item.failureReason ? <p className={styles.danger}>{item.failureReason}</p> : null}
+            <details className={styles.disclosure}>
+              <summary>Message details</summary>
+              <dl className={styles.facts}>
+                <Fact label="Message ID">{item.messageId}</Fact>
+                <Fact label="Author ID">{item.authorId}</Fact>
+                <Fact label="Discovery">{item.discoverySource.split('_').join(' ')}</Fact>
+              </dl>
+            </details>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+
+  const renderCleanupActions = () => (
+    <div className={styles.actions}>
+      {state === 'preview' ? (
+        <ToolAction
+          onAction={onAction}
+          action={{
+            id: 'cleanup-delete-frozen',
+            label: 'Delete 1 message',
+            tone: 'danger',
+            effect:
+              'Preserve evidence and delete the one frozen source message if it is unchanged. Skip changed or missing messages and report individual outcomes. Do not ban or resolve the case.',
+          }}
+        />
+      ) : null}
+      {state === 'finalization' || state === 'results' ? (
+        <ToolAction
+          onAction={onAction}
+          action={{
+            id: 'cleanup-retry-finalization',
+            label: 'Retry case finalization',
+            effect:
+              'Retry the case and thread updates for the already successful ban. Do not ban again or repeat message deletion.',
+          }}
+        />
+      ) : (
+        <ToolAction
+          onAction={onAction}
+          action={{
+            id: `cleanup-new-preview-${state}`,
+            label: state === 'blocked' ? 'Preview narrower scope' : 'Create new preview',
+            reason: 'required',
+            effect:
+              'Create a new source-message preview. Keep this job and its frozen candidates in history.',
+          }}
+        />
+      )}
+    </div>
+  );
+
   return (
     <section className={styles.document} aria-label="Message cleanup">
-      <header className={styles.heading}>
-        <span className={styles.eyebrow}>Case-linked messages</span>
-        <h2>
-          {state === 'scope'
-            ? 'Message cleanup'
-            : state === 'blocked'
-              ? 'Preview incomplete'
-              : state === 'results'
-                ? 'Cleanup results'
-                : state === 'finalization'
-                  ? 'Case updates incomplete'
-                  : 'Review frozen preview'}
-        </h2>
-        <p>
-          {finished
-            ? 'Ban, deletion and case updates have separate recorded outcomes.'
-            : 'Review the exact messages before deleting them. Evidence is preserved first.'}
-        </p>
-      </header>
+      {renderCleanupHeading()}
       {state === 'scope' ? (
         <>
           <section className={styles.section}>
@@ -495,52 +658,8 @@ function CleanupStudy({
         </>
       ) : (
         <>
-          <div
-            className={styles.notice}
-            data-tone={state === 'blocked' || state === 'finalization' ? 'warning' : 'positive'}
-          >
-            <strong>
-              {state === 'blocked'
-                ? 'Partial coverage · Deletion blocked'
-                : state === 'preview'
-                  ? 'One source message · Ready to execute'
-                  : state === 'finalization'
-                    ? 'Ban succeeded · Case finalization failed'
-                    : 'Cleanup completed · One message could not be deleted'}
-            </strong>
-            <p>
-              {state === 'blocked'
-                ? 'Discord search did not return complete coverage for the last 24 hours. A time-window cleanup cannot execute from this preview.'
-                : state === 'preview'
-                  ? 'The single-source exception permits this partial-coverage preview. Only the frozen message below will be considered.'
-                  : state === 'finalization'
-                    ? 'The member is banned. Closing the case threads failed. Retry only the case updates.'
-                    : 'One message was preserved and deleted. Drasil lacked permission to delete the other message.'}
-            </p>
-          </div>
-          <dl className={styles.facts}>
-            <Fact label="Operation">
-              {finished ? 'Ban and delete messages' : 'Delete messages only'}
-            </Fact>
-            <Fact label="Scope">
-              {state === 'blocked' || finished ? 'Last 24 hours' : 'Source message'}
-            </Fact>
-            <Fact label="Previewed">
-              <Timestamp value={job.previewedAt ?? job.createdAt} />
-            </Fact>
-            <Fact label="Reason">
-              {state === 'blocked'
-                ? 'Remove reviewed messages from the last 24 hours.'
-                : job.reason}
-            </Fact>
-            <Fact label="Evidence">Case evidence thread</Fact>
-            {finished ? (
-              <>
-                <Fact label="Ban">Succeeded</Fact>
-                <Fact label="Case finalization">Failed · threads remain unresolved</Fact>
-              </>
-            ) : null}
-          </dl>
+          {renderCleanupStatus()}
+          {renderCleanupFacts()}
           {finished ? (
             <dl className={styles.outcomes}>
               <Fact label="Candidates">2</Fact>
@@ -549,96 +668,8 @@ function CleanupStudy({
               <Fact label="Permission denied">1</Fact>
             </dl>
           ) : null}
-          <section className={styles.section}>
-            <h3>{finished ? 'Message outcomes' : 'Frozen candidates'}</h3>
-            <div className={styles.messages}>
-              {job.items.map((item) => (
-                <article className={styles.message} key={item.id}>
-                  <div className={styles.messageHeader}>
-                    <strong>Channel {item.channelId}</strong>
-                    <Timestamp value={item.messageCreatedAt} />
-                    <span
-                      className={item.status === 'permission_denied' ? styles.danger : styles.muted}
-                    >
-                      {item.status === 'pending'
-                        ? 'Awaiting execution'
-                        : item.status === 'permission_denied'
-                          ? 'Permission denied'
-                          : 'Deleted'}
-                    </span>
-                  </div>
-                  <p>{item.contentPreview}</p>
-                  <div className={styles.messageMeta}>
-                    <span>{item.attachmentCount} attachments</span>
-                    <span>
-                      {item.evidenceStatus === 'preserved'
-                        ? 'Evidence preserved'
-                        : 'Evidence not yet preserved'}
-                    </span>
-                  </div>
-                  <div className={styles.messageLinks}>
-                    {item.sourceMessageUrl ? (
-                      <a href={item.sourceMessageUrl} target="_blank" rel="noreferrer">
-                        Open source message
-                      </a>
-                    ) : null}
-                    {item.evidenceMessageUrl ? (
-                      <a href={item.evidenceMessageUrl} target="_blank" rel="noreferrer">
-                        Open preserved evidence
-                      </a>
-                    ) : null}
-                  </div>
-                  {item.failureReason ? (
-                    <p className={styles.danger}>{item.failureReason}</p>
-                  ) : null}
-                  <details className={styles.disclosure}>
-                    <summary>Message details</summary>
-                    <dl className={styles.facts}>
-                      <Fact label="Message ID">{item.messageId}</Fact>
-                      <Fact label="Author ID">{item.authorId}</Fact>
-                      <Fact label="Discovery">{item.discoverySource.split('_').join(' ')}</Fact>
-                    </dl>
-                  </details>
-                </article>
-              ))}
-            </div>
-          </section>
-          <div className={styles.actions}>
-            {state === 'preview' ? (
-              <ToolAction
-                onAction={onAction}
-                action={{
-                  id: 'cleanup-delete-frozen',
-                  label: 'Delete 1 message',
-                  tone: 'danger',
-                  effect:
-                    'Preserve evidence and delete the one frozen source message if it is unchanged. Skip changed or missing messages and report individual outcomes. Do not ban or resolve the case.',
-                }}
-              />
-            ) : null}
-            {state === 'finalization' || state === 'results' ? (
-              <ToolAction
-                onAction={onAction}
-                action={{
-                  id: 'cleanup-retry-finalization',
-                  label: 'Retry case finalization',
-                  effect:
-                    'Retry the case and thread updates for the already successful ban. Do not ban again or repeat message deletion.',
-                }}
-              />
-            ) : (
-              <ToolAction
-                onAction={onAction}
-                action={{
-                  id: `cleanup-new-preview-${state}`,
-                  label: state === 'blocked' ? 'Preview narrower scope' : 'Create new preview',
-                  reason: 'required',
-                  effect:
-                    'Create a new source-message preview. Keep this job and its frozen candidates in history.',
-                }}
-              />
-            )}
-          </div>
+          {renderCleanupMessages()}
+          {renderCleanupActions()}
           {state === 'preview' ? (
             <p className={styles.footnote}>
               Changed messages are skipped. A message is deleted only after its evidence is

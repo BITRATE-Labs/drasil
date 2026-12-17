@@ -1,14 +1,31 @@
+import { userActionContext } from '../../testing/userActionContext';
+import type { ReportCommand } from './commands';
+
 import { createReportActions, type ReportActions } from './actions';
 import type { ReportDependencies, ReportIntakeState } from './ports';
 import type { ActionContext } from '../context';
 import type { AuthorityFacts } from '../authorization';
 
-const context: ActionContext = {
-  guildId: 'guild',
-  requestId: 'request',
+const context: ActionContext = userActionContext({
+  userId: 'reporter',
   source: 'discord_interaction',
-  actor: { kind: 'user', userId: 'reporter' },
-};
+});
+
+function confirmCandidate(
+  overrides: Partial<
+    Omit<Extract<ReportCommand, { kind: 'confirm_intake_candidate' }>, 'kind'>
+  > = {}
+): ReportCommand {
+  return {
+    kind: 'confirm_intake_candidate',
+    intakeId: 'intake',
+    threadId: 'thread',
+    promptMessageId: 'current',
+    targetUserId: 'target',
+    ...overrides,
+  };
+}
+
 function fixture(): {
   deps: ReportDependencies;
   intake: ReportIntakeState;
@@ -104,13 +121,10 @@ it('reporter_cannot_choose_staff_authority', async () => {
 });
 it('candidate_confirmation_is_bound_to_current_prompt', async () => {
   const f = fixture();
-  const wrongPrompt = await f.actions.execute(context, {
-    kind: 'confirm_intake_candidate',
-    intakeId: 'intake',
-    targetUserId: 'target',
-    threadId: 'thread',
-    promptMessageId: 'old',
-  });
+  const wrongPrompt = await f.actions.execute(
+    context,
+    confirmCandidate({ promptMessageId: 'old' })
+  );
   expect(wrongPrompt).toMatchObject({ code: 'confirmation_required' });
   expect(f.submissionCount()).toBe(0);
 });
@@ -153,15 +167,7 @@ it('reporter can close a submitted intake without current membership or submissi
 });
 it('confirmed submission uses stored target and reporter', async () => {
   const f = fixture();
-  expect(
-    await f.actions.execute(context, {
-      kind: 'confirm_intake_candidate',
-      intakeId: 'intake',
-      targetUserId: 'target',
-      threadId: 'thread',
-      promptMessageId: 'current',
-    })
-  ).toMatchObject({
+  expect(await f.actions.execute(context, confirmCandidate())).toMatchObject({
     outcome: { status: 'submitted', targetUserId: 'target', statusRecorded: true },
   });
   expect(f.submissionCount()).toBe(1);
@@ -302,13 +308,7 @@ it('submission trusts the stored reporter rather than the confirmation payload r
     reporter = intake.reporterId;
     return { status: 'submitted', targetUserId: 'target' };
   };
-  await f.actions.execute(context, {
-    kind: 'confirm_intake_candidate',
-    intakeId: 'intake',
-    threadId: 'thread',
-    promptMessageId: 'current',
-    targetUserId: 'target',
-  });
+  await f.actions.execute(context, confirmCandidate());
   expect(reporter).toBe('reporter');
 });
 it('a changed persisted target prevents submission of the command target', async () => {
@@ -317,15 +317,9 @@ it('a changed persisted target prevents submission of the command target', async
     f.intake.confirmedTargetUserId = 'another-target';
     return { confirmed: true, message: 'Confirmed', reason: 'Evidence' };
   };
-  expect(
-    await f.actions.execute(context, {
-      kind: 'confirm_intake_candidate',
-      intakeId: 'intake',
-      threadId: 'thread',
-      promptMessageId: 'current',
-      targetUserId: 'target',
-    })
-  ).toMatchObject({ code: 'stale_state' });
+  expect(await f.actions.execute(context, confirmCandidate())).toMatchObject({
+    code: 'stale_state',
+  });
   expect(f.submissionCount()).toBe(0);
 });
 
@@ -347,14 +341,10 @@ it('allows current staff to explicitly confirm a current member from the admin r
     roleIds: userId === 'staff-user' ? ['staff'] : [],
   });
   expect(
-    await f.actions.execute({ ...context, actor: { kind: 'user', userId: 'staff-user' } }, {
-      kind: 'confirm_intake_candidate',
-      intakeId: 'intake',
-      threadId: 'thread',
-      promptMessageId: 'current',
-      targetUserId: 'target',
-      expectedEvidenceRevision: 3,
-    } as never)
+    await f.actions.execute(
+      { ...context, actor: { kind: 'user', userId: 'staff-user' } },
+      confirmCandidate({ expectedEvidenceRevision: 3 }) as never
+    )
   ).toMatchObject({ outcome: { status: 'submitted' } });
   expect(f.submissionCount()).toBe(1);
 });
@@ -362,15 +352,10 @@ it('allows current staff to explicitly confirm a current member from the admin r
 it('denies a stored v1 confirmation against a staged prompt', async () => {
   const f = fixture();
   Object.assign(f.intake, { evidenceRevision: 3, presentationRevision: 3, staged: true });
-  expect(
-    await f.actions.execute(context, {
-      kind: 'confirm_intake_candidate',
-      intakeId: 'intake',
-      threadId: 'thread',
-      promptMessageId: 'current',
-      targetUserId: 'target',
-    })
-  ).toMatchObject({ kind: 'denied', code: 'stale_state' });
+  expect(await f.actions.execute(context, confirmCandidate())).toMatchObject({
+    kind: 'denied',
+    code: 'stale_state',
+  });
   expect(f.submissionCount()).toBe(0);
 });
 
@@ -394,14 +379,7 @@ it.each([
   });
   const result = await f.actions.execute(
     { ...context, actor: { kind: 'user', userId: actor } },
-    {
-      kind: 'confirm_intake_candidate',
-      intakeId: 'intake',
-      threadId: 'thread',
-      promptMessageId: 'current',
-      targetUserId: 'target',
-      expectedEvidenceRevision: 3,
-    }
+    confirmCandidate({ expectedEvidenceRevision: 3 })
   );
   expect(result.kind).toBe(allowed ? 'outcome' : 'denied');
   expect(f.submissionCount()).toBe(allowed ? 1 : 0);
@@ -436,14 +414,11 @@ it.each([
       guildId: failure === 'foreign guild' ? 'elsewhere' : 'guild',
       actor: { kind: 'user', userId: 'staff-user' },
     },
-    {
-      kind: 'confirm_intake_candidate',
-      intakeId: 'intake',
-      threadId: 'thread',
+    confirmCandidate({
       promptMessageId: failure === 'superseded artifact' ? 'old' : 'current',
       targetUserId: failure === 'reporter target' ? 'reporter' : 'target',
       expectedEvidenceRevision: failure === 'old revision' ? 2 : 3,
-    }
+    })
   );
   expect(result.kind).toBe('denied');
   expect(f.submissionCount()).toBe(0);
@@ -507,14 +482,7 @@ it('rejects staff whose refreshed membership no longer has the required role', a
   expect(
     await f.actions.execute(
       { ...context, actor: { kind: 'user', userId: 'staff-user' } },
-      {
-        kind: 'confirm_intake_candidate',
-        intakeId: 'intake',
-        threadId: 'thread',
-        promptMessageId: 'current',
-        expectedEvidenceRevision: 3,
-        targetUserId: 'target',
-      }
+      confirmCandidate({ expectedEvidenceRevision: 3 })
     )
   ).toMatchObject({ kind: 'denied' });
   expect(f.submissionCount()).toBe(0);
@@ -576,14 +544,7 @@ it.each(['unknown', 'dispatching', 'accepted'] as const)(
       dispatchedAt: '2026-11-12T00:00:01.000Z',
       settledAt: '2026-11-12T00:00:02.000Z',
     };
-    const result = await f.actions.execute(context, {
-      kind: 'confirm_intake_candidate',
-      intakeId: 'intake',
-      threadId: 'thread',
-      promptMessageId: 'current',
-      promptToken: 'token',
-      targetUserId: 'target',
-    });
+    const result = await f.actions.execute(context, confirmCandidate({ promptToken: 'token' }));
     expect(result.kind).toBe('denied');
     expect(f.submissionCount()).toBe(0);
   }
@@ -599,28 +560,14 @@ it('retries a settled undispatched submission through the same action boundary',
     claimedAt: '2026-11-12T00:00:00.000Z',
     settledAt: '2026-11-12T00:00:02.000Z',
   };
-  const result = await f.actions.execute(context, {
-    kind: 'confirm_intake_candidate',
-    intakeId: 'intake',
-    threadId: 'thread',
-    promptMessageId: 'current',
-    promptToken: 'token',
-    targetUserId: 'target',
-  });
+  const result = await f.actions.execute(context, confirmCandidate({ promptToken: 'token' }));
   expect(result.kind).toBe('outcome');
   expect(f.submissionCount()).toBe(1);
   expect(f.intake.submission.token).toBe('same-token');
 });
 it('rejects a stale provided token even when the message ID is unchanged', async () => {
   const f = fixture();
-  const result = await f.actions.execute(context, {
-    kind: 'confirm_intake_candidate',
-    intakeId: 'intake',
-    threadId: 'thread',
-    promptMessageId: 'current',
-    promptToken: 'old',
-    targetUserId: 'target',
-  });
+  const result = await f.actions.execute(context, confirmCandidate({ promptToken: 'old' }));
   expect(result.kind).toBe('denied');
   expect(f.submissionCount()).toBe(0);
 });

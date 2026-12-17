@@ -2,7 +2,7 @@ import { ActionDeniedError } from '../results';
 import { approvedResetDelivery } from '../setup/resolution';
 import { validateReportCaseTerminal } from '../reports/terminal';
 import { createHash, randomBytes } from 'node:crypto';
-import { workflowDefinitions, type HumanCommand } from './commands';
+import { workflowDefinitions, type HumanCommand, type WorkflowDefinition } from './commands';
 import { confirmationRequirement } from './confirmationPolicy';
 import type { DelegatedAccess } from './access';
 import { settingsSectionSchemas, type SetupServerRecord } from '../setup/settings';
@@ -16,6 +16,7 @@ import type {
   IntentInvocation,
   IntentRecord,
   IntentResolver,
+  IntentResolution,
   IntentStore,
   ResolvedIntent,
   IntentPreconditions,
@@ -158,6 +159,64 @@ function boundPreviewExpiry(command: HumanCommand, precondition: IntentPrecondit
   }
 }
 
+function authorizeDelivery(
+  workflow: WorkflowDefinition,
+  command: HumanCommand,
+  principal: DelegatedPrincipal,
+  resolution: IntentResolution
+): AuthorizedDelivery {
+  if (resolution.delivery.kind === 'report_case_terminal')
+    validateReportCaseTerminal(
+      { workflowId: workflow.id, command, userId: principal.userId },
+      resolution.delivery.outcome
+    );
+  if (
+    resolution.delivery.kind !== 'report_case_terminal' &&
+    resolution.delivery.kind !== workflow.delivery
+  )
+    throw new IntentError('delivery_mismatch');
+  const delivery =
+    resolution.delivery.kind !== 'queued'
+      ? resolution.delivery
+      : ((): AuthorizedDelivery => {
+          const command = queuedCommandSchema.parse(resolution.delivery.command);
+          return { kind: 'queued' as const, command, commandDigest: canonicalDigest(command) };
+        })();
+  if (delivery.kind === 'queued') {
+    const matches =
+      command.kind === 'open_submitted_report_case'
+        ? delivery.command.kind === 'open_case_from_observed_detection' &&
+          delivery.command.reportId === command.reportId &&
+          delivery.command.origin === undefined
+        : command.kind === 'reset_heuristics'
+          ? approvedResetDelivery(command, delivery.command, resolution.preconditions)
+          : delivery.commandDigest === canonicalDigest(command);
+    if (!matches) throw new IntentError('delivery_mismatch');
+  }
+  return delivery;
+}
+function validateSetupBinding(
+  workflow: WorkflowDefinition,
+  command: HumanCommand,
+  invocation: IntentInvocation,
+  resolution: IntentResolution
+): void {
+  if (
+    workflow.confirmationRule === 'exact_settings_diff' &&
+    resolution.preconditions.kind !== 'setup' &&
+    !(
+      command.kind === 'apply_case_role_lockdown' &&
+      resolution.preconditions.kind === 'restriction_plan'
+    )
+  )
+    throw new IntentError('setup_state_required');
+  if (
+    resolution.preconditions.kind === 'setup' &&
+    resolution.preconditions.approvedState.guild_id !== invocation.guildId
+  )
+    throw new IntentError('binding_mismatch');
+}
+
 export interface IntentService {
   prepareIntent(principal: DelegatedPrincipal, invocation: IntentInvocation): Promise<IntentRecord>;
   acceptIntent(
@@ -215,48 +274,10 @@ export function createIntentService(deps: {
     const command = workflow.parseCommand(invocation.input, resolution.bindings);
     const access = await deps.access.authorizeWorkflow(principal, invocation.guildId, command);
     if (access.kind === 'denied') throw new IntentError(access.reason);
-    if (resolution.delivery.kind === 'report_case_terminal')
-      validateReportCaseTerminal(
-        { workflowId: workflow.id, command, userId: principal.userId },
-        resolution.delivery.outcome
-      );
-    if (
-      resolution.delivery.kind !== 'report_case_terminal' &&
-      resolution.delivery.kind !== workflow.delivery
-    )
-      throw new IntentError('delivery_mismatch');
-    const delivery =
-      resolution.delivery.kind !== 'queued'
-        ? resolution.delivery
-        : ((): AuthorizedDelivery => {
-            const command = queuedCommandSchema.parse(resolution.delivery.command);
-            return { kind: 'queued' as const, command, commandDigest: canonicalDigest(command) };
-          })();
-    if (delivery.kind === 'queued') {
-      const matches =
-        command.kind === 'open_submitted_report_case'
-          ? delivery.command.kind === 'open_case_from_observed_detection' &&
-            delivery.command.reportId === command.reportId &&
-            delivery.command.origin === undefined
-          : command.kind === 'reset_heuristics'
-            ? approvedResetDelivery(command, delivery.command, resolution.preconditions)
-            : delivery.commandDigest === canonicalDigest(command);
-      if (!matches) throw new IntentError('delivery_mismatch');
-    }
-    if (
-      workflow.confirmationRule === 'exact_settings_diff' &&
-      resolution.preconditions.kind !== 'setup' &&
-      !(
-        command.kind === 'apply_case_role_lockdown' &&
-        resolution.preconditions.kind === 'restriction_plan'
-      )
-    )
-      throw new IntentError('setup_state_required');
-    if (
-      resolution.preconditions.kind === 'setup' &&
-      resolution.preconditions.approvedState.guild_id !== invocation.guildId
-    )
-      throw new IntentError('binding_mismatch');
+
+    const delivery = authorizeDelivery(workflow, command, principal, resolution);
+    validateSetupBinding(workflow, command, invocation, resolution);
+
     const boundExpiry = boundPreviewExpiry(command, resolution.preconditions);
     const previewExpiry = Math.min(
       boundExpiry?.getTime() ?? Infinity,

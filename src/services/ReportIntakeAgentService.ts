@@ -1,20 +1,16 @@
+import { retainModeratorReview } from '../utils/reportAnalysisReview';
 import { processingMetadata } from '../repositories/reportIntakeProcessing';
-import { activeReportEvidence, buildReportEvidenceBatch } from '../utils/reportIntakeEvidence';
-import {
-  prepareReportEvidenceSource,
-  messageAttachmentsToReportMetadata,
-} from '../utils/reportAttachments';
+import { activeReportEvidence } from '../utils/reportIntakeEvidence';
 import { awaitReportLookup } from './ReportMemberDirectory';
 import {
   projectReportIntakeState,
   type ReportAnalysisOutcome,
   type ReportEvidenceSource,
-  type ReportEvidenceRef,
   type ReportSubjectClues,
   type ReportHandoffReason,
   type ReportIdentityExtraction,
 } from '@drasil/application';
-import type { ReportAnalysisClaim } from '../repositories/types';
+
 import { withObservation, recordObservation } from '../observability/langfuse';
 import { hashIdentifier } from '../observability/hash';
 import { Client, Guild, Message } from 'discord.js';
@@ -23,6 +19,7 @@ import { IConfigService } from '../config/ConfigService';
 import { TYPES } from '../di/symbols';
 import { IReportIntakeRepository } from '../repositories/ReportIntakeRepository';
 import {
+  type ReportAnalysisClaim,
   ReportIntake,
   ReportIntakeEvidence,
   ReportIntakeEvidenceKind,
@@ -34,14 +31,11 @@ import {
   selectEligibleReportImageAttachments,
 } from '../utils/reportAiSettings';
 import { getReportIntakeSettings } from '../utils/reportIntakeSettings';
-import {
-  REPORT_IDENTITY_MAX_SOURCES,
-  REPORT_IDENTITY_TEXT_MAX_LENGTH,
-  type IGPTService,
-  type ReportIntakeEvidenceExtraction,
-} from './GPTService';
+import { type IGPTService, type ReportIntakeEvidenceExtraction } from './GPTService';
 import { IReportCandidateService, ReportCandidate } from './ReportCandidateService';
 import { IReportIntakeService } from './ReportIntakeService';
+import { metadataToRecord } from '../utils/metadataRecord';
+import { readStagedEvidence, hasMissingEvidence, applySourceBudget } from './stagedReportEvidence';
 
 const REPORT_INTAKE_AGENT_TEXT_MAX_LENGTH = 2000;
 const REPORT_INTAKE_AGENT_NAME_SEARCH_LIMIT = 5;
@@ -56,6 +50,119 @@ export interface IReportIntakeAgentService {
   analyze(input: AnalyzeReportIntakeInput): Promise<ReportAnalysisOutcome>;
   scheduleAnalysisForThreadMessage(message: Message): void;
   runAnalysisForThreadMessage(message: Message): Promise<boolean>;
+}
+
+type ExtractIdentity = (
+  selected: ReportEvidenceSource[]
+) => Promise<ReportIdentityExtraction | null>;
+type ResolvedExtraction = Extract<ReportIdentityExtraction, { kind: 'extracted' }>;
+type ResolveIdentity = (subjects: ReportSubjectClues[]) => Promise<ReportAnalysisOutcome>;
+
+async function resolveReportedSubjects(
+  extraction: ResolvedExtraction,
+  sources: ReportEvidenceSource[],
+  resolve: ResolveIdentity,
+  extract: ExtractIdentity,
+  signal: AbortSignal
+): Promise<ReportAnalysisOutcome> {
+  let outcome = await resolve(extraction.subjects);
+  if (outcome.kind === 'admin_review' && outcome.reason === 'uncertain_text') {
+    const uncertain = extraction.subjects.filter(
+      (subject) => subject.readability !== 'clear' || subject.uncertainty.length
+    );
+    const refs = new Set(
+      uncertain.flatMap((subject) => subject.sourceRefs.map((ref) => ref.evidenceId))
+    );
+    const targeted = sources.filter((source) => refs.has(source.ref.evidenceId));
+    if (targeted.length) {
+      const reread = await extract(targeted);
+      signal.throwIfAborted();
+      if (reread?.kind === 'extracted') {
+        const retained = extraction.subjects.filter((subject) => !uncertain.includes(subject));
+        // Keep clear clues even when a reread also describes their source.
+        outcome = await resolve([
+          ...retained,
+          ...reread.subjects.map((subject) => ({
+            ...subject,
+            subjectId: `reread:${subject.subjectId}`,
+          })),
+        ]);
+        extraction.excludedEvidenceIds = [
+          ...new Set([...extraction.excludedEvidenceIds, ...reread.excludedEvidenceIds]),
+        ];
+      }
+    }
+  }
+  return outcome;
+}
+
+function finalizeAnalysis(
+  outcome: ReportAnalysisOutcome,
+  extraction: ResolvedExtraction,
+  intake: ReportIntake,
+  analysis: ReturnType<typeof processingMetadata>['analysis'],
+  sources: ReportEvidenceSource[],
+  eligible: ReportEvidenceSource[],
+  budgetExcluded: ReadonlySet<string>
+): ReportAnalysisOutcome {
+  const excluded = new Set([
+    ...extraction.excludedEvidenceIds,
+    ...sources
+      .filter(
+        (source) =>
+          source.content.kind === 'unavailable' ||
+          !extraction.includedEvidenceIds.includes(source.ref.evidenceId)
+      )
+      .map((source) => source.ref.evidenceId),
+  ]);
+  outcome = {
+    ...outcome,
+    includedEvidenceIds: extraction.includedEvidenceIds.filter((id) => !excluded.has(id)),
+    excludedEvidenceIds: [...excluded],
+  };
+  if (excluded.size)
+    outcome = {
+      kind: 'admin_review',
+      reason:
+        budgetExcluded.size ||
+        extraction.excludedEvidenceIds.some((id) =>
+          eligible.some((source) => source.ref.evidenceId === id)
+        )
+          ? 'evidence_over_budget'
+          : 'incomplete_coverage',
+      candidates: outcome.kind === 'confirm' ? [outcome.candidate] : outcome.candidates,
+      coverage: outcome.coverage,
+      includedEvidenceIds: outcome.includedEvidenceIds,
+      excludedEvidenceIds: outcome.excludedEvidenceIds,
+    };
+  return retainModeratorReview(intake, analysis, outcome);
+}
+
+async function identifyEvidence(
+  sources: ReportEvidenceSource[],
+  eligible: ReportEvidenceSource[],
+  extract: ExtractIdentity,
+  signal: AbortSignal
+): Promise<ReportIdentityExtraction | null> {
+  const anchors = eligible.flatMap((source) => source.anchors ?? []);
+  const needsExtraction = eligible.some((source) => !source.anchors?.length);
+  if (!needsExtraction)
+    return {
+      kind: 'extracted',
+      subjects: anchors,
+      contextLabels: [],
+      includedEvidenceIds: eligible.map((source) => source.ref.evidenceId),
+      excludedEvidenceIds: sources
+        .filter((source) => source.content.kind === 'unavailable')
+        .map((source) => source.ref.evidenceId),
+    };
+  const first = await extract(sources);
+  if (!first) return null;
+  let extraction = first;
+  if (extraction.kind === 'failed' && extraction.retryable)
+    extraction = (await extract(sources)) ?? extraction;
+  signal.throwIfAborted();
+  return extraction;
 }
 
 @injectable()
@@ -89,8 +196,7 @@ export class ReportIntakeAgentService implements IReportIntakeAgentService {
     if (!getReportIntakeSettings(config.settings).stagedEnabled)
       throw new Error('Staged analysis disabled');
     const settings = getReportAiSettings(config.settings);
-    const budgetExcluded = new Set<string>();
-    const sources: ReportEvidenceSource[] = [];
+    let sources: ReportEvidenceSource[] = [];
     const handoff = (reason: ReportHandoffReason): ReportAnalysisOutcome => ({
       kind: 'admin_review',
       reason,
@@ -112,175 +218,22 @@ export class ReportIntakeAgentService implements IReportIntakeAgentService {
     }
     signal.throwIfAborted();
     if (guild.id !== intake.server_id) return handoff('lookup_failure');
-    let imagesLeft = settings.maxImages;
-    let unavailableSource = false;
-    for (const [messageId, source] of Object.entries(analysis.sources)) {
-      if (source.operation === 'delete') continue;
-      const rows = evidence.filter(
-        (row) =>
-          row.source_message_id === messageId &&
-          toRecord(row.metadata).sourceVersion === source.sourceVersion &&
-          toRecord(row.metadata).sourceFingerprint === source.sourceFingerprint
-      );
-      let message: Message | null = null;
-      if (source.availability === 'available' && source.sourceChannelId === intake.thread_id) {
-        try {
-          signal.throwIfAborted();
-          const channel = await awaitReportLookup(
-            guild.channels.fetch(source.sourceChannelId),
-            signal
-          );
-          signal.throwIfAborted();
-          if (
-            channel?.isThread() &&
-            channel.id === intake.thread_id &&
-            channel.guildId === intake.server_id
-          ) {
-            const current = await awaitReportLookup(
-              channel.messages.fetch({ message: messageId, force: true, cache: false }),
-              signal
-            );
-            signal.throwIfAborted();
-            if (
-              current.id === messageId &&
-              current.guildId === intake.server_id &&
-              current.channelId === source.sourceChannelId &&
-              current.author.id === source.sourceAuthorId
-            ) {
-              const batch = buildReportEvidenceBatch(current, intake, 'upsert');
-              if (
-                batch.sourceVersion === source.sourceVersion &&
-                batch.sourceFingerprint === source.sourceFingerprint
-              )
-                message = current;
-            }
-          }
-        } catch {
-          signal.throwIfAborted();
-        }
-      }
-      const selectedImages = new Set(
-        message
-          ? selectEligibleReportImageAttachments(messageAttachmentsToReportMetadata(message), {
-              ...settings,
-              maxImages: imagesLeft,
-            }).map((attachment) => attachment.id)
-          : []
-      );
-      imagesLeft -= selectedImages.size;
-      for (const row of rows) {
-        const ref: ReportEvidenceRef = {
-          evidenceId: row.id,
-          messageId,
-          sourceVersion: source.sourceVersion,
-          role: source.sourceAuthorId === intake.reporter_id ? 'reporter' : 'staff',
-          kind: row.kind === ReportIntakeEvidenceKind.SCREENSHOT ? 'image' : 'text',
-        };
-        if (!message) {
-          sources.push({ ref, content: { kind: 'unavailable', reason: 'evidence_unavailable' } });
-          continue;
-        }
-        const prepared = prepareReportEvidenceSource({
-          message,
-          ref,
-          settings,
-          attachmentId: row.attachment_id ?? undefined,
-        });
-        if (
-          prepared.content.kind === 'image' &&
-          !selectedImages.has(row.attachment_id ?? undefined)
-        )
-          prepared.content = { kind: 'unavailable', reason: 'excluded' };
-        if (
-          prepared.content.kind === 'unavailable' &&
-          prepared.content.reason === 'excluded' &&
-          settings.enabled &&
-          settings.analyzeImages &&
-          ref.kind === 'image'
-        )
-          budgetExcluded.add(ref.evidenceId);
-        if (prepared.content.kind === 'text') {
-          const text = prepared.content.text.trim();
-          const clues = this.candidateService.extractCandidateSignals(text);
-          const ids = [...new Set([...clues.mentions, ...clues.explicitUserIds])].filter(
-            (id) => id !== intake.reporter_id
-          );
-          const soleAnchor =
-            /^(?:<@!?\d{17,20}>|\d{17,20})$/u.test(text) ||
-            clues.messageLinks.some(
-              (link) => link.guildId === intake.server_id && link.url === text
-            );
-          if (soleAnchor && (ids.length || clues.messageLinks.length))
-            prepared.anchors = [
-              {
-                subjectId: `anchor:${row.id}`,
-                role: 'target',
-                readability: 'clear',
-                sourceRefs: [ref],
-                userIds: ids,
-                messageLinks: clues.messageLinks.map((link) => link.url),
-                usernames: [],
-                displayNames: [],
-                uncertainty: [],
-              },
-            ];
-        }
-        sources.push(prepared);
-      }
-      if (!rows.length) unavailableSource = true;
-    }
-    // Unversioned evidence cannot borrow authorization from a different saved source.
-    for (const row of evidence.filter(
-      (row) =>
-        !row.source_message_id ||
-        !Object.prototype.hasOwnProperty.call(analysis.sources, row.source_message_id)
-    ))
-      sources.push({
-        ref: {
-          evidenceId: row.id,
-          messageId: row.source_message_id ?? row.id,
-          sourceVersion: 0,
-          role: 'reporter',
-          kind: row.kind === ReportIntakeEvidenceKind.SCREENSHOT ? 'image' : 'text',
-        },
-        content: { kind: 'unavailable', reason: 'evidence_unavailable' },
-      });
+    const batch = await readStagedEvidence({
+      intake,
+      analysis,
+      guild,
+      settings,
+      evidence,
+      signal,
+      candidateService: this.candidateService,
+    });
+    sources = batch.sources;
+    const { budgetExcluded } = batch;
     signal.throwIfAborted();
-    if (
-      !sources.length ||
-      unavailableSource ||
-      sources.some(
-        (source) =>
-          source.content.kind === 'unavailable' && source.content.reason === 'evidence_unavailable'
-      )
-    )
-      return handoff('evidence_unavailable');
-    let includedCount = 0;
-    for (const source of sources) {
-      if (source.content.kind === 'unavailable') continue;
-      if (
-        (source.content.kind === 'text' &&
-          source.content.text.length > REPORT_IDENTITY_TEXT_MAX_LENGTH) ||
-        includedCount >= REPORT_IDENTITY_MAX_SOURCES
-      ) {
-        budgetExcluded.add(source.ref.evidenceId);
-        source.content = { kind: 'unavailable', reason: 'excluded' };
-      } else includedCount++;
-    }
-    const eligible = sources.filter((source) => source.content.kind !== 'unavailable');
+    if (hasMissingEvidence(batch)) return handoff('evidence_unavailable');
+    const eligible = applySourceBudget(batch);
     if (!eligible.length)
       return handoff(budgetExcluded.size ? 'evidence_over_budget' : 'incomplete_coverage');
-    const anchors = eligible.flatMap((source) => source.anchors ?? []);
-    const needsExtraction = eligible.some((source) => !source.anchors?.length);
-    let extraction: ReportIdentityExtraction = {
-      kind: 'extracted',
-      subjects: anchors,
-      contextLabels: [],
-      includedEvidenceIds: eligible.map((source) => source.ref.evidenceId),
-      excludedEvidenceIds: sources
-        .filter((source) => source.content.kind === 'unavailable')
-        .map((source) => source.ref.evidenceId),
-    };
     const extract = async (
       selected: ReportEvidenceSource[]
     ): Promise<ReportIdentityExtraction | null> => {
@@ -295,24 +248,16 @@ export class ReportIntakeAgentService implements IReportIntakeAgentService {
       if (Date.now() >= claim.deadline.getTime()) return null;
       return this.gptService.extractReportIdentity({ sources: selected, signal });
     };
-    if (needsExtraction) {
-      const first = await extract(sources);
-      if (!first) return handoff('provider_failure');
-      extraction = first;
-      if (extraction.kind === 'failed' && extraction.retryable)
-        extraction = (await extract(sources)) ?? extraction;
-      signal.throwIfAborted();
-      if (extraction.kind === 'failed')
-        return {
-          ...handoff(
-            extraction.reason === 'evidence_unavailable'
-              ? 'evidence_unavailable'
-              : 'provider_failure'
-          ),
-          includedEvidenceIds: extraction.includedEvidenceIds,
-          excludedEvidenceIds: extraction.excludedEvidenceIds,
-        };
-    }
+    const extraction = await identifyEvidence(sources, eligible, extract, signal);
+    if (!extraction) return handoff('provider_failure');
+    if (extraction.kind === 'failed')
+      return {
+        ...handoff(
+          extraction.reason === 'evidence_unavailable' ? 'evidence_unavailable' : 'provider_failure'
+        ),
+        includedEvidenceIds: extraction.includedEvidenceIds,
+        excludedEvidenceIds: extraction.excludedEvidenceIds,
+      };
     const resolve = async (subjects: ReportSubjectClues[]): Promise<ReportAnalysisOutcome> => {
       signal.throwIfAborted();
       return this.candidateService.resolveIdentity({
@@ -322,79 +267,17 @@ export class ReportIntakeAgentService implements IReportIntakeAgentService {
         signal,
       });
     };
-    let outcome = await resolve(extraction.subjects);
-    if (outcome.kind === 'admin_review' && outcome.reason === 'uncertain_text') {
-      const uncertain = extraction.subjects.filter(
-        (subject) => subject.readability !== 'clear' || subject.uncertainty.length
-      );
-      const refs = new Set(
-        uncertain.flatMap((subject) => subject.sourceRefs.map((ref) => ref.evidenceId))
-      );
-      const targeted = sources.filter((source) => refs.has(source.ref.evidenceId));
-      if (targeted.length) {
-        const reread = await extract(targeted);
-        signal.throwIfAborted();
-        if (reread?.kind === 'extracted') {
-          const retained = extraction.subjects.filter((subject) => !uncertain.includes(subject));
-          // Keep clear clues even when a reread also describes their source.
-          outcome = await resolve([
-            ...retained,
-            ...reread.subjects.map((subject) => ({
-              ...subject,
-              subjectId: `reread:${subject.subjectId}`,
-            })),
-          ]);
-          extraction.excludedEvidenceIds = [
-            ...new Set([...extraction.excludedEvidenceIds, ...reread.excludedEvidenceIds]),
-          ];
-        }
-      }
-    }
+    const outcome = await resolveReportedSubjects(extraction, sources, resolve, extract, signal);
     signal.throwIfAborted();
-    const excluded = new Set([
-      ...extraction.excludedEvidenceIds,
-      ...sources
-        .filter(
-          (source) =>
-            source.content.kind === 'unavailable' ||
-            !extraction.includedEvidenceIds.includes(source.ref.evidenceId)
-        )
-        .map((source) => source.ref.evidenceId),
-    ]);
-    outcome = {
-      ...outcome,
-      includedEvidenceIds: extraction.includedEvidenceIds.filter((id) => !excluded.has(id)),
-      excludedEvidenceIds: [...excluded],
-    };
-    if (excluded.size)
-      outcome = {
-        kind: 'admin_review',
-        reason:
-          budgetExcluded.size ||
-          extraction.excludedEvidenceIds.some((id) =>
-            eligible.some((source) => source.ref.evidenceId === id)
-          )
-            ? 'evidence_over_budget'
-            : 'incomplete_coverage',
-        candidates: outcome.kind === 'confirm' ? [outcome.candidate] : outcome.candidates,
-        coverage: outcome.coverage,
-        includedEvidenceIds: outcome.includedEvidenceIds,
-        excludedEvidenceIds: outcome.excludedEvidenceIds,
-      };
-    if (
-      outcome.kind === 'confirm' &&
-      (analysis.handoff.state !== 'none' ||
-        intake.status === ReportIntakeStatus.NEEDS_ADMIN_CONFIRMATION)
-    )
-      outcome = {
-        kind: 'admin_review',
-        reason: analysis.handoff.state === 'none' ? 'ambiguous' : analysis.handoff.reason,
-        candidates: [outcome.candidate],
-        coverage: outcome.coverage,
-        includedEvidenceIds: outcome.includedEvidenceIds,
-        excludedEvidenceIds: outcome.excludedEvidenceIds,
-      };
-    return outcome;
+    return finalizeAnalysis(
+      outcome,
+      extraction,
+      intake,
+      analysis,
+      sources,
+      eligible,
+      budgetExcluded
+    );
   }
 
   public scheduleAnalysisForThreadMessage(message: Message): void {
@@ -406,6 +289,7 @@ export class ReportIntakeAgentService implements IReportIntakeAgentService {
   public async runAnalysisForThreadMessage(message: Message): Promise<boolean> {
     return this.executeAnalysis(message);
   }
+
   private async executeAnalysis(message: Message, scheduledAt?: number): Promise<boolean> {
     if (!message.guild || !message.channel.isThread()) {
       return false;
@@ -546,15 +430,15 @@ export class ReportIntakeAgentService implements IReportIntakeAgentService {
   }
 
   private hasNewEvidenceForAgent(intake: ReportIntake, evidenceCount: number): boolean {
-    const metadata = toRecord(intake.metadata);
-    const agentMetadata = toRecord(metadata.report_intake_agent);
+    const metadata = metadataToRecord(intake.metadata);
+    const agentMetadata = metadataToRecord(metadata.report_intake_agent);
     const analyzedEvidenceCount = agentMetadata.evidence_count;
     return typeof analyzedEvidenceCount !== 'number' || evidenceCount > analyzedEvidenceCount;
   }
 
   private getLastAnalyzedAtMs(intake: ReportIntake): number | null {
-    const metadata = toRecord(intake.metadata);
-    const agentMetadata = toRecord(metadata.report_intake_agent);
+    const metadata = metadataToRecord(intake.metadata);
+    const agentMetadata = metadataToRecord(metadata.report_intake_agent);
     const analyzedAt = agentMetadata.analyzed_at;
     if (typeof analyzedAt !== 'string') {
       return null;
@@ -588,7 +472,7 @@ export class ReportIntakeAgentService implements IReportIntakeAgentService {
   private extractScreenshotAttachment(
     evidence: ReportIntakeEvidence
   ): ReportAttachmentMetadata | null {
-    const metadata = toRecord(evidence.metadata);
+    const metadata = metadataToRecord(evidence.metadata);
     const attachment: ReportAttachmentMetadata = {
       id: readString(metadata.id) ?? evidence.attachment_id ?? undefined,
       name: readString(metadata.name),
@@ -648,13 +532,6 @@ export class ReportIntakeAgentService implements IReportIntakeAgentService {
 
     return [...candidates.values()];
   }
-}
-
-function toRecord(value: unknown): Record<string, unknown> {
-  if (value && typeof value === 'object' && !Array.isArray(value)) {
-    return { ...(value as Record<string, unknown>) };
-  }
-  return {};
 }
 
 function readString(value: unknown): string | undefined {

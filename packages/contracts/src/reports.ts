@@ -72,6 +72,30 @@ export const reportEvidenceSourceSchema = z.object({
   analysisState: z.enum(['analyzed', 'excluded', 'not_analyzed', 'unknown']),
 });
 export type ReportEvidenceSourceState = z.infer<typeof reportEvidenceSourceSchema>;
+
+function validatedAnalysis(metadata: unknown): z.infer<typeof reportAnalysisMetadataSchema> | null {
+  const root = z.record(z.string(), z.unknown()).safeParse(metadata);
+  const parsed = reportAnalysisMetadataSchema.safeParse(root.success ? root.data.analysis : null);
+  return parsed.success ? parsed.data : null;
+}
+function evidenceVersion(
+  sourceVersion: number | null,
+  current: number | undefined
+): ReportEvidenceSourceState['versionState'] {
+  if (sourceVersion === null || current === undefined) return 'unknown';
+  if (sourceVersion === current) return 'current';
+  return sourceVersion < current ? 'superseded' : 'unknown';
+}
+function evidenceAnalysis(
+  analysis: ReturnType<typeof validatedAnalysis>,
+  evidenceId: string
+): ReportEvidenceSourceState['analysisState'] {
+  if (!analysis) return 'unknown';
+  if (analysis.outcome?.includedEvidenceIds.includes(evidenceId)) return 'analyzed';
+  if (analysis.outcome?.excludedEvidenceIds.includes(evidenceId)) return 'excluded';
+  return 'not_analyzed';
+}
+
 /** Project only bounded source facts, never the source map, author IDs or reservations. */
 export function projectReportEvidenceSource(input: {
   reportMetadata: unknown;
@@ -79,13 +103,13 @@ export function projectReportEvidenceSource(input: {
   sourceMessageId: string | null;
   evidenceMetadata: unknown;
 }): ReportEvidenceSourceState {
-  const root = z.record(z.string(), z.unknown()).safeParse(input.reportMetadata);
-  const parsed = reportAnalysisMetadataSchema.safeParse(root.success ? root.data.analysis : null);
+  const analysis = validatedAnalysis(input.reportMetadata);
+
   const version = z
     .object({ sourceVersion: z.number().int().nonnegative() })
     .safeParse(input.evidenceMetadata);
   const sourceVersion = version.success ? version.data.sourceVersion : null;
-  const analysis = parsed.success ? parsed.data : null;
+
   const source =
     analysis &&
     input.sourceMessageId &&
@@ -95,26 +119,16 @@ export function projectReportEvidenceSource(input: {
   return {
     sourceVersion,
     currentSourceVersion: source?.sourceVersion ?? null,
-    versionState:
-      source && sourceVersion !== null
-        ? sourceVersion === source.sourceVersion
-          ? 'current'
-          : sourceVersion < source.sourceVersion
-            ? 'superseded'
-            : 'unknown'
-        : 'unknown',
+
+    versionState: evidenceVersion(sourceVersion, source?.sourceVersion),
+
     sourceState: source
       ? source.operation === 'delete'
         ? 'deleted'
         : source.availability
       : 'unknown',
-    analysisState: !analysis
-      ? 'unknown'
-      : analysis.outcome?.includedEvidenceIds.includes(input.evidenceId)
-        ? 'analyzed'
-        : analysis.outcome?.excludedEvidenceIds.includes(input.evidenceId)
-          ? 'excluded'
-          : 'not_analyzed',
+
+    analysisState: evidenceAnalysis(analysis, input.evidenceId),
   };
 }
 
@@ -150,24 +164,28 @@ export const reportIdentityReviewSchema = reporterIdentityReviewSchema.extend({
 export type ReportIdentityReview = z.infer<typeof reportIdentityReviewSchema>;
 export type ReporterIdentityReview = z.infer<typeof reporterIdentityReviewSchema>;
 
+function identityCandidates(
+  analysis: ReturnType<typeof validatedAnalysis>
+): z.infer<typeof reportIdentityCandidateSchema>[] | null {
+  if (analysis?.outcome?.kind === 'admin_review') return analysis.outcome.candidates;
+  if (analysis?.outcome?.kind === 'confirm') return [analysis.outcome.candidate];
+  return null;
+}
+
 /** Only validated analysis may contribute identity or delivery facts. */
 export function projectReportIdentityReview(input: {
   status: string;
   metadata: unknown;
   evidenceRevision?: unknown;
 }): ReportIdentityReview | null {
-  const root = z.record(z.string(), z.unknown()).safeParse(input.metadata);
-  const parsed = reportAnalysisMetadataSchema.safeParse(root.success ? root.data.analysis : null);
-  const analysis = parsed.success ? parsed.data : null;
+  const analysis = validatedAnalysis(input.metadata);
+
   const handoff = analysis?.handoff;
   const review = handoff && handoff.state !== 'none' ? handoff : null;
   if (!review && input.status !== 'needs_admin_confirmation') return null;
-  const candidates =
-    analysis?.outcome?.kind === 'admin_review'
-      ? analysis.outcome.candidates
-      : analysis?.outcome?.kind === 'confirm'
-        ? [analysis.outcome.candidate]
-        : null;
+
+  const candidates = identityCandidates(analysis);
+
   return reportIdentityReviewSchema.parse({
     ...reviewHandoffFacts(review),
     evidenceRevision: z.number().int().nonnegative().safeParse(input.evidenceRevision).success

@@ -64,24 +64,13 @@ async function performCloseSubmittedReport(
   revalidatePath(`/admin/guild/${guildId}/reports/${reportId}`);
   return closed;
 }
-async function performBanSubmittedReport(
+
+async function loadBanTarget(
   guildId: string,
   reportId: string,
   formData: FormData,
-  returnTo: string
-): Promise<ModerationActionRequestReceipt> {
-  const [session, token] = await Promise.all([getCurrentAdminSession(), getCurrentDiscordToken()]);
-  if (!session || !token) redirect(`/api/auth/discord?returnTo=${returnTo}`);
-  const guild = await createSetupDashboardService().assertCanManageGuild(
-    guildId,
-    token.accessToken
-  );
-  if (
-    !guild.owner &&
-    !hasPermission(parsePermissions(guild.permissions), DISCORD_PERMISSIONS.BanMembers)
-  ) {
-    throw new Error('You need Ban Members permission to ban from a report.');
-  }
+  actorId: string
+) {
   const detail = await createReportDetailDataAdapter().getReportDetail(guildId, reportId);
   if (
     !detail ||
@@ -100,12 +89,17 @@ async function performBanSubmittedReport(
   });
   assertWorkspaceDecision(formData, {
     guildId,
-    actorId: session.userId,
+    actorId,
     action: 'ban_user',
     kind: 'submitted_report',
     recordId: reportId,
     targetUserId: detail.targetUserId,
   });
+
+  return { targetUserId: detail.targetUserId, latestDetectionId: detail.latestDetectionId };
+}
+
+async function validatedBanReason(guildId: string, formData: FormData) {
   const server = await createSetupDataAdapter().getServer(guildId);
   if (server?.settings.moderator_ban_action_enabled === false)
     throw new Error('Moderator ban actions are disabled for this server.');
@@ -114,6 +108,32 @@ async function performBanSubmittedReport(
   if (reason.length > 500) throw new Error('Ban reason must be 500 characters or fewer.');
   if (server?.settings.moderator_ban_action_requires_reason === true && !reason)
     throw new Error('Ban reason is required.');
+
+  return reason;
+}
+
+async function performBanSubmittedReport(
+  guildId: string,
+  reportId: string,
+  formData: FormData,
+  returnTo: string
+): Promise<ModerationActionRequestReceipt> {
+  const [session, token] = await Promise.all([getCurrentAdminSession(), getCurrentDiscordToken()]);
+  if (!session || !token) redirect(`/api/auth/discord?returnTo=${returnTo}`);
+  const guild = await createSetupDashboardService().assertCanManageGuild(
+    guildId,
+    token.accessToken
+  );
+  if (
+    !guild.owner &&
+    !hasPermission(parsePermissions(guild.permissions), DISCORD_PERMISSIONS.BanMembers)
+  ) {
+    throw new Error('You need Ban Members permission to ban from a report.');
+  }
+
+  const detail = await loadBanTarget(guildId, reportId, formData, session.userId);
+  const reason = await validatedBanReason(guildId, formData);
+
   const resources = await fetchGuildResources(guildId);
   const botPermissions = computeGuildPermissions({
     guildId,

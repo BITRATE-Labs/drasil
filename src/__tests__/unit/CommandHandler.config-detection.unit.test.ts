@@ -1,4 +1,9 @@
-import { buildHandler, configurationResponseMocks } from './commandHandlerTestHarness';
+import {
+  buildHandler,
+  configurationResponseMocks,
+  configurationCommand,
+  adminGuild,
+} from './commandHandlerTestHarness';
 
 describe('CommandHandler detection config commands (unit)', () => {
   it('handles /config detection set-mode', async () => {
@@ -9,29 +14,11 @@ describe('CommandHandler detection config commands (unit)', () => {
     });
     const { handler, configService } = buildHandler({ updateServerSettings });
 
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue({
-          permissions: {
-            has: jest.fn().mockReturnValue(true),
-          },
-        }),
-      },
-    } as any;
+    const guild = adminGuild() as any;
 
-    const interaction = {
-      commandName: 'config',
-      user: { id: 'admin-1' },
-      guild,
-      options: {
-        getSubcommandGroup: jest.fn().mockReturnValue('detection'),
-        getSubcommand: jest.fn().mockReturnValue('set-mode'),
-        getString: jest.fn().mockReturnValue('notify_only'),
-      },
-      reply: jest.fn().mockResolvedValue(undefined),
-      ...configurationResponseMocks(),
-    } as any;
+    const interaction = configurationCommand(guild, 'detection', 'set-mode', {
+      getString: jest.fn().mockReturnValue('notify_only'),
+    });
 
     await handler.handleSlashCommand(interaction);
 
@@ -53,29 +40,11 @@ describe('CommandHandler detection config commands (unit)', () => {
     });
     const { handler, configService } = buildHandler({ updateServerSettings });
 
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue({
-          permissions: {
-            has: jest.fn().mockReturnValue(true),
-          },
-        }),
-      },
-    } as any;
+    const guild = adminGuild() as any;
 
-    const interaction = {
-      commandName: 'config',
-      user: { id: 'admin-1' },
-      guild,
-      options: {
-        getSubcommandGroup: jest.fn().mockReturnValue('detection'),
-        getSubcommand: jest.fn().mockReturnValue('set-event-mode'),
-        getString: jest.fn((name: string) => (name === 'event' ? 'message' : 'restrict')),
-      },
-      reply: jest.fn().mockResolvedValue(undefined),
-      ...configurationResponseMocks(),
-    } as any;
+    const interaction = configurationCommand(guild, 'detection', 'set-event-mode', {
+      getString: jest.fn((name: string) => (name === 'event' ? 'message' : 'restrict')),
+    });
 
     await handler.handleSlashCommand(interaction);
 
@@ -97,29 +66,11 @@ describe('CommandHandler detection config commands (unit)', () => {
     });
     const { handler, configService } = buildHandler({ updateServerSettings });
 
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue({
-          permissions: {
-            has: jest.fn().mockReturnValue(true),
-          },
-        }),
-      },
-    } as any;
+    const guild = adminGuild() as any;
 
-    const interaction = {
-      commandName: 'config',
-      user: { id: 'admin-1' },
-      guild,
-      options: {
-        getSubcommandGroup: jest.fn().mockReturnValue('detection'),
-        getSubcommand: jest.fn().mockReturnValue('clear-event-mode'),
-        getString: jest.fn().mockReturnValue('join'),
-      },
-      reply: jest.fn().mockResolvedValue(undefined),
-      ...configurationResponseMocks(),
-    } as any;
+    const interaction = configurationCommand(guild, 'detection', 'clear-event-mode', {
+      getString: jest.fn().mockReturnValue('join'),
+    });
 
     await handler.handleSlashCommand(interaction);
 
@@ -132,131 +83,55 @@ describe('CommandHandler detection config commands (unit)', () => {
     });
   });
 
-  it('handles /config detection moderator-exemption-disable', async () => {
+  it.each([
+    {
+      name: 'handles /config detection moderator-exemption-disable',
+      command: 'moderator-exemption-disable',
+      field: 'automatic_detection_exempt_moderators',
+      enabled: false,
+      reply: 'Moderator/admin exemption: `disabled`',
+    },
+    {
+      name: 'handles /config detection moderator-exemption-enable',
+      command: 'moderator-exemption-enable',
+      field: 'automatic_detection_exempt_moderators',
+      enabled: true,
+      reply: 'Moderator/admin exemption: `enabled`',
+    },
+    {
+      name: 'handles /config detection ban-action-disable',
+      command: 'ban-action-disable',
+      field: 'moderator_ban_action_enabled',
+      enabled: false,
+      reply: 'Moderator ban action enabled: `no`',
+    },
+    {
+      name: 'handles /config detection ban-action-enable',
+      command: 'ban-action-enable',
+      field: 'moderator_ban_action_enabled',
+      enabled: true,
+      reply: 'Moderator ban action enabled: `yes`',
+    },
+  ] as const)('$name', async ({ command, field, enabled, reply }) => {
     const updateServerSettings = jest.fn().mockResolvedValue({
       settings: {
         detection_response_mode: 'notify_only',
-        automatic_detection_exempt_moderators: false,
+        [field]: enabled,
       },
     });
     const { handler, configService } = buildHandler({ updateServerSettings });
 
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue({
-          permissions: {
-            has: jest.fn().mockReturnValue(true),
-          },
-        }),
-      },
-    } as any;
+    const guild = adminGuild() as any;
 
-    const interaction = {
-      commandName: 'config',
-      user: { id: 'admin-1' },
-      guild,
-      options: {
-        getSubcommandGroup: jest.fn().mockReturnValue('detection'),
-        getSubcommand: jest.fn().mockReturnValue('moderator-exemption-disable'),
-      },
-      reply: jest.fn().mockResolvedValue(undefined),
-      ...configurationResponseMocks(),
-    } as any;
+    const interaction = configurationCommand(guild, 'detection', command);
 
     await handler.handleSlashCommand(interaction);
 
     expect(configService.updateServerSettings).toHaveBeenCalledWith('guild-1', {
-      automatic_detection_exempt_moderators: false,
+      [field]: enabled,
     });
     expect(interaction.editReply).toHaveBeenCalledWith({
-      content: expect.stringContaining('Moderator/admin exemption: `disabled`'),
-      allowedMentions: { parse: [] },
-    });
-  });
-
-  it('handles /config detection ban-action-disable', async () => {
-    const updateServerSettings = jest.fn().mockResolvedValue({
-      settings: {
-        detection_response_mode: 'notify_only',
-        moderator_ban_action_enabled: false,
-      },
-    });
-    const { handler, configService } = buildHandler({ updateServerSettings });
-
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue({
-          permissions: {
-            has: jest.fn().mockReturnValue(true),
-          },
-        }),
-      },
-    } as any;
-
-    const interaction = {
-      commandName: 'config',
-      user: { id: 'admin-1' },
-      guild,
-      options: {
-        getSubcommandGroup: jest.fn().mockReturnValue('detection'),
-        getSubcommand: jest.fn().mockReturnValue('ban-action-disable'),
-      },
-      reply: jest.fn().mockResolvedValue(undefined),
-      ...configurationResponseMocks(),
-    } as any;
-
-    await handler.handleSlashCommand(interaction);
-
-    expect(configService.updateServerSettings).toHaveBeenCalledWith('guild-1', {
-      moderator_ban_action_enabled: false,
-    });
-    expect(interaction.editReply).toHaveBeenCalledWith({
-      content: expect.stringContaining('Moderator ban action enabled: `no`'),
-      allowedMentions: { parse: [] },
-    });
-  });
-
-  it('handles /config detection ban-action-enable', async () => {
-    const updateServerSettings = jest.fn().mockResolvedValue({
-      settings: {
-        detection_response_mode: 'notify_only',
-        moderator_ban_action_enabled: true,
-      },
-    });
-    const { handler, configService } = buildHandler({ updateServerSettings });
-
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue({
-          permissions: {
-            has: jest.fn().mockReturnValue(true),
-          },
-        }),
-      },
-    } as any;
-
-    const interaction = {
-      commandName: 'config',
-      user: { id: 'admin-1' },
-      guild,
-      options: {
-        getSubcommandGroup: jest.fn().mockReturnValue('detection'),
-        getSubcommand: jest.fn().mockReturnValue('ban-action-enable'),
-      },
-      reply: jest.fn().mockResolvedValue(undefined),
-      ...configurationResponseMocks(),
-    } as any;
-
-    await handler.handleSlashCommand(interaction);
-
-    expect(configService.updateServerSettings).toHaveBeenCalledWith('guild-1', {
-      moderator_ban_action_enabled: true,
-    });
-    expect(interaction.editReply).toHaveBeenCalledWith({
-      content: expect.stringContaining('Moderator ban action enabled: `yes`'),
+      content: expect.stringContaining(reply),
       allowedMentions: { parse: [] },
     });
   });
@@ -475,49 +350,6 @@ describe('CommandHandler detection config commands (unit)', () => {
     });
     expect(interaction.editReply).toHaveBeenCalledWith({
       content: expect.stringContaining('Auto-kick threshold: `98%`'),
-      allowedMentions: { parse: [] },
-    });
-  });
-
-  it('handles /config detection moderator-exemption-enable', async () => {
-    const updateServerSettings = jest.fn().mockResolvedValue({
-      settings: {
-        detection_response_mode: 'notify_only',
-        automatic_detection_exempt_moderators: true,
-      },
-    });
-    const { handler, configService } = buildHandler({ updateServerSettings });
-
-    const guild = {
-      id: 'guild-1',
-      members: {
-        fetch: jest.fn().mockResolvedValue({
-          permissions: {
-            has: jest.fn().mockReturnValue(true),
-          },
-        }),
-      },
-    } as any;
-
-    const interaction = {
-      commandName: 'config',
-      user: { id: 'admin-1' },
-      guild,
-      options: {
-        getSubcommandGroup: jest.fn().mockReturnValue('detection'),
-        getSubcommand: jest.fn().mockReturnValue('moderator-exemption-enable'),
-      },
-      reply: jest.fn().mockResolvedValue(undefined),
-      ...configurationResponseMocks(),
-    } as any;
-
-    await handler.handleSlashCommand(interaction);
-
-    expect(configService.updateServerSettings).toHaveBeenCalledWith('guild-1', {
-      automatic_detection_exempt_moderators: true,
-    });
-    expect(interaction.editReply).toHaveBeenCalledWith({
-      content: expect.stringContaining('Moderator/admin exemption: `enabled`'),
       allowedMentions: { parse: [] },
     });
   });

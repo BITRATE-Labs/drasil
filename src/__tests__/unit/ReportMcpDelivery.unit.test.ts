@@ -1,3 +1,4 @@
+import { userActionContext } from '../../../packages/application/testing/userActionContext';
 import { mock, mockDeep } from 'jest-mock-extended';
 import {
   ActionDeniedError,
@@ -203,12 +204,11 @@ it('delivers portable review with fresh ban authority and never enforces another
     actor_surface: 'mcp',
     metadata: { delegation: { executionId: 'execution' } },
   } as unknown as ModerationActionRequest;
-  const context = {
-    guildId: 'guild',
-    requestId: 'review-request',
+  const context = userActionContext({
+    userId: 'actor',
     source: 'mcp',
-    actor: { kind: 'user' as const, userId: 'actor' },
-  };
+    requestId: 'review-request',
+  });
   const command = {
     kind: 'review_uncertain_report_ban' as const,
     operationId: 'operation',

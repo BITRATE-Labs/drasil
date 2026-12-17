@@ -1,10 +1,11 @@
+import { userActionContext } from '../../testing/userActionContext';
 import { decodeQueuedAction, encodeQueuedAction, queuedCommandSchema } from '../index';
-const context = {
+const context = userActionContext({
+  userId: 'moderator-1',
+  source: 'web',
   guildId: 'guild-1',
   requestId: 'request-1',
-  source: 'web',
-  actor: { kind: 'user' as const, userId: 'moderator-1' },
-};
+});
 const command = {
   kind: 'open_case_from_observed_detection' as const,
   detectionEventId: 'det-1',

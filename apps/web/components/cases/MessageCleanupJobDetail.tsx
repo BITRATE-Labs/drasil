@@ -30,33 +30,28 @@ const itemStatusLabels: Record<MessageCleanupItem['status'], string> = {
   permission_denied: 'Permission denied',
 };
 
+const cleanupStatusClasses = new Map<string, string>([
+  ['completed', 'ok'],
+  ['deleted', 'ok'],
+  ['preserved', 'ok'],
+  ['succeeded', 'ok'],
+  ['ready', 'ok'],
+  ['failed', 'error'],
+  ['evidence_failed', 'error'],
+  ['delete_failed', 'error'],
+  ['permission_denied', 'error'],
+  ['denied', 'error'],
+  ['unavailable', 'error'],
+  ['queued', 'info'],
+  ['discovering', 'info'],
+  ['executing', 'info'],
+  ['indexing', 'info'],
+  ['partial', 'warning'],
+  ['too_many', 'warning'],
+  ['changed_since_preview', 'warning'],
+]);
 export function messageCleanupStatusClass(status: string): string {
-  switch (status) {
-    case 'completed':
-    case 'deleted':
-    case 'preserved':
-    case 'succeeded':
-    case 'ready':
-      return 'ok';
-    case 'failed':
-    case 'evidence_failed':
-    case 'delete_failed':
-    case 'permission_denied':
-    case 'denied':
-    case 'unavailable':
-      return 'error';
-    case 'queued':
-    case 'discovering':
-    case 'executing':
-    case 'indexing':
-      return 'info';
-    case 'partial':
-    case 'too_many':
-    case 'changed_since_preview':
-      return 'warning';
-    default:
-      return 'neutral';
-  }
+  return cleanupStatusClasses.get(status) ?? 'neutral';
 }
 
 function OutcomeMetric({ label, value }: { readonly label: string; readonly value: number }) {

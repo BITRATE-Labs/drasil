@@ -8,6 +8,10 @@ import { getCaseResponderSettings } from '../utils/caseResponderSettings';
 import { getManualIntakeSettings } from '../utils/manualIntakeSettings';
 import { getRoleGateSettings } from '../utils/roleGateSettings';
 import { hasUnsafeCaseRoleChannelAllow } from '../utils/verificationChannelPermissions';
+import {
+  checkAdminChannelPrivateVisibility,
+  checkReportInstructionsPublicVisibility,
+} from './setupChannelPrivacy';
 
 export type SetupDiagnosticSeverity = 'error' | 'warning';
 
@@ -115,17 +119,6 @@ const VERIFICATION_CHANNEL_SYNC_PERMISSIONS: readonly PermissionRequirement[] = 
   },
 ];
 
-const ADMIN_CHANNEL_STAFF_PERMISSIONS = [
-  PermissionFlagsBits.Administrator,
-  PermissionFlagsBits.ManageGuild,
-  PermissionFlagsBits.ManageRoles,
-  PermissionFlagsBits.ManageChannels,
-  PermissionFlagsBits.ManageMessages,
-  PermissionFlagsBits.ModerateMembers,
-  PermissionFlagsBits.KickMembers,
-  PermissionFlagsBits.BanMembers,
-] as const;
-
 @injectable()
 export class SetupDiagnosticsService implements ISetupDiagnosticsService {
   constructor(@inject(TYPES.ConfigService) private readonly configService: IConfigService) {}
@@ -155,7 +148,7 @@ export class SetupDiagnosticsService implements ISetupDiagnosticsService {
       ADMIN_CHANNEL_PERMISSIONS,
       issues
     );
-    await this.checkAdminChannelPrivateVisibility(
+    await checkAdminChannelPrivateVisibility(
       guild,
       botMember,
       serverConfig.admin_channel_id,
@@ -201,7 +194,7 @@ export class SetupDiagnosticsService implements ISetupDiagnosticsService {
         reportIssues
       );
       issues.push(...reportIssues.map((issue) => ({ ...issue, severity: 'warning' as const })));
-      await this.checkReportInstructionsPublicVisibility(
+      await checkReportInstructionsPublicVisibility(
         guild,
         serverConfig.settings.report_instructions_channel_id,
         'warning',
@@ -243,12 +236,7 @@ export class SetupDiagnosticsService implements ISetupDiagnosticsService {
       ADMIN_CHANNEL_PERMISSIONS,
       issues
     );
-    await this.checkAdminChannelPrivateVisibility(
-      guild,
-      botMember,
-      candidate.adminChannelId,
-      issues
-    );
+    await checkAdminChannelPrivateVisibility(guild, botMember, candidate.adminChannelId, issues);
     await this.checkVerificationChannelCandidate(guild, botMember, candidate, issues);
 
     if (candidate.reportInstructionsChannelId) {
@@ -263,7 +251,7 @@ export class SetupDiagnosticsService implements ISetupDiagnosticsService {
         reportIssues
       );
       issues.push(...reportIssues.map((issue) => ({ ...issue, severity: 'warning' as const })));
-      await this.checkReportInstructionsPublicVisibility(
+      await checkReportInstructionsPublicVisibility(
         guild,
         candidate.reportInstructionsChannelId,
         'error',
@@ -280,98 +268,6 @@ export class SetupDiagnosticsService implements ISetupDiagnosticsService {
     }
 
     return guild.members.fetchMe().catch(() => null);
-  }
-
-  private async checkReportInstructionsPublicVisibility(
-    guild: Guild,
-    channelId: string,
-    severity: SetupDiagnosticSeverity,
-    issues: SetupDiagnosticIssue[]
-  ): Promise<void> {
-    const channel = await guild.channels.fetch(channelId).catch(() => null);
-    if (channel?.type !== ChannelType.GuildText) {
-      return;
-    }
-    const everyonePermissions = channel.permissionsFor(guild.roles.everyone);
-    if (!everyonePermissions.has(PermissionFlagsBits.ViewChannel)) {
-      issues.push({
-        severity,
-        code: 'report-instructions-channel-public-view',
-        message:
-          'The report instructions channel must be visible to @everyone so members can read how to report concerns.',
-      });
-    }
-  }
-
-  private async checkAdminChannelPrivateVisibility(
-    guild: Guild,
-    botMember: GuildMember,
-    channelId: string | null | undefined,
-    issues: SetupDiagnosticIssue[]
-  ): Promise<void> {
-    if (!channelId) {
-      return;
-    }
-    const channel = await guild.channels.fetch(channelId).catch(() => null);
-    if (channel?.type !== ChannelType.GuildText) {
-      return;
-    }
-    if (channel.permissionsFor(guild.roles.everyone).has(PermissionFlagsBits.ViewChannel)) {
-      issues.push({
-        severity: 'warning',
-        code: 'admin-channel-public-view',
-        message:
-          `Privacy: Admin notification channel <#${channel.id}> grants View Channel to @everyone. ` +
-          'Every server member may be able to see moderation alerts and evidence. Review this channel or its category permissions if that access is not intentional.',
-      });
-    }
-
-    const botRoleIds = new Set(
-      this.cachedValues<{ id: string }>((botMember.roles as { cache?: unknown }).cache).map(
-        (role) => role.id
-      )
-    );
-    const overwrites = this.cachedValues<{
-      id: string;
-      type: number;
-      allow: { bitfield: bigint };
-    }>((channel.permissionOverwrites as { cache?: unknown }).cache);
-    for (const overwrite of overwrites) {
-      if ((overwrite.allow.bitfield & PermissionFlagsBits.ViewChannel) === 0n) {
-        continue;
-      }
-      if (overwrite.type === 1) {
-        if (overwrite.id !== botMember.id) {
-          issues.push({
-            severity: 'warning',
-            code: 'admin-channel-non-moderator-view',
-            message:
-              `Privacy: Admin notification channel <#${channel.id}> grants View Channel directly to <@${overwrite.id}>. ` +
-              'That member may be able to see moderation alerts and evidence. Review this channel or its category permissions if that access is not intentional.',
-          });
-        }
-        continue;
-      }
-      if (overwrite.id === guild.id) {
-        continue;
-      }
-      const role = await guild.roles.fetch(overwrite.id).catch(() => null);
-      if (botRoleIds.has(overwrite.id) && role?.managed) {
-        continue;
-      }
-      if (
-        !role ||
-        !ADMIN_CHANNEL_STAFF_PERMISSIONS.some((permission) => role.permissions.has(permission))
-      ) {
-        issues.push({
-          severity: 'warning',
-          code: 'admin-channel-non-moderator-view',
-          message:
-            `Privacy: Admin notification channel <#${channel.id}> grants View Channel to <@&${overwrite.id}>, which has no recognized moderator permissions. ` +
-            'Members with that role may be able to see moderation alerts and evidence. Review this channel or its category permissions if that access is not intentional.',
-        });
-      }
-    }
   }
 
   private checkGuildPermissions(botMember: GuildMember, issues: SetupDiagnosticIssue[]): void {
@@ -566,11 +462,6 @@ export class SetupDiagnosticsService implements ISetupDiagnosticsService {
     }
 
     return false;
-  }
-
-  private cachedValues<T>(cache: unknown): T[] {
-    const candidate = cache as { values?: () => IterableIterator<T> } | null;
-    return typeof candidate?.values === 'function' ? [...candidate.values()] : [];
   }
 
   private async checkManualIntakeRole(

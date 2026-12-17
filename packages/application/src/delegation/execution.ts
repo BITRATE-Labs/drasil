@@ -43,10 +43,11 @@ function scalar(value: unknown): value is PublicScalar {
     (typeof value === 'string' && value.length <= 500)
   );
 }
-/** Family allowlists intentionally omit record IDs, actor/provenance, secrets and raw errors. */
-export function projectHumanOutcome(command: HumanCommand, value: unknown): ActionCompletion {
-  const raw = record(value);
-  const nested = record(raw.result);
+
+function restrictionCompletion(
+  command: HumanCommand,
+  raw: Record<string, unknown>
+): ActionCompletion | undefined {
   if (command.kind === 'audit_case_role_lockdown') {
     const parsed = restrictionAuditSchema.safeParse(raw.restriction_audit);
     if (parsed.success && typeof raw.audit_request_id === 'string')
@@ -63,7 +64,13 @@ export function projectHumanOutcome(command: HumanCommand, value: unknown): Acti
         outcome: { restrictionApply: parsed.data },
       };
   }
+  return undefined;
+}
 
+function delegatedAdmission(
+  command: HumanCommand,
+  raw: Record<string, unknown>
+): ActionCompletion | undefined {
   if (
     raw.action_type === 'delegated_admission' &&
     (raw.state === 'denied' ||
@@ -79,35 +86,265 @@ export function projectHumanOutcome(command: HumanCommand, value: unknown): Acti
         ? { outcome: { succeeded: record(raw.outcome).succeeded as boolean } }
         : {}),
     };
-  if (raw.kind === 'attention_batch') {
-    const items: PublicItemOutcome[] = Array.isArray(raw.items)
-      ? raw.items.map((value) => {
-          const item = record(value);
-          const state =
-            item.state === 'completed' || item.state === 'denied' || item.state === 'failed'
-              ? item.state
-              : 'uncertain';
-          return {
-            itemId: String(item.itemId),
-            state,
-            ...(typeof item.status === 'string' ? { status: item.status } : {}),
-          };
-        })
-      : [];
-    return {
-      state: items.some((item) => item.state !== 'completed') ? 'partial' : 'completed',
-      outcome: { items },
-    };
-  }
+  return undefined;
+}
+
+function attentionBatch(raw: Record<string, unknown>): ActionCompletion {
+  const items: PublicItemOutcome[] = Array.isArray(raw.items)
+    ? raw.items.map((value) => {
+        const item = record(value);
+        const state =
+          item.state === 'completed' || item.state === 'denied' || item.state === 'failed'
+            ? item.state
+            : 'uncertain';
+        return {
+          itemId: String(item.itemId),
+          state,
+          ...(typeof item.status === 'string' ? { status: item.status } : {}),
+        };
+      })
+    : [];
+  return {
+    state: items.some((item) => item.state !== 'completed') ? 'partial' : 'completed',
+    outcome: { items },
+  };
+}
+
+function publicStatus(
+  raw: Record<string, unknown>,
+  nested: Record<string, unknown>
+): string | undefined {
   const reportBan = record(raw.observed_ban_result);
-  const status =
-    typeof reportBan.status === 'string'
-      ? reportBan.status
-      : typeof raw.status === 'string'
-        ? raw.status
-        : typeof nested.status === 'string'
-          ? nested.status
-          : undefined;
+  return typeof reportBan.status === 'string'
+    ? reportBan.status
+    : typeof raw.status === 'string'
+      ? raw.status
+      : typeof nested.status === 'string'
+        ? nested.status
+        : undefined;
+}
+
+function getSetupFailureCode(
+  command: HumanCommand,
+  raw: Record<string, unknown>
+): SetupFailureCode | undefined {
+  return command.kind === 'complete_setup_verification' &&
+    raw.action_type === command.kind &&
+    typeof raw.code === 'string' &&
+    Object.prototype.hasOwnProperty.call(setupFailureDefinitions, raw.code)
+    ? (raw.code as SetupFailureCode)
+    : undefined;
+}
+
+function appendSetupFailure(
+  raw: Record<string, unknown>,
+  setupFailure: (typeof setupFailureDefinitions)[SetupFailureCode],
+  details: Record<string, PublicScalar>
+): void {
+  details.detail = setupFailure.detail;
+  for (const key of ['error_count', 'warning_count']) {
+    const count = raw[key];
+    if (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0)
+      details[key] = count;
+  }
+  if (
+    typeof raw.diagnostic_code === 'string' &&
+    setupPublicDiagnosticCodes.has(raw.diagnostic_code)
+  )
+    details.diagnostic_code = raw.diagnostic_code;
+}
+
+function appendReviewReference(
+  raw: Record<string, unknown>,
+  details: Record<string, PublicScalar>
+): void {
+  if (
+    typeof raw.reviewReference === 'string' &&
+    /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(raw.reviewReference)
+  )
+    details.reviewReference = raw.reviewReference;
+  if (
+    typeof raw.expiresAt === 'string' &&
+    /^\d{4}-\d{2}-\d{2}T/.test(raw.expiresAt) &&
+    Number.isFinite(Date.parse(raw.expiresAt))
+  )
+    details.expiresAt = raw.expiresAt;
+}
+
+const detailKeysByFamily: Record<string, readonly string[]> = {
+  cases: [
+    'opened',
+    'verified',
+    'closed_count',
+    'kicked',
+    'banned',
+    'repaired',
+    'reopened',
+    'refreshed',
+    'synced_count',
+    'flagged',
+    'case_role_active',
+  ],
+  detections: ['dismissed', 'kicked', 'undone_action', 'ignored', 'restored', 'ban_by_id'],
+  reports: [
+    'statusRecorded',
+    'submitted',
+    'closed',
+    'created',
+    'opened',
+    'existing_open_intake',
+    'thread_archived',
+  ],
+  reportReview: ['opened'],
+  attention: [],
+  setup: [
+    'action',
+    'completed',
+    'created',
+    'updated',
+    'case_role_created',
+    'report_instructions_action',
+    'verification_channel_action',
+  ],
+  cleanup: [
+    'candidate_count',
+    'coverage',
+    'scope',
+    'mode',
+    'already_completed',
+    'preserved_count',
+    'deleted_count',
+    'already_missing_count',
+    'changed_since_preview_count',
+    'evidence_failed_count',
+    'delete_failed_count',
+    'permission_denied_count',
+    'banned',
+    'case_finalized',
+  ],
+  captcha: ['status', 'delivered', 'bypassed'],
+  quarantine: [
+    'parked',
+    'containment_status',
+    'failed_role_removals',
+    'member_bypasses',
+    'retained_roles',
+    'can_contain',
+    'enabled',
+    'lockdown_error_count',
+    'lockdown_planned_actions',
+    'recovery_thread_ready',
+    'admin_notification_ready',
+    'case_role_ready',
+  ],
+  operations: [
+    'synced',
+    'removed_count',
+    'already_closed_threads',
+    'checked_cases',
+    'checked_threads',
+    'closed_threads',
+    'failed_threads',
+    'missing_threads',
+    'would_close_threads',
+    'applied_writes',
+    'enabled',
+    'error_count',
+    'failed_writes',
+    'planned_writes',
+    'warning_count',
+    'eligible_members',
+    'execute',
+    'failed',
+    'opened',
+    'processed',
+    'skipped_active_cases',
+    'skipped_bots',
+    'skipped_over_limit',
+    'total_members',
+  ],
+};
+
+function appendCommandDetails(
+  command: HumanCommand,
+  raw: Record<string, unknown>,
+  nested: Record<string, unknown>,
+  family: string | undefined,
+  details: Record<string, PublicScalar>
+): void {
+  const allowedKeys =
+    command.kind === 'ban_user'
+      ? ['banned']
+      : command.kind === 'kick_user'
+        ? ['kicked']
+        : (detailKeysByFamily[family ?? ''] ?? []);
+  for (const key of allowedKeys) {
+    const candidate = raw[key] ?? nested[key];
+    if (candidate !== undefined && scalar(candidate)) details[key] = candidate;
+  }
+  if (command.kind === 'prepare_report_ban_review') appendReviewReference(raw, details);
+}
+
+function hasIncompleteContainment(command: HumanCommand, raw: Record<string, unknown>): boolean {
+  return (
+    (command.kind === 'quarantine_compromised_account' && raw.parked === false) ||
+    (command.kind === 'ban_case_user_with_message_cleanup' &&
+      raw.banned === true &&
+      raw.case_finalized === false)
+  );
+}
+
+function hasPartialEffects(
+  command: HumanCommand,
+  raw: Record<string, unknown>,
+  family: string | undefined
+): boolean {
+  return (
+    (family === 'reports' && raw.status === 'submitted' && raw.statusRecorded === false) ||
+    [
+      'delete_failed_count',
+      'evidence_failed_count',
+      'permission_denied_count',
+      'failed_role_removals',
+      'failed_threads',
+      'failed_writes',
+      'failed',
+    ].some((key) => typeof raw[key] === 'number' && raw[key] > 0) ||
+    (family === 'captcha' && raw.delivered === false) ||
+    (family === 'setup' && typeof raw.report_instructions_error === 'string') ||
+    hasIncompleteContainment(command, raw)
+  );
+}
+
+function completionState(
+  status: string | undefined,
+  queueCleanupStatus: string | undefined,
+  partial: boolean
+): ActionCompletion['state'] {
+  if (status === 'ban_outcome_unknown' || status === 'uncertain') return 'uncertain';
+  if (
+    status === 'banned_updates_pending' ||
+    status === 'incomplete' ||
+    status === 'partial' ||
+    queueCleanupStatus === 'failed' ||
+    partial
+  )
+    return 'partial';
+  if (status === 'failed' || status === 'create_failed' || status === 'activation_failed')
+    return 'failed';
+  return status === 'denied' ? 'denied' : 'completed';
+}
+
+/** Family allowlists intentionally omit record IDs, actor/provenance, secrets and raw errors. */
+export function projectHumanOutcome(command: HumanCommand, value: unknown): ActionCompletion {
+  const raw = record(value);
+  const nested = record(raw.result);
+
+  const terminal = restrictionCompletion(command, raw) ?? delegatedAdmission(command, raw);
+  if (terminal) return terminal;
+  if (raw.kind === 'attention_batch') return attentionBatch(raw);
+  const status = publicStatus(raw, nested);
+
   const outcome: {
     status?: string;
     queueCleanupStatus?: string;
@@ -121,182 +358,27 @@ export function projectHumanOutcome(command: HumanCommand, value: unknown): Acti
   if (typeof raw.succeeded === 'boolean') outcome.succeeded = raw.succeeded;
   if (typeof raw.count === 'number') outcome.count = raw.count;
   const family = workflowDefinitions.find((item) => item.commandKind === command.kind)?.family;
-  const setupFailureCode =
-    command.kind === 'complete_setup_verification' &&
-    raw.action_type === command.kind &&
-    typeof raw.code === 'string' &&
-    Object.prototype.hasOwnProperty.call(setupFailureDefinitions, raw.code)
-      ? (raw.code as SetupFailureCode)
-      : undefined;
+
+  const setupFailureCode = getSetupFailureCode(command, raw);
   const setupFailure = setupFailureCode ? setupFailureDefinitions[setupFailureCode] : undefined;
-  const keys: Record<string, readonly string[]> = {
-    cases: [
-      'opened',
-      'verified',
-      'closed_count',
-      'kicked',
-      'banned',
-      'repaired',
-      'reopened',
-      'refreshed',
-      'synced_count',
-      'flagged',
-      'case_role_active',
-    ],
-    detections: ['dismissed', 'kicked', 'undone_action', 'ignored', 'restored', 'ban_by_id'],
-    reports: [
-      'statusRecorded',
-      'submitted',
-      'closed',
-      'created',
-      'opened',
-      'existing_open_intake',
-      'thread_archived',
-    ],
-    reportReview: ['opened'],
-    attention: [],
-    setup: [
-      'action',
-      'completed',
-      'created',
-      'updated',
-      'case_role_created',
-      'report_instructions_action',
-      'verification_channel_action',
-    ],
-    cleanup: [
-      'candidate_count',
-      'coverage',
-      'scope',
-      'mode',
-      'already_completed',
-      'preserved_count',
-      'deleted_count',
-      'already_missing_count',
-      'changed_since_preview_count',
-      'evidence_failed_count',
-      'delete_failed_count',
-      'permission_denied_count',
-      'banned',
-      'case_finalized',
-    ],
-    captcha: ['status', 'delivered', 'bypassed'],
-    quarantine: [
-      'parked',
-      'containment_status',
-      'failed_role_removals',
-      'member_bypasses',
-      'retained_roles',
-      'can_contain',
-      'enabled',
-      'lockdown_error_count',
-      'lockdown_planned_actions',
-      'recovery_thread_ready',
-      'admin_notification_ready',
-      'case_role_ready',
-    ],
-    operations: [
-      'synced',
-      'removed_count',
-      'already_closed_threads',
-      'checked_cases',
-      'checked_threads',
-      'closed_threads',
-      'failed_threads',
-      'missing_threads',
-      'would_close_threads',
-      'applied_writes',
-      'enabled',
-      'error_count',
-      'failed_writes',
-      'planned_writes',
-      'warning_count',
-      'eligible_members',
-      'execute',
-      'failed',
-      'opened',
-      'processed',
-      'skipped_active_cases',
-      'skipped_bots',
-      'skipped_over_limit',
-      'total_members',
-    ],
-  };
   const details: Record<string, PublicScalar> = {};
-  if (setupFailure) {
-    details.detail = setupFailure.detail;
-    for (const key of ['error_count', 'warning_count']) {
-      const count = raw[key];
-      if (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0)
-        details[key] = count;
-    }
-    if (
-      typeof raw.diagnostic_code === 'string' &&
-      setupPublicDiagnosticCodes.has(raw.diagnostic_code)
-    )
-      details.diagnostic_code = raw.diagnostic_code;
-  }
-  const allowedKeys =
-    command.kind === 'ban_user'
-      ? ['banned']
-      : command.kind === 'kick_user'
-        ? ['kicked']
-        : (keys[family ?? ''] ?? []);
-  for (const key of allowedKeys) {
-    const candidate = raw[key] ?? nested[key];
-    if (candidate !== undefined && scalar(candidate)) details[key] = candidate;
-  }
-  if (command.kind === 'prepare_report_ban_review') {
-    if (
-      typeof raw.reviewReference === 'string' &&
-      /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(raw.reviewReference)
-    )
-      details.reviewReference = raw.reviewReference;
-    if (
-      typeof raw.expiresAt === 'string' &&
-      /^\d{4}-\d{2}-\d{2}T/.test(raw.expiresAt) &&
-      Number.isFinite(Date.parse(raw.expiresAt))
-    )
-      details.expiresAt = raw.expiresAt;
-  }
+
+  if (setupFailure) appendSetupFailure(raw, setupFailure, details);
+  appendCommandDetails(command, raw, nested, family, details);
   if (Object.keys(details).length) outcome.details = details;
-  const partial =
-    (family === 'reports' && raw.status === 'submitted' && raw.statusRecorded === false) ||
-    [
-      'delete_failed_count',
-      'evidence_failed_count',
-      'permission_denied_count',
-      'failed_role_removals',
-      'failed_threads',
-      'failed_writes',
-      'failed',
-    ].some((key) => typeof raw[key] === 'number' && raw[key] > 0) ||
-    (family === 'captcha' && raw.delivered === false) ||
-    (family === 'setup' && typeof raw.report_instructions_error === 'string') ||
-    (command.kind === 'quarantine_compromised_account' && raw.parked === false) ||
-    (command.kind === 'ban_case_user_with_message_cleanup' &&
-      raw.banned === true &&
-      raw.case_finalized === false);
-  const state =
-    status === 'ban_outcome_unknown' || status === 'uncertain'
-      ? 'uncertain'
-      : status === 'banned_updates_pending' ||
-          status === 'incomplete' ||
-          status === 'partial' ||
-          outcome.queueCleanupStatus === 'failed' ||
-          partial
-        ? 'partial'
-        : status === 'failed' || status === 'create_failed' || status === 'activation_failed'
-          ? 'failed'
-          : status === 'denied'
-            ? 'denied'
-            : 'completed';
+
+  const state = completionState(
+    status,
+    outcome.queueCleanupStatus,
+    hasPartialEffects(command, raw, family)
+  );
   return {
     state: setupFailure?.state ?? state,
     ...(setupFailureCode ? { code: setupFailureCode } : {}),
     outcome,
   };
 }
+
 export function projectExecution(execution: ExecutionRecord): PublicActionResult {
   const base = {
     executionId: execution.executionId,

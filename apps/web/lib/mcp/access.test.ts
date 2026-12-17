@@ -1,6 +1,8 @@
+import { grantFor } from './queryTestFixtures';
+
 import { describe, expect, it, vi } from 'vitest';
 import { createWebDelegatedAccess, withAuthorizedRead } from './access';
-import type { ConnectionGrant, DelegatedPrincipal } from '@drasil/application';
+import type { DelegatedPrincipal } from '@drasil/application';
 const principal: DelegatedPrincipal = {
   userId: 'user',
   clientId: 'client',
@@ -8,13 +10,9 @@ const principal: DelegatedPrincipal = {
   grantVersion: 1,
   scopes: ['drasil:read'],
 };
-const grant: ConnectionGrant = {
-  ...principal,
-  version: 1,
-  selection: { mode: 'all_eligible' },
-  createdAt: new Date(),
-  revokedAt: null,
-};
+
+const grant = grantFor(principal);
+
 it('never queries resources after a Discord refresh failure or role removal', async () => {
   const loadFresh = vi.fn().mockRejectedValueOnce(new Error('unavailable')).mockResolvedValue({
     userId: 'user',

@@ -1,3 +1,4 @@
+import { userActionContext } from '../../../packages/application/testing/userActionContext';
 import { mock } from 'jest-mock-extended';
 import { Client, type Guild, type GuildMember } from 'discord.js';
 import {
@@ -8,12 +9,7 @@ import type { IReportIntakeService } from '../../services/ReportIntakeService';
 import type { IConfigService } from '../../config/ConfigService';
 import type { ISecurityActionService } from '../../services/SecurityActionService';
 import { ReportIntakeStatus, type ReportIntake } from '../../repositories/types';
-const context = {
-  guildId: 'guild',
-  requestId: 'request',
-  source: 'discord_interaction',
-  actor: { kind: 'user' as const, userId: 'reporter' },
-};
+const context = userActionContext({ userId: 'reporter', source: 'discord_interaction' });
 function fixture() {
   const client = new Client({ intents: [] });
   const intakes = mock<IReportIntakeService>();

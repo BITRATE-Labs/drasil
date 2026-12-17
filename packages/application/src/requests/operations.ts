@@ -6,28 +6,31 @@ import {
 import { ActionDeniedError } from '../results';
 import type { ActionContext } from '../context';
 import type { QueuedRow } from './decode';
-import type { EnqueueInput } from './receipt';
+import { requestTarget, type EnqueueInput } from './receipt';
+
+function needsStoredOperation(context: ActionContext, command: QueuedOperationCommand): boolean {
+  return (
+    context.source === 'mcp' ||
+    command.kind === 'audit_integrity' ||
+    command.kind === 'apply_case_role_lockdown' ||
+    command.kind === 'audit_case_role_lockdown' ||
+    (command.kind === 'close_resolved_case_threads' && command.intent === 'guild_audit')
+  );
+}
+
 export function encodeOperationAction(
   context: ActionContext,
   command: QueuedOperationCommand
 ): EnqueueInput {
   if (context.actor.kind !== 'user') throw new Error('Operations require a staff actor.');
   return {
-    actionType: command.kind,
-    actorId: context.actor.userId,
-    actorSurface: context.source,
-    serverId: context.guildId,
-    targetUserId: null,
+    ...requestTarget(context, context.actor.userId, command.kind, null),
+
     idempotencyKey: `${context.source}:operation:${command.kind}:${context.guildId}:${context.requestId}`,
     metadata: {
       operation_action: command.kind,
-      ...(context.source === 'mcp' ||
-      command.kind === 'audit_integrity' ||
-      command.kind === 'apply_case_role_lockdown' ||
-      command.kind === 'audit_case_role_lockdown' ||
-      (command.kind === 'close_resolved_case_threads' && command.intent === 'guild_audit')
-        ? { operation_command: command }
-        : {}),
+
+      ...(needsStoredOperation(context, command) ? { operation_command: command } : {}),
       ...('scope' in command ? { scope: command.scope } : {}),
       requested_surface: context.source,
       ...('days' in command ? { days: command.days } : {}),
@@ -40,22 +43,23 @@ export function encodeOperationAction(
     },
   };
 }
+
+function decodeStoredOperation(value: unknown, kind: string): QueuedOperationCommand {
+  const parsed = queuedOperationCommandSchema.safeParse(value);
+  if (!parsed.success && kind === 'apply_case_role_lockdown')
+    throw new ActionDeniedError('plan_required', 'Run a fresh audit and review selected repairs.');
+  const command = parsed.success ? parsed.data : queuedOperationCommandSchema.parse(value);
+  if (command.kind !== kind) throw new Error('Operation command binding mismatch.');
+  return command;
+}
+
 export function decodeOperationCommand(row: QueuedRow): QueuedOperationCommand | null {
   if (!isQueuedOperationKind(row.action_type)) return null;
   const metadata = row.metadata ?? {};
-  if (metadata.operation_command !== undefined) {
-    const parsed = queuedOperationCommandSchema.safeParse(metadata.operation_command);
-    if (!parsed.success && row.action_type === 'apply_case_role_lockdown')
-      throw new ActionDeniedError(
-        'plan_required',
-        'Run a fresh audit and review selected repairs.'
-      );
-    const command = parsed.success
-      ? parsed.data
-      : queuedOperationCommandSchema.parse(metadata.operation_command);
-    if (command.kind !== row.action_type) throw new Error('Operation command binding mismatch.');
-    return command;
-  }
+
+  if (metadata.operation_command !== undefined)
+    return decodeStoredOperation(metadata.operation_command, row.action_type);
+
   const base = { kind: row.action_type };
   switch (row.action_type) {
     case 'audit_integrity':

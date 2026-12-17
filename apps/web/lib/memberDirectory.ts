@@ -60,6 +60,14 @@ async function readAccount(guildId: string, userId: string): Promise<DiscordUser
 }
 
 // Only open a global profile for a person known in this guild, or just verified as a member.
+
+function needsAccountProfile(local: DiscordUser | null, guildBanner: string | null | undefined) {
+  return !local || (!guildBanner && local.banner === undefined);
+}
+function matchesHistory(history: MemberProfile, guildId: string, userId: string) {
+  return history.guildId === guildId && history.userId === userId && history.identity.id === userId;
+}
+
 async function lookup(guildId: string, userId: string, recorded: boolean): Promise<Lookup> {
   const member = await fetchDiscordGuildMember(guildId, userId).catch((error: unknown) =>
     error instanceof DiscordApiError && error.status === 404 ? null : undefined
@@ -69,10 +77,9 @@ async function lookup(guildId: string, userId: string, recorded: boolean): Promi
   const presence = local ? 'in_server' : member === null ? 'left_or_removed' : 'unknown';
   if (!recorded && !local) return { profile: null, presence };
   const guildBanner = validHash(member?.banner);
-  const account =
-    !local || (!guildBanner && local.banner === undefined)
-      ? await readAccount(guildId, userId)
-      : null;
+  const account = needsAccountProfile(local, guildBanner)
+    ? await readAccount(guildId, userId)
+    : null;
   const person = account ?? local;
   return {
     profile: person ? displayProfile(guildId, person, member, guildBanner) : null,
@@ -137,11 +144,8 @@ export async function loadDiscordPerson(
 ): Promise<PersonResult> {
   if (![guildId, userId].every(isDiscordId)) return { kind: 'not_found' };
   const history = await createMemberProfileDataAdapter().getMemberProfile(guildId, userId);
-  if (
-    history &&
-    (history.guildId !== guildId || history.userId !== userId || history.identity.id !== userId)
-  )
-    return { kind: 'not_found' };
+
+  if (history && !matchesHistory(history, guildId, userId)) return { kind: 'not_found' };
   if (mode === 'history' && !history) return { kind: 'not_found' };
   const { profile, presence } =
     mode === 'history'

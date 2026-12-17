@@ -1,5 +1,32 @@
 import { SetupProvisioningService } from '../../services/SetupProvisioningService';
 
+type ProvisioningServices = ConstructorParameters<typeof SetupProvisioningService>;
+
+function successfulDiagnostics(): ProvisioningServices[1] {
+  return {
+    validateSetupCandidate: jest
+      .fn()
+      .mockResolvedValue({ errorCount: 0, guildId: 'guild-1', issues: [], warningCount: 0 }),
+  } as unknown as ProvisioningServices[1];
+}
+
+function successfulWorkflow() {
+  return {
+    completeSetup: jest.fn().mockResolvedValue({ status: 'completed' }),
+  } as unknown as jest.Mocked<ProvisioningServices[2]>;
+}
+
+function roleSetupConfig(caseRoleId: string | null) {
+  return {
+    getServerConfig: jest.fn().mockResolvedValue({
+      admin_channel_id: 'admin-channel-1',
+      case_role_id: caseRoleId,
+      verification_channel_id: 'verification-channel-1',
+      settings: {},
+    }),
+  } as unknown as ProvisioningServices[0];
+}
+
 describe('SetupProvisioningService (unit)', () => {
   it('holds guild setup serialization through post-setup completion work', async () => {
     const serverConfig = {
@@ -14,14 +41,7 @@ describe('SetupProvisioningService (unit)', () => {
     const secondConfigService = {
       getServerConfig: jest.fn().mockResolvedValue(serverConfig),
     } as any;
-    const setupDiagnosticsService = {
-      validateSetupCandidate: jest.fn().mockResolvedValue({
-        errorCount: 0,
-        guildId: 'guild-1',
-        issues: [],
-        warningCount: 0,
-      }),
-    } as any;
+    const setupDiagnosticsService = successfulDiagnostics();
     let markPostSetupStarted!: () => void;
     let releasePostSetup!: () => void;
     const postSetupStarted = new Promise<void>((resolve) => {
@@ -30,12 +50,8 @@ describe('SetupProvisioningService (unit)', () => {
     const postSetupReleased = new Promise<void>((resolve) => {
       releasePostSetup = resolve;
     });
-    const firstWorkflowService = {
-      completeSetup: jest.fn().mockResolvedValue({ status: 'completed' }),
-    } as any;
-    const secondWorkflowService = {
-      completeSetup: jest.fn().mockResolvedValue({ status: 'completed' }),
-    } as any;
+    const firstWorkflowService = successfulWorkflow();
+    const secondWorkflowService = successfulWorkflow();
     const firstService = new SetupProvisioningService(
       firstConfigService,
       setupDiagnosticsService,
@@ -99,17 +115,8 @@ describe('SetupProvisioningService (unit)', () => {
           },
         }),
     } as any;
-    const setupDiagnosticsService = {
-      validateSetupCandidate: jest.fn().mockResolvedValue({
-        errorCount: 0,
-        guildId: 'guild-1',
-        issues: [],
-        warningCount: 0,
-      }),
-    } as any;
-    const setupWorkflowService = {
-      completeSetup: jest.fn().mockResolvedValue({ status: 'completed' }),
-    } as any;
+    const setupDiagnosticsService = successfulDiagnostics();
+    const setupWorkflowService = successfulWorkflow();
     const service = new SetupProvisioningService(
       configService,
       setupDiagnosticsService,
@@ -147,14 +154,7 @@ describe('SetupProvisioningService (unit)', () => {
   });
 
   it('propagates transient configured-role fetch failures before creating artifacts', async () => {
-    const configService = {
-      getServerConfig: jest.fn().mockResolvedValue({
-        admin_channel_id: 'admin-channel-1',
-        case_role_id: 'configured-case-role',
-        verification_channel_id: 'verification-channel-1',
-        settings: {},
-      }),
-    } as any;
+    const configService = roleSetupConfig('configured-case-role');
     const setupDiagnosticsService = { validateSetupCandidate: jest.fn() } as any;
     const setupWorkflowService = { completeSetup: jest.fn() } as any;
     const guild = {
@@ -187,25 +187,9 @@ describe('SetupProvisioningService (unit)', () => {
 
   it('creates a replacement only after Discord confirms the configured role is missing', async () => {
     const createdRole = { id: 'replacement-case-role', name: 'Drasil Case' };
-    const configService = {
-      getServerConfig: jest.fn().mockResolvedValue({
-        admin_channel_id: 'admin-channel-1',
-        case_role_id: 'missing-case-role',
-        verification_channel_id: 'verification-channel-1',
-        settings: {},
-      }),
-    } as any;
-    const setupDiagnosticsService = {
-      validateSetupCandidate: jest.fn().mockResolvedValue({
-        errorCount: 0,
-        guildId: 'guild-1',
-        issues: [],
-        warningCount: 0,
-      }),
-    } as any;
-    const setupWorkflowService = {
-      completeSetup: jest.fn().mockResolvedValue({ status: 'completed' }),
-    } as any;
+    const configService = roleSetupConfig('missing-case-role');
+    const setupDiagnosticsService = successfulDiagnostics();
+    const setupWorkflowService = successfulWorkflow();
     const guild = {
       id: 'guild-1',
       roles: {
@@ -237,25 +221,9 @@ describe('SetupProvisioningService (unit)', () => {
 
   it('reuses a unique matching role when the wizard allows creation', async () => {
     const matchingRole = { id: 'matching-role', name: 'Drasil Case' };
-    const configService = {
-      getServerConfig: jest.fn().mockResolvedValue({
-        admin_channel_id: 'admin-channel-1',
-        case_role_id: null,
-        verification_channel_id: 'verification-channel-1',
-        settings: {},
-      }),
-    } as any;
-    const setupDiagnosticsService = {
-      validateSetupCandidate: jest.fn().mockResolvedValue({
-        errorCount: 0,
-        guildId: 'guild-1',
-        issues: [],
-        warningCount: 0,
-      }),
-    } as any;
-    const setupWorkflowService = {
-      completeSetup: jest.fn().mockResolvedValue({ status: 'completed' }),
-    } as any;
+    const configService = roleSetupConfig(null);
+    const setupDiagnosticsService = successfulDiagnostics();
+    const setupWorkflowService = successfulWorkflow();
     const guild = {
       id: 'guild-1',
       roles: {

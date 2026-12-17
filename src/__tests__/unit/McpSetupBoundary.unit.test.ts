@@ -1,3 +1,4 @@
+import { userActionContext } from '../../../packages/application/testing/userActionContext';
 import { Collection, type Client, type Guild } from 'discord.js';
 import { mockDeep } from 'jest-mock-extended';
 import {
@@ -14,12 +15,7 @@ import { ConfigService } from '../../config/ConfigService';
 import { InMemoryServerRepository } from '../fakes/inMemoryRepositories';
 import { dispatchSetupAction } from '../../application/setupDispatch';
 
-const context = {
-  guildId: 'guild',
-  requestId: 'request',
-  source: 'mcp',
-  actor: { kind: 'user' as const, userId: 'actor' },
-};
+const context = userActionContext({ userId: 'actor', source: 'mcp' });
 it.each<QueuedSetupCommand>([
   {
     kind: 'update_settings',

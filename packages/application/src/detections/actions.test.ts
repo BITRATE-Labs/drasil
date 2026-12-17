@@ -1,12 +1,12 @@
+import { userActionContext } from '../../testing/userActionContext';
 import { createDetectionActions } from './actions';
 import type { DetectionDependencies } from './ports';
 import type { ActionContext } from '../context';
-const context: ActionContext = {
-  guildId: 'guild',
-  requestId: 'operation',
+const context: ActionContext = userActionContext({
+  userId: 'actor',
   source: 'web_report',
-  actor: { kind: 'user', userId: 'actor' },
-};
+  requestId: 'operation',
+});
 const command = {
   kind: 'ban_observed_detection',
   targetUserId: 'target',

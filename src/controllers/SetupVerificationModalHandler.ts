@@ -1,9 +1,12 @@
+import type { SetupOutcome } from '@drasil/application';
 import type { BotApplication } from '../application/createBotApplication';
 import { requireSetupOutcome } from '../application/adapters/setup';
 import { createDiscordActionContext } from '../application/context';
 import {
   ChannelType,
   Client,
+  type Guild,
+  type Role,
   MessageFlags,
   ModalSubmitInteraction,
   PermissionFlagsBits,
@@ -19,6 +22,77 @@ import {
   ISetupDiagnosticsService,
   SetupDiagnosticReport,
 } from '../services/SetupDiagnosticsService';
+
+interface SetupSelection {
+  caseRoleId: string;
+  adminChannelId: string;
+  providedVerificationChannelId: string | null;
+}
+
+function parseSetupSelection(interaction: ModalSubmitInteraction): SetupSelection | string {
+  const caseRoleInput = interaction.fields
+    .getTextInputValue(SETUP_VERIFICATION_RESTRICTED_ROLE_FIELD_ID)
+    .trim();
+  const adminChannelInput = interaction.fields
+    .getTextInputValue(SETUP_VERIFICATION_ADMIN_CHANNEL_FIELD_ID)
+    .trim();
+  const verificationChannelInput = interaction.fields
+    .getTextInputValue(SETUP_VERIFICATION_CHANNEL_FIELD_ID)
+    .trim();
+
+  const caseRoleId = parseRoleId(caseRoleInput);
+  if (!caseRoleId)
+    return 'Please provide a valid case role ID or role mention (for example `<@&123...>`).';
+  const adminChannelId = parseChannelId(adminChannelInput);
+  if (!adminChannelId)
+    return 'Please provide a valid admin channel ID or channel mention (for example `<#123...>`).';
+  const providedVerificationChannelId = verificationChannelInput
+    ? parseChannelId(verificationChannelInput)
+    : null;
+  if (verificationChannelInput && !providedVerificationChannelId)
+    return 'Please provide a valid verification channel ID or channel mention, or leave it blank to auto-create one.';
+  return { caseRoleId, adminChannelId, providedVerificationChannelId };
+}
+
+async function validateSetupResources(
+  guild: Guild,
+  selection: SetupSelection
+): Promise<Role | string> {
+  const { caseRoleId, adminChannelId, providedVerificationChannelId } = selection;
+  const caseRole = await guild.roles.fetch(caseRoleId);
+  if (!caseRole) return `Could not find case role <@&${caseRoleId}> in this server.`;
+  const adminChannel = await guild.channels.fetch(adminChannelId);
+  if (!adminChannel || adminChannel.type !== ChannelType.GuildText)
+    return `Admin channel must be a text channel in this server. Received: <#${adminChannelId}>.`;
+  if (providedVerificationChannelId) {
+    const verificationChannel = await guild.channels.fetch(providedVerificationChannelId);
+    if (!verificationChannel || verificationChannel.type !== ChannelType.GuildText)
+      return `Verification channel must be a text channel in this server. Received: <#${providedVerificationChannelId}>.`;
+  }
+  return caseRole;
+}
+
+type ModalProvisioningResult = Extract<
+  SetupOutcome,
+  { kind: 'complete_setup_verification' }
+>['result'];
+
+function requireModalSelection(
+  outcome: SetupOutcome
+): Exclude<
+  ModalProvisioningResult,
+  { status: 'invalid_selection' | 'ambiguous_case_role' | 'ambiguous_verification_channel' }
+> {
+  if (outcome.kind !== 'complete_setup_verification') throw new Error('Setup outcome mismatch.');
+  const setupResult = outcome.result;
+  if (setupResult.status === 'invalid_selection') throw new Error(setupResult.detail);
+  if (
+    setupResult.status === 'ambiguous_case_role' ||
+    setupResult.status === 'ambiguous_verification_channel'
+  )
+    throw new Error('Choose setup resources before continuing.');
+  return setupResult;
+}
 
 export class SetupVerificationModalHandler {
   public constructor(
@@ -38,48 +112,12 @@ export class SetupVerificationModalHandler {
       return;
     }
 
-    const caseRoleInput = interaction.fields
-      .getTextInputValue(SETUP_VERIFICATION_RESTRICTED_ROLE_FIELD_ID)
-      .trim();
-    const adminChannelInput = interaction.fields
-      .getTextInputValue(SETUP_VERIFICATION_ADMIN_CHANNEL_FIELD_ID)
-      .trim();
-    const verificationChannelInput = interaction.fields
-      .getTextInputValue(SETUP_VERIFICATION_CHANNEL_FIELD_ID)
-      .trim();
-
-    const caseRoleId = parseRoleId(caseRoleInput);
-    if (!caseRoleId) {
-      await interaction.reply({
-        content: 'Please provide a valid case role ID or role mention (for example `<@&123...>`).',
-        flags: MessageFlags.Ephemeral,
-      });
+    const selection = parseSetupSelection(interaction);
+    if (typeof selection === 'string') {
+      await interaction.reply({ content: selection, flags: MessageFlags.Ephemeral });
       return;
     }
-
-    const adminChannelId = parseChannelId(adminChannelInput);
-    if (!adminChannelId) {
-      await interaction.reply({
-        content:
-          'Please provide a valid admin channel ID or channel mention (for example `<#123...>`).',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
-    const providedVerificationChannelId = verificationChannelInput
-      ? parseChannelId(verificationChannelInput)
-      : null;
-
-    if (verificationChannelInput && !providedVerificationChannelId) {
-      await interaction.reply({
-        content:
-          'Please provide a valid verification channel ID or channel mention, or leave it blank to auto-create one.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-
+    const { caseRoleId, adminChannelId, providedVerificationChannelId } = selection;
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
     let setupFailureDetail = 'Please check permissions and try again.';
@@ -101,30 +139,10 @@ export class SetupVerificationModalHandler {
         return;
       }
 
-      const caseRole = await guild.roles.fetch(caseRoleId);
-      if (!caseRole) {
-        await interaction.editReply({
-          content: `Could not find case role <@&${caseRoleId}> in this server.`,
-        });
+      const caseRole = await validateSetupResources(guild, selection);
+      if (typeof caseRole === 'string') {
+        await interaction.editReply({ content: caseRole });
         return;
-      }
-
-      const adminChannel = await guild.channels.fetch(adminChannelId);
-      if (!adminChannel || adminChannel.type !== ChannelType.GuildText) {
-        await interaction.editReply({
-          content: `Admin channel must be a text channel in this server. Received: <#${adminChannelId}>.`,
-        });
-        return;
-      }
-
-      if (providedVerificationChannelId) {
-        const verificationChannel = await guild.channels.fetch(providedVerificationChannelId);
-        if (!verificationChannel || verificationChannel.type !== ChannelType.GuildText) {
-          await interaction.editReply({
-            content: `Verification channel must be a text channel in this server. Received: <#${providedVerificationChannelId}>.`,
-          });
-          return;
-        }
       }
 
       const outcome = requireSetupOutcome(
@@ -155,46 +173,33 @@ export class SetupVerificationModalHandler {
           }
         )
       );
-      if (outcome.kind !== 'complete_setup_verification')
-        throw new Error('Setup outcome mismatch.');
-      const setupResult = outcome.result;
-      if (setupResult.status === 'invalid_selection') throw new Error(setupResult.detail);
+      const setupResult = requireModalSelection(outcome);
       if (
-        setupResult.status === 'ambiguous_case_role' ||
-        setupResult.status === 'ambiguous_verification_channel'
-      )
-        throw new Error('Choose setup resources before continuing.');
-
-      if (setupResult.status === 'candidate_validation_failed') {
+        setupResult.status === 'candidate_validation_failed' ||
+        setupResult.status === 'final_validation_failed'
+      ) {
+        const messages = this.formatSetupErrorMessages(setupResult.report);
+        const rollbackDetail =
+          setupResult.status === 'final_validation_failed'
+            ? this.formatCreatedVerificationChannelRollbackDetail(
+                setupResult.setupFailureDetail,
+                setupResult.createdVerificationChannelId
+              )
+            : '';
         await interaction.editReply({
           content:
             'Setup not saved. Fix these errors before completing setup:\n' +
-            this.formatSetupErrorMessages(setupResult.report),
+            messages +
+            rollbackDetail,
           allowedMentions: { parse: [] },
         });
         return;
       }
 
-      if (setupResult.status === 'final_validation_failed') {
-        await interaction.editReply({
-          content:
-            'Setup not saved. Fix these errors before completing setup:\n' +
-            this.formatSetupErrorMessages(setupResult.report) +
-            this.formatCreatedVerificationChannelRollbackDetail(
-              setupResult.setupFailureDetail,
-              setupResult.createdVerificationChannelId
-            ),
-          allowedMentions: { parse: [] },
-        });
-        return;
-      }
-
-      if (setupResult.status === 'verification_channel_failed') {
-        setupFailureDetail = setupResult.setupFailureDetail;
-        throw setupResult.error;
-      }
-
-      if (setupResult.status === 'config_save_failed') {
+      if (
+        setupResult.status === 'verification_channel_failed' ||
+        setupResult.status === 'config_save_failed'
+      ) {
         setupFailureDetail = setupResult.setupFailureDetail;
         throw setupResult.error;
       }

@@ -20,10 +20,26 @@ export interface IModerationActionRequestService {
   processPendingRequests(limit?: number): Promise<number>;
 }
 
+function requestAttemptToken(request: ModerationActionRequest): string | undefined {
+  return getRestrictionAttemptToken(request) ?? getReportBanAttemptToken(request);
+}
+
+function ownsCompletion(
+  request: ModerationActionRequest,
+  completed: ModerationActionRequest | null
+): completed is ModerationActionRequest {
+  return (
+    !!completed &&
+    completed.status === 'completed' &&
+    requestAttemptToken(completed) === requestAttemptToken(request)
+  );
+}
+
 @injectable()
 export class ModerationActionRequestService implements IModerationActionRequestService {
   private timer: ReturnType<typeof setInterval> | null = null;
   private processingPromise: Promise<number> | null = null;
+
   public constructor(
     @inject(TYPES.ModerationActionRequestRepository)
     private readonly repository: IModerationActionRequestRepository,
@@ -113,15 +129,10 @@ export class ModerationActionRequestService implements IModerationActionRequestS
 
   private async processClaimedRequest(request: ModerationActionRequest): Promise<void> {
     const heartbeat = setInterval(() => {
-      void this.repository
-        .heartbeat(
-          request.id,
-          getRestrictionAttemptToken(request) ?? getReportBanAttemptToken(request)
-        )
-        .catch((error) => {
-          if (request.actor_surface === 'mcp') console.warn('Delegated heartbeat unavailable.');
-          else console.warn(`Failed to heartbeat moderation action request ${request.id}:`, error);
-        });
+      void this.repository.heartbeat(request.id, requestAttemptToken(request)).catch((error) => {
+        if (request.actor_surface === 'mcp') console.warn('Delegated heartbeat unavailable.');
+        else console.warn(`Failed to heartbeat moderation action request ${request.id}:`, error);
+      });
     }, REQUEST_HEARTBEAT_INTERVAL_MS);
     heartbeat.unref();
     try {
@@ -130,7 +141,7 @@ export class ModerationActionRequestService implements IModerationActionRequestS
       await this.repository.fail(
         request.id,
         this.errorMessage(error),
-        getRestrictionAttemptToken(request) ?? getReportBanAttemptToken(request)
+        requestAttemptToken(request)
       );
     } finally {
       clearInterval(heartbeat);
@@ -173,15 +184,9 @@ export class ModerationActionRequestService implements IModerationActionRequestS
     const completed = await this.repository.complete(
       request.id,
       outcome,
-      getRestrictionAttemptToken(request) ?? getReportBanAttemptToken(request)
+      requestAttemptToken(request)
     );
-    if (
-      !completed ||
-      completed.status !== 'completed' ||
-      (getRestrictionAttemptToken(completed) ?? getReportBanAttemptToken(completed)) !==
-        (getRestrictionAttemptToken(request) ?? getReportBanAttemptToken(request))
-    )
-      return;
+    if (!ownsCompletion(request, completed)) return;
     try {
       await execution.onComplete?.(completed.result);
       await execution.afterComplete?.();

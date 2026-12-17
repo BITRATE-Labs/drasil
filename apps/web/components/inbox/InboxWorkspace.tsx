@@ -106,6 +106,31 @@ function restorationKey(guildId: string, location: InboxLocation): string {
     )?.id ?? 'custom';
   return `drasil:inbox:${encodeURIComponent(guildId)}:${viewId}`;
 }
+function matchesSupportCase(
+  detail: Extract<WorkspaceItemDetail, { kind: 'support_attention' }>,
+  guildId: string
+) {
+  return (
+    !detail.caseData ||
+    (detail.caseData.detail.guildId === guildId &&
+      detail.caseData.detail.id === (detail.item.sourceMetadata?.caseId ?? detail.item.sourceId) &&
+      detail.caseData.detail.userId === detail.item.subject.userId)
+  );
+}
+function continuationLocation(location: InboxLocation, nextId: string | null): InboxLocation {
+  return {
+    ...location,
+    selectedItemId: location.selectedItemId ? nextId : null,
+    trackedRequestId: nextId === location.selectedItemId ? location.trackedRequestId : null,
+  };
+}
+
+function isHistoryReturn() {
+  return (
+    (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)
+      ?.type === 'back_forward'
+  );
+}
 function matchesDetailIdentity(
   detail: WorkspaceItemDetail,
   guildId: string,
@@ -135,13 +160,7 @@ function matchesDetailIdentity(
     case 'report_attention':
       return detail.intake.guildId === guildId && detail.intake.id === detail.item.sourceId;
     case 'support_attention':
-      return (
-        !detail.caseData ||
-        (detail.caseData.detail.guildId === guildId &&
-          detail.caseData.detail.id ===
-            (detail.item.sourceMetadata?.caseId ?? detail.item.sourceId) &&
-          detail.caseData.detail.userId === detail.item.subject.userId)
-      );
+      return matchesSupportCase(detail, guildId);
     case 'pending_screening':
       return true;
   }
@@ -266,23 +285,7 @@ function GuildInboxWorkspace({
         target.scrollIntoView({ block: 'center' });
     }
   }, []);
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const stored = readRestoration(storageKey, guildId);
-    if (initialRestore.current || !location.selectedItemId) {
-      ordering.current = stored?.ordering.length ? stored.ordering : visible.map((item) => item.id);
-      focusId.current = stored?.focusId ?? location.selectedItemId;
-    }
-    if (queue.current) queue.current.scrollTop = stored?.scrollTop ?? 0;
-    if (
-      initialRestore.current &&
-      !params.has('resume') &&
-      (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)
-        ?.type === 'back_forward'
-    ) {
-      refreshHistoryReturn();
-      return;
-    }
+  function restoreSelection(params: URLSearchParams) {
     if (initialRestore.current && params.has('resume')) {
       const validated = params.get('resume') === (location.selectedItemId ?? '');
       const nextId = validated
@@ -293,18 +296,25 @@ function GuildInboxWorkspace({
           })
         : location.selectedItemId;
       focusId.current = nextId;
-      navigate(
-        {
-          ...location,
-          selectedItemId: location.selectedItemId ? nextId : null,
-          trackedRequestId: nextId === location.selectedItemId ? location.trackedRequestId : null,
-        },
-        true
-      );
+      navigate(continuationLocation(location, nextId), true);
       if (!location.selectedItemId || !nextId) pendingQueueFocus.current = true;
     } else if (initialRestore.current && !location.selectedItemId && focusId.current) {
       pendingQueueFocus.current = true;
     }
+  }
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const stored = readRestoration(storageKey, guildId);
+    if (initialRestore.current || !location.selectedItemId) {
+      ordering.current = stored?.ordering.length ? stored.ordering : visible.map((item) => item.id);
+      focusId.current = stored?.focusId ?? location.selectedItemId;
+    }
+    if (queue.current) queue.current.scrollTop = stored?.scrollTop ?? 0;
+    if (initialRestore.current && !params.has('resume') && isHistoryReturn()) {
+      refreshHistoryReturn();
+      return;
+    }
+    restoreSelection(params);
     initialRestore.current = false;
     // Keep the review's captured order while filters change or a resolved row disappears.
   }, [storageKey]);
@@ -327,14 +337,7 @@ function GuildInboxWorkspace({
         currentItems: current,
       });
       focusId.current = nextId;
-      navigate(
-        {
-          ...restored,
-          selectedItemId: restored.selectedItemId ? nextId : null,
-          trackedRequestId: nextId === restored.selectedItemId ? restored.trackedRequestId : null,
-        },
-        true
-      );
+      navigate(continuationLocation(restored, nextId), true);
       requestAnimationFrame(() => {
         if (queue.current && stored) queue.current.scrollTop = stored.scrollTop;
       });
@@ -465,6 +468,124 @@ function GuildInboxWorkspace({
     if (id) select(id);
     else back();
   }
+  const renderDetail = () =>
+    selected ? (
+      <InboxActionRequestPollingProvider
+        enabled
+        serverRequests={matchingInboxRequests(selected.detail)}
+      >
+        {!visible.some((item) => item.id === selected.itemId) &&
+        !(selected.detail.kind === 'case' && selected.detail.data.detail.status !== 'pending') ? (
+          <p className={styles.retained}>This item is outside the current queue.</p>
+        ) : null}
+        <InboxItemDetail
+          guildName={guildName}
+          embedded
+          detail={selected.detail}
+          loadedAt={selected.loadedAt}
+          returnHref={returnHref}
+          trackedRequestId={location.trackedRequestId}
+          actions={actions}
+          cleanupActions={cleanupActions}
+          queueItem={selectedItem}
+          available={Boolean(selectedItem)}
+          onTrackedRequest={(id) => {
+            if (
+              inboxDetailRequests(selected.detail).some((request) => request.id === id) &&
+              matchingInboxRequests(selected.detail).some((request) => request.id === id)
+            )
+              navigate({ ...locationRef.current, trackedRequestId: id }, true);
+          }}
+        />
+      </InboxActionRequestPollingProvider>
+    ) : detailState?.kind === 'failed' && detailState.itemId === location.selectedItemId ? (
+      <WorkspaceReadFailure
+        code={detailState.code}
+        returnTo={returnHref}
+        onRetry={() => setRefresh((value) => value + 1)}
+      />
+    ) : (
+      <p role="status">Loading item...</p>
+    );
+  const renderQueue = () => (
+    <div
+      className={styles.queue}
+      ref={queue}
+      role="region"
+      aria-label="Inbox queue"
+      onScroll={saveRestoration}
+      onFocusCapture={(event) => {
+        if (event.target instanceof HTMLAnchorElement && event.target.dataset.inboxItem)
+          focusId.current = event.target.dataset.inboxItem;
+      }}
+    >
+      {!location.selectedItemId && allServersLink && (
+        <div className={styles.toolbar}>{allServersLink}</div>
+      )}
+      <InboxFilters
+        count={visible.length}
+        controls={location.controls}
+        onChange={(controls) => navigate({ ...location, controls })}
+      />
+      <PersonMatch guildId={guildId} query={location.controls.searchQuery} />
+      <InboxQueue guildId={guildId} items={visible} location={location} onSelect={select} />
+      {!visible.length && items.some((item) => item.guildId === guildId) ? (
+        <button
+          className={styles.reset}
+          type="button"
+          onClick={() => navigate({ ...location, controls: moderationInboxSavedViews[0].controls })}
+        >
+          Show all items
+        </button>
+      ) : null}
+      <ParkedRecoveryList guildId={guildId} cases={parkedCases} returnHref={returnHref} />
+    </div>
+  );
+
+  const renderReadingPane = () =>
+    location.selectedItemId ? (
+      <div className={styles.readingPane}>
+        <div className={styles.toolbar}>
+          <button type="button" onClick={back} aria-label="Back to inbox">
+            <WorkspaceIcon name="back" size={16} /> Inbox
+          </button>
+          {allServersLink}
+          {recordLink && (
+            <a href={`${recordLink.url}?${new URLSearchParams({ returnTo: returnHref })}`}>
+              {recordLink.label} <WorkspaceIcon name="open" size={14} />
+            </a>
+          )}
+          <IconAction
+            label="Refresh item"
+            icon="refresh"
+            className={styles.refresh}
+            onClick={() => setRefresh((value) => value + 1)}
+          />
+          {visible.some((item) => item.id !== location.selectedItemId) && (
+            <button type="button" onClick={next} className={styles.next}>
+              Next item <WorkspaceIcon name="forward" size={16} />
+            </button>
+          )}
+        </div>
+        <div
+          ref={detailRegion}
+          tabIndex={-1}
+          role="region"
+          aria-label="Selected inbox item"
+          className={styles.detail}
+        >
+          {selected && refreshFailure?.itemId === selected.itemId ? (
+            <WorkspaceReadFailure
+              code={refreshFailure.code}
+              returnTo={returnHref}
+              onRetry={() => setRefresh((value) => value + 1)}
+            />
+          ) : null}
+          {renderDetail()}
+        </div>
+      </div>
+    ) : null;
+
   return (
     <section
       className={styles.workspace}
@@ -472,123 +593,8 @@ function GuildInboxWorkspace({
       aria-label="Moderation inbox"
     >
       <div className={styles.columns}>
-        <div
-          className={styles.queue}
-          ref={queue}
-          role="region"
-          aria-label="Inbox queue"
-          onScroll={saveRestoration}
-          onFocusCapture={(event) => {
-            if (event.target instanceof HTMLAnchorElement && event.target.dataset.inboxItem)
-              focusId.current = event.target.dataset.inboxItem;
-          }}
-        >
-          {!location.selectedItemId && allServersLink && (
-            <div className={styles.toolbar}>{allServersLink}</div>
-          )}
-          <InboxFilters
-            count={visible.length}
-            controls={location.controls}
-            onChange={(controls) => navigate({ ...location, controls })}
-          />
-          <PersonMatch guildId={guildId} query={location.controls.searchQuery} />
-          <InboxQueue guildId={guildId} items={visible} location={location} onSelect={select} />
-          {!visible.length && items.some((item) => item.guildId === guildId) ? (
-            <button
-              className={styles.reset}
-              type="button"
-              onClick={() =>
-                navigate({ ...location, controls: moderationInboxSavedViews[0].controls })
-              }
-            >
-              Show all items
-            </button>
-          ) : null}
-          <ParkedRecoveryList guildId={guildId} cases={parkedCases} returnHref={returnHref} />
-        </div>
-        {location.selectedItemId ? (
-          <div className={styles.readingPane}>
-            <div className={styles.toolbar}>
-              <button type="button" onClick={back} aria-label="Back to inbox">
-                <WorkspaceIcon name="back" size={16} /> Inbox
-              </button>
-              {allServersLink}
-              {recordLink && (
-                <a href={`${recordLink.url}?${new URLSearchParams({ returnTo: returnHref })}`}>
-                  {recordLink.label} <WorkspaceIcon name="open" size={14} />
-                </a>
-              )}
-              <IconAction
-                label="Refresh item"
-                icon="refresh"
-                className={styles.refresh}
-                onClick={() => setRefresh((value) => value + 1)}
-              />
-              {visible.some((item) => item.id !== location.selectedItemId) && (
-                <button type="button" onClick={next} className={styles.next}>
-                  Next item <WorkspaceIcon name="forward" size={16} />
-                </button>
-              )}
-            </div>
-            <div
-              ref={detailRegion}
-              tabIndex={-1}
-              role="region"
-              aria-label="Selected inbox item"
-              className={styles.detail}
-            >
-              {selected && refreshFailure?.itemId === selected.itemId ? (
-                <WorkspaceReadFailure
-                  code={refreshFailure.code}
-                  returnTo={returnHref}
-                  onRetry={() => setRefresh((value) => value + 1)}
-                />
-              ) : null}
-              {selected ? (
-                <InboxActionRequestPollingProvider
-                  enabled
-                  serverRequests={matchingInboxRequests(selected.detail)}
-                >
-                  {!visible.some((item) => item.id === selected.itemId) &&
-                  !(
-                    selected.detail.kind === 'case' &&
-                    selected.detail.data.detail.status !== 'pending'
-                  ) ? (
-                    <p className={styles.retained}>This item is outside the current queue.</p>
-                  ) : null}
-                  <InboxItemDetail
-                    guildName={guildName}
-                    embedded
-                    detail={selected.detail}
-                    loadedAt={selected.loadedAt}
-                    returnHref={returnHref}
-                    trackedRequestId={location.trackedRequestId}
-                    actions={actions}
-                    cleanupActions={cleanupActions}
-                    queueItem={selectedItem}
-                    available={Boolean(selectedItem)}
-                    onTrackedRequest={(id) => {
-                      if (
-                        inboxDetailRequests(selected.detail).some((request) => request.id === id) &&
-                        matchingInboxRequests(selected.detail).some((request) => request.id === id)
-                      )
-                        navigate({ ...locationRef.current, trackedRequestId: id }, true);
-                    }}
-                  />
-                </InboxActionRequestPollingProvider>
-              ) : detailState?.kind === 'failed' &&
-                detailState.itemId === location.selectedItemId ? (
-                <WorkspaceReadFailure
-                  code={detailState.code}
-                  returnTo={returnHref}
-                  onRetry={() => setRefresh((value) => value + 1)}
-                />
-              ) : (
-                <p role="status">Loading item...</p>
-              )}
-            </div>
-          </div>
-        ) : null}
+        {renderQueue()}
+        {renderReadingPane()}
       </div>
     </section>
   );

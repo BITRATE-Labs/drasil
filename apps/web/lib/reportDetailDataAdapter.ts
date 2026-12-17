@@ -1,3 +1,4 @@
+import { metadataToRecord, toNullableIsoString } from './postgresValues';
 import { linkedReportTargetColumns, savedReportTarget, type ReportTargetRow } from './reportTarget';
 import { parseAttachment } from './reportEvidenceAttachment';
 import { projectReportEvidenceSource } from '@drasil/contracts';
@@ -58,30 +59,6 @@ const reviewedReportStatuses: readonly ReportQueueStatus[] = [
   'dismissed',
   'false_positive',
 ];
-
-function toIsoString(value: unknown): string {
-  if (value instanceof Date) {
-    return value.toISOString();
-  }
-  if (typeof value === 'string') {
-    return new Date(value).toISOString();
-  }
-  return new Date(0).toISOString();
-}
-
-function toNullableIsoString(value: unknown): string | null {
-  if (!value) {
-    return null;
-  }
-  return toIsoString(value);
-}
-
-function metadataToRecord(value: unknown): Record<string, unknown> {
-  if (value && typeof value === 'object' && !Array.isArray(value)) {
-    return value as Record<string, unknown>;
-  }
-  return {};
-}
 
 function resolveAllowedActions(row: ReportDetailRow): ReportQueueAction[] {
   const actions: ReportQueueAction[] = row.thread_id ? ['open_report_thread'] : [];

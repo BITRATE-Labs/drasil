@@ -1,12 +1,12 @@
 import { vi } from 'vitest';
-import type { ConnectionGrant } from '@drasil/application';
+
 import { createWebAuthority } from '../application/adapters/authority';
 import { currentReadRequestContext } from '../readRequestContext';
 import { createWebDelegatedAccess } from './access';
 import { readDiscordMessages } from './adapters/queries';
 import { createDiscordContentAuthorizer } from './adapters/visibility';
 import { createMcpQueries, type QueryRepository } from './queries';
-import { guildId, principal } from './queryTestFixtures';
+import { guildId, principal, grantFor } from './queryTestFixtures';
 
 export const channelId = '100000000000000003';
 const staffRoleId = '100000000000000004';
@@ -14,16 +14,53 @@ const botId = '100000000000000005';
 const botRoleId = '100000000000000006';
 export const messageId = '100000000000000007';
 
+function discordReadResponse(path: string, state: { staff: boolean; visible: boolean }): Response {
+  if (path === `/guilds/${guildId}`)
+    return Response.json({ id: guildId, owner_id: '100000000000000009', name: 'Test guild' });
+  if (path === `/guilds/${guildId}/roles`)
+    return Response.json([
+      { id: guildId, name: 'everyone', permissions: '66560', position: 0, managed: false },
+      { id: staffRoleId, name: 'staff', permissions: '0', position: 1, managed: false },
+      { id: botRoleId, name: 'bot', permissions: '8', position: 2, managed: false },
+    ]);
+  if (path === `/guilds/${guildId}/members/${principal.userId}`)
+    return Response.json({
+      user: { id: principal.userId },
+      roles: state.staff ? [staffRoleId] : [],
+    });
+  if (path === `/guilds/${guildId}/members/${botId}`)
+    return Response.json({ user: { id: botId }, roles: [botRoleId] });
+  if (path === '/users/@me') return Response.json({ id: botId, username: 'test-bot' });
+  if (path === `/channels/${channelId}`)
+    return Response.json({
+      id: channelId,
+      guild_id: guildId,
+      name: 'test-channel',
+      type: 0,
+      permission_overwrites: state.visible
+        ? []
+        : [{ id: principal.userId, type: 1, allow: '0', deny: '1024' }],
+    });
+  if (path === `/channels/${channelId}/messages`)
+    return Response.json([
+      {
+        id: messageId,
+        channel_id: channelId,
+        author: { id: principal.userId, username: 'test-actor' },
+        content: 'Local message fixture',
+        timestamp: '2026-10-23T00:00:00Z',
+        attachments: [],
+      },
+    ]);
+  throw new Error('Unexpected Discord test path');
+}
+
 /** Only HTTP and persistence boundaries are controlled. Authority and visibility stay real. */
 export function readReliabilityFixture() {
   const state = { staff: true, visible: true };
-  const grant: { -readonly [K in keyof ConnectionGrant]: ConnectionGrant[K] } = {
-    ...principal,
-    version: 1,
-    selection: { mode: 'all_eligible' },
-    createdAt: new Date(),
-    revokedAt: null,
-  };
+
+  const grant = grantFor(principal);
+
   const failures = new Map<string, { path: string; remaining: number; delaySeconds: number }>();
   const stalls = new Set<string>();
   const attempts: {
@@ -53,44 +90,8 @@ export function readReliabilityFixture() {
     const failure = failures.get(operation);
     if (failure && failure.path === path && failure.remaining-- > 0)
       return Response.json({ retry_after: failure.delaySeconds }, { status: 429 });
-    if (path === `/guilds/${guildId}`)
-      return Response.json({ id: guildId, owner_id: '100000000000000009', name: 'Test guild' });
-    if (path === `/guilds/${guildId}/roles`)
-      return Response.json([
-        { id: guildId, name: 'everyone', permissions: '66560', position: 0, managed: false },
-        { id: staffRoleId, name: 'staff', permissions: '0', position: 1, managed: false },
-        { id: botRoleId, name: 'bot', permissions: '8', position: 2, managed: false },
-      ]);
-    if (path === `/guilds/${guildId}/members/${principal.userId}`)
-      return Response.json({
-        user: { id: principal.userId },
-        roles: state.staff ? [staffRoleId] : [],
-      });
-    if (path === `/guilds/${guildId}/members/${botId}`)
-      return Response.json({ user: { id: botId }, roles: [botRoleId] });
-    if (path === '/users/@me') return Response.json({ id: botId, username: 'test-bot' });
-    if (path === `/channels/${channelId}`)
-      return Response.json({
-        id: channelId,
-        guild_id: guildId,
-        name: 'test-channel',
-        type: 0,
-        permission_overwrites: state.visible
-          ? []
-          : [{ id: principal.userId, type: 1, allow: '0', deny: '1024' }],
-      });
-    if (path === `/channels/${channelId}/messages`)
-      return Response.json([
-        {
-          id: messageId,
-          channel_id: channelId,
-          author: { id: principal.userId, username: 'test-actor' },
-          content: 'Local message fixture',
-          timestamp: '2026-10-23T00:00:00Z',
-          attachments: [],
-        },
-      ]);
-    throw new Error('Unexpected Discord test path');
+
+    return discordReadResponse(path, state);
   });
   const access = createWebDelegatedAccess({
     store: { findConnection: async () => grant },

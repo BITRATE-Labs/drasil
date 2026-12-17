@@ -97,6 +97,36 @@ export type ReportBanState = z.infer<typeof reportBanStateSchema>;
 export type ReportBanPatch = Omit<ReportBanState, 'report_ban_observed_ban'>;
 export type ReportBanCaseSnapshot = z.infer<typeof caseSnapshot>;
 
+// Initial claims and cases admitted during reconciliation must persist the same snapshot.
+export function snapshotReportBanCase<
+  Kind extends string,
+  Attention extends string,
+  Containment extends string,
+>(event: {
+  id: string;
+  case_kind?: Kind;
+  attention_state?: Attention;
+  containment_status?: Containment;
+  parked_at?: Date | null;
+  parked_by?: string | null;
+}): {
+  id: string;
+  case_kind: Kind | undefined;
+  attention_state: Attention | undefined;
+  containment_status: Containment | undefined;
+  parked_at: string | null;
+  parked_by: string | null | undefined;
+} {
+  return {
+    id: event.id,
+    case_kind: event.case_kind,
+    attention_state: event.attention_state,
+    containment_status: event.containment_status,
+    parked_at: event.parked_at?.toISOString() ?? null,
+    parked_by: event.parked_by,
+  };
+}
+
 // Old operations can be partial. Malformed recognized fields must fail closed,
 // never turn a persisted ownership/confirmation fence into an absent field.
 export function parseReportBanState(metadata: unknown): ReportBanState {

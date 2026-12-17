@@ -1,30 +1,9 @@
+import { turnstileCompletionFixture } from '../../testing/turnstileCompletionFixture';
 import { createCaptchaCompletionStore } from './captchaCompletion';
 import type { DelegationDatabase } from './delegation';
-import type { ActionContext, CaptchaCompletionInput } from '../index';
-const context: ActionContext = {
-  guildId: 'guild-1',
-  requestId: 'attempt',
-  source: 'captcha',
-  actor: { kind: 'user', userId: 'user-1' },
-};
-const row = {
-  id: '00000000-0000-4000-8000-000000000002',
-  verification_event_id: '00000000-0000-4000-8000-000000000003',
-  server_id: 'guild-1',
-  user_id: 'user-1',
-  status: 'pending',
-  generation: 1,
-  case_revision_at_issue: 2,
-  expires_at: new Date(Date.now() + 60_000),
-  submission_count: 0,
-  case_status: 'pending',
-  case_kind: 'standard',
-  case_server_id: 'guild-1',
-  case_user_id: 'user-1',
-  provider: 'turnstile',
-  method_revision: 0,
-  server_settings: { captcha_mode: 'manual' },
-};
+import type { CaptchaCompletionInput } from '../index';
+const { context, row: turnstile } = turnstileCompletionFixture();
+const row = { ...turnstile, case_server_id: turnstile.server_id, case_user_id: turnstile.user_id };
 const input = {
   challengeId: row.id,
   generation: 1,
@@ -63,6 +42,33 @@ function harness(
   } = {}
 ): { query: jest.Mock; store: ReturnType<typeof createCaptchaCompletionStore> } {
   const query = jest.fn();
+
+  function attemptLimits(): {
+    rows: { generation_count: string; recent_user_count: string; recent_service_count: string }[];
+  } {
+    return {
+      rows: [
+        {
+          generation_count: String(options.generation ?? 0),
+          recent_user_count: String(options.user ?? 0),
+          recent_service_count: String(options.service ?? 0),
+        },
+      ],
+    };
+  }
+
+  function writeResult(statement: string): {
+    rows: (typeof attempt | { id: string; status?: string })[];
+  } {
+    if (statement.includes('insert into captcha_challenge_attempts')) return { rows: [attempt] };
+    if (statement.includes("set status = 'passed'"))
+      return { rows: options.passUpdate === false ? [] : [{ id: row.id }] };
+    if (statement.includes("set status = 'failed'")) return { rows: [{ id: row.id }] };
+    if (statement.includes('insert into moderation_action_requests'))
+      return { rows: options.queueEmpty ? [] : [{ id: 'request', status: 'queued' }] };
+    return { rows: [] };
+  }
+
   query.mockImplementation(async (statement: string) => {
     if (statement.startsWith('select server_id') || statement.includes('from captcha_challenges c'))
       return { rows: [{ ...row, ...options.challenge }] };
@@ -72,23 +78,10 @@ function harness(
       return { rows: options.imageAvailable ? [{ generation: 1 }] : [] };
     if (statement.includes('where idempotency_key ='))
       return { rows: options.existingAttempt ? [{ ...attempt, ...options.attempt }] : [] };
-    if (statement.includes('generation_count'))
-      return {
-        rows: [
-          {
-            generation_count: String(options.generation ?? 0),
-            recent_user_count: String(options.user ?? 0),
-            recent_service_count: String(options.service ?? 0),
-          },
-        ],
-      };
-    if (statement.includes('insert into captcha_challenge_attempts')) return { rows: [attempt] };
-    if (statement.includes("set status = 'passed'"))
-      return { rows: options.passUpdate === false ? [] : [{ id: row.id }] };
-    if (statement.includes("set status = 'failed'")) return { rows: [{ id: row.id }] };
-    if (statement.includes('insert into moderation_action_requests'))
-      return { rows: options.queueEmpty ? [] : [{ id: 'request', status: 'queued' }] };
-    return { rows: [] };
+
+    if (statement.includes('generation_count')) return attemptLimits();
+
+    return writeResult(statement);
   });
   const database: DelegationDatabase = {
     query,

@@ -1,13 +1,13 @@
+import { userActionContext } from '../../testing/userActionContext';
 import type { CaptchaCommand } from '../containment/captcha';
 import { encodeQueuedAction } from './encode';
 import { decodeQueuedAction } from './decode';
 import type { ActionContext } from '../context';
-const context: ActionContext = {
-  guildId: 'guild',
-  requestId: 'attempt',
+const context: ActionContext = userActionContext({
+  userId: 'moderator',
   source: 'web',
-  actor: { kind: 'user', userId: 'moderator' },
-};
+  requestId: 'attempt',
+});
 test('CAPTCHA retries retain the shipped correlation key and generation binding', () => {
   const encoded = encodeQueuedAction(context, {
     kind: 'retry_captcha_challenge',

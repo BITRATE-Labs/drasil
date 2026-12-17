@@ -1,3 +1,4 @@
+import { userActionContext } from '../../../../../packages/application/testing/userActionContext';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SetupDataAdapter } from '../../setupDataAdapter';
 import type { SetupServerRecord } from '@drasil/contracts';
@@ -21,12 +22,7 @@ vi.mock('../../turnstile', () => ({
   captchaProviderConfigurationIssues: () => (state.provider ? [] : ['TURNSTILE_SECRET_KEY']),
 }));
 import { createWebSetupActions } from './setup';
-const context = {
-  guildId: 'guild',
-  requestId: 'submission',
-  source: 'web',
-  actor: { kind: 'user' as const, userId: 'admin' },
-};
+const context = userActionContext({ userId: 'admin', source: 'web', requestId: 'submission' });
 function fixture() {
   let server: SetupServerRecord = {
     guild_id: 'guild',

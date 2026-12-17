@@ -246,65 +246,79 @@ const fields = {
   ],
   member: ['userId', 'username', 'joinedAt', 'accountCreatedAt'],
 } as const;
+
+const staticFields = {
+  list_cases: fields.cases,
+  get_case: fields.cases,
+  list_detections: fields.detections,
+  get_detection: fields.detections,
+  get_intake: fields.intake,
+  list_report_evidence: fields.evidence,
+  list_attention: ['id', 'userId', 'type', 'createdAt', 'updatedAt'],
+  get_setup: [
+    'guildId',
+    'settings',
+    'caseRoleId',
+    'adminChannelId',
+    'verificationChannelId',
+    'adminNotificationRoleId',
+    'heuristicMessageThreshold',
+    'heuristicMessageTimeframeSeconds',
+    'heuristicSuspiciousKeywords',
+    'active',
+  ],
+  get_diagnostics: ['checkedAt', 'lookbackDays', 'candidateCounts'],
+  get_message_context: [
+    'id',
+    'channelId',
+    'authorId',
+    'authorName',
+    'content',
+    'timestamp',
+    'attachments',
+  ],
+} as const;
+
 function projectionFields(query: ResourceQuery, binding: AccessBinding): readonly string[] {
-  let keys: readonly string[];
   switch (query.kind) {
-    case 'list_cases':
-    case 'get_case':
-      keys = fields.cases;
-      break;
     case 'list_case_history':
-      keys =
-        query.history === 'detections'
-          ? fields.detections
-          : ['id', 'type', 'source', 'actorId', 'reason', 'occurredAt'];
-      break;
-    case 'list_detections':
-    case 'get_detection':
-      keys = fields.detections;
-      break;
+      return query.history === 'detections'
+        ? fields.detections
+        : ['id', 'type', 'source', 'actorId', 'reason', 'occurredAt'];
     case 'list_reports':
     case 'get_report':
-      keys = binding.reporterId ? fields.intake : fields.reports;
-      break;
-    case 'get_intake':
-      keys = fields.intake;
-      break;
-    case 'list_report_evidence':
-      keys = fields.evidence;
-      break;
+      return binding.reporterId ? fields.intake : fields.reports;
     case 'get_member_context':
-      keys =
-        binding.memberContext?.purpose === 'report'
-          ? fields.member
-          : [...fields.member, 'verificationStatus', 'caseRoleActive', 'lastVerifiedAt'];
-      break;
-    case 'list_attention':
-      keys = ['id', 'userId', 'type', 'createdAt', 'updatedAt'];
-      break;
-    case 'get_setup':
-      keys = [
-        'guildId',
-        'settings',
-        'caseRoleId',
-        'adminChannelId',
-        'verificationChannelId',
-        'adminNotificationRoleId',
-        'heuristicMessageThreshold',
-        'heuristicMessageTimeframeSeconds',
-        'heuristicSuspiciousKeywords',
-        'active',
-      ];
-      break;
-    case 'get_diagnostics':
-      keys = ['checkedAt', 'lookbackDays', 'candidateCounts'];
-      break;
-    case 'get_message_context':
-      keys = ['id', 'channelId', 'authorId', 'authorName', 'content', 'timestamp', 'attachments'];
-      break;
+      return binding.memberContext?.purpose === 'report'
+        ? fields.member
+        : [...fields.member, 'verificationStatus', 'caseRoleActive', 'lastVerifiedAt'];
+    default:
+      return staticFields[query.kind];
   }
-  return keys;
 }
+function projectIntake(value: JsonRecord, binding: AccessBinding, projected: JsonRecord) {
+  const input = {
+    status: typeof value.status === 'string' ? value.status : '',
+    metadata: value.metadata,
+    evidenceRevision: value.evidenceRevision,
+  };
+  const review = binding.reporterId
+    ? projectReporterIdentityReview(input)
+    : projectReportIdentityReview(input);
+  projected.identityReview = review;
+  if (!binding.reporterId)
+    projected.analysisFailureCode = reportAnalysisFailure(value.analysisFailureCode);
+  projected.statusLabel = reportIntakeStatusLabel(input.status, value.metadata);
+}
+function projectSetupSettings(settings: JsonRecord[string]) {
+  const allowedKeys = new Set(
+    Object.values(settingsSectionSchemas).flatMap((schema) => Object.keys(schema.shape))
+  );
+  return settings && typeof settings === 'object' && !Array.isArray(settings)
+    ? Object.fromEntries(Object.entries(settings).filter(([key]) => allowedKeys.has(key)))
+    : {};
+}
+
 function project(query: ResourceQuery, binding: AccessBinding, value: JsonRecord): JsonRecord {
   const keys = projectionFields(query, binding);
   const projected = Object.fromEntries(
@@ -319,18 +333,7 @@ function project(query: ResourceQuery, binding: AccessBinding, value: JsonRecord
     });
   }
   if (query.kind === 'get_report' || query.kind === 'list_reports' || query.kind === 'get_intake') {
-    const input = {
-      status: typeof value.status === 'string' ? value.status : '',
-      metadata: value.metadata,
-      evidenceRevision: value.evidenceRevision,
-    };
-    const review = binding.reporterId
-      ? projectReporterIdentityReview(input)
-      : projectReportIdentityReview(input);
-    projected.identityReview = review;
-    if (!binding.reporterId)
-      projected.analysisFailureCode = reportAnalysisFailure(value.analysisFailureCode);
-    projected.statusLabel = reportIntakeStatusLabel(input.status, value.metadata);
+    projectIntake(value, binding, projected);
   }
   if (Array.isArray(projected.attachments))
     projected.attachments = projected.attachments.map((item) => {
@@ -342,14 +345,7 @@ function project(query: ResourceQuery, binding: AccessBinding, value: JsonRecord
       );
     });
   if (query.kind === 'get_setup') {
-    const settings = projected.settings;
-    const allowedKeys = new Set(
-      Object.values(settingsSectionSchemas).flatMap((schema) => Object.keys(schema.shape))
-    );
-    projected.settings =
-      settings && typeof settings === 'object' && !Array.isArray(settings)
-        ? Object.fromEntries(Object.entries(settings).filter(([key]) => allowedKeys.has(key)))
-        : {};
+    projected.settings = projectSetupSettings(projected.settings);
   }
   return projected;
 }
@@ -435,87 +431,116 @@ function paginate(
   }
   return { ...result, items, nextCursor, truncated };
 }
+
+type AdmissionCheck = (guildId?: string) => Promise<AccessDenial | undefined>;
+type SignCursor = (key: PageKey) => string;
+
+function readPageKey(
+  query: McpQuery,
+  bindingHash: string,
+  secret: string
+): PageKey | null | undefined {
+  if (!('cursor' in query) || !query.cursor) return null;
+  if (!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(query.cursor)) return undefined;
+  const decoded = cursorSchema.safeParse(decodeSignedJson(query.cursor, secret));
+  if (!decoded.success || decoded.data.binding !== bindingHash) return undefined;
+  return decoded.data.key;
+}
+
 export function createMcpQueries(deps: McpQueryDependencies): {
   execute(
     principal: DelegatedPrincipal,
     input: unknown,
-    admit?: (guildId?: string) => Promise<AccessDenial | undefined>
+    admit?: AdmissionCheck
   ): Promise<QueryResult>;
 } {
   if (deps.cursorSecret.trim().length < 32)
     throw new Error('MCP cursor secret must have at least 32 characters.');
+
+  async function capabilitiesPage(
+    principal: DelegatedPrincipal,
+    query: Extract<McpQuery, { kind: 'get_capabilities' }>,
+    sign: SignCursor,
+    admit?: AdmissionCheck
+  ): Promise<QueryResult> {
+    const decision = await deps.access.getCapabilities(principal, query.guildId);
+    const denied = await admit?.(
+      decision.kind === 'allowed' ? decision.capabilities.guildId : undefined
+    );
+    if (denied) return denied;
+    if (decision.kind === 'denied') return decision;
+    const capabilities = decision.capabilities;
+    return paginate(
+      [
+        {
+          key: { id: query.guildId, timestamp: null },
+          value: {
+            ...capabilities,
+            memberContext: capabilities.memberContext.map((pair) => ({ ...pair })),
+            reads: [...capabilities.reads],
+            scopes: [...capabilities.scopes],
+            workflows: [...capabilities.workflows],
+          },
+        },
+      ],
+      1,
+      sign
+    );
+  }
+  async function guildsPage(
+    principal: DelegatedPrincipal,
+    query: Extract<McpQuery, { kind: 'list_guilds' }>,
+    after: PageKey | null,
+    sign: SignCursor,
+    admit?: AdmissionCheck
+  ): Promise<QueryResult> {
+    const denied = await admit?.();
+    if (denied) return denied;
+    const page = await deps.access.listEligibleGuilds(principal, {
+      limit: query.limit,
+      cursor: after?.id ?? null,
+    });
+    if (page.kind === 'denied') return page;
+    const rows: QueryRow[] = [];
+    for (const guild of page.guilds)
+      rows.push({
+        key: { id: guild.guildId, timestamp: null },
+        value: {
+          guildId: guild.guildId,
+          name: deps.guildLabel ? await deps.guildLabel(guild.guildId) : guild.guildId,
+          reads: [...guild.reads],
+          scopes: [...guild.scopes],
+          workflows: [...guild.workflows],
+          memberContext: guild.memberContext.map((pair) => ({ ...pair })),
+        },
+      });
+    return paginate(
+      rows,
+      query.limit,
+      sign,
+      page.nextCursor ? { id: page.nextCursor, timestamp: null } : null
+    );
+  }
+
   return {
     async execute(principal, input, admit) {
       const parsed = querySchema.safeParse(input);
       if (!parsed.success) return { kind: 'denied', reason: 'invalid_page' };
       const query = parsed.data;
       const bindingHash = cursorBinding(principal, query);
-      let after: PageKey | null = null;
-      if ('cursor' in query && query.cursor) {
-        if (!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(query.cursor))
-          return { kind: 'denied', reason: 'invalid_page' };
-        const decoded = cursorSchema.safeParse(decodeSignedJson(query.cursor, deps.cursorSecret));
-        if (!decoded.success || decoded.data.binding !== bindingHash)
-          return { kind: 'denied', reason: 'invalid_page' };
-        after = decoded.data.key;
-      }
+
+      const after = readPageKey(query, bindingHash, deps.cursorSecret);
+      if (after === undefined) return { kind: 'denied', reason: 'invalid_page' };
+
       const sign = (key: PageKey) =>
         encodeSignedJson({ v: 1, binding: bindingHash, key }, deps.cursorSecret);
       const started = performance.now();
       try {
-        if (query.kind === 'get_capabilities') {
-          const decision = await deps.access.getCapabilities(principal, query.guildId);
-          const denied = await admit?.(
-            decision.kind === 'allowed' ? decision.capabilities.guildId : undefined
-          );
-          if (denied) return denied;
-          if (decision.kind === 'denied') return decision;
-          const capabilities = decision.capabilities;
-          return paginate(
-            [
-              {
-                key: { id: query.guildId, timestamp: null },
-                value: {
-                  ...capabilities,
-                  memberContext: capabilities.memberContext.map((pair) => ({ ...pair })),
-                  reads: [...capabilities.reads],
-                  scopes: [...capabilities.scopes],
-                  workflows: [...capabilities.workflows],
-                },
-              },
-            ],
-            1,
-            sign
-          );
-        }
-        if (query.kind === 'list_guilds') {
-          const denied = await admit?.();
-          if (denied) return denied;
-          const page = await deps.access.listEligibleGuilds(principal, {
-            limit: query.limit,
-            cursor: after?.id ?? null,
-          });
-          if (page.kind === 'denied') return page;
-          const rows: QueryRow[] = [];
-          for (const guild of page.guilds)
-            rows.push({
-              key: { id: guild.guildId, timestamp: null },
-              value: {
-                guildId: guild.guildId,
-                name: deps.guildLabel ? await deps.guildLabel(guild.guildId) : guild.guildId,
-                reads: [...guild.reads],
-                scopes: [...guild.scopes],
-                workflows: [...guild.workflows],
-                memberContext: guild.memberContext.map((pair) => ({ ...pair })),
-              },
-            });
-          return paginate(
-            rows,
-            query.limit,
-            sign,
-            page.nextCursor ? { id: page.nextCursor, timestamp: null } : null
-          );
-        }
+        if (query.kind === 'get_capabilities')
+          return await capabilitiesPage(principal, query, sign, admit);
+        if (query.kind === 'list_guilds')
+          return await guildsPage(principal, query, after, sign, admit);
+
         const authorized = await withAuthorizedRead(
           deps.access,
           principal,

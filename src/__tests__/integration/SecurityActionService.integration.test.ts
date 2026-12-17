@@ -19,6 +19,11 @@ import {
   ICombinedBanLifecycleService,
   IUserModerationService,
 } from '../../services/UserModerationService';
+import {
+  caseThreadMocks,
+  banLifecycleMocks,
+  moderationActionMocks,
+} from '../fakes/moderationMocks';
 
 const buildMember = (guildId: string, userId: string): GuildMember =>
   ({
@@ -85,61 +90,11 @@ describeIntegration('SecurityActionService (integration)', () => {
       markObservedDetectionActionTaken: jest.fn().mockResolvedValue(true),
       restoreObservedDetectionActions: jest.fn().mockResolvedValue(true),
     };
-    threadManager = {
-      retireReportConfirmationPrompts: jest.fn().mockResolvedValue(undefined),
-      retractCaptchaChallenge: jest.fn().mockResolvedValue(true),
-      sendCaptchaChallenge: jest.fn().mockResolvedValue('captcha-message-1'),
-      sendCaptchaStatus: jest.fn().mockResolvedValue(true),
-      createVerificationThread: jest
-        .fn()
-        .mockResolvedValue({ id: 'thread-1', url: 'https://discord.com/channels/thread-1' } as any),
-      createReportReviewThread: jest
-        .fn()
-        .mockResolvedValue({ id: 'thread-1', url: 'https://discord.com/channels/thread-1' } as any),
-      createPrivateEvidenceThread: jest.fn().mockResolvedValue({
-        id: 'evidence-1',
-        url: 'https://discord.com/channels/evidence-1',
-        send: jest.fn().mockResolvedValue({ id: 'evidence-message-1' }),
-      } as any),
-      createObservedEvidenceThread: jest.fn().mockResolvedValue({
-        id: 'observed-evidence-1',
-        url: 'https://discord.com/channels/observed-evidence-1',
-      } as any),
-      createReportIntakeThread: jest.fn().mockResolvedValue({} as any),
-      activateReportIntakeThread: jest.fn().mockResolvedValue(true),
-      resolveVerificationThread: jest.fn().mockResolvedValue(true),
-      closeResolvedVerificationThreads: jest
-        .fn()
-        .mockResolvedValue({ closedAny: false, results: [] }),
-      reopenVerificationThread: jest.fn().mockResolvedValue(true),
-      repairVerificationThread: jest.fn().mockResolvedValue({
-        threadId: 'thread-1',
-        threadCreated: false,
-        userAdded: true,
-        promptSent: true,
-        promptAlreadyPresent: false,
-      }),
-    };
+    threadManager = caseThreadMocks();
     userModerationService = {
       applyCaseRole: jest.fn().mockResolvedValue(true),
-      resolveCaptchaCase: jest.fn().mockResolvedValue({ status: 'resolved' }),
-      verifyUser: jest.fn().mockResolvedValue(true),
-      kickUser: jest.fn().mockResolvedValue(true),
-      banUser: jest.fn().mockResolvedValue(true),
-      banUserById: jest.fn().mockResolvedValue(true),
-      syncAlreadyBannedUser: jest.fn().mockResolvedValue(1),
-      closeCaseNoAction: jest.fn().mockResolvedValue(1),
-      recordObservedDiscordBan: jest.fn().mockResolvedValue(0),
-      recordObservedDiscordKick: jest.fn().mockResolvedValue(0),
-      findLatestKickOutcome: jest.fn().mockResolvedValue(null),
-      recordMemberLeftGuild: jest.fn().mockResolvedValue(0),
-      finalizeObservedBan: jest.fn().mockResolvedValue(undefined),
-      markCombinedBanCleanupPending: jest.fn(),
-      performDiscordMemberBan: jest.fn().mockResolvedValue(undefined),
-      performDiscordBanById: jest.fn().mockResolvedValue(undefined),
-      finalizeSuccessfulMemberBan: jest.fn().mockResolvedValue(true),
-      finalizeSuccessfulCombinedBan: jest.fn().mockResolvedValue(true),
-      clearCombinedBanCleanupMarker: jest.fn().mockResolvedValue(true),
+      ...moderationActionMocks(),
+      ...banLifecycleMocks(),
     };
   });
 

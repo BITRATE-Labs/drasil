@@ -83,6 +83,87 @@ function CaseInvestigation({
       inFlight.current = false;
     }
   };
+
+  const renderMemberContext = () => (
+    <section className={styles.memberContext} aria-label="Member context">
+      {completed ? <p className={styles.muted}>Member state from last case load</p> : null}
+      <div className={styles.facts}>
+        <span>
+          Member ID <strong>{detail.userId}</strong>
+        </span>
+        <span>{presenceLabels[detail.presenceState]}</span>
+        {profile && profile.membership.caseRoleActive !== null ? (
+          <span>Case role {profile.membership.caseRoleActive ? 'active' : 'inactive'}</span>
+        ) : null}
+      </div>
+      <div className={styles.contextLinks}>
+        <a href={`/admin/guild/${detail.guildId}/members/${detail.userId}`}>Member history</a>
+        {caseThread ? (
+          <a href={caseThread.url} target="_blank" rel="noreferrer">
+            Case thread<span className={styles.srOnly}> in a new tab</span>
+          </a>
+        ) : null}
+      </div>
+    </section>
+  );
+
+  const renderCaseNotices = () => (
+    <div className={styles.notices}>
+      {detail.stale ? (
+        <p>
+          Last queue update <Timestamp value={detail.updatedAt} />. Queue information may be out of
+          date.
+        </p>
+      ) : null}
+      {detail.presenceState === 'unknown' ? (
+        <p>Check the member’s current state in Discord before deciding.</p>
+      ) : null}
+      {detail.containmentStatus === 'in_progress' ? (
+        <p>Account quarantine in progress. Further containment requests are blocked.</p>
+      ) : null}
+      {detail.containmentStatus === 'incomplete' ? (
+        <p>
+          Account quarantine incomplete. Retry from Discord after repairing the containment
+          blockers.
+        </p>
+      ) : null}
+      {detail.attentionState === 'parked' ? (
+        <p>Account quarantine parked. Verification, kick or ban is required to release it.</p>
+      ) : null}
+    </div>
+  );
+
+  const renderRecordDetails = () => (
+    <details className={styles.recordDetails}>
+      <summary>Record details</summary>
+      <dl>
+        <div>
+          <dt>Case ID</dt>
+          <dd>{detail.id}</dd>
+        </div>
+        <div>
+          <dt>Last queue update</dt>
+          <dd>
+            <Timestamp value={detail.updatedAt} />
+          </dd>
+        </div>
+        {report ? (
+          <div>
+            <dt>Report ID</dt>
+            <dd>{report.id}</dd>
+          </div>
+        ) : null}
+        {report ? (
+          <div>
+            <dt>Reporter ID</dt>
+            <dd>{report.reporterId}</dd>
+          </div>
+        ) : null}
+      </dl>
+      {reportIdentification.length ? <ReportEvidence items={reportIdentification} /> : null}
+    </details>
+  );
+
   return (
     <Foundation theme={theme}>
       <div className={shell.workspace}>
@@ -118,28 +199,7 @@ function CaseInvestigation({
                 Opened <Timestamp value={detail.createdAt} />
               </p>
             </header>
-            <section className={styles.memberContext} aria-label="Member context">
-              {completed ? <p className={styles.muted}>Member state from last case load</p> : null}
-              <div className={styles.facts}>
-                <span>
-                  Member ID <strong>{detail.userId}</strong>
-                </span>
-                <span>{presenceLabels[detail.presenceState]}</span>
-                {profile && profile.membership.caseRoleActive !== null ? (
-                  <span>Case role {profile.membership.caseRoleActive ? 'active' : 'inactive'}</span>
-                ) : null}
-              </div>
-              <div className={styles.contextLinks}>
-                <a href={`/admin/guild/${detail.guildId}/members/${detail.userId}`}>
-                  Member history
-                </a>
-                {caseThread ? (
-                  <a href={caseThread.url} target="_blank" rel="noreferrer">
-                    Case thread<span className={styles.srOnly}> in a new tab</span>
-                  </a>
-                ) : null}
-              </div>
-            </section>
+            {renderMemberContext()}
             <nav className={styles.sectionNavigation} aria-label="Case sections">
               <a
                 href={`#${id}-evidence`}
@@ -154,31 +214,7 @@ function CaseInvestigation({
               </a>
               <a href={`#${id}-decision`}>Decision</a>
             </nav>
-            <div className={styles.notices}>
-              {detail.stale ? (
-                <p>
-                  Last queue update <Timestamp value={detail.updatedAt} />. Queue information may be
-                  out of date.
-                </p>
-              ) : null}
-              {detail.presenceState === 'unknown' ? (
-                <p>Check the member’s current state in Discord before deciding.</p>
-              ) : null}
-              {detail.containmentStatus === 'in_progress' ? (
-                <p>Account quarantine in progress. Further containment requests are blocked.</p>
-              ) : null}
-              {detail.containmentStatus === 'incomplete' ? (
-                <p>
-                  Account quarantine incomplete. Retry from Discord after repairing the containment
-                  blockers.
-                </p>
-              ) : null}
-              {detail.attentionState === 'parked' ? (
-                <p>
-                  Account quarantine parked. Verification, kick or ban is required to release it.
-                </p>
-              ) : null}
-            </div>
+            {renderCaseNotices()}
             {report?.summary ? (
               <p className={styles.concern}>
                 <span>Summary</span>
@@ -199,34 +235,7 @@ function CaseInvestigation({
             />
             <CaseChecks detail={detail} />
             <CaseActivity detail={detail} report={report} request={request} />
-            <details className={styles.recordDetails}>
-              <summary>Record details</summary>
-              <dl>
-                <div>
-                  <dt>Case ID</dt>
-                  <dd>{detail.id}</dd>
-                </div>
-                <div>
-                  <dt>Last queue update</dt>
-                  <dd>
-                    <Timestamp value={detail.updatedAt} />
-                  </dd>
-                </div>
-                {report ? (
-                  <div>
-                    <dt>Report ID</dt>
-                    <dd>{report.id}</dd>
-                  </div>
-                ) : null}
-                {report ? (
-                  <div>
-                    <dt>Reporter ID</dt>
-                    <dd>{report.reporterId}</dd>
-                  </div>
-                ) : null}
-              </dl>
-              {reportIdentification.length ? <ReportEvidence items={reportIdentification} /> : null}
-            </details>
+            {renderRecordDetails()}
             <CaseDecisions
               decisionId={`${id}-decision`}
               detail={detail}

@@ -55,6 +55,61 @@ function DueNotice({ deadline, href }: { readonly deadline: string; readonly hre
   );
 }
 
+function ServerGroups({
+  servers,
+  unavailable,
+  start,
+  nextStart,
+  href,
+  paged,
+}: Pick<ReviewQueueProps, 'servers' | 'unavailable' | 'start' | 'nextStart'> & {
+  href: string;
+  paged: boolean;
+}) {
+  return (
+    <>
+      {' '}
+      {unavailable > 0 && (
+        <p role="alert" className={styles.notice}>
+          {unavailable} {unavailable === 1 ? 'server is' : 'servers are'} unavailable.{' '}
+          {nextStart !== undefined
+            ? 'Moving to the next group skips unavailable servers. '
+            : servers.length > 0 && 'Only checked servers are shown. '}
+          <a href={href}>{paged ? 'Retry this group' : 'Try again'}</a>
+        </p>
+      )}
+      {paged && (
+        <nav className={styles.pages} aria-label="Server groups">
+          <span>Reviews are ranked within this group of servers.</span>
+          {start > 0 && <a href="/admin/inbox">First servers</a>}
+          {nextStart !== undefined && <a href={unifiedInboxHref(nextStart)}>Next servers</a>}
+        </nav>
+      )}
+    </>
+  );
+}
+function ReviewRows({ rows, showWaiting }: { rows: readonly ReviewRow[]; showWaiting: boolean }) {
+  return rows.length ? (
+    <>
+      <div aria-hidden="true" className={styles.columns}>
+        <span>Member</span>
+        <span>Server</span>
+        <span>Reason</span>
+        <span>{showWaiting ? 'Review due' : 'Updated'}</span>
+      </div>
+      <ol className={styles.rows} aria-label={showWaiting ? 'Waiting' : 'Needs review'}>
+        {rows.map((row) => (
+          <Item key={row.href} row={row} />
+        ))}
+      </ol>
+    </>
+  ) : (
+    <p role="status" className={styles.notice}>
+      {showWaiting ? 'No waiting cases.' : 'Nothing needs review on the selected servers.'}
+    </p>
+  );
+}
+
 export function ReviewQueue({
   servers,
   actionable,
@@ -85,22 +140,15 @@ export function ReviewQueue({
   const next = !showWaiting && rows[0];
   return (
     <TimestampClock>
-      {unavailable > 0 && (
-        <p role="alert" className={styles.notice}>
-          {unavailable} {unavailable === 1 ? 'server is' : 'servers are'} unavailable.{' '}
-          {nextStart !== undefined
-            ? 'Moving to the next group skips unavailable servers. '
-            : servers.length > 0 && 'Only checked servers are shown. '}
-          <a href={href}>{paged ? 'Retry this group' : 'Try again'}</a>
-        </p>
-      )}
-      {paged && (
-        <nav className={styles.pages} aria-label="Server groups">
-          <span>Reviews are ranked within this group of servers.</span>
-          {start > 0 && <a href="/admin/inbox">First servers</a>}
-          {nextStart !== undefined && <a href={unifiedInboxHref(nextStart)}>Next servers</a>}
-        </nav>
-      )}
+      <ServerGroups
+        servers={servers}
+        unavailable={unavailable}
+        start={start}
+        nextStart={nextStart}
+        href={href}
+        paged={paged}
+      />
+
       {later[0]?.timestamp && <DueNotice deadline={later[0].timestamp} href={href} />}
       {servers.length === 0 ? (
         unavailable === 0 && (
@@ -160,25 +208,8 @@ export function ReviewQueue({
               </p>
             </div>
           )}
-          {rows.length ? (
-            <>
-              <div aria-hidden="true" className={styles.columns}>
-                <span>Member</span>
-                <span>Server</span>
-                <span>Reason</span>
-                <span>{showWaiting ? 'Review due' : 'Updated'}</span>
-              </div>
-              <ol className={styles.rows} aria-label={showWaiting ? 'Waiting' : 'Needs review'}>
-                {rows.map((row) => (
-                  <Item key={row.href} row={row} />
-                ))}
-              </ol>
-            </>
-          ) : (
-            <p role="status" className={styles.notice}>
-              {showWaiting ? 'No waiting cases.' : 'Nothing needs review on the selected servers.'}
-            </p>
-          )}
+
+          <ReviewRows rows={rows} showWaiting={showWaiting} />
         </>
       )}
     </TimestampClock>

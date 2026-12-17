@@ -3,6 +3,7 @@ import {
   captchaCommandSchema,
   captchaOutcomeSchema,
   type CaptchaActions,
+  type CaptchaCommand,
   type CaptchaOutcome,
   type CaptchaDependencies,
 } from './captcha';
@@ -15,6 +16,26 @@ const user: ActionContext = {
   actor: { kind: 'user', userId: 'moderator' },
 };
 const target = { caseId: 'case', targetUserId: 'target' };
+
+function passCommand({ generation = 2, expectedCaseRevision = 0 } = {}): CaptchaCommand {
+  return {
+    kind: 'apply_captcha_pass',
+    ...target,
+    challengeId: 'challenge',
+    generation,
+    expectedCaseRevision,
+  };
+}
+function bypassCommand(): CaptchaCommand {
+  return {
+    kind: 'bypass_captcha_challenge',
+    ...target,
+    expectedChallengeId: 'challenge',
+    expectedGeneration: 2,
+    reason: 'Reviewed',
+  };
+}
+
 function setup(): {
   deps: CaptchaDependencies;
   actions: CaptchaActions;
@@ -133,30 +154,36 @@ test('a held pass preserves completion of the original case without asserting cu
   expect(captchaOutcomeSchema.parse(receipt)).toEqual(receipt);
 });
 
-test('stale_generation_cannot_apply_pass', async () => {
+test.each([
+  {
+    title: 'stale_generation_cannot_apply_pass',
+    purpose: 'captcha_pass',
+    command: passCommand({ generation: 1 }),
+    code: 'stale_state',
+  },
+  {
+    title: 'a revision mismatch cannot apply a pass',
+    purpose: 'captcha_pass',
+    command: passCommand({ expectedCaseRevision: 1 }),
+    code: 'stale_state',
+  },
+  {
+    title: 'the two internal purposes cannot authorize one another',
+    purpose: 'captcha_attention',
+    command: passCommand(),
+    code: 'permission_denied',
+  },
+] as const)('$title', async ({ purpose, command, code }) => {
   const { actions, applied } = setup();
-  const result = await actions.execute(
-    { ...user, actor: { kind: 'system', purpose: 'captcha_pass' } },
-    {
-      kind: 'apply_captcha_pass',
-      ...target,
-      challengeId: 'challenge',
-      generation: 1,
-      expectedCaseRevision: 0,
-    }
-  );
-  expect(result).toEqual({ kind: 'denied', code: 'stale_state' });
+  const result = await actions.execute({ ...user, actor: { kind: 'system', purpose } }, command);
+  expect(result).toEqual({ kind: 'denied', code });
   expect(applied()).toBe(0);
 });
 
 test('external_input_cannot_select_captcha_system_actor', () => {
   expect(
     captchaCommandSchema.safeParse({
-      kind: 'apply_captcha_pass',
-      ...target,
-      challengeId: 'challenge',
-      generation: 2,
-      expectedCaseRevision: 0,
+      ...passCommand(),
       actor: { kind: 'system', purpose: 'captcha_pass' },
     }).success
   ).toBe(false);
@@ -165,31 +192,18 @@ test('external_input_cannot_select_captcha_system_actor', () => {
 test('moderator_bypass_rechecks_authority', async () => {
   const { actions, revoke } = setup();
   revoke();
-  expect(
-    await actions.execute(user, {
-      kind: 'bypass_captcha_challenge',
-      ...target,
-      expectedChallengeId: 'challenge',
-      expectedGeneration: 2,
-      reason: 'Reviewed',
-    })
-  ).toEqual({ kind: 'denied', code: 'permission_denied' });
+  expect(await actions.execute(user, bypassCommand())).toEqual({
+    kind: 'denied',
+    code: 'permission_denied',
+  });
 });
 
 test('a source string does not authorize internal effects', async () => {
   const { actions, applied } = setup();
-  expect(
-    await actions.execute(
-      { ...user, source: 'captcha' },
-      {
-        kind: 'apply_captcha_pass',
-        ...target,
-        challengeId: 'challenge',
-        generation: 2,
-        expectedCaseRevision: 0,
-      }
-    )
-  ).toEqual({ kind: 'denied', code: 'permission_denied' });
+  expect(await actions.execute({ ...user, source: 'captcha' }, passCommand())).toEqual({
+    kind: 'denied',
+    code: 'permission_denied',
+  });
   expect(applied()).toBe(0);
 });
 
@@ -198,33 +212,12 @@ test('a verified current pass applies exactly once through the pass workflow', a
   expect(
     await actions.execute(
       { ...user, actor: { kind: 'system', purpose: 'captcha_pass' } },
-      {
-        kind: 'apply_captcha_pass',
-        ...target,
-        challengeId: 'challenge',
-        generation: 2,
-        expectedCaseRevision: 0,
-      }
+      passCommand()
     )
   ).toMatchObject({ kind: 'outcome', outcome: { resolved: true } });
   expect(applied()).toBe(1);
 });
-test('a revision mismatch cannot apply a pass', async () => {
-  const { actions, applied } = setup();
-  expect(
-    await actions.execute(
-      { ...user, actor: { kind: 'system', purpose: 'captcha_pass' } },
-      {
-        kind: 'apply_captcha_pass',
-        ...target,
-        challengeId: 'challenge',
-        generation: 2,
-        expectedCaseRevision: 1,
-      }
-    )
-  ).toEqual({ kind: 'denied', code: 'stale_state' });
-  expect(applied()).toBe(0);
-});
+
 test('a fresh disabled policy blocks a new request', async () => {
   const { actions, deps } = setup();
   deps.settings.loadFresh = async (): Promise<{ enabled: boolean }> => ({ enabled: false });
@@ -239,15 +232,7 @@ test('an authenticated bypass delegates final eligibility to the transactional w
   deps.workflows.bypass = jest.fn(async () => {
     throw new Error('Challenge is not eligible');
   });
-  await expect(
-    actions.execute(user, {
-      kind: 'bypass_captcha_challenge',
-      ...target,
-      expectedChallengeId: 'challenge',
-      expectedGeneration: 2,
-      reason: 'Reviewed',
-    })
-  ).rejects.toThrow('Challenge is not eligible');
+  await expect(actions.execute(user, bypassCommand())).rejects.toThrow('Challenge is not eligible');
   expect(deps.workflows.bypass).toHaveBeenCalledTimes(1);
 });
 test('an unconfirmed moderator command cannot mutate a challenge', async () => {
@@ -269,22 +254,7 @@ test('retry refuses a different displayed generation', async () => {
     })
   ).toEqual({ kind: 'denied', code: 'stale_state' });
 });
-test('the two internal purposes cannot authorize one another', async () => {
-  const { actions, applied } = setup();
-  expect(
-    await actions.execute(
-      { ...user, actor: { kind: 'system', purpose: 'captcha_attention' } },
-      {
-        kind: 'apply_captcha_pass',
-        ...target,
-        challengeId: 'challenge',
-        generation: 2,
-        expectedCaseRevision: 0,
-      }
-    )
-  ).toEqual({ kind: 'denied', code: 'permission_denied' });
-  expect(applied()).toBe(0);
-});
+
 test('a recorded mutation can finish its receipt after authority changes', async () => {
   const { actions, deps, revoke } = setup();
   revoke();
@@ -297,15 +267,10 @@ test('a recorded mutation can finish its receipt after authority changes', async
     target_user_id: 'target',
     verification_event_id: 'case',
   });
-  expect(
-    await actions.execute(user, {
-      kind: 'bypass_captcha_challenge',
-      ...target,
-      expectedChallengeId: 'challenge',
-      expectedGeneration: 2,
-      reason: 'Reviewed',
-    })
-  ).toMatchObject({ kind: 'outcome', outcome: { resumed: true } });
+  expect(await actions.execute(user, bypassCommand())).toMatchObject({
+    kind: 'outcome',
+    outcome: { resumed: true },
+  });
 });
 
 it('accepts a generation-bound member assistance attention command', () => {

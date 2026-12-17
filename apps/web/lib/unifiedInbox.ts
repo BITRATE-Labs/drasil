@@ -88,9 +88,17 @@ function attentionReason(item: ModerationInboxItem): string {
 
 // Non-case inbox items are already due when surfaced. Treat a breach as a protection
 // failure and thread activity as a reply, keeping the same ordering as Discord.
-function attentionFacts(item: ModerationInboxItem, now: number): CaseReviewFacts {
+
+function attentionTiming(item: ModerationInboxItem, now: number) {
   const at = Date.parse(item.sourceMetadata?.eventAt ?? item.updatedAt ?? item.createdAt ?? '');
   const dueAt = Number.isFinite(at) ? Math.min(at, now) : now;
+
+  return { dueAt, activityAt: Number.isFinite(at) ? dueAt : undefined };
+}
+
+function attentionFacts(item: ModerationInboxItem, now: number): CaseReviewFacts {
+  const { dueAt, activityAt } = attentionTiming(item, now);
+
   const base = { id: item.id, dueAt };
   const metadata = item.sourceMetadata;
   if (metadata?.attentionCleanupPending || metadata?.identityReview) return base;
@@ -99,7 +107,7 @@ function attentionFacts(item: ModerationInboxItem, now: number): CaseReviewFacts
     return { ...base, failure: issue === 'kick_unknown' ? 'kick' : issue };
   if (metadata?.subtype === 'quarantine_breach') return { ...base, failure: 'protection' };
   if (item.kind === 'support_attention' || item.kind === 'report_attention')
-    return { ...base, activity: 'reply', activityAt: Number.isFinite(at) ? dueAt : undefined };
+    return { ...base, activity: 'reply', activityAt };
   return base;
 }
 

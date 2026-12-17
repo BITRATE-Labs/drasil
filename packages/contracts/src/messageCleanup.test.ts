@@ -51,6 +51,34 @@ const buildJobSummary = (): MessageCleanupJobSummary => ({
   },
 });
 
+function deletePreview(
+  coverage: 'partial' | 'ready',
+  scope: 'last_day' | 'last_7_days' | 'source_message',
+  candidateCount: number
+): ReturnType<typeof getMessageCleanupExecutionEligibility> {
+  return getMessageCleanupExecutionEligibility({
+    mode: 'delete_only',
+    status: 'ready',
+    coverage,
+    scope,
+    candidateCount,
+    banStatus: 'not_requested',
+    caseFinalizationStatus: 'not_applicable',
+  });
+}
+function completedBan(
+  caseFinalizationStatus: 'failed' | 'succeeded'
+): ReturnType<typeof getMessageCleanupExecutionEligibility> {
+  return getMessageCleanupExecutionEligibility({
+    mode: 'ban_with_cleanup',
+    status: 'completed',
+    coverage: 'ready',
+    scope: 'last_day',
+    candidateCount: 4,
+    banStatus: 'succeeded',
+    caseFinalizationStatus,
+  });
+}
 describe('message cleanup contracts', () => {
   it('validates durable job and item states from the Prisma model', () => {
     const detail = messageCleanupJobDetailSchema.parse({
@@ -142,17 +170,7 @@ describe('message cleanup contracts', () => {
   });
 
   it('blocks unsafe coverage and jobs above the execution cap', () => {
-    expect(
-      getMessageCleanupExecutionEligibility({
-        mode: 'delete_only',
-        status: 'ready',
-        coverage: 'partial',
-        scope: 'last_day',
-        candidateCount: 20,
-        banStatus: 'not_requested',
-        caseFinalizationStatus: 'not_applicable',
-      })
-    ).toEqual(
+    expect(deletePreview('partial', 'last_day', 20)).toEqual(
       expect.objectContaining({
         canExecute: false,
         blockedReason: 'coverage_blocked',
@@ -160,15 +178,7 @@ describe('message cleanup contracts', () => {
     );
 
     expect(
-      getMessageCleanupExecutionEligibility({
-        mode: 'delete_only',
-        status: 'ready',
-        coverage: 'ready',
-        scope: 'last_7_days',
-        candidateCount: MESSAGE_CLEANUP_EXECUTION_CANDIDATE_LIMIT + 1,
-        banStatus: 'not_requested',
-        caseFinalizationStatus: 'not_applicable',
-      })
+      deletePreview('ready', 'last_7_days', MESSAGE_CLEANUP_EXECUTION_CANDIDATE_LIMIT + 1)
     ).toEqual(
       expect.objectContaining({
         canExecute: false,
@@ -178,50 +188,14 @@ describe('message cleanup contracts', () => {
   });
 
   it('allows an exact source-message fallback preview but not an empty preview', () => {
-    expect(
-      getMessageCleanupExecutionEligibility({
-        mode: 'delete_only',
-        status: 'ready',
-        coverage: 'partial',
-        scope: 'source_message',
-        candidateCount: 1,
-        banStatus: 'not_requested',
-        caseFinalizationStatus: 'not_applicable',
-      }).canExecute
-    ).toBe(true);
+    expect(deletePreview('partial', 'source_message', 1).canExecute).toBe(true);
 
-    expect(
-      getMessageCleanupExecutionEligibility({
-        mode: 'delete_only',
-        status: 'ready',
-        coverage: 'ready',
-        scope: 'source_message',
-        candidateCount: 0,
-        banStatus: 'not_requested',
-        caseFinalizationStatus: 'not_applicable',
-      }).blockedReason
-    ).toBe('no_candidates');
+    expect(deletePreview('ready', 'source_message', 0).blockedReason).toBe('no_candidates');
   });
 
   it('allows only a completed combined job with failed finalization to retry', () => {
-    const retry = getMessageCleanupExecutionEligibility({
-      mode: 'ban_with_cleanup',
-      status: 'completed',
-      coverage: 'ready',
-      scope: 'last_day',
-      candidateCount: 4,
-      banStatus: 'succeeded',
-      caseFinalizationStatus: 'failed',
-    });
-    const completed = getMessageCleanupExecutionEligibility({
-      mode: 'ban_with_cleanup',
-      status: 'completed',
-      coverage: 'ready',
-      scope: 'last_day',
-      candidateCount: 4,
-      banStatus: 'succeeded',
-      caseFinalizationStatus: 'succeeded',
-    });
+    const retry = completedBan('failed');
+    const completed = completedBan('succeeded');
 
     expect(retry.canExecute).toBe(true);
     expect(completed).toEqual(

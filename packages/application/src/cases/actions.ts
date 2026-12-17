@@ -9,7 +9,7 @@ import { evaluateCasePolicy } from './policy';
 import type { RoleGateResolutionResult } from './roleGate';
 import type { ActionContext } from '../context';
 import type { ActionResult, ActionDenialCode } from '../results';
-import type { CaseCommand } from './commands';
+import type { BoundCaseCommand, CaseCommand } from './commands';
 import type {
   CaseDependencies,
   CaseState,
@@ -104,6 +104,31 @@ function matchesExpectedCase(state: CaseState, expected?: ExpectedCaseRevision):
   return !expected || (state.id === expected.caseId && state.case_revision === expected.revision);
 }
 
+async function validateActiveCase(
+  deps: CaseDependencies,
+  context: ActionContext,
+  command: BoundCaseCommand,
+  state: CaseState,
+  expectedCase?: ExpectedCaseRevision
+): Promise<ActionDenialCode | null> {
+  if (command.kind !== 'refresh_case_notification' && command.kind !== 'reopen_case') {
+    if (state.status !== 'pending') return 'stale_state';
+    const active = await deps.repository.findActive(context.guildId, command.targetUserId);
+    if (active?.id !== command.caseId || !matchesExpectedCase(active, expectedCase))
+      return 'stale_state';
+  }
+  if (command.kind === 'reopen_case') {
+    const active = await deps.repository.findActive(context.guildId, command.targetUserId);
+    if (state.status === 'pending' || active?.status === 'pending') return 'stale_state';
+  }
+  if (
+    (command.kind === 'close_case_no_action' && state.case_kind === 'compromised_account') ||
+    (command.kind === 'repair_active_case' && state.attention_state === 'parked')
+  )
+    return 'stale_state';
+  return null;
+}
+
 async function validateCaseState(
   deps: CaseDependencies,
   context: ActionContext,
@@ -117,21 +142,8 @@ async function validateCaseState(
     if (!state || state.server_id !== context.guildId || state.user_id !== command.targetUserId)
       return 'binding_mismatch';
     if (!matchesExpectedCase(state, expectedCase)) return 'stale_state';
-    if (command.kind !== 'refresh_case_notification' && command.kind !== 'reopen_case') {
-      if (state.status !== 'pending') return 'stale_state';
-      const active = await deps.repository.findActive(context.guildId, command.targetUserId);
-      if (active?.id !== command.caseId || !matchesExpectedCase(active, expectedCase))
-        return 'stale_state';
-    }
-    if (command.kind === 'reopen_case') {
-      const active = await deps.repository.findActive(context.guildId, command.targetUserId);
-      if (state.status === 'pending' || active?.status === 'pending') return 'stale_state';
-    }
-    if (
-      (command.kind === 'close_case_no_action' && state.case_kind === 'compromised_account') ||
-      (command.kind === 'repair_active_case' && state.attention_state === 'parked')
-    )
-      return 'stale_state';
+
+    return validateActiveCase(deps, context, command, state, expectedCase);
   }
 
   return null;
@@ -177,12 +189,12 @@ function caseEnforcementReason(
     ? 'Banned by moderator during verification'
     : 'Kicked by moderator during verification';
 }
-async function executeCaseWorkflow(
+
+async function executeMemberWorkflow(
   deps: CaseDependencies,
   input: CaseWorkflowInput,
-  command: CaseCommand,
-  reason: string | undefined,
-  expectedCase?: ExpectedCaseRevision
+  command: Exclude<CaseCommand, BoundCaseCommand>,
+  reason: string | undefined
 ): Promise<CaseOutcome> {
   switch (command.kind) {
     case 'ban_user':
@@ -235,6 +247,19 @@ async function executeCaseWorkflow(
         kind: command.kind,
         succeeded: await deps.workflows.manualFlag({ ...input, reason }),
       };
+  }
+}
+
+async function executeCaseWorkflow(
+  deps: CaseDependencies,
+  input: CaseWorkflowInput,
+  command: CaseCommand,
+  reason: string | undefined,
+  expectedCase?: ExpectedCaseRevision
+): Promise<CaseOutcome> {
+  if (!('caseId' in command)) return executeMemberWorkflow(deps, input, command, reason);
+
+  switch (command.kind) {
     case 'verify_case_user':
       return {
         kind: command.kind,
@@ -266,38 +291,23 @@ async function executeCaseWorkflow(
         result: await deps.workflows.refresh({ ...input, caseId: command.caseId }),
       };
     case 'kick_case_user':
-      return {
-        kind: command.kind,
-        succeeded: await deps.workflows.kick({
-          ...input,
-          caseId: command.caseId,
-          expectedCase,
-          reason: caseEnforcementReason(input.sourceSurface, 'kick', reason),
-          detectionEventId: command.detectionEventId ?? undefined,
-        }),
-      };
     case 'ban_case_user':
-      return {
-        kind: command.kind,
-        succeeded: await deps.workflows.ban({
-          ...input,
-          caseId: command.caseId,
-          expectedCase,
-          reason: caseEnforcementReason(input.sourceSurface, 'ban', reason),
-          detectionEventId: command.detectionEventId ?? undefined,
-        }),
+    case 'ban_case_user_by_id': {
+      const action = command.kind === 'kick_case_user' ? 'kick' : 'ban';
+      const request = {
+        ...input,
+        caseId: command.caseId,
+        expectedCase,
+        reason: caseEnforcementReason(input.sourceSurface, action, reason),
+        detectionEventId: command.detectionEventId ?? undefined,
       };
-    case 'ban_case_user_by_id':
-      return {
-        kind: command.kind,
-        succeeded: await deps.workflows.banById({
-          ...input,
-          caseId: command.caseId,
-          expectedCase,
-          reason: caseEnforcementReason(input.sourceSurface, 'ban', reason),
-          detectionEventId: command.detectionEventId ?? undefined,
-        }),
-      };
+      if (command.kind === 'kick_case_user')
+        return { kind: command.kind, succeeded: await deps.workflows.kick(request) };
+      if (command.kind === 'ban_case_user')
+        return { kind: command.kind, succeeded: await deps.workflows.ban(request) };
+      return { kind: command.kind, succeeded: await deps.workflows.banById(request) };
+    }
+
     default: {
       const exhaustive: never = command;
       return exhaustive;
@@ -307,6 +317,23 @@ async function executeCaseWorkflow(
 
 export function caseNeedsConfirmation(command: Pick<CaseCommand, 'kind'>): boolean {
   return command.kind !== 'repair_active_case' && command.kind !== 'refresh_case_notification';
+}
+
+function roleGateAction(
+  outcome: CaseOutcome
+):
+  | { outcome: Extract<CaseOutcome, { kind: 'verify_case_user' }>; action: 'verify' }
+  | { outcome: Extract<CaseOutcome, { kind: 'close_case_no_action' }>; action: 'close_no_action' }
+  | null {
+  if (outcome.kind === 'verify_case_user' && outcome.succeeded)
+    return { outcome, action: 'verify' } as const;
+  if (outcome.kind === 'close_case_no_action' && outcome.count > 0)
+    return { outcome, action: 'close_no_action' } as const;
+  return null;
+}
+
+function trimmedReason(command: CaseCommand): string | undefined {
+  return 'reason' in command ? command.reason?.trim() || undefined : undefined;
 }
 
 export function createCaseActions(deps: CaseDependencies): CaseActions {
@@ -323,7 +350,9 @@ export function createCaseActions(deps: CaseDependencies): CaseActions {
       const referenceDenial = await validateCaseReferences(deps, context, command);
       if (referenceDenial) return { kind: 'denied', code: referenceDenial };
       const policy = await deps.settings.loadFresh(context.guildId);
-      const reason = 'reason' in command ? command.reason?.trim() || undefined : undefined;
+
+      const reason = trimmedReason(command);
+
       const policyDenial = evaluateCasePolicy(command, policy);
       if (policyDenial) return { kind: 'denied', code: policyDenial };
       if (!confirmationVerified) return { kind: 'denied', code: 'confirmation_required' };
@@ -340,18 +369,12 @@ export function createCaseActions(deps: CaseDependencies): CaseActions {
           ? await deps.roleGate.preview(bound).catch(() => null)
           : null;
       const outcome = await executeCaseWorkflow(deps, input, command, reason, expectedCase);
-      if (
-        deps.roleGate &&
-        roleGatePreview &&
-        ((outcome.kind === 'verify_case_user' && outcome.succeeded) ||
-          (outcome.kind === 'close_case_no_action' && outcome.count > 0))
-      ) {
-        const roleGateResult = await deps.roleGate.apply(
-          bound,
-          outcome.kind === 'verify_case_user' ? 'verify' : 'close_no_action',
-          roleGatePreview
-        );
-        return { kind: 'outcome', outcome: { ...outcome, roleGateResult } };
+
+      const resolution = roleGateAction(outcome);
+      if (deps.roleGate && roleGatePreview && resolution) {
+        const roleGateResult = await deps.roleGate.apply(bound, resolution.action, roleGatePreview);
+
+        return { kind: 'outcome', outcome: { ...resolution.outcome, roleGateResult } };
       }
       return { kind: 'outcome', outcome };
     },

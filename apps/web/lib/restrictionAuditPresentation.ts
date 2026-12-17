@@ -26,6 +26,53 @@ function permissions(bits: bigint): string {
     .map(([, name]) => name)
     .join(', ');
 }
+
+type PermissionBits = { allow: string; deny: string } | null;
+function overwriteBits(value: PermissionBits) {
+  return { allow: BigInt(value?.allow ?? '0'), deny: BigInt(value?.deny ?? '0') };
+}
+
+function overwrite(expected: PermissionBits, desired: PermissionBits) {
+  const { allow: oldAllow, deny: oldDeny } = overwriteBits(expected);
+  const { allow, deny } = overwriteBits(desired);
+
+  return [
+    allow & ~oldAllow
+      ? `Allow ${permissions(allow & ~oldAllow)}${oldDeny & allow ? ' (replacing explicit denies)' : ''}`
+      : '',
+    deny & ~oldDeny
+      ? `Deny ${permissions(deny & ~oldDeny)}${oldAllow & deny ? ' (replacing explicit allows)' : ''}`
+      : '',
+    oldAllow & ~allow & ~deny
+      ? `Remove explicit allows for ${permissions(oldAllow & ~allow & ~deny)}`
+      : '',
+    oldDeny & ~deny & ~allow
+      ? `Remove explicit denies for ${permissions(oldDeny & ~deny & ~allow)}`
+      : '',
+    !desired ? 'Remove this overwrite' : '',
+  ]
+    .filter(Boolean)
+    .join('. ');
+}
+
+function syncedChannelNotice(
+  effect: Extract<RestrictionEffect, { kind: 'edit_overwrite' }>,
+  names: RestrictionNames,
+  channel: (id: string) => string
+) {
+  return names.assessedChannels?.find((c) => c.id === effect.channelId)?.type === 'category' ||
+    names.categories?.has(effect.channelId)
+    ? ` Synchronized child channels also affected: ${
+        names.assessedChannels
+          ? names.assessedChannels
+              .filter((c) => c.parentId === effect.channelId && c.permissionsLocked)
+              .map((c) => channel(c.id))
+              .join(', ') || 'none in the assessed scope'
+          : 'assessed child scope unavailable'
+      }.`
+    : '';
+}
+
 export function describeRestrictionEffect(
   effect: RestrictionEffect,
   names: RestrictionNames
@@ -33,47 +80,10 @@ export function describeRestrictionEffect(
   const role = (id: string) => names.roles.get(id) ?? `role ${id}`;
   const channel = (id: string) =>
     names.channels.has(id) ? `#${names.channels.get(id)}` : `channel ${id}`;
-  const overwrite = (
-    expected: { allow: string; deny: string } | null,
-    desired: { allow: string; deny: string } | null
-  ): string => {
-    const oldAllow = BigInt(expected?.allow ?? '0');
-    const oldDeny = BigInt(expected?.deny ?? '0');
-    const allow = BigInt(desired?.allow ?? '0');
-    const deny = BigInt(desired?.deny ?? '0');
-    return [
-      allow & ~oldAllow
-        ? `Allow ${permissions(allow & ~oldAllow)}${oldDeny & allow ? ' (replacing explicit denies)' : ''}`
-        : '',
-      deny & ~oldDeny
-        ? `Deny ${permissions(deny & ~oldDeny)}${oldAllow & deny ? ' (replacing explicit allows)' : ''}`
-        : '',
-      oldAllow & ~allow & ~deny
-        ? `Remove explicit allows for ${permissions(oldAllow & ~allow & ~deny)}`
-        : '',
-      oldDeny & ~deny & ~allow
-        ? `Remove explicit denies for ${permissions(oldDeny & ~deny & ~allow)}`
-        : '',
-      !desired ? 'Remove this overwrite' : '',
-    ]
-      .filter(Boolean)
-      .join('. ');
-  };
+
   switch (effect.kind) {
     case 'edit_overwrite':
-      return `${overwrite(effect.expected, effect.desired)} for ${role(effect.roleId)} in ${channel(effect.channelId)}. Applies to ${role(effect.roleId)} holders.${
-        names.assessedChannels?.find((c) => c.id === effect.channelId)?.type === 'category' ||
-        names.categories?.has(effect.channelId)
-          ? ` Synchronized child channels also affected: ${
-              names.assessedChannels
-                ? names.assessedChannels
-                    .filter((c) => c.parentId === effect.channelId && c.permissionsLocked)
-                    .map((c) => channel(c.id))
-                    .join(', ') || 'none in the assessed scope'
-                : 'assessed child scope unavailable'
-            }.`
-          : ''
-      }`;
+      return `${overwrite(effect.expected, effect.desired)} for ${role(effect.roleId)} in ${channel(effect.channelId)}. Applies to ${role(effect.roleId)} holders.${syncedChannelNotice(effect, names, channel)}`;
     case 'set_role_permissions': {
       const removed = BigInt(effect.expected) & ~BigInt(effect.desired) & BigInt(effect.mask);
       const added = BigInt(effect.desired) & ~BigInt(effect.expected) & BigInt(effect.mask);

@@ -28,13 +28,13 @@ export interface CaseReviewSnapshot {
   } | null;
 }
 
-export function trapReview(
-  event: CaseReviewSnapshot,
-  metadata: Record<string, unknown> = readCaseMetadata(event.metadata)
-): CaseReviewFailure | 'trap_review' | undefined {
-  const hold = readCaseMetadata(metadata.trap_check_hold);
-  const receipt = readCaseMetadata(metadata.trap_check);
-  const current = event.captcha_challenges;
+type TrapChallenge = CaseReviewSnapshot['captcha_challenges'];
+type TrapRecord = Record<string, unknown>;
+
+function restrictionConfirmation(
+  metadata: TrapRecord,
+  hold: TrapRecord
+): { confirmed: boolean; pending: boolean } {
   const release = readCaseMetadata(metadata.trap_release);
   const confirmation = readCaseMetadata(metadata.trap_restriction_confirmed);
   const confirmed =
@@ -43,7 +43,67 @@ export function trapReview(
     confirmation.attempt_id === (release.attempt_id ?? null) &&
     confirmation.challenge_id === (hold.challenge_id ?? null) &&
     confirmation.generation === (hold.generation ?? null);
-  if (release.attempt_id && !confirmed) return 'restriction_unconfirmed';
+  return { confirmed, pending: !!release.attempt_id && !confirmed };
+}
+function needsConfirmation(hold: TrapRecord): boolean {
+  return (
+    hold.reason === 'trap_compensation_failed' ||
+    hold.reason === 'trap_role_review' ||
+    hold.restriction_unconfirmed === true
+  );
+}
+// A retry can keep the challenge ID while changing its generation.
+function matchesChallenge(current: TrapChallenge, record: TrapRecord): boolean {
+  return (
+    !current || (record.challenge_id === current.id && record.generation === current.generation)
+  );
+}
+function checkFailure(current: TrapChallenge, receipt: TrapRecord): CaseReviewFailure | undefined {
+  if (current?.delivered_at) {
+    if (current.status === 'failed') return 'check_failed';
+    if (current.status === 'expired') return 'check_expired';
+  }
+  const awaitingDelivery = !current || (current.status === 'pending' && !current.delivered_at);
+  if (
+    awaitingDelivery &&
+    (current?.delivery_error_code ||
+      (receipt.effect === 'delivery_failed' && matchesChallenge(current, receipt)))
+  )
+    return 'check_delivery';
+}
+function heldTrapReview(
+  current: TrapChallenge,
+  hold: TrapRecord,
+  applies: boolean
+): CaseReviewFailure | 'trap_review' | undefined {
+  // Cancelling an undelivered replacement does not complete a pre-issue handoff.
+  const stillHeld =
+    !current?.delivered_at && current?.status !== 'bypassed' && current?.status !== 'passed';
+  if (hold.effect === 'held' && (hold.challenge_id !== undefined ? applies : stillHeld))
+    return hold.staff_notice === 'failed' ? 'trap_alert' : 'trap_review';
+  if (current?.status === 'passed' && current.pass_effect === 'evidence_only') return 'trap_review';
+  return undefined;
+}
+
+function reviewedChallenge(current: TrapChallenge, history: unknown): boolean | null | undefined {
+  return (
+    current &&
+    Array.isArray(history) &&
+    history.some((entry) => matchesChallenge(current, readCaseMetadata(entry)))
+  );
+}
+
+export function trapReview(
+  event: CaseReviewSnapshot,
+  metadata: Record<string, unknown> = readCaseMetadata(event.metadata)
+): CaseReviewFailure | 'trap_review' | undefined {
+  const hold = readCaseMetadata(metadata.trap_check_hold);
+  const receipt = readCaseMetadata(metadata.trap_check);
+  const current = event.captcha_challenges;
+
+  const { confirmed, pending } = restrictionConfirmation(metadata, hold);
+  if (pending) return 'restriction_unconfirmed';
+
   const held = hold.effect === 'held';
   if (
     !held &&
@@ -53,45 +113,22 @@ export function trapReview(
   )
     return;
 
-  // A retry keeps the challenge ID. Match the generation before using a hold
-  // recorded after a pass. Delivery alone cannot confirm a restriction.
-  const bound = hold.challenge_id !== undefined;
-  const matches = (record: Record<string, unknown>): boolean =>
-    !current || (record.challenge_id === current.id && record.generation === current.generation);
-  if (
-    held &&
-    !confirmed &&
-    (hold.reason === 'trap_compensation_failed' ||
-      hold.reason === 'trap_role_review' ||
-      hold.restriction_unconfirmed === true) &&
-    (!bound || matches(hold))
-  )
-    return 'restriction_unconfirmed';
+  // Delivery alone cannot confirm a restriction.
+  const applies = hold.challenge_id === undefined || matchesChallenge(current, hold);
+  if (held && !confirmed && needsConfirmation(hold) && applies) return 'restriction_unconfirmed';
 
-  if (
-    current &&
-    Array.isArray(metadata.trap_review_history) &&
-    metadata.trap_review_history.some((entry) => matches(readCaseMetadata(entry)))
-  )
-    return;
-  if (current?.delivered_at) {
-    if (current.status === 'failed') return 'check_failed';
-    if (current.status === 'expired') return 'check_expired';
-  }
-  const awaitingDelivery = !current || (current.status === 'pending' && !current.delivered_at);
-  if (
-    awaitingDelivery &&
-    (current?.delivery_error_code || (receipt.effect === 'delivery_failed' && matches(receipt)))
-  )
-    return 'check_delivery';
+  if (reviewedChallenge(current, metadata.trap_review_history)) return;
 
-  // Cancelling an undelivered replacement does not complete a pre-issue handoff.
-  const stillHeld =
-    !current?.delivered_at && current?.status !== 'bypassed' && current?.status !== 'passed';
-  if (held && (bound ? matches(hold) : stillHeld))
-    return hold.staff_notice === 'failed' ? 'trap_alert' : 'trap_review';
-  if (current?.status === 'passed' && current.pass_effect === 'evidence_only') return 'trap_review';
-  return undefined;
+  return checkFailure(current, receipt) ?? heldTrapReview(current, hold, applies);
+}
+
+function automaticFailures(
+  event: CaseReviewSnapshot
+): ('role' | 'thread' | 'kick' | 'persistence' | 'notification')[] {
+  const response = readAutomaticModerationResponse(event.metadata);
+  const steps =
+    response && response.attention !== 'resolved' ? response.failures.map((f) => f.step) : [];
+  return steps;
 }
 
 function failureFor(
@@ -100,9 +137,9 @@ function failureFor(
 ): CaseReviewFailure | undefined {
   if (trap === 'restriction_unconfirmed') return trap;
   const failures = getVerificationActionFailures(event.metadata).map((f) => f.action);
-  const response = readAutomaticModerationResponse(event.metadata);
-  const steps =
-    response && response.attention !== 'resolved' ? response.failures.map((f) => f.step) : [];
+
+  const steps = automaticFailures(event);
+
   if (
     event.containment_status === 'incomplete' ||
     failures.some((action) => ['case_role', 'restrict', 'role_quarantine'].includes(action)) ||

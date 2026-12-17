@@ -85,207 +85,11 @@ export class ReportCandidateService implements IReportCandidateService {
     private directory: IReportMemberDirectory = new ReportMemberDirectory()
   ) {}
 
-  async resolveIdentity({
-    guild,
-    reporterId,
-    subjects,
-    signal,
-  }: ResolveReportIdentityInput): Promise<ReportAnalysisOutcome> {
-    const candidates = new Map<string, ReportIdentityCandidate>();
-    const relevant = subjects.filter(
-      (subject) => subject.role === 'target' || subject.role === 'unknown'
+  async resolveIdentity(input: ResolveReportIdentityInput): Promise<ReportAnalysisOutcome> {
+    const search = new IdentitySearch(input, this.directory, (text) =>
+      this.extractCandidateSignals(text)
     );
-    const includedEvidenceIds = [
-      ...new Set(subjects.flatMap((subject) => subject.sourceRefs.map((ref) => ref.evidenceId))),
-    ];
-    const now = new Date().toISOString();
-    let coverage: ReportDirectoryCoverage = {
-      kind: 'partial',
-      reason: 'interrupted',
-      scannedAt: now,
-      expiresAt: now,
-      memberCount: 0,
-    };
-    const result = (reason: ReportHandoffReason): ReportAnalysisOutcome => ({
-      kind: 'admin_review',
-      reason,
-      candidates: [...candidates.values()],
-      coverage,
-      includedEvidenceIds,
-      excludedEvidenceIds: [],
-    });
-    let failure = false;
-    let conflict = false;
-    let unresolved = false;
-    let needsDirectory = false;
-    const anchors = new Map<string, Map<string, ReportIdentityCandidate['matchedFields']>>();
-    const add = (
-      member: ReportDirectoryMember,
-      subject: ReportSubjectClues,
-      fields: ReportIdentityCandidate['matchedFields']
-    ): void => {
-      if (member.id === reporterId || !fields.length) return;
-      const existing = candidates.get(member.id);
-      const association = {
-        subjectId: subject.subjectId,
-        sourceRefs: subject.sourceRefs,
-        matchedFields: fields,
-      };
-      if (existing) {
-        const match = existing.subjectMatches.find(
-          (match) => match.subjectId === subject.subjectId
-        );
-        if (match) match.matchedFields = [...new Set([...match.matchedFields, ...fields])];
-        else existing.subjectMatches.push(association);
-        existing.matchedFields = [...new Set([...existing.matchedFields, ...fields])];
-        existing.sourceRefs = [
-          ...new Map(
-            [...existing.sourceRefs, ...subject.sourceRefs].map((ref) => [JSON.stringify(ref), ref])
-          ).values(),
-        ];
-      } else
-        candidates.set(member.id, {
-          candidateId: `${guild.id}:${member.id}`,
-          discordUserId: member.id,
-          serverId: guild.id,
-          username: member.username,
-          globalName: member.globalName,
-          nickname: member.nickname,
-          displayName: member.displayName,
-          avatarUrl: null,
-          subjectMatches: [association],
-          sourceRefs: subject.sourceRefs,
-          matchedFields: fields,
-        });
-    };
-    try {
-      signal.throwIfAborted();
-      for (const subject of relevant) {
-        const ids = new Map<string, ReportIdentityCandidate['matchedFields']>();
-        for (const id of subject.userIds) ids.set(id, ['userId']);
-        for (const url of subject.messageLinks) {
-          const links = this.extractCandidateSignals(url).messageLinks;
-          const link = links.length === 1 && links[0].url === url ? links[0] : undefined;
-          if (!link || link.guildId !== guild.id) {
-            failure = true;
-            continue;
-          }
-          const channel = await awaitReportLookup(guild.channels.fetch(link.channelId), signal);
-          signal.throwIfAborted();
-          if (!hasMessageFetch(channel)) {
-            failure = true;
-            continue;
-          }
-          const message = await awaitReportLookup(channel.messages.fetch(link.messageId), signal);
-          signal.throwIfAborted();
-          ids.set(message.author.id, [
-            ...new Set([...(ids.get(message.author.id) ?? []), 'messageAuthor' as const]),
-          ]);
-        }
-        anchors.set(subject.subjectId, ids);
-        if (ids.size > 1) conflict = true;
-        if (!ids.size && (subject.usernames.length || subject.displayNames.length))
-          needsDirectory = true;
-        if (!ids.size && !subject.usernames.length && !subject.displayNames.length)
-          unresolved = true;
-        for (const [id, fields] of ids) {
-          if (!/^\d{17,20}$/.test(id)) {
-            failure = true;
-            continue;
-          }
-          const member = await awaitReportLookup(
-            guild.members.fetch({ user: id, force: true, cache: false }),
-            signal
-          );
-          signal.throwIfAborted();
-          if (member.user.bot || member.id === reporterId) {
-            unresolved = true;
-            continue;
-          }
-          const record = reportDirectoryMember(member);
-          add(record, subject, [...fields, ...matchingFields(record, subject)]);
-          if (!supportsAllNames(record, subject)) {
-            conflict = true;
-            needsDirectory = true;
-          }
-        }
-      }
-      if (needsDirectory) {
-        const snapshot = await this.directory.snapshot(guild, signal);
-        coverage = snapshot.coverage;
-        for (const subject of relevant) {
-          for (const member of snapshot.members)
-            add(member, subject, matchingFields(member, subject));
-        }
-      }
-      signal.throwIfAborted();
-      if (conflict) return result('conflicting_anchors');
-      if (
-        relevant.some(
-          (subject) =>
-            subject.role === 'unknown' ||
-            subject.readability !== 'clear' ||
-            subject.uncertainty.length
-        )
-      )
-        return result('uncertain_text');
-      if (failure) return result('lookup_failure');
-      if (needsDirectory && coverage.kind === 'unavailable') return result('lookup_failure');
-      if (needsDirectory && coverage.kind !== 'complete') return result('incomplete_coverage');
-      if (candidates.size > 1) return result('ambiguous');
-      const candidate = candidates.values().next().value;
-      if (unresolved || !relevant.length) return result('evidence_unavailable');
-      if (!candidate) return result(needsDirectory ? 'no_match' : 'lookup_failure');
-      const current = await awaitReportLookup(
-        guild.members.fetch({ user: candidate.discordUserId, force: true, cache: false }),
-        signal
-      );
-      signal.throwIfAborted();
-      if (current.user.bot || current.id === reporterId) return result('no_match');
-      const record = reportDirectoryMember(current);
-      for (const subject of relevant) {
-        const ids = anchors.get(subject.subjectId);
-        if (ids?.size && !ids.has(current.id)) return result('conflicting_anchors');
-        if (!ids?.size && !subject.usernames.length && !subject.displayNames.length)
-          return result('no_match');
-        if (!supportsAllNames(record, subject)) return result('no_match');
-        const reliedOnFields =
-          candidate.subjectMatches.find((match) => match.subjectId === subject.subjectId)
-            ?.matchedFields ?? [];
-        const currentFields = matchingFields(record, subject);
-        if (
-          reliedOnFields.some(
-            (field) =>
-              field !== 'userId' && field !== 'messageAuthor' && !currentFields.includes(field)
-          )
-        )
-          return result('no_match');
-      }
-      if (needsDirectory) {
-        // Check generation freshness again after the final REST revalidation.
-        const latest = await this.directory.snapshot(guild, signal);
-        if (latest.coverage.kind !== 'complete' || latest.coverage !== coverage)
-          return result('incomplete_coverage');
-      }
-      signal.throwIfAborted();
-      if (!needsDirectory) coverage = { kind: 'not_required', reason: 'validated_anchor' };
-      return {
-        kind: 'confirm',
-        candidate: {
-          ...candidate,
-          username: record.username,
-          globalName: record.globalName,
-          nickname: record.nickname,
-          displayName: record.displayName,
-          avatarUrl: current.displayAvatarURL(),
-        },
-        coverage,
-        includedEvidenceIds,
-        excludedEvidenceIds: [],
-      };
-    } catch {
-      return result(signal.aborted ? 'incomplete_coverage' : 'lookup_failure');
-    }
+    return search.resolve();
   }
 
   extractCandidateSignals(content: string): CandidateSignalSummary {
@@ -484,9 +288,11 @@ function normalize(value: string | null | undefined): string {
 }
 
 const NAME_FIELDS = ['username', 'globalName', 'nickname', 'displayName'] as const;
+
 function normalizedName(value: string | null): string {
   return value?.normalize('NFC').trim().replace(/\s+/gu, ' ').toLowerCase() ?? '';
 }
+
 function matchingFields(
   member: ReportDirectoryMember,
   subject: ReportSubjectClues
@@ -508,6 +314,7 @@ function matchingFields(
   }
   return [...new Set(fields)];
 }
+
 function supportsAllNames(member: ReportDirectoryMember, subject: ReportSubjectClues): boolean {
   return (
     subject.usernames.every(
@@ -541,4 +348,263 @@ export function reportCandidateStillMatches(
           normalizedName(candidate[field]) === normalizedName(member[field]))
     )
   );
+}
+
+type AnchorMatches = Map<string, ReportIdentityCandidate['matchedFields']>;
+
+// Keep partial evidence, conflicts and coverage local to one lookup, including failed reads.
+class IdentitySearch {
+  private readonly candidates = new Map<string, ReportIdentityCandidate>();
+  private readonly relevant: ReportSubjectClues[];
+  private readonly includedEvidenceIds: string[];
+  private coverage: ReportDirectoryCoverage;
+  private failure = false;
+  private conflict = false;
+  private unresolved = false;
+  private needsDirectory = false;
+  private readonly anchors = new Map<string, AnchorMatches>();
+
+  constructor(
+    private readonly input: ResolveReportIdentityInput,
+    private readonly directory: IReportMemberDirectory,
+    private readonly signals: (text: string) => CandidateSignalSummary
+  ) {
+    const { subjects } = input;
+    this.relevant = subjects.filter(
+      (subject) => subject.role === 'target' || subject.role === 'unknown'
+    );
+    this.includedEvidenceIds = [
+      ...new Set(subjects.flatMap((subject) => subject.sourceRefs.map((ref) => ref.evidenceId))),
+    ];
+    const now = new Date().toISOString();
+    this.coverage = {
+      kind: 'partial',
+      reason: 'interrupted',
+      scannedAt: now,
+      expiresAt: now,
+      memberCount: 0,
+    };
+  }
+
+  private review(reason: ReportHandoffReason): ReportAnalysisOutcome {
+    const { candidates, coverage, includedEvidenceIds } = this;
+    return {
+      kind: 'admin_review',
+      reason,
+      candidates: [...candidates.values()],
+      coverage,
+      includedEvidenceIds,
+      excludedEvidenceIds: [],
+    };
+  }
+
+  private add(
+    member: ReportDirectoryMember,
+    subject: ReportSubjectClues,
+    fields: ReportIdentityCandidate['matchedFields']
+  ): void {
+    const { reporterId, guild } = this.input;
+    const { candidates } = this;
+    if (member.id === reporterId || !fields.length) return;
+    const existing = candidates.get(member.id);
+    const association = {
+      subjectId: subject.subjectId,
+      sourceRefs: subject.sourceRefs,
+      matchedFields: fields,
+    };
+    if (existing) {
+      const match = existing.subjectMatches.find((match) => match.subjectId === subject.subjectId);
+      if (match) match.matchedFields = [...new Set([...match.matchedFields, ...fields])];
+      else existing.subjectMatches.push(association);
+      existing.matchedFields = [...new Set([...existing.matchedFields, ...fields])];
+      existing.sourceRefs = [
+        ...new Map(
+          [...existing.sourceRefs, ...subject.sourceRefs].map((ref) => [JSON.stringify(ref), ref])
+        ).values(),
+      ];
+    } else
+      candidates.set(member.id, {
+        candidateId: `${guild.id}:${member.id}`,
+        discordUserId: member.id,
+        serverId: guild.id,
+        username: member.username,
+        globalName: member.globalName,
+        nickname: member.nickname,
+        displayName: member.displayName,
+        avatarUrl: null,
+        subjectMatches: [association],
+        sourceRefs: subject.sourceRefs,
+        matchedFields: fields,
+      });
+  }
+
+  private async subjectAnchors(subject: ReportSubjectClues): Promise<AnchorMatches> {
+    const { guild, signal } = this.input;
+    const ids = new Map<string, ReportIdentityCandidate['matchedFields']>();
+    for (const id of subject.userIds) ids.set(id, ['userId']);
+    for (const url of subject.messageLinks) {
+      const links = this.signals(url).messageLinks;
+      const link = links.length === 1 && links[0].url === url ? links[0] : undefined;
+      if (!link || link.guildId !== guild.id) {
+        this.failure = true;
+        continue;
+      }
+      const channel = await awaitReportLookup(guild.channels.fetch(link.channelId), signal);
+      signal.throwIfAborted();
+      if (!hasMessageFetch(channel)) {
+        this.failure = true;
+        continue;
+      }
+      const message = await awaitReportLookup(channel.messages.fetch(link.messageId), signal);
+      signal.throwIfAborted();
+      ids.set(message.author.id, [
+        ...new Set([...(ids.get(message.author.id) ?? []), 'messageAuthor' as const]),
+      ]);
+    }
+    return ids;
+  }
+
+  private async matchSubject(subject: ReportSubjectClues): Promise<void> {
+    const { guild, reporterId, signal } = this.input;
+    const ids = await this.subjectAnchors(subject);
+    this.anchors.set(subject.subjectId, ids);
+    if (ids.size > 1) this.conflict = true;
+    if (!ids.size && (subject.usernames.length || subject.displayNames.length))
+      this.needsDirectory = true;
+    if (!ids.size && !subject.usernames.length && !subject.displayNames.length)
+      this.unresolved = true;
+    for (const [id, fields] of ids) {
+      if (!/^\d{17,20}$/.test(id)) {
+        this.failure = true;
+        continue;
+      }
+      const member = await awaitReportLookup(
+        guild.members.fetch({ user: id, force: true, cache: false }),
+        signal
+      );
+      signal.throwIfAborted();
+      if (member.user.bot || member.id === reporterId) {
+        this.unresolved = true;
+        continue;
+      }
+      const record = reportDirectoryMember(member);
+      this.add(record, subject, [...fields, ...matchingFields(record, subject)]);
+      if (!supportsAllNames(record, subject)) {
+        this.conflict = true;
+        this.needsDirectory = true;
+      }
+    }
+  }
+
+  private async matchDirectory(): Promise<void> {
+    const { guild, signal } = this.input;
+    const { relevant } = this;
+    const snapshot = await this.directory.snapshot(guild, signal);
+    this.coverage = snapshot.coverage;
+    for (const subject of relevant) {
+      for (const member of snapshot.members)
+        this.add(member, subject, matchingFields(member, subject));
+    }
+  }
+
+  private reviewReason(): ReportHandoffReason | undefined {
+    const { conflict, relevant, failure, needsDirectory, coverage, candidates, unresolved } = this;
+    if (conflict) return 'conflicting_anchors';
+    if (
+      relevant.some(
+        (subject) =>
+          subject.role === 'unknown' ||
+          subject.readability !== 'clear' ||
+          subject.uncertainty.length
+      )
+    )
+      return 'uncertain_text';
+    if (failure) return 'lookup_failure';
+    if (needsDirectory && coverage.kind === 'unavailable') return 'lookup_failure';
+    if (needsDirectory && coverage.kind !== 'complete') return 'incomplete_coverage';
+    if (candidates.size > 1) return 'ambiguous';
+    if (unresolved || !relevant.length) return 'evidence_unavailable';
+    return undefined;
+  }
+
+  private validateCurrentMember(
+    candidate: ReportIdentityCandidate,
+    current: GuildMember,
+    record: ReportDirectoryMember
+  ): ReportHandoffReason | undefined {
+    const { relevant, anchors } = this;
+    for (const subject of relevant) {
+      const ids = anchors.get(subject.subjectId);
+      if (ids?.size && !ids.has(current.id)) return 'conflicting_anchors';
+      if (!ids?.size && !subject.usernames.length && !subject.displayNames.length)
+        return 'no_match';
+      if (!supportsAllNames(record, subject)) return 'no_match';
+      const reliedOnFields =
+        candidate.subjectMatches.find((match) => match.subjectId === subject.subjectId)
+          ?.matchedFields ?? [];
+      const currentFields = matchingFields(record, subject);
+      if (
+        reliedOnFields.some(
+          (field) =>
+            field !== 'userId' && field !== 'messageAuthor' && !currentFields.includes(field)
+        )
+      )
+        return 'no_match';
+    }
+    return undefined;
+  }
+
+  private async confirm(candidate: ReportIdentityCandidate): Promise<ReportAnalysisOutcome> {
+    const { guild, signal, reporterId } = this.input;
+    const { needsDirectory, includedEvidenceIds } = this;
+    let { coverage } = this;
+    const current = await awaitReportLookup(
+      guild.members.fetch({ user: candidate.discordUserId, force: true, cache: false }),
+      signal
+    );
+    signal.throwIfAborted();
+    if (current.user.bot || current.id === reporterId) return this.review('no_match');
+    const record = reportDirectoryMember(current);
+    const reason = this.validateCurrentMember(candidate, current, record);
+    if (reason) return this.review(reason);
+    if (needsDirectory) {
+      // Check generation freshness again after the final REST revalidation.
+      const latest = await this.directory.snapshot(guild, signal);
+      if (latest.coverage.kind !== 'complete' || latest.coverage !== coverage)
+        return this.review('incomplete_coverage');
+    }
+    signal.throwIfAborted();
+    if (!needsDirectory) coverage = { kind: 'not_required', reason: 'validated_anchor' };
+    return {
+      kind: 'confirm',
+      candidate: {
+        ...candidate,
+        username: record.username,
+        globalName: record.globalName,
+        nickname: record.nickname,
+        displayName: record.displayName,
+        avatarUrl: current.displayAvatarURL(),
+      },
+      coverage,
+      includedEvidenceIds,
+      excludedEvidenceIds: [],
+    };
+  }
+
+  async resolve(): Promise<ReportAnalysisOutcome> {
+    const { signal } = this.input;
+    try {
+      signal.throwIfAborted();
+      for (const subject of this.relevant) await this.matchSubject(subject);
+      if (this.needsDirectory) await this.matchDirectory();
+      signal.throwIfAborted();
+      const reason = this.reviewReason();
+      if (reason) return this.review(reason);
+      const candidate = this.candidates.values().next().value;
+      if (!candidate) return this.review(this.needsDirectory ? 'no_match' : 'lookup_failure');
+      return await this.confirm(candidate);
+    } catch {
+      return this.review(signal.aborted ? 'incomplete_coverage' : 'lookup_failure');
+    }
+  }
 }

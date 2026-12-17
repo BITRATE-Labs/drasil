@@ -37,12 +37,14 @@ export interface BotMessageCleanupDependencies {
   readonly verificationEventRepository: IVerificationEventRepository;
   readonly userModerationService: ICombinedBanLifecycleService;
 }
+
 export interface BotMessageCleanupRuntime {
   decodeRequest(request: ModerationActionRequest): Promise<DecodedQueuedAction>;
   forRequest(request: ModerationActionRequest): MessageCleanupActions;
   forCommittedRequest(request: ModerationActionRequest): MessageCleanupActions;
   afterComplete(request: ModerationActionRequest): Promise<void>;
 }
+
 export function projectMessageCleanupJob(job: MessageDeletionJob): MessageCleanupJob {
   return {
     id: job.id,
@@ -63,6 +65,7 @@ export function projectMessageCleanupJob(job: MessageDeletionJob): MessageCleanu
     caseFinalizationStatus: job.case_finalization_status,
   };
 }
+
 function matchesRequest(
   request: ModerationActionRequest,
   context: ActionContext,
@@ -80,6 +83,26 @@ function matchesRequest(
     request.message_deletion_job_id === command.jobId
   );
 }
+
+function matchesCommittedBan(
+  stored: MessageDeletionJob,
+  request: ModerationActionRequest
+): boolean {
+  const metadata = stored.metadata;
+  return !(
+    stored.ban_status !== 'succeeded' ||
+    !metadata ||
+    typeof metadata !== 'object' ||
+    Array.isArray(metadata) ||
+    canonicalDigest(metadata.combined_operation ?? null) !==
+      canonicalDigest({
+        requestId: request.id,
+        actorId: request.actor_id,
+        source: request.actor_surface,
+      })
+  );
+}
+
 export function createBotMessageCleanupRuntime(
   deps: BotMessageCleanupDependencies
 ): BotMessageCleanupRuntime {
@@ -118,19 +141,7 @@ export function createBotMessageCleanupRuntime(
           });
           if (denied) return { kind: 'denied', code: denied };
           if (command.kind === 'ban_case_user_with_message_cleanup') {
-            const metadata = stored.metadata;
-            if (
-              stored.ban_status !== 'succeeded' ||
-              !metadata ||
-              typeof metadata !== 'object' ||
-              Array.isArray(metadata) ||
-              canonicalDigest(metadata.combined_operation ?? null) !==
-                canonicalDigest({
-                  requestId: request.id,
-                  actorId: request.actor_id,
-                  source: request.actor_surface,
-                })
-            )
+            if (!matchesCommittedBan(stored, request))
               return { kind: 'denied', code: 'binding_mismatch' };
             return runtime.forRequest(request).execute(context, command);
           }
@@ -333,6 +344,7 @@ export function createBotMessageCleanupRuntime(
   };
   return runtime;
 }
+
 export function requireMessageCleanupOutcome<T>(result: ActionResult<T>): T {
   if (result.kind === 'outcome') return result.outcome;
   const messages = {

@@ -396,6 +396,56 @@ function DetectionRows({
   readonly queueObservedDetectionUndoAction?: QueueObservedDetectionUndoAction;
   readonly userId: string;
 }) {
+  const renderAccountingControls = (detection: MemberProfileDetection) => {
+    if (!queueDetectionAccountingAction) return null;
+    const accountingAction: DetectionAccountingWebAction = detection.accounting.excluded
+      ? 'restore_detection'
+      : 'ignore_detection';
+    const accountingLabel = detection.accounting.excluded
+      ? 'Restore Accounting'
+      : 'Ignore Detection';
+    return (
+      <details className="inline-action">
+        <summary className="button secondary compact-button inline-action-summary">
+          {accountingLabel}
+        </summary>
+        <form
+          className="inline-action-panel"
+          action={queueDetectionAccountingAction.bind(
+            null,
+            guildId,
+            userId,
+            detection.id,
+            accountingAction
+          )}
+        >
+          <label className="stack">
+            <span className="form-label">Reason</span>
+            <textarea
+              className="destructive-reason"
+              name="reason"
+              aria-label={`${accountingLabel} reason`}
+              rows={3}
+            />
+          </label>
+          <label className="checkbox-field">
+            <input name="confirmAction" type="checkbox" />
+            Confirm {accountingLabel}
+          </label>
+          <button
+            className={
+              detection.accounting.excluded
+                ? 'button secondary compact-button'
+                : 'button danger-button compact-button'
+            }
+            type="submit"
+          >
+            Queue {accountingLabel}
+          </button>
+        </form>
+      </details>
+    );
+  };
   return (
     <section className="panel stack">
       <div className="section-heading compact-heading">
@@ -407,12 +457,6 @@ function DetectionRows({
         <div className="timeline">
           {detections.map((detection) => {
             const signal = detectionSignal(detection.detectionType, detection.confidence);
-            const accountingAction: DetectionAccountingWebAction = detection.accounting.excluded
-              ? 'restore_detection'
-              : 'ignore_detection';
-            const accountingLabel = detection.accounting.excluded
-              ? 'Restore Accounting'
-              : 'Ignore Detection';
 
             return (
               <article className="timeline-item" key={detection.id}>
@@ -426,34 +470,7 @@ function DetectionRows({
                 <div>
                   <h3>{formatDetectionType(detection.detectionType)}</h3>
                   <p className="muted">{formatUtc(detection.detectedAt)}</p>
-                  {detection.accounting.excluded ? (
-                    <>
-                      <p>
-                        <span className="status warning">Accounting: Ignored</span>
-                      </p>
-                      <p className="muted">
-                        <DiscordText
-                          guildId={guildId}
-                          text={detection.accounting.reason ?? 'No accounting reason recorded.'}
-                        />
-                        {detection.accounting.excludedBy ? (
-                          <>
-                            {' '}
-                            by{' '}
-                            <PersonLink
-                              userId={detection.accounting.excludedBy}
-                              guildId={guildId}
-                            />
-                          </>
-                        ) : (
-                          ''
-                        )}
-                        {detection.accounting.excludedAt
-                          ? ` at ${formatUtc(detection.accounting.excludedAt)}`
-                          : ''}
-                      </p>
-                    </>
-                  ) : null}
+                  {renderAccounting(detection, guildId)}
                   {detection.observedAction ? (
                     <p>
                       <span className="status warning">
@@ -526,47 +543,7 @@ function DetectionRows({
                         </button>
                       </form>
                     ) : null}
-                    {queueDetectionAccountingAction ? (
-                      <details className="inline-action">
-                        <summary className="button secondary compact-button inline-action-summary">
-                          {accountingLabel}
-                        </summary>
-                        <form
-                          className="inline-action-panel"
-                          action={queueDetectionAccountingAction.bind(
-                            null,
-                            guildId,
-                            userId,
-                            detection.id,
-                            accountingAction
-                          )}
-                        >
-                          <label className="stack">
-                            <span className="form-label">Reason</span>
-                            <textarea
-                              className="destructive-reason"
-                              name="reason"
-                              aria-label={`${accountingLabel} reason`}
-                              rows={3}
-                            />
-                          </label>
-                          <label className="checkbox-field">
-                            <input name="confirmAction" type="checkbox" />
-                            Confirm {accountingLabel}
-                          </label>
-                          <button
-                            className={
-                              detection.accounting.excluded
-                                ? 'button secondary compact-button'
-                                : 'button danger-button compact-button'
-                            }
-                            type="submit"
-                          >
-                            Queue {accountingLabel}
-                          </button>
-                        </form>
-                      </details>
-                    ) : null}
+                    {renderAccountingControls(detection)}
                   </div>
                 </div>
               </article>
@@ -682,5 +659,31 @@ export function MemberProfileView({
         <OutcomeRows guildId={guildId} outcomes={profile.outcomes} />
       </div>
     </LegacyWorkspacePage>
+  );
+}
+
+function renderAccounting(detection: MemberProfileDetection, guildId: string) {
+  if (!detection.accounting.excluded) return null;
+  return (
+    <>
+      <p>
+        <span className="status warning">Accounting: Ignored</span>
+      </p>
+      <p className="muted">
+        <DiscordText
+          guildId={guildId}
+          text={detection.accounting.reason ?? 'No accounting reason recorded.'}
+        />
+        {detection.accounting.excludedBy ? (
+          <>
+            {' '}
+            by <PersonLink userId={detection.accounting.excludedBy} guildId={guildId} />
+          </>
+        ) : (
+          ''
+        )}
+        {detection.accounting.excludedAt ? ` at ${formatUtc(detection.accounting.excludedAt)}` : ''}
+      </p>
+    </>
   );
 }

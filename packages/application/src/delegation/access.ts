@@ -160,9 +160,25 @@ function grantMatches(
     grant.version === principal.grantVersion
   );
 }
-/** This classification binds projection purpose; permissions still come only from the workflow. */
-export function memberContextFor(workflow: WorkflowDefinition): MemberContextBinding | null {
-  let purpose: MemberContextPurpose;
+
+function familyPurpose(family: WorkflowDefinition['family']): MemberContextPurpose | null {
+  switch (family) {
+    case 'cases':
+    case 'cleanup':
+    case 'captcha':
+    case 'quarantine':
+      return 'case';
+    case 'reports':
+    case 'reportReview':
+    case 'detections':
+      return 'report';
+    case 'setup':
+      return 'configure';
+    default:
+      return null;
+  }
+}
+function memberPurpose(workflow: WorkflowDefinition): MemberContextPurpose | null {
   switch (workflow.commandKind) {
     case 'ban_user':
     case 'ban_case_user':
@@ -172,36 +188,23 @@ export function memberContextFor(workflow: WorkflowDefinition): MemberContextBin
     case 'prepare_report_ban_review':
     case 'review_uncertain_report_ban':
     case 'ban_case_user_with_message_cleanup':
-      purpose = 'ban';
-      break;
+      return 'ban';
     case 'kick_user':
     case 'kick_case_user':
     case 'kick_observed_detection':
-      purpose = 'kick';
-      break;
+      return 'kick';
     case 'open_submitted_report_case':
-      purpose = 'case';
-      break;
+      return 'case';
     default:
-      switch (workflow.family) {
-        case 'cases':
-        case 'cleanup':
-        case 'captcha':
-        case 'quarantine':
-          purpose = 'case';
-          break;
-        case 'reports':
-        case 'reportReview':
-        case 'detections':
-          purpose = 'report';
-          break;
-        case 'setup':
-          purpose = 'configure';
-          break;
-        default:
-          return null;
-      }
+      return familyPurpose(workflow.family);
   }
+}
+
+/** This classification binds projection purpose; permissions still come only from the workflow. */
+export function memberContextFor(workflow: WorkflowDefinition): MemberContextBinding | null {
+  const purpose = memberPurpose(workflow);
+  if (!purpose) return null;
+
   return { purpose, workflowId: workflow.id };
 }
 function authorizedMemberContext(
@@ -236,20 +239,38 @@ function permitsRead(binding: AccessBinding, query: ResourceReadQuery): boolean 
   }
 }
 /** Admission checks authority only. Execution must still enforce resource binding, state and domain policy. */
+
+function permitsCase(binding: AccessBinding, command: WorkflowAuthorityCommand): boolean {
+  const kind = caseCommandSchema.options
+    .map((schema) => schema.shape.kind.value)
+    .find((kind) => kind === command.kind);
+  return (
+    kind !== undefined &&
+    hasAuthority(binding.facts, caseRequiredPermissions({ kind, intent: command.intent }))
+  );
+}
+function permitsOperation(binding: AccessBinding, command: WorkflowAuthorityCommand): boolean {
+  const kind = [
+    ...queuedOperationCommandSchema.options,
+    operationCommandSchema.options[1],
+    operationCommandSchema.options[2],
+  ]
+    .map((schema) => schema.shape.kind.value)
+    .find((kind) => kind === command.kind);
+  return (
+    kind !== undefined &&
+    hasAuthority(binding.facts, operationRequiredPermissions({ kind, intent: command.intent }))
+  );
+}
+
 function permitsWorkflow(binding: AccessBinding, command: WorkflowAuthorityCommand): boolean {
   const family = workflowDefinitions.find(
     (definition) => definition.commandKind === command.kind
   )?.family;
   switch (family) {
-    case 'cases': {
-      const kind = caseCommandSchema.options
-        .map((schema) => schema.shape.kind.value)
-        .find((kind) => kind === command.kind);
-      return (
-        kind !== undefined &&
-        hasAuthority(binding.facts, caseRequiredPermissions({ kind, intent: command.intent }))
-      );
-    }
+    case 'cases':
+      return permitsCase(binding, command);
+
     case 'detections': {
       const kind = [
         ...queuedDetectionCommandSchema.options,
@@ -262,19 +283,10 @@ function permitsWorkflow(binding: AccessBinding, command: WorkflowAuthorityComma
         kind !== undefined && hasAuthority(binding.facts, detectionRequiredPermissions({ kind }))
       );
     }
-    case 'operations': {
-      const kind = [
-        ...queuedOperationCommandSchema.options,
-        operationCommandSchema.options[1],
-        operationCommandSchema.options[2],
-      ]
-        .map((schema) => schema.shape.kind.value)
-        .find((kind) => kind === command.kind);
-      return (
-        kind !== undefined &&
-        hasAuthority(binding.facts, operationRequiredPermissions({ kind, intent: command.intent }))
-      );
-    }
+
+    case 'operations':
+      return permitsOperation(binding, command);
+
     case 'setup':
     case 'cleanup':
       return hasAuthority(binding.facts, 0n);
@@ -343,6 +355,16 @@ export async function loadEligibleGuildFacts(
   if (!isEligibleGuildAuthority(facts, staffRoleIds)) return null;
   return { facts, staffRoleIds };
 }
+
+function invalidGuildPage(limit: number, cursor: string | null): boolean {
+  return (
+    !Number.isInteger(limit) ||
+    limit < 1 ||
+    limit > 100 ||
+    (cursor !== null && (!cursor.length || cursor.length > 256))
+  );
+}
+
 export function createDelegatedAccess(deps: DelegatedAccessDependencies): DelegatedAccess {
   const now = deps.now ?? Date.now;
   function observeFailure(error: unknown): void {
@@ -407,6 +429,27 @@ export function createDelegatedAccess(deps: DelegatedAccessDependencies): Delega
       ? { ...binding, reporterId: principal.userId }
       : binding;
   }
+
+  async function eligiblePage(
+    principal: DelegatedPrincipal,
+    scope: DelegatedScope,
+    page: Awaited<ReturnType<DelegatedGuildDirectory['listActive']>>
+  ): Promise<GuildPage> {
+    const guilds: GuildCapabilities[] = [];
+    // Each batch has at most four in-flight membership refreshes and preserves directory ordering.
+    for (let index = 0; index < page.guildIds.length; index += 4) {
+      const decisions = await Promise.all(
+        page.guildIds.slice(index, index + 4).map((id) => authorizeGuild(principal, id, scope))
+      );
+      for (const decision of decisions) {
+        if (decision.kind === 'allowed') guilds.push(capabilities(decision, principal));
+        else if (decision.reason === 'unavailable' || decision.reason === 'invalid_grant')
+          return decision;
+      }
+    }
+    return { kind: 'allowed', guilds, nextCursor: page.nextCursor };
+  }
+
   return {
     authorizeGuild,
     authorizeRead,
@@ -454,13 +497,8 @@ export function createDelegatedAccess(deps: DelegatedAccessDependencies): Delega
     async listEligibleGuilds(principal, request): Promise<GuildPage> {
       const limit = request.limit ?? 25;
       const cursor = request.cursor ?? null;
-      if (
-        !Number.isInteger(limit) ||
-        limit < 1 ||
-        limit > 100 ||
-        (cursor !== null && (!cursor.length || cursor.length > 256))
-      )
-        return denied('invalid_page');
+
+      if (invalidGuildPage(limit, cursor)) return denied('invalid_page');
       try {
         const grant = await deps.store.findConnection(principal.connectionId);
         if (!grantMatches(grant, principal)) return denied('invalid_grant');
@@ -477,21 +515,8 @@ export function createDelegatedAccess(deps: DelegatedAccessDependencies): Delega
           if (hints.size >= 128) hints.delete(hints.keys().next().value!);
           hints.set(key, entry);
         }
-        const guilds: GuildCapabilities[] = [];
-        // Each batch has at most four in-flight membership refreshes and preserves directory ordering.
-        for (let index = 0; index < entry.page.guildIds.length; index += 4) {
-          const decisions = await Promise.all(
-            entry.page.guildIds
-              .slice(index, index + 4)
-              .map((id) => authorizeGuild(principal, id, scope))
-          );
-          for (const decision of decisions) {
-            if (decision.kind === 'allowed') guilds.push(capabilities(decision, principal));
-            else if (decision.reason === 'unavailable' || decision.reason === 'invalid_grant')
-              return decision;
-          }
-        }
-        return { kind: 'allowed', guilds, nextCursor: entry.page.nextCursor };
+
+        return await eligiblePage(principal, scope, entry.page);
       } catch (error) {
         observeFailure(error);
         return toUnavailableReadDenial(error);

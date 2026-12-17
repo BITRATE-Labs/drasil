@@ -61,7 +61,8 @@ export function createMcpIssuer({ pool, config, discord }: McpIssuerDependencies
       throw error;
     }
   }
-  async function accessClaims(input: OAuthClaimExtensionInput): Promise<Record<string, unknown>> {
+
+  async function loadClaimReference(input: OAuthClaimExtensionInput) {
     if (!input.referenceId || !input.user) invalidGrant();
     const reference = (
       await pool.query<AuthorizationReference>(
@@ -80,7 +81,14 @@ export function createMcpIssuer({ pool, config, discord }: McpIssuerDependencies
       input.scopes.some((scope) => !reference.scopes.includes(scope))
     )
       invalidGrant();
-    const actor = await resolveDiscordActor(pool, input.user.id).catch((error: unknown) => {
+
+    return { reference, issuerId: input.user.id };
+  }
+
+  async function accessClaims(input: OAuthClaimExtensionInput): Promise<Record<string, unknown>> {
+    const { reference, issuerId } = await loadClaimReference(input);
+
+    const actor = await resolveDiscordActor(pool, issuerId).catch((error: unknown) => {
       if (error instanceof AuthorizationFlowError) invalidGrant();
       throw error;
     });

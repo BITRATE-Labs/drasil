@@ -23,6 +23,7 @@ import {
 import type { IModerationQueueService } from '../../services/ModerationQueueService';
 import type { IReportIntakeService } from '../../services/ReportIntakeService';
 import type { IThreadManager } from '../../services/ThreadManager';
+import { confirmedAnalysis, adminReview } from '../fakes/reportIntakeAnalysis';
 
 async function fixture(
   reason: 'no_match' | (typeof reportHandoffReasonSchema.options)[number] = 'no_match'
@@ -31,14 +32,7 @@ async function fixture(
   await servers.getOrCreateServer('guild');
   await servers.updateSettings('guild', { report_intake_staged_enabled: true });
   const repository = new InMemoryReportIntakeRepository(servers);
-  const outcome: ReportAnalysisOutcome = {
-    kind: 'admin_review',
-    reason,
-    candidates: [],
-    coverage: { kind: 'unavailable', reason: 'transport' },
-    includedEvidenceIds: [],
-    excludedEvidenceIds: [],
-  };
+  const outcome: ReportAnalysisOutcome = adminReview(reason);
   const intake = await repository.create({
     serverId: 'guild',
     reporterId: 'reporter',
@@ -263,25 +257,16 @@ describe('saved report handoff', () => {
     const { service, repository, intake, client } = await fixture();
     const { metadata, analysis } = processingMetadata(intake);
     analysis.handoff = { state: 'none' };
-    analysis.outcome = {
-      kind: 'confirm',
-      candidate: {
-        candidateId: 'candidate',
-        discordUserId: 'target',
-        serverId: 'guild',
-        username: 'target',
-        globalName: null,
-        nickname: null,
-        displayName: null,
-        avatarUrl: null,
-        matchedFields: ['username'],
-        sourceRefs: [],
-        subjectMatches: [{ subjectId: 'target', sourceRefs: [], matchedFields: ['username'] }],
-      },
-      coverage: { kind: 'not_required', reason: 'validated_anchor' },
-      includedEvidenceIds: [],
-      excludedEvidenceIds: [],
-    };
+    analysis.outcome = confirmedAnalysis({
+      candidateId: 'candidate',
+      discordUserId: 'target',
+      serverId: 'guild',
+      username: 'target',
+      globalName: null,
+      nickname: null,
+      displayName: null,
+      avatarUrl: null,
+    });
     await repository.update(intake.id, {
       status: ReportIntakeStatus.NEEDS_REPORTER_CONFIRMATION,
       metadata: { ...metadata, analysis },

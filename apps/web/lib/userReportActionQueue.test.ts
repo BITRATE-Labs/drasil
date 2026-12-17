@@ -1,15 +1,15 @@
+import { userActionContext } from '../../../packages/application/testing/userActionContext';
 import { beforeEach, expect, test, vi } from 'vitest';
 import type { QueuedReportCommand } from '@drasil/application';
 import { submitReportRequest } from './userReportActionQueue';
 const mocks = vi.hoisted(() => ({ query: vi.fn() }));
 vi.mock('./e2eFixtures', () => ({ isWebE2eFixtureMode: () => false }));
 vi.mock('./setupDataAdapter', () => ({ getPostgresPool: () => ({ query: mocks.query }) }));
-const context = {
-  guildId: 'guild',
-  requestId: 'submission-1',
+const context = userActionContext({
+  userId: 'reporter',
   source: 'web_report',
-  actor: { kind: 'user' as const, userId: 'reporter' },
-};
+  requestId: 'submission-1',
+});
 const command: QueuedReportCommand = {
   kind: 'submit_user_report',
   targetUserId: 'target',

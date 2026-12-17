@@ -1,14 +1,15 @@
+import { userActionContext } from '../../testing/userActionContext';
 import { createCaseActions } from './actions';
 import { caseCommandSchema } from './commands';
 import type { CaseDependencies } from './ports';
 import type { ActionContext } from '../context';
 
-const context: ActionContext = {
+const context: ActionContext = userActionContext({
+  userId: 'actor-1',
+  source: 'web',
   guildId: 'guild-1',
   requestId: 'request-1',
-  source: 'web',
-  actor: { kind: 'user', userId: 'actor-1' },
-};
+});
 interface Fixture {
   readonly deps: CaseDependencies;
   readonly state: {

@@ -215,29 +215,7 @@ function startChild(part, env) {
   });
 }
 
-async function main(part = process.argv[2]) {
-  if (!parts.includes(part)) {
-    console.log(
-      'Usage: npm run sandbox -- web|bot|db|shared|credentials\nSee docs/dev/local-sandbox.md.'
-    );
-    if (part && part !== '--help') process.exitCode = 1;
-    return;
-  }
-  const started = performance.now();
-  if (part !== 'shared') ensureEnvironmentFile();
-  const contents = fs.existsSync(envFile) ? fs.readFileSync(envFile) : '';
-  const env = sandboxEnvironment(process.env, contents);
-  if (part === 'credentials') {
-    await loadDevCredentials(env);
-    return;
-  }
-  if (part === 'shared') {
-    buildShared(env);
-    console.log(
-      `[sandbox] Shared package ready in ${((performance.now() - started) / 1000).toFixed(1)}s.`
-    );
-    return;
-  }
+function assertIsolatedCheckout() {
   for (const relative of [
     '.env',
     'apps/web/.env',
@@ -250,54 +228,59 @@ async function main(part = process.argv[2]) {
         'Use a dedicated sandbox checkout without other dotenv files. Existing files were preserved.'
       );
   }
-  let fixtures;
-  let browser;
-  if (part === 'web') {
-    requireSettings(env, ['DRASIL_SESSION_SECRET']);
-    const url = new URL(env.DATABASE_URL);
-    url.pathname = '/drasil_sandbox_web';
-    Object.assign(env, {
-      DATABASE_URL: url.toString(),
-      DRASIL_WEB_DATABASE_URL: url.toString(),
-      DRASIL_DEV_GUILD_ID: '',
-      DISCORD_API_BASE_URL: 'http://127.0.0.1:34568',
-      DISCORD_TOKEN: 'controlled-provider-bot-token',
-      DRASIL_WEB_BOT_TOKEN: 'controlled-provider-bot-token',
-      DISCORD_CLIENT_ID: 'controlled-provider-client',
-      DISCORD_CLIENT_SECRET: 'controlled-provider-client-secret',
-      DRASIL_OAUTH_ENCRYPTION_KEY: env.DRASIL_SESSION_SECRET,
-      DRASIL_LEGACY_TEST_BUILD: 'false',
-      DRASIL_WEB_E2E_FIXTURE_MODE: 'false',
-    });
-    require('ts-node').register({
-      transpileOnly: true,
-      moduleTypes: { 'apps/web/**/*.ts': 'cjs' },
-    });
-    const { workspaceFixtures } = require('../apps/web/e2e/workspaceFixtures.ts');
-    fixtures = workspaceFixtures({
-      sandboxDatabaseUrl: env.DATABASE_URL,
-      preserveData: true,
-      secret: env.DRASIL_SESSION_SECRET,
-    });
-    await fixtures.start();
-  }
-  if (part === 'bot') await verifyDevBot(env);
-  try {
-    await prepareDatabase(env);
-    if (part === 'db') {
-      console.log(
-        `[sandbox] Database ready in ${((performance.now() - started) / 1000).toFixed(1)}s. Existing rows preserved.`
-      );
-      return;
+}
+
+function createWebFixtures(env) {
+  requireSettings(env, ['DRASIL_SESSION_SECRET']);
+  const url = new URL(env.DATABASE_URL);
+  url.pathname = '/drasil_sandbox_web';
+  Object.assign(env, {
+    DATABASE_URL: url.toString(),
+    DRASIL_WEB_DATABASE_URL: url.toString(),
+    DRASIL_DEV_GUILD_ID: '',
+    DISCORD_API_BASE_URL: 'http://127.0.0.1:34568',
+    DISCORD_TOKEN: 'controlled-provider-bot-token',
+    DRASIL_WEB_BOT_TOKEN: 'controlled-provider-bot-token',
+    DISCORD_CLIENT_ID: 'controlled-provider-client',
+    DISCORD_CLIENT_SECRET: 'controlled-provider-client-secret',
+    DRASIL_OAUTH_ENCRYPTION_KEY: env.DRASIL_SESSION_SECRET,
+    DRASIL_LEGACY_TEST_BUILD: 'false',
+    DRASIL_WEB_E2E_FIXTURE_MODE: 'false',
+  });
+  require('ts-node').register({
+    transpileOnly: true,
+    moduleTypes: { 'apps/web/**/*.ts': 'cjs' },
+  });
+  const { workspaceFixtures } = require('../apps/web/e2e/workspaceFixtures.ts');
+  return workspaceFixtures({
+    sandboxDatabaseUrl: env.DATABASE_URL,
+    preserveData: true,
+    secret: env.DRASIL_SESSION_SECRET,
+  });
+}
+
+async function waitForAdminPage(page, isClosing) {
+  const deadline = performance.now() + 90000;
+  while (true) {
+    if (isClosing()) throw new Error('Sandbox server exited before web readiness.');
+    try {
+      await fetch('http://127.0.0.1:3000/admin', {
+        redirect: 'manual',
+        signal: AbortSignal.timeout(1000),
+      });
+      break;
+    } catch (error) {
+      if (performance.now() > deadline) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 200));
     }
-    buildShared(env);
-  } catch (error) {
-    await fixtures?.stop();
-    throw error;
   }
-  console.log(
-    `[sandbox] ${part}; source=${root}; owner PID=${process.pid}; prepared in ${((performance.now() - started) / 1000).toFixed(1)}s.`
-  );
+  await page.goto('http://localhost:3000/admin');
+  await page.getByRole('heading', { name: 'Choose a Server' }).waitFor();
+}
+
+async function runSandbox(part, env, fixtures, started) {
+  let browser;
+
   const child = startChild(part, env);
   let closing = false;
   async function close() {
@@ -336,22 +319,9 @@ async function main(part = process.argv[2]) {
       }
       await fixtures.reset(browser, 'http://localhost:3000');
       const page = browser.pages()[0] ?? (await browser.newPage());
-      const deadline = performance.now() + 90000;
-      while (true) {
-        if (closing) throw new Error('Sandbox server exited before web readiness.');
-        try {
-          await fetch('http://127.0.0.1:3000/admin', {
-            redirect: 'manual',
-            signal: AbortSignal.timeout(1000),
-          });
-          break;
-        } catch (error) {
-          if (performance.now() > deadline) throw error;
-          await new Promise((resolve) => setTimeout(resolve, 200));
-        }
-      }
-      await page.goto('http://localhost:3000/admin');
-      await page.getByRole('heading', { name: 'Choose a Server' }).waitFor();
+
+      await waitForAdminPage(page, () => closing);
+
       console.log(
         `[sandbox] Signed-in web ready at http://localhost:3000/admin in ${((performance.now() - started) / 1000).toFixed(1)}s. Synthetic Discord, persistent owned web database.`
       );
@@ -361,6 +331,60 @@ async function main(part = process.argv[2]) {
       throw error;
     }
   }
+}
+
+async function main(part = process.argv[2]) {
+  if (!parts.includes(part)) {
+    console.log(
+      'Usage: npm run sandbox -- web|bot|db|shared|credentials\nSee docs/dev/local-sandbox.md.'
+    );
+    if (part && part !== '--help') process.exitCode = 1;
+    return;
+  }
+  const started = performance.now();
+  if (part !== 'shared') ensureEnvironmentFile();
+  const contents = fs.existsSync(envFile) ? fs.readFileSync(envFile) : '';
+  const env = sandboxEnvironment(process.env, contents);
+  if (part === 'credentials') {
+    await loadDevCredentials(env);
+    return;
+  }
+  if (part === 'shared') {
+    buildShared(env);
+    console.log(
+      `[sandbox] Shared package ready in ${((performance.now() - started) / 1000).toFixed(1)}s.`
+    );
+    return;
+  }
+
+  assertIsolatedCheckout();
+
+  let fixtures;
+
+  if (part === 'web') {
+    fixtures = createWebFixtures(env);
+
+    await fixtures.start();
+  }
+  if (part === 'bot') await verifyDevBot(env);
+  try {
+    await prepareDatabase(env);
+    if (part === 'db') {
+      console.log(
+        `[sandbox] Database ready in ${((performance.now() - started) / 1000).toFixed(1)}s. Existing rows preserved.`
+      );
+      return;
+    }
+    buildShared(env);
+  } catch (error) {
+    await fixtures?.stop();
+    throw error;
+  }
+  console.log(
+    `[sandbox] ${part}; source=${root}; owner PID=${process.pid}; prepared in ${((performance.now() - started) / 1000).toFixed(1)}s.`
+  );
+
+  await runSandbox(part, env, fixtures, started);
 }
 
 module.exports = { sandboxEnvironment, requireSettings };

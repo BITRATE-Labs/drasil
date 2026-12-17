@@ -14,6 +14,8 @@ import {
   OverwriteType,
   ThreadChannel,
   Routes,
+  type APIOverwrite,
+  type GuildBasedChannel,
   type RESTGetAPIGuildChannelsResult,
 } from 'discord.js';
 import { IConfigService } from '../config/ConfigService';
@@ -37,6 +39,66 @@ function threadFact(thread: ThreadChannel): RestrictionThreadFact {
   };
 }
 
+function rawOverwrites(
+  raw: RESTGetAPIGuildChannelsResult[number] | undefined
+): APIOverwrite[] | null {
+  return raw && 'permission_overwrites' in raw && Array.isArray(raw.permission_overwrites)
+    ? raw.permission_overwrites
+    : null;
+}
+
+function overwriteKey(entries: APIOverwrite[]): string {
+  return JSON.stringify(
+    entries
+      .map((entry) => [entry.id, entry.type, entry.allow, entry.deny])
+      .sort((a, b) => String(a[0]).localeCompare(String(b[0])))
+  );
+}
+
+function readChannelFacts(
+  channels: Iterable<GuildBasedChannel | null>,
+  rawChannels: RESTGetAPIGuildChannelsResult
+): RestrictionChannelFact[] {
+  const channelFacts: RestrictionChannelFact[] = [];
+  const types = new Map<number, RestrictionChannelFact['type']>([
+    [ChannelType.GuildText, 'text'],
+    [ChannelType.GuildAnnouncement, 'announcement'],
+    [ChannelType.GuildVoice, 'voice'],
+    [ChannelType.GuildStageVoice, 'stage'],
+    [ChannelType.GuildForum, 'forum'],
+    [ChannelType.GuildMedia, 'media'],
+    [ChannelType.GuildCategory, 'category'],
+  ]);
+  for (const channel of channels) {
+    if (!channel || channel.isThread()) continue;
+    const type = types.get(channel.type);
+    if (!type || !('permissionOverwrites' in channel)) continue;
+    const raw = rawChannels.find((item) => item.id === channel.id);
+    const overwrites = rawOverwrites(raw);
+    const parentId = raw && 'parent_id' in raw ? (raw.parent_id ?? null) : null;
+    const parent = rawChannels.find((item) => item.id === parentId);
+    const parentOverwrites = rawOverwrites(parent);
+    channelFacts.push({
+      id: channel.id,
+      name: channel.name,
+      type,
+      parentId,
+      permissionsLocked:
+        overwrites !== null &&
+        parentOverwrites !== null &&
+        overwriteKey(overwrites) === overwriteKey(parentOverwrites),
+      overwrites: (overwrites ?? []).map((o) => ({
+        id: o.id,
+        type: o.type === OverwriteType.Member ? 'member' : 'role',
+        allow: o.allow,
+        deny: o.deny,
+      })),
+      metadataAvailable: overwrites !== null && (parentId === null || parentOverwrites !== null),
+    });
+  }
+  return channelFacts;
+}
+
 /** Discord and database metadata only. All reads are scoped to the requested guild. */
 export class DiscordRestrictionAuditReadPort implements RestrictionAuditReadPort {
   public constructor(
@@ -44,6 +106,7 @@ export class DiscordRestrictionAuditReadPort implements RestrictionAuditReadPort
     private readonly config: Pick<IConfigService, 'getServerConfig'>,
     private readonly prisma: PrismaClient
   ) {}
+
   private async guild(guildId: string): Promise<Guild> {
     return this.client.guilds.fetch(guildId);
   }
@@ -64,55 +127,7 @@ export class DiscordRestrictionAuditReadPort implements RestrictionAuditReadPort
     const quarantine = getRoleQuarantineSettings(settings.settings);
     const intake = getManualIntakeSettings(settings.settings);
     const gate = getRoleGateSettings(settings.settings);
-    const channelFacts: RestrictionChannelFact[] = [];
-    const types = new Map<number, RestrictionChannelFact['type']>([
-      [ChannelType.GuildText, 'text'],
-      [ChannelType.GuildAnnouncement, 'announcement'],
-      [ChannelType.GuildVoice, 'voice'],
-      [ChannelType.GuildStageVoice, 'stage'],
-      [ChannelType.GuildForum, 'forum'],
-      [ChannelType.GuildMedia, 'media'],
-      [ChannelType.GuildCategory, 'category'],
-    ]);
-    for (const channel of channels.values()) {
-      if (!channel || channel.isThread()) continue;
-      const type = types.get(channel.type);
-      if (!type || !('permissionOverwrites' in channel)) continue;
-      const raw = rawChannels.find((item) => item.id === channel.id);
-      const overwrites =
-        raw && 'permission_overwrites' in raw && Array.isArray(raw.permission_overwrites)
-          ? raw.permission_overwrites
-          : null;
-      const parentId = raw && 'parent_id' in raw ? (raw.parent_id ?? null) : null;
-      const parent = rawChannels.find((item) => item.id === parentId);
-      const parentOverwrites =
-        parent && 'permission_overwrites' in parent && Array.isArray(parent.permission_overwrites)
-          ? parent.permission_overwrites
-          : null;
-      const overwriteKey = (entries: NonNullable<typeof overwrites>): string =>
-        JSON.stringify(
-          entries
-            .map((entry) => [entry.id, entry.type, entry.allow, entry.deny])
-            .sort((a, b) => String(a[0]).localeCompare(String(b[0])))
-        );
-      channelFacts.push({
-        id: channel.id,
-        name: channel.name,
-        type,
-        parentId,
-        permissionsLocked:
-          overwrites !== null &&
-          parentOverwrites !== null &&
-          overwriteKey(overwrites) === overwriteKey(parentOverwrites),
-        overwrites: (overwrites ?? []).map((o) => ({
-          id: o.id,
-          type: o.type === OverwriteType.Member ? 'member' : 'role',
-          allow: o.allow,
-          deny: o.deny,
-        })),
-        metadataAvailable: overwrites !== null && (parentId === null || parentOverwrites !== null),
-      });
-    }
+    const channelFacts = readChannelFacts(channels.values(), rawChannels);
     return {
       configurationAvailable: true,
       guildId,

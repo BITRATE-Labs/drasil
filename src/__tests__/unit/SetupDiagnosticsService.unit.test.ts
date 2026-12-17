@@ -1,6 +1,27 @@
 import { ChannelType, PermissionFlagsBits } from 'discord.js';
 import { SetupDiagnosticsService } from '../../services/SetupDiagnosticsService';
 
+function configuredServer(settings: Record<string, unknown> = {}) {
+  return {
+    getServerConfig: jest.fn().mockResolvedValue({
+      guild_id: 'guild-1',
+      case_role_id: 'role-1',
+      admin_channel_id: 'admin-channel-1',
+      verification_channel_id: 'verification-channel-1',
+      settings,
+    }),
+  } as unknown as ConstructorParameters<typeof SetupDiagnosticsService>[0];
+}
+function newSetupCandidate() {
+  return {
+    caseRoleId: null,
+    willCreateCaseRole: true,
+    adminChannelId: 'admin-channel-1',
+    verificationChannelId: null,
+    willCreateVerificationChannel: true,
+    reportInstructionsChannelId: null,
+  };
+}
 describe('SetupDiagnosticsService (unit)', () => {
   const defaultChannelHas = (permission: bigint): boolean => typeof permission === 'bigint';
 
@@ -56,17 +77,23 @@ describe('SetupDiagnosticsService (unit)', () => {
     };
   };
 
+  function validateNewCandidate(
+    guild: Parameters<SetupDiagnosticsService['validateSetupCandidate']>[0]
+  ) {
+    const config = { getServerConfig: jest.fn() } as unknown as ConstructorParameters<
+      typeof SetupDiagnosticsService
+    >[0];
+    return new SetupDiagnosticsService(config).validateSetupCandidate(guild, newSetupCandidate());
+  }
+
+  function validateWithMissingPermission(denied: bigint) {
+    const { guild } = buildConfiguredGuild({ channelHas: (permission) => permission !== denied });
+    return new SetupDiagnosticsService(configuredServer()).validateGuildSetup(guild);
+  }
+
   it('passes when configured role, channels, hierarchy, and permissions are valid', async () => {
     const { guild } = buildConfiguredGuild();
-    const configService = {
-      getServerConfig: jest.fn().mockResolvedValue({
-        guild_id: 'guild-1',
-        case_role_id: 'role-1',
-        admin_channel_id: 'admin-channel-1',
-        verification_channel_id: 'verification-channel-1',
-        settings: {},
-      }),
-    } as any;
+    const configService = configuredServer();
     const service = new SetupDiagnosticsService(configService);
 
     const report = await service.validateGuildSetup(guild);
@@ -113,15 +140,7 @@ describe('SetupDiagnosticsService (unit)', () => {
       channelHas: (permission) => permission !== PermissionFlagsBits.SendMessages,
     });
     botMember.roles.highest.comparePositionTo.mockReturnValue(0);
-    const configService = {
-      getServerConfig: jest.fn().mockResolvedValue({
-        guild_id: 'guild-1',
-        case_role_id: 'role-1',
-        admin_channel_id: 'admin-channel-1',
-        verification_channel_id: 'verification-channel-1',
-        settings: {},
-      }),
-    } as any;
+    const configService = configuredServer();
     const service = new SetupDiagnosticsService(configService);
 
     const report = await service.validateGuildSetup(guild);
@@ -139,15 +158,7 @@ describe('SetupDiagnosticsService (unit)', () => {
   it('blocks an existing case role that grants server permissions', async () => {
     const { guild, caseRole } = buildConfiguredGuild();
     caseRole.permissions.bitfield = PermissionFlagsBits.Administrator;
-    const configService = {
-      getServerConfig: jest.fn().mockResolvedValue({
-        guild_id: 'guild-1',
-        case_role_id: 'role-1',
-        admin_channel_id: 'admin-channel-1',
-        verification_channel_id: 'verification-channel-1',
-        settings: {},
-      }),
-    } as any;
+    const configService = configuredServer();
     const service = new SetupDiagnosticsService(configService);
 
     const report = await service.validateGuildSetup(guild);
@@ -180,15 +191,7 @@ describe('SetupDiagnosticsService (unit)', () => {
         },
       ],
     ]);
-    const configService = {
-      getServerConfig: jest.fn().mockResolvedValue({
-        guild_id: 'guild-1',
-        case_role_id: 'role-1',
-        admin_channel_id: 'admin-channel-1',
-        verification_channel_id: 'verification-channel-1',
-        settings: {},
-      }),
-    } as any;
+    const configService = configuredServer();
     const service = new SetupDiagnosticsService(configService);
 
     const report = await service.validateGuildSetup(guild);
@@ -223,15 +226,7 @@ describe('SetupDiagnosticsService (unit)', () => {
         },
       ],
     ]);
-    const configService = {
-      getServerConfig: jest.fn().mockResolvedValue({
-        guild_id: 'guild-1',
-        case_role_id: 'role-1',
-        admin_channel_id: 'admin-channel-1',
-        verification_channel_id: 'verification-channel-1',
-        settings: {},
-      }),
-    } as any;
+    const configService = configuredServer();
 
     const report = await new SetupDiagnosticsService(configService).validateGuildSetup(guild);
 
@@ -266,16 +261,7 @@ describe('SetupDiagnosticsService (unit)', () => {
           memberOrRole === botMember || permission === PermissionFlagsBits.ViewChannel
       ),
     }));
-    const service = new SetupDiagnosticsService({ getServerConfig: jest.fn() } as any);
-
-    const report = await service.validateSetupCandidate(guild, {
-      caseRoleId: null,
-      willCreateCaseRole: true,
-      adminChannelId: 'admin-channel-1',
-      verificationChannelId: null,
-      willCreateVerificationChannel: true,
-      reportInstructionsChannelId: null,
-    });
+    const report = await validateNewCandidate(guild);
 
     expect(report.issues).toContainEqual({
       severity: 'warning',
@@ -309,16 +295,7 @@ describe('SetupDiagnosticsService (unit)', () => {
             }
       )
     );
-    const service = new SetupDiagnosticsService({ getServerConfig: jest.fn() } as any);
-
-    const report = await service.validateSetupCandidate(guild, {
-      caseRoleId: null,
-      willCreateCaseRole: true,
-      adminChannelId: 'admin-channel-1',
-      verificationChannelId: null,
-      willCreateVerificationChannel: true,
-      reportInstructionsChannelId: null,
-    });
+    const report = await validateNewCandidate(guild);
 
     expect(report.issues).toContainEqual({
       severity: 'warning',
@@ -346,16 +323,7 @@ describe('SetupDiagnosticsService (unit)', () => {
       managed: false,
       permissions: { has: jest.fn(() => false) },
     });
-    const service = new SetupDiagnosticsService({ getServerConfig: jest.fn() } as any);
-
-    const report = await service.validateSetupCandidate(guild, {
-      caseRoleId: null,
-      willCreateCaseRole: true,
-      adminChannelId: 'admin-channel-1',
-      verificationChannelId: null,
-      willCreateVerificationChannel: true,
-      reportInstructionsChannelId: null,
-    });
+    const report = await validateNewCandidate(guild);
 
     expect(report.issues).toContainEqual({
       severity: 'warning',
@@ -397,16 +365,7 @@ describe('SetupDiagnosticsService (unit)', () => {
     guild.roles.fetch.mockImplementation((roleId: string) =>
       Promise.resolve({ id: roleId, managed: false, permissions: { has: jest.fn(() => false) } })
     );
-    const service = new SetupDiagnosticsService({ getServerConfig: jest.fn() } as any);
-
-    const report = await service.validateSetupCandidate(guild, {
-      caseRoleId: null,
-      willCreateCaseRole: true,
-      adminChannelId: 'admin-channel-1',
-      verificationChannelId: null,
-      willCreateVerificationChannel: true,
-      reportInstructionsChannelId: null,
-    });
+    const report = await validateNewCandidate(guild);
 
     expect(
       report.issues.filter((issue) => issue.code === 'admin-channel-non-moderator-view')
@@ -447,16 +406,7 @@ describe('SetupDiagnosticsService (unit)', () => {
       managed: true,
       permissions: { has: jest.fn(() => false) },
     });
-    const service = new SetupDiagnosticsService({ getServerConfig: jest.fn() } as any);
-
-    const report = await service.validateSetupCandidate(guild, {
-      caseRoleId: null,
-      willCreateCaseRole: true,
-      adminChannelId: 'admin-channel-1',
-      verificationChannelId: null,
-      willCreateVerificationChannel: true,
-      reportInstructionsChannelId: null,
-    });
+    const report = await validateNewCandidate(guild);
 
     expect(report.issues.map((issue) => issue.code)).not.toContain(
       'admin-channel-non-moderator-view'
@@ -464,21 +414,7 @@ describe('SetupDiagnosticsService (unit)', () => {
   });
 
   it('requires thread-send permission in configured verification channels', async () => {
-    const { guild } = buildConfiguredGuild({
-      channelHas: (permission) => permission !== PermissionFlagsBits.SendMessagesInThreads,
-    });
-    const configService = {
-      getServerConfig: jest.fn().mockResolvedValue({
-        guild_id: 'guild-1',
-        case_role_id: 'role-1',
-        admin_channel_id: 'admin-channel-1',
-        verification_channel_id: 'verification-channel-1',
-        settings: {},
-      }),
-    } as any;
-    const service = new SetupDiagnosticsService(configService);
-
-    const report = await service.validateGuildSetup(guild);
+    const report = await validateWithMissingPermission(PermissionFlagsBits.SendMessagesInThreads);
 
     expect(report.issues.map((issue) => issue.code)).toContain(
       'verification-channel-send-messages-in-threads'
@@ -490,15 +426,7 @@ describe('SetupDiagnosticsService (unit)', () => {
     const { guild } = buildConfiguredGuild({
       channelHas: (permission) => permission !== PermissionFlagsBits.SendMessagesInThreads,
     });
-    const configService = {
-      getServerConfig: jest.fn().mockResolvedValue({
-        guild_id: 'guild-1',
-        case_role_id: 'role-1',
-        admin_channel_id: 'admin-channel-1',
-        verification_channel_id: 'verification-channel-1',
-        settings: { report_instructions_channel_id: 'report-channel-1' },
-      }),
-    } as any;
+    const configService = configuredServer({ report_instructions_channel_id: 'report-channel-1' });
     const service = new SetupDiagnosticsService(configService);
 
     const report = await service.validateGuildSetup(guild);
@@ -512,15 +440,7 @@ describe('SetupDiagnosticsService (unit)', () => {
     const { guild } = buildConfiguredGuild({
       channelHas: (permission) => permission !== PermissionFlagsBits.SendMessages,
     });
-    const configService = {
-      getServerConfig: jest.fn().mockResolvedValue({
-        guild_id: 'guild-1',
-        case_role_id: 'role-1',
-        admin_channel_id: 'admin-channel-1',
-        verification_channel_id: 'verification-channel-1',
-        settings: { report_instructions_channel_id: 'report-channel-1' },
-      }),
-    } as any;
+    const configService = configuredServer({ report_instructions_channel_id: 'report-channel-1' });
     const service = new SetupDiagnosticsService(configService);
 
     const report = await service.validateGuildSetup(guild);
@@ -536,15 +456,9 @@ describe('SetupDiagnosticsService (unit)', () => {
       const { guild } = buildConfiguredGuild({
         channelHas: (permission) => permission !== PermissionFlagsBits.ReadMessageHistory,
       });
-      const configService = {
-        getServerConfig: jest.fn().mockResolvedValue({
-          guild_id: 'guild-1',
-          case_role_id: 'role-1',
-          admin_channel_id: 'admin-channel-1',
-          verification_channel_id: 'verification-channel-1',
-          settings: { report_instructions_channel_id: 'report-channel-1' },
-        }),
-      } as any;
+      const configService = configuredServer({
+        report_instructions_channel_id: 'report-channel-1',
+      });
       const service = new SetupDiagnosticsService(configService);
       const report =
         mode === 'configured'
@@ -590,21 +504,7 @@ describe('SetupDiagnosticsService (unit)', () => {
   });
 
   it('requires read message history in configured verification channels', async () => {
-    const { guild } = buildConfiguredGuild({
-      channelHas: (permission) => permission !== PermissionFlagsBits.ReadMessageHistory,
-    });
-    const configService = {
-      getServerConfig: jest.fn().mockResolvedValue({
-        guild_id: 'guild-1',
-        case_role_id: 'role-1',
-        admin_channel_id: 'admin-channel-1',
-        verification_channel_id: 'verification-channel-1',
-        settings: {},
-      }),
-    } as any;
-    const service = new SetupDiagnosticsService(configService);
-
-    const report = await service.validateGuildSetup(guild);
+    const report = await validateWithMissingPermission(PermissionFlagsBits.ReadMessageHistory);
 
     expect(report.issues.map((issue) => issue.code)).toContain(
       'verification-channel-read-message-history'
@@ -669,19 +569,7 @@ describe('SetupDiagnosticsService (unit)', () => {
 
   it('validates setup candidates that create the case role and verification channel', async () => {
     const { guild } = buildConfiguredGuild();
-    const configService = {
-      getServerConfig: jest.fn(),
-    } as any;
-    const service = new SetupDiagnosticsService(configService);
-
-    const report = await service.validateSetupCandidate(guild, {
-      caseRoleId: null,
-      willCreateCaseRole: true,
-      adminChannelId: 'admin-channel-1',
-      verificationChannelId: null,
-      willCreateVerificationChannel: true,
-      reportInstructionsChannelId: null,
-    });
+    const report = await validateNewCandidate(guild);
 
     expect(report.errorCount).toBe(0);
     expect(report.warningCount).toBe(0);
@@ -755,19 +643,7 @@ describe('SetupDiagnosticsService (unit)', () => {
         permission !== PermissionFlagsBits.Administrator &&
         permission !== PermissionFlagsBits.ManageChannels
     );
-    const configService = {
-      getServerConfig: jest.fn(),
-    } as any;
-    const service = new SetupDiagnosticsService(configService);
-
-    const report = await service.validateSetupCandidate(guild, {
-      caseRoleId: null,
-      willCreateCaseRole: true,
-      adminChannelId: 'admin-channel-1',
-      verificationChannelId: null,
-      willCreateVerificationChannel: true,
-      reportInstructionsChannelId: null,
-    });
+    const report = await validateNewCandidate(guild);
 
     expect(report.errorCount).toBe(1);
     expect(report.issues.map((issue) => issue.code)).toContain(

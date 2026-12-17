@@ -15,7 +15,7 @@ import {
   type GuildSetupUpdate,
   type SetupServerRecord,
 } from '@drasil/contracts';
-import { Pool, type PoolConfig } from 'pg';
+import { Pool, type PoolConfig, type PoolClient } from 'pg';
 import { readOptionalEnv, readOptionalPositiveIntegerEnv, requireEnv } from './env';
 import { mapWithConcurrency } from './mapWithConcurrency';
 import { captchaProviderConfigurationIssues } from './turnstile';
@@ -153,6 +153,28 @@ function hasHeuristicColumnsPatch(update: GuildSetupUpdate): boolean {
   );
 }
 
+async function lockSetupServer(
+  client: PoolClient,
+  guildId: string,
+  precondition?: SetupWritePrecondition
+) {
+  if (!precondition)
+    await client.query(
+      'insert into servers(guild_id) values($1) on conflict(guild_id) do nothing',
+      [guildId]
+    );
+  const locked = await client.query('select * from servers where guild_id=$1 for update', [
+    guildId,
+  ]);
+  const row = locked.rows[0] as Record<string, unknown> | undefined;
+  const current = row ? (precondition ? parseSetupStoredRecord(row) : parseServerRow(row)) : null;
+  if (precondition && (!current || !setupStateMatches(current, precondition)))
+    throw new ActionDeniedError('stale_state');
+  if (!current) throw new Error('Server configuration is unavailable.');
+
+  return current;
+}
+
 export class PostgresSetupDataAdapter implements SetupDataAdapter {
   public readonly provider = 'postgres' as const;
 
@@ -202,23 +224,9 @@ export class PostgresSetupDataAdapter implements SetupDataAdapter {
     const client = await getPostgresPool().connect();
     try {
       await client.query('begin');
-      if (!precondition)
-        await client.query(
-          'insert into servers(guild_id) values($1) on conflict(guild_id) do nothing',
-          [update.guildId]
-        );
-      const locked = await client.query('select * from servers where guild_id=$1 for update', [
-        update.guildId,
-      ]);
-      const row = locked.rows[0] as Record<string, unknown> | undefined;
-      const current = row
-        ? precondition
-          ? parseSetupStoredRecord(row)
-          : parseServerRow(row)
-        : null;
-      if (precondition && (!current || !setupStateMatches(current, precondition)))
-        throw new ActionDeniedError('stale_state');
-      if (!current) throw new Error('Server configuration is unavailable.');
+
+      const current = await lockSetupServer(client, update.guildId, precondition);
+
       const materialized = materializeSetupStoredChange(current, {
         settings: settingsPatch,
         captchaReadiness: {

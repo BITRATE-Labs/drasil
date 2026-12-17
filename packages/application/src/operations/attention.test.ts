@@ -1,3 +1,4 @@
+import { userActionContext } from '../../testing/userActionContext';
 import {
   createAttentionActions,
   acknowledgeAutomaticResponseMetadata,
@@ -9,12 +10,12 @@ import {
 import type { ActionContext } from '../context';
 import type { AuthorityFacts } from '../authorization';
 
-const context: ActionContext = {
+const context: ActionContext = userActionContext({
+  userId: 'moderator-1',
+  source: 'discord_interaction',
   guildId: 'guild-1',
   requestId: 'direct-1',
-  source: 'discord_interaction',
-  actor: { kind: 'user', userId: 'moderator-1' },
-};
+});
 function arrange(): {
   actions: AttentionActions;
   items: Map<string, QueueAttentionItemRecord>;

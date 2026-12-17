@@ -5,6 +5,20 @@ import type {
   ObservedBanResult,
 } from './moderationActionRequestDataAdapter';
 const cookieName = 'drasil-fixture-report-ban';
+
+function fixtureBanSummary(status: ObservedBanResult['status'] | 'queued', id: string) {
+  if (status === 'banned') return 'Banned.';
+  if (status === 'banned_updates_pending') return 'Banned. Report updates are still pending.';
+
+  if (status === 'ban_outcome_unknown')
+    return `Ban outcome needs review. Operation: ${id}. Use /review-report-ban operation:${id} reason:<review reason> if no current ban exists.`;
+
+  if (status === 'ban_reviewed_no_current_ban')
+    return 'Reviewed: no current ban, historical outcome uncertain. Matching claims released.';
+
+  return 'Ban queued for Drasil.';
+}
+
 export function fixtureReportBanRequest(
   reportId: string,
   targetUserId: string,
@@ -24,16 +38,9 @@ export function fixtureReportBanRequest(
     reportIntakeId: reportId,
     requestedAction: 'ban_user',
     requestedAt: timestamp,
-    resultSummary:
-      status === 'banned'
-        ? 'Banned.'
-        : status === 'banned_updates_pending'
-          ? 'Banned. Report updates are still pending.'
-          : status === 'ban_outcome_unknown'
-            ? `Ban outcome needs review. Operation: ${id}. Use /review-report-ban operation:${id} reason:<review reason> if no current ban exists.`
-            : status === 'ban_reviewed_no_current_ban'
-              ? 'Reviewed: no current ban, historical outcome uncertain. Matching claims released.'
-              : 'Ban queued for Drasil.',
+
+    resultSummary: fixtureBanSummary(status, id),
+
     status: status === 'queued' ? 'queued' : status === 'banned' ? 'completed' : 'failed',
     targetUserId,
     updatedAt: timestamp,

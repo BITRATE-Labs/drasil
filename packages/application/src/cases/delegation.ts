@@ -55,6 +55,45 @@ function relevantPolicy(command: CaseCommand, policy: CasePolicy): unknown {
   }
 }
 /** Read-only resource/policy snapshot shared by intent acceptance and the actual worker. */
+
+async function boundDetection(
+  guildId: string,
+  command: CaseCommand,
+  deps: CaseResolutionDependencies
+): ReturnType<CaseResolutionDependencies['repository']['findDetection']> {
+  if (!('detectionEventId' in command) || !command.detectionEventId) return null;
+  const detection = await deps.repository.findDetection(command.detectionEventId);
+  if (
+    !detection ||
+    detection.server_id !== guildId ||
+    detection.user_id !== command.targetUserId ||
+    (command.kind === 'open_case_from_observed_detection' &&
+      command.reportId !== null &&
+      detection.reportId !== command.reportId)
+  )
+    throw new ActionDeniedError('binding_mismatch');
+  return detection;
+}
+async function boundMessage(
+  guildId: string,
+  command: CaseCommand,
+  deps: CaseResolutionDependencies
+): Promise<SelectedMessageState | null> {
+  let selectedMessage: SelectedMessageState | null = null;
+  if ('selectedMessage' in command && command.selectedMessage) {
+    selectedMessage = await deps.selectedMessage(command);
+    if (
+      !selectedMessage ||
+      selectedMessage.guildId !== guildId ||
+      selectedMessage.userId !== command.targetUserId ||
+      selectedMessage.channelId !== command.selectedMessage.channelId ||
+      selectedMessage.messageId !== command.selectedMessage.messageId
+    )
+      throw new ActionDeniedError('selected_message_unavailable');
+  }
+  return selectedMessage;
+}
+
 export async function resolveCasePreconditions(
   guildId: string,
   command: CaseCommand,
@@ -71,33 +110,10 @@ export async function resolveCasePreconditions(
     throw new ActionDeniedError('binding_mismatch');
   const active =
     'caseId' in command ? await deps.repository.findActive(guildId, command.targetUserId) : null;
-  const detection =
-    'detectionEventId' in command && command.detectionEventId
-      ? await deps.repository.findDetection(command.detectionEventId)
-      : null;
-  if (
-    'detectionEventId' in command &&
-    command.detectionEventId &&
-    (!detection ||
-      detection.server_id !== guildId ||
-      detection.user_id !== command.targetUserId ||
-      (command.kind === 'open_case_from_observed_detection' &&
-        command.reportId !== null &&
-        detection.reportId !== command.reportId))
-  )
-    throw new ActionDeniedError('binding_mismatch');
-  let selectedMessage: SelectedMessageState | null = null;
-  if ('selectedMessage' in command && command.selectedMessage) {
-    selectedMessage = await deps.selectedMessage(command);
-    if (
-      !selectedMessage ||
-      selectedMessage.guildId !== guildId ||
-      selectedMessage.userId !== command.targetUserId ||
-      selectedMessage.channelId !== command.selectedMessage.channelId ||
-      selectedMessage.messageId !== command.selectedMessage.messageId
-    )
-      throw new ActionDeniedError('selected_message_unavailable');
-  }
+
+  const detection = await boundDetection(guildId, command, deps);
+  const selectedMessage = await boundMessage(guildId, command, deps);
+
   return {
     kind: 'case_workflow',
     selectedMessage,

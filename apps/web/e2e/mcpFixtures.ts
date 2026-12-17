@@ -16,6 +16,34 @@ const names: Record<string, string> = {
   [guildB]: 'Fixture South',
   [guildFuture]: 'Fixture Future',
 };
+
+function guildResponse(id: string, suffix: string, roleOnly: boolean) {
+  return suffix === '/roles'
+    ? [
+        {
+          id,
+          name: '@everyone',
+          permissions: roleOnly ? '0' : '8',
+          position: 0,
+          managed: false,
+        },
+        ...(roleOnly
+          ? [
+              {
+                id: '444444444444444444',
+                name: 'Fixture responder',
+                permissions: '0',
+                position: 1,
+                managed: false,
+              },
+            ]
+          : []),
+      ]
+    : suffix.startsWith('/members/')
+      ? { user: { id: actorId }, roles: roleOnly ? ['444444444444444444'] : [] }
+      : { id, owner_id: roleOnly ? '999999999999999999' : actorId, name: names[id] };
+}
+
 export function mcpBrowserFixtures(origin: string) {
   let roleOnly = false;
   const effects: string[] = [];
@@ -42,31 +70,9 @@ export function mcpBrowserFixtures(origin: string) {
       }
       const id = match[1];
       const suffix = match[2];
-      const body =
-        suffix === '/roles'
-          ? [
-              {
-                id,
-                name: '@everyone',
-                permissions: roleOnly ? '0' : '8',
-                position: 0,
-                managed: false,
-              },
-              ...(roleOnly
-                ? [
-                    {
-                      id: '444444444444444444',
-                      name: 'Fixture responder',
-                      permissions: '0',
-                      position: 1,
-                      managed: false,
-                    },
-                  ]
-                : []),
-            ]
-          : suffix.startsWith('/members/')
-            ? { user: { id: actorId }, roles: roleOnly ? ['444444444444444444'] : [] }
-            : { id, owner_id: roleOnly ? '999999999999999999' : actorId, name: names[id] };
+
+      const body = guildResponse(id, suffix, roleOnly);
+
       response.setHeader('content-type', 'application/json');
       response.end(JSON.stringify(body));
     });

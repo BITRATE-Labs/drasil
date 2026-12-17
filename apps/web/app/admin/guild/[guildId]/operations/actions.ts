@@ -56,6 +56,26 @@ function assertChecked(formData: FormData | undefined, key: string, message: str
   }
 }
 
+function readLockdownCommand(formData: FormData | undefined) {
+  if (
+    !readTrimmedString(formData, 'auditRequestId') ||
+    !readTrimmedString(formData, 'auditRevision') ||
+    !formData?.getAll('selectedFixIds').length
+  )
+    throw new Error('plan_required: Run a fresh audit and review selected repairs.');
+  assertChecked(
+    formData,
+    'confirmApplyLockdown',
+    'Review and confirm the selected repair effects.'
+  );
+  return queuedOperationCommandSchema.parse({
+    kind: 'apply_case_role_lockdown',
+    auditRequestId: readTrimmedString(formData, 'auditRequestId'),
+    auditRevision: readTrimmedString(formData, 'auditRevision'),
+    selectedFixIds: formData.getAll('selectedFixIds'),
+  }) as Extract<QueuedOperationCommand, { kind: 'apply_case_role_lockdown' }>;
+}
+
 function readOperationCommand(
   action: ModerationQueueOperationAction,
   formData: FormData | undefined
@@ -81,25 +101,10 @@ function readOperationCommand(
         userId: null,
       };
     }
-    case 'apply_case_role_lockdown': {
-      if (
-        !readTrimmedString(formData, 'auditRequestId') ||
-        !readTrimmedString(formData, 'auditRevision') ||
-        !formData?.getAll('selectedFixIds').length
-      )
-        throw new Error('plan_required: Run a fresh audit and review selected repairs.');
-      assertChecked(
-        formData,
-        'confirmApplyLockdown',
-        'Review and confirm the selected repair effects.'
-      );
-      return queuedOperationCommandSchema.parse({
-        kind: action,
-        auditRequestId: readTrimmedString(formData, 'auditRequestId'),
-        auditRevision: readTrimmedString(formData, 'auditRevision'),
-        selectedFixIds: formData.getAll('selectedFixIds'),
-      }) as Extract<QueuedOperationCommand, { kind: 'apply_case_role_lockdown' }>;
-    }
+
+    case 'apply_case_role_lockdown':
+      return readLockdownCommand(formData);
+
     case 'intake_role_members': {
       const roleId = readTrimmedString(formData, 'roleId');
       if (!roleId) throw new Error('Choose a role before queueing role intake.');

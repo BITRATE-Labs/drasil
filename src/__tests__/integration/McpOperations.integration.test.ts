@@ -92,17 +92,34 @@ integration.each(['pg', 'prisma'] as const)('MCP operational queue lifecycle via
     idempotencyKey: 'key',
     input: {},
   };
-  function service() {
+  type ActionOperations = Parameters<typeof createDelegatedActionService>[0]['operations'];
+
+  function service(operations?: ActionOperations) {
     return createDelegatedActionService({
       store,
       access,
       resolver,
       direct: { execute: jest.fn() },
+      ...(operations ? { operations } : {}),
     });
   }
-  async function accept() {
-    const action = service();
+
+  function meteredOperations() {
+    return {
+      ...createMcpOperationalStore(createWebDelegationDatabase(pool)),
+      enabled: () => true,
+      recordMcpAudit: async () => {},
+    };
+  }
+
+  async function submitInvocation(operations?: ActionOperations) {
+    const action = service(operations);
     const intent = await action.submit(principal, invocation);
+    return { action, intent };
+  }
+
+  async function accept() {
+    const { action, intent } = await submitInvocation();
     expect(intent.state).toBe('confirmation_required');
     return action.confirm(principal, intent.confirmationId!, 'client_confirmation');
   }
@@ -222,13 +239,7 @@ integration.each(['pg', 'prisma'] as const)('MCP operational queue lifecycle via
       recordMcpAudit: createMcpAudit((line) => lines.push(line)),
     };
     const check = jest.spyOn(operations, 'checkMcpLimit');
-    const action = createDelegatedActionService({
-      store,
-      access,
-      resolver,
-      direct: { execute: jest.fn() },
-      operations,
-    });
+    const action = service(operations);
     const first = await action.submit(principal, invocation);
     const receipt = await action.confirm(principal, first.confirmationId!, 'website');
     await action.status(principal, receipt.executionId!);
@@ -322,19 +333,7 @@ integration.each(['pg', 'prisma'] as const)('MCP operational queue lifecycle via
   it.each(['unavailable', 'permission_denied'] as const)(
     'uses the same %s accounting decision for confirmation authorization',
     async (reason) => {
-      const operations = {
-        ...createMcpOperationalStore(createWebDelegationDatabase(pool)),
-        enabled: () => true,
-        recordMcpAudit: async () => {},
-      };
-      const action = createDelegatedActionService({
-        store,
-        access,
-        resolver,
-        direct: { execute: jest.fn() },
-        operations,
-      });
-      const intent = await action.submit(principal, invocation);
+      const { action, intent } = await submitInvocation(meteredOperations());
       const authorize = jest
         .spyOn(access, 'authorizeWorkflowId')
         .mockResolvedValueOnce({ kind: 'denied', reason });
@@ -354,19 +353,8 @@ integration.each(['pg', 'prisma'] as const)('MCP operational queue lifecycle via
     }
   );
   it('keeps a rate-limited confirmation pending and retryable', async () => {
-    const operations = {
-      ...createMcpOperationalStore(createWebDelegationDatabase(pool)),
-      enabled: () => true,
-      recordMcpAudit: async () => {},
-    };
-    const action = createDelegatedActionService({
-      store,
-      access,
-      resolver,
-      direct: { execute: jest.fn() },
-      operations,
-    });
-    const intent = await action.submit(principal, invocation);
+    const operations = meteredOperations();
+    const { action, intent } = await submitInvocation(operations);
     jest
       .spyOn(operations, 'checkMcpLimit')
       .mockResolvedValueOnce({ kind: 'limited', retryAfterSeconds: 5 });
@@ -386,19 +374,7 @@ integration.each(['pg', 'prisma'] as const)('MCP operational queue lifecycle via
     );
   });
   it('charges status from its own authorization and preserves ownership-only cancellation', async () => {
-    const operations = {
-      ...createMcpOperationalStore(createWebDelegationDatabase(pool)),
-      enabled: () => true,
-      recordMcpAudit: async () => {},
-    };
-    const action = createDelegatedActionService({
-      store,
-      access,
-      resolver,
-      direct: { execute: jest.fn() },
-      operations,
-    });
-    const intent = await action.submit(principal, invocation);
+    const { action, intent } = await submitInvocation(meteredOperations());
     const receipt = await action.confirm(principal, intent.confirmationId!, 'website');
     const cancel = await action.submit(principal, {
       ...invocation,
@@ -425,19 +401,8 @@ integration.each(['pg', 'prisma'] as const)('MCP operational queue lifecycle via
     ).toBe(1);
   });
   it('bounds cancellation before mutation when optional accounting context is unavailable', async () => {
-    const operations = {
-      ...createMcpOperationalStore(createWebDelegationDatabase(pool)),
-      enabled: () => true,
-      recordMcpAudit: async () => {},
-    };
-    const action = createDelegatedActionService({
-      store,
-      access,
-      resolver,
-      direct: { execute: jest.fn() },
-      operations,
-    });
-    const intent = await action.submit(principal, invocation);
+    const operations = meteredOperations();
+    const { action, intent } = await submitInvocation(operations);
     jest.spyOn(store, 'loadIntent').mockRejectedValueOnce(new Error('temporary context read'));
     jest
       .spyOn(operations, 'checkMcpLimit')

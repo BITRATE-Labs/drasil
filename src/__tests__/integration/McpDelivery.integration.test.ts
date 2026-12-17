@@ -23,6 +23,7 @@ import { prepareQueuedRequest } from '../../application/requestRuntime';
 import { getPrismaClient } from '../testDb';
 import { ModerationActionRequestRepository } from '../../repositories/ModerationActionRequestRepository';
 import { ModerationActionRequestService } from '../../services/ModerationActionRequestService';
+import { singleGuildDirectory } from '../fakes/delegatedGuildDirectory';
 
 jest.mock('../../../apps/web/lib/setupDataAdapter', () => ({ getPostgresPool: jest.fn() }));
 const integration = process.env.JEST_INTEGRATION === '1' ? describe : describe.skip;
@@ -78,11 +79,7 @@ integration.each(['pg', 'prisma'] as const)('MCP durable delivery via %s', (driv
       authority: {
         loadFresh: async () => authorityFacts,
       },
-      staffRoles: { loadRoleIds: async () => [] },
-      guilds: {
-        isActive: async () => true,
-        listActive: async () => ({ guildIds: ['guild'], nextCursor: null }),
-      },
+      ...singleGuildDirectory(),
     });
   });
   const invocation = {

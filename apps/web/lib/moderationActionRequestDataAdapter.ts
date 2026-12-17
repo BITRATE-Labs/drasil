@@ -1,3 +1,4 @@
+import { toIsoString } from './postgresValues';
 import {
   restrictionAuditSchema,
   restrictionApplyResultSchema,
@@ -155,16 +156,6 @@ interface ModerationActionRequestRow {
   readonly target_user_id: string | null;
   readonly updated_at: unknown;
   readonly verification_event_id?: string | null;
-}
-
-function toIsoString(value: unknown): string {
-  if (value instanceof Date) {
-    return value.toISOString();
-  }
-  if (typeof value === 'string') {
-    return new Date(value).toISOString();
-  }
-  return new Date(0).toISOString();
 }
 
 function toNullableIsoString(value: unknown): string | null {
@@ -477,19 +468,14 @@ function cleanupIntentToken(row: ModerationActionRequestRow): string | null {
   return /^[A-Za-z0-9_-]{8,128}$/.test(token) ? token : null;
 }
 
-export function parseModerationActionRequestRow(
-  row: ModerationActionRequestRow
-): ModerationActionRequestSummary {
-  const accountQuarantinePreview = parseAccountQuarantinePreview(row.result);
-  const setupInput = parseSetupRequestInput(row.action_type, row.metadata);
-  const metadata = (row.metadata ?? {}) as Record<string, unknown>;
-  const configuration = captchaIssuanceConfigurationSchema.safeParse(
-    metadata.expected_configuration
-  );
+function observedBanOutcome(
+  row: ModerationActionRequestRow,
+  metadata: Record<string, unknown>
+): ObservedBanResult | null {
   const parsedBan = parseObservedBanResult(
     (row.result as Record<string, unknown> | null)?.observed_ban_result
   );
-  const observedBanResult: ObservedBanResult | null =
+  return (
     parsedBan ??
     (row.action_type === 'ban_observed_detection' &&
     ['discord_confirmed', 'reconciliation_required'].includes(String(metadata.report_ban_phase))
@@ -500,63 +486,80 @@ export function parseModerationActionRequestRow(
               : 'ban_outcome_unknown',
           operationId: row.id,
         }
-      : null);
+      : null)
+  );
+}
+
+function restrictionResultFields(row: ModerationActionRequestRow) {
+  const result = row.result as OperationResultRecord | null;
+  const audit = restrictionAuditSchema.safeParse(result?.restriction_audit);
+  const apply = restrictionApplyResultSchema.safeParse(result?.restriction_apply);
   return {
-    ...(restrictionAuditSchema.safeParse(
-      (row.result as OperationResultRecord | null)?.restriction_audit
-    ).success
-      ? {
-          restrictionAudit: projectRestrictionAudit(
-            row.id,
-            restrictionAuditSchema.parse((row.result as OperationResultRecord).restriction_audit)
-          ),
-        }
-      : {}),
-    ...(restrictionApplyResultSchema.safeParse(
-      (row.result as OperationResultRecord | null)?.restriction_apply
-    ).success
-      ? {
-          restrictionApply: restrictionApplyResultSchema.parse(
-            (row.result as OperationResultRecord).restriction_apply
-          ),
-        }
-      : {}),
+    ...(audit.success ? { restrictionAudit: projectRestrictionAudit(row.id, audit.data) } : {}),
+    ...(apply.success ? { restrictionApply: apply.data } : {}),
+  };
+}
+
+function captchaRequestFields(metadata: Record<string, unknown>) {
+  const challengeId = metadata.expected_challenge_id;
+  const generation = metadata.expected_generation;
+  if (
+    typeof challengeId !== 'string' ||
+    typeof generation !== 'number' ||
+    !Number.isInteger(generation) ||
+    generation <= 0
+  )
+    return {};
+  return { captchaBinding: { challengeId, generation } };
+}
+
+function actionSource(metadata: unknown) {
+  if (!metadata || typeof metadata !== 'object')
+    return { accountQuarantinePreviewRequestId: null, requestedAction: null };
+  const record = metadata as OperationResultRecord;
+  return {
+    accountQuarantinePreviewRequestId: readString(record.preview_request_id),
+    requestedAction: Array.isArray(metadata)
+      ? null
+      : (readString(record.case_action) ?? readString(record.inbox_action)),
+  };
+}
+
+export function parseModerationActionRequestRow(
+  row: ModerationActionRequestRow
+): ModerationActionRequestSummary {
+  const accountQuarantinePreview = parseAccountQuarantinePreview(row.result);
+  const setupInput = parseSetupRequestInput(row.action_type, row.metadata);
+  const metadata = (row.metadata ?? {}) as Record<string, unknown>;
+  const configuration = captchaIssuanceConfigurationSchema.safeParse(
+    metadata.expected_configuration
+  );
+
+  const observedBanResult = observedBanOutcome(row, metadata);
+  const { accountQuarantinePreviewRequestId, requestedAction } = actionSource(row.metadata);
+  const token = cleanupIntentToken(row);
+  return {
+    ...restrictionResultFields(row),
+
     ...(configuration.success ? { captchaConfiguration: configuration.data } : {}),
     ...(accountQuarantinePreview ? { accountQuarantinePreview } : {}),
     ...(setupInput ? { setupInput } : {}),
-    ...(typeof metadata.expected_challenge_id === 'string' &&
-    typeof metadata.expected_generation === 'number' &&
-    Number.isInteger(metadata.expected_generation) &&
-    metadata.expected_generation > 0
-      ? {
-          captchaBinding: {
-            challengeId: metadata.expected_challenge_id,
-            generation: metadata.expected_generation,
-          },
-        }
-      : {}),
+    ...captchaRequestFields(metadata),
     id: row.id,
     ...(row.server_id ? { guildId: row.server_id } : {}),
     actionType: row.action_type,
     actorSurface: row.actor_surface,
     actorUserId: row.actor_id ?? null,
-    accountQuarantinePreviewRequestId:
-      row.metadata && typeof row.metadata === 'object'
-        ? readString((row.metadata as OperationResultRecord).preview_request_id)
-        : null,
+    accountQuarantinePreviewRequestId,
     completedAt: toNullableIsoString(row.completed_at),
     detectionEventId: row.detection_event_id ?? null,
     failedAt: toNullableIsoString(row.failed_at),
     lastError: row.last_error ?? readString(metadata.report_ban_last_error),
-    ...(cleanupIntentToken(row) ? { cleanupIntentToken: cleanupIntentToken(row) } : {}),
+    ...(token ? { cleanupIntentToken: token } : {}),
     messageDeletionJobId: row.message_deletion_job_id ?? null,
     requestedAt: toIsoString(row.requested_at),
     reportIntakeId: row.report_intake_id ?? null,
-    requestedAction:
-      row.metadata && typeof row.metadata === 'object' && !Array.isArray(row.metadata)
-        ? (readString((row.metadata as OperationResultRecord).case_action) ??
-          readString((row.metadata as OperationResultRecord).inbox_action))
-        : null,
+    requestedAction,
     resultSummary: observedBanResult
       ? formatOperationResult({ observed_ban_result: observedBanResult })
       : buildResultSummary(row.result),

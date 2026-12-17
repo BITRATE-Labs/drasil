@@ -27,6 +27,7 @@ import {
 import { createWebDelegationDatabase } from '../../../apps/web/lib/mcp/adapters/database';
 import { createDelegatedWorkerAdmission } from '../../application/adapters/delegation';
 import { prepareQueuedRequest } from '../../application/requestRuntime';
+import { singleGuildDirectory } from '../fakes/delegatedGuildDirectory';
 
 jest.mock('../../../apps/web/lib/setupDataAdapter', () => ({ getPostgresPool: jest.fn() }));
 const integration = process.env.JEST_INTEGRATION === '1' ? describe : describe.skip;
@@ -67,11 +68,7 @@ integration('MCP native enforcement', () => {
           roleIds: [],
         }),
       },
-      staffRoles: { loadRoleIds: async () => [] },
-      guilds: {
-        isActive: async () => true,
-        listActive: async () => ({ guildIds: ['guild'], nextCursor: null }),
-      },
+      ...singleGuildDirectory(),
     });
     const command =
       kind === 'ban_user'

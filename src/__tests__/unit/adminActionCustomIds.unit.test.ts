@@ -9,40 +9,24 @@ import {
 } from '../../utils/reportIntakeAdminActions';
 
 describe('adminActionCustomIds (unit)', () => {
-  it('keeps observed confirmation IDs under Discord custom_id limits', () => {
-    const userId = '1234567890123456789';
-    const detectionEventId = '12345678-1234-1234-1234-123456789012';
-
-    const customId = buildAdminActionCustomId(
-      'confirm_observed_false_positive',
-      'observed',
-      userId,
-      detectionEventId
-    );
-
-    expect(customId.length).toBeLessThanOrEqual(100);
-    expect(parseAdminActionCustomId(customId)).toEqual({
+  it.each([
+    {
+      name: 'keeps observed confirmation IDs under Discord custom_id limits',
       action: 'confirm_observed_false_positive',
-      surface: 'observed',
-      userId,
-      detectionEventId,
-    });
-  });
-
-  it('keeps observed close-report confirmation IDs under Discord custom_id limits', () => {
+    },
+    {
+      name: 'keeps observed close-report confirmation IDs under Discord custom_id limits',
+      action: 'confirm_observed_close_report',
+    },
+  ] as const)('$name', ({ action }) => {
     const userId = '1234567890123456789';
     const detectionEventId = '12345678-1234-1234-1234-123456789012';
 
-    const customId = buildAdminActionCustomId(
-      'confirm_observed_close_report',
-      'observed',
-      userId,
-      detectionEventId
-    );
+    const customId = buildAdminActionCustomId(action, 'observed', userId, detectionEventId);
 
     expect(customId.length).toBeLessThanOrEqual(100);
     expect(parseAdminActionCustomId(customId)).toEqual({
-      action: 'confirm_observed_close_report',
+      action,
       surface: 'observed',
       userId,
       detectionEventId,

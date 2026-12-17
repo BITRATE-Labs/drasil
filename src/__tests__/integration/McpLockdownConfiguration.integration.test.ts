@@ -26,6 +26,7 @@ import { createCaseConfirmationStore } from '../../application/context';
 import { ModerationActionRequestRepository } from '../../repositories/ModerationActionRequestRepository';
 import { ModerationActionRequestService } from '../../services/ModerationActionRequestService';
 import { getPrismaClient } from '../testDb';
+import { singleGuildDirectory } from '../fakes/delegatedGuildDirectory';
 
 jest.mock('../../../apps/web/lib/setupDataAdapter', () => ({ getPostgresPool: jest.fn() }));
 const integration = process.env.JEST_INTEGRATION === '1' ? describe : describe.skip;
@@ -92,11 +93,7 @@ integration.each(['pg', 'prisma'] as const)('MCP lockdown configuration via %s',
     const access = createDelegatedAccess({
       store,
       authority,
-      staffRoles: { loadRoleIds: async () => [] },
-      guilds: {
-        isActive: async () => true,
-        listActive: async () => ({ guildIds: ['guild'], nextCursor: null }),
-      },
+      ...singleGuildDirectory(),
     });
     const selected = restrictionFixture();
     selected.audit.expiresAt = new Date(Date.now() + 600000).toISOString();
