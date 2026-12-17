@@ -121,7 +121,7 @@ describe('insertModerationActionRequestWithReceipt', () => {
     expect(statement).toBe(sharedStatement.text);
   });
 
-  it.each([
+  for (const { title, status, reason } of [
     {
       title: 'delegates queued resubmissions to the shared statement',
       status: 'queued',
@@ -132,24 +132,26 @@ describe('insertModerationActionRequestWithReceipt', () => {
       status: 'processing',
       reason: 'Different reason',
     },
-  ])('$title', async ({ status, reason }) => {
-    mocks.query.mockResolvedValueOnce({ rows: [{ id: 'active-1', status }] });
+  ]) {
+    it(title, async () => {
+      mocks.query.mockResolvedValueOnce({ rows: [{ id: 'active-1', status }] });
 
-    await expect(
-      insertModerationActionRequestWithReceipt({ query: mocks.query } as never, {
-        actionType: 'ban_case_user',
-        actorId: 'moderator-2',
-        actorSurface: 'web',
-        idempotencyKey: 'web:case-action:ban:guild-1:case-1',
-        metadata: { reason },
-        serverId: 'guild-1',
-        targetUserId: null,
-      })
-    ).resolves.toEqual({ id: 'active-1', status });
+      await expect(
+        insertModerationActionRequestWithReceipt({ query: mocks.query } as never, {
+          actionType: 'ban_case_user',
+          actorId: 'moderator-2',
+          actorSurface: 'web',
+          idempotencyKey: 'web:case-action:ban:guild-1:case-1',
+          metadata: { reason },
+          serverId: 'guild-1',
+          targetUserId: null,
+        })
+      ).resolves.toEqual({ id: 'active-1', status });
 
-    const statement = String(mocks.query.mock.calls[0]?.[0]);
-    expect(statement).toBe(sharedStatement.text);
-  });
+      const statement = String(mocks.query.mock.calls[0]?.[0]);
+      expect(statement).toBe(sharedStatement.text);
+    });
+  }
 });
 
 it('maps the returned job binding and rejects a missing database row', async () => {
