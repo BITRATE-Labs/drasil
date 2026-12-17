@@ -1,3 +1,4 @@
+import { kickWithFailedNotification } from '../../testing/kickResponseFixture';
 import { userActionContext } from '../../testing/userActionContext';
 import {
   createAttentionActions,
@@ -313,14 +314,7 @@ it('restores only validated source metadata for a reserved cleanup row', () => {
 
 it('routes only validated automatic response attention to acknowledgement', async () => {
   const { actions, items, messageIds, deletedItemIds } = arrange();
-  const response = {
-    action: 'kick',
-    outcome: 'kicked',
-    updatedAt: '2026-11-11T00:00:00.000Z',
-    failures: [{ step: 'notification', code: 'notification_delivery_failed' }],
-    attention: 'required',
-    caseId: null,
-  };
+  const response = kickWithFailedNotification('kicked');
   items.set('response', {
     id: 'response',
     server_id: 'guild-1',

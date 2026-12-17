@@ -1,3 +1,4 @@
+import { unconfiguredGuildRecord } from '../../../packages/application/testing/guildSetupFixture';
 import { Pool } from 'pg';
 import {
   createIntentService,
@@ -301,21 +302,7 @@ integration.each(['pg', 'prisma'] as const)('MCP intents via %s', (driver) => {
     );
   });
   it('serializes competing setup acceptance across connections in the same queue transaction', async () => {
-    const approvedState = setupServerRecordSchema.parse({
-      guild_id: 'guild',
-      settings: {},
-      case_role_id: null,
-      admin_channel_id: null,
-      verification_channel_id: null,
-      admin_notification_role_id: null,
-      heuristic_message_threshold: 5,
-      heuristic_message_timeframe_seconds: 60,
-      heuristic_suspicious_keywords: [],
-      created_at: null,
-      updated_at: null,
-      updated_by: null,
-      is_active: true,
-    });
+    const approvedState = setupServerRecordSchema.parse(unconfiguredGuildRecord());
     const setup = createIntentService({
       store,
       access,

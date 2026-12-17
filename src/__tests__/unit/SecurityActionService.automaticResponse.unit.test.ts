@@ -1,3 +1,4 @@
+import { kickWithFailedNotification } from '../../../packages/application/testing/kickResponseFixture';
 import { Client, User } from 'discord.js';
 import { DetectionResult } from '../../services/DetectionOrchestrator';
 import { AdminActionType, DetectionType, VerificationStatus } from '../../repositories/types';
@@ -28,14 +29,7 @@ describe('SecurityActionService (unit)', () => {
     async (outcome) => {
       const { detectionEventsRepository, userModerationService } = getContext();
 
-      const response = {
-        action: 'kick',
-        outcome,
-        attention: 'required',
-        caseId: null,
-        updatedAt: '2026-11-11T00:00:00.000Z',
-        failures: [{ step: 'notification', code: 'notification_delivery_failed' }],
-      };
+      const response = kickWithFailedNotification(outcome);
       const event = await detectionEventsRepository.create({
         server_id: 'guild-close',
         user_id: 'absent-user',

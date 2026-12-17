@@ -1,3 +1,4 @@
+import { kickWithFailedNotification } from '../../../packages/application/testing/kickResponseFixture';
 import { PostgresQueueAttentionRepository } from './application/adapters/attention';
 import { createAttentionActions, type QueueAttentionItemRecord } from '@drasil/application';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -198,14 +199,7 @@ describe('automatic response acknowledgement repository', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
-  const response = {
-    action: 'kick',
-    outcome: 'kicked',
-    updatedAt: '2026-11-11T00:00:00.000Z',
-    failures: [{ step: 'notification', code: 'notification_delivery_failed' }],
-    attention: 'required',
-    caseId: null,
-  };
+  const response = kickWithFailedNotification('kicked');
   it('updates response and queue together without deleting the unresolved item', async () => {
     const metadata = { observed_action: 'kick', automatic_moderation_response: response };
     runtime.query.mockImplementation(async (sql: string) => {

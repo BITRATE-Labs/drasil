@@ -1,3 +1,4 @@
+import { kickWithFailedNotification } from '../../../packages/application/testing/kickResponseFixture';
 import { type Client } from 'discord.js';
 import { SecurityActionService } from '../../services/SecurityActionService';
 import { ServerMemberRepository } from '../../repositories/ServerMemberRepository';
@@ -21,14 +22,7 @@ import { DetectionType, VerificationStatus } from '../../repositories/types';
 import type { IConfigService } from '../../config/ConfigService';
 import { getPrismaClient } from '../testDb';
 
-export const response = {
-  action: 'kick',
-  outcome: 'kicked',
-  updatedAt: '2026-11-11T00:00:00.000Z',
-  failures: [{ step: 'notification', code: 'notification_delivery_failed' }],
-  attention: 'required',
-  caseId: null,
-};
+export const response = kickWithFailedNotification('kicked');
 
 export function suspiciousDetection(detectionEventId: string) {
   return {

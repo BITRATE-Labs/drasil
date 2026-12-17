@@ -1,3 +1,4 @@
+import { kickWithFailedNotification } from '../../../packages/application/testing/kickResponseFixture';
 import { reviewedKickMetadata } from '../../../packages/application/testing/reviewedKickMetadata';
 import { state, actor } from './moderationWorkspaceFixture';
 import { expect, it } from 'vitest';
@@ -461,14 +462,7 @@ for (const kind of ['report', 'detection'] as const) {
 it.each(['kicked', 'failed', 'unknown', 'pending'])(
   'does not offer repeat kick in selected response detail (%s)',
   async (outcome) => {
-    const response = {
-      action: 'kick',
-      outcome,
-      attention: 'required',
-      caseId: null,
-      updatedAt: '2026-11-11T00:00:00.000Z',
-      failures: [{ step: 'notification', code: 'notification_delivery_failed' }],
-    };
+    const response = kickWithFailedNotification(outcome);
     state.query.mockImplementation(async (sql: string) => ({
       rows: sql.includes('from detection_events de')
         ? [

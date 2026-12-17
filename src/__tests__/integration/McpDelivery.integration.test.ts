@@ -1,3 +1,4 @@
+import { unconfiguredGuildRecord } from '../../../packages/application/testing/guildSetupFixture';
 import {
   createMcpAudit,
   createDelegatedActionService,
@@ -508,21 +509,7 @@ integration.each(['pg', 'prisma'] as const)('MCP durable delivery via %s', (driv
 
   it('retains report review and approved setup direct receipts without queue insertion', async () => {
     let { pool, principal, store, access } = getContext();
-    const approvedState = setupServerRecordSchema.parse({
-      guild_id: 'guild',
-      settings: {},
-      case_role_id: null,
-      admin_channel_id: null,
-      verification_channel_id: null,
-      admin_notification_role_id: null,
-      heuristic_message_threshold: 5,
-      heuristic_message_timeframe_seconds: 60,
-      heuristic_suspicious_keywords: [],
-      created_at: null,
-      updated_at: null,
-      updated_by: null,
-      is_active: true,
-    });
+    const approvedState = setupServerRecordSchema.parse(unconfiguredGuildRecord());
     await pool.query(
       "update mcp_connections set scopes=array['drasil:read','drasil:moderate','drasil:configure'] where id=$1",
       [principal.connectionId]

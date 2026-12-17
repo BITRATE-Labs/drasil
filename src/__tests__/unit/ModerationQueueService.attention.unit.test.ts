@@ -1,3 +1,4 @@
+import { kickWithFailedNotification } from '../../../packages/application/testing/kickResponseFixture';
 import { type Message } from 'discord.js';
 import { CaseAttentionState, CaseKind, ModerationQueueItemType } from '../../repositories/types';
 import {
@@ -246,14 +247,7 @@ describe('automatic response attention', () => {
     expect(queueRepository.items[0].item_type).toBe(ModerationQueueItemType.CASE_MIRROR);
   });
 
-  const response = {
-    action: 'kick',
-    outcome: 'kicked',
-    updatedAt: '2026-11-11T00:00:00.000Z',
-    failures: [{ step: 'notification', code: 'notification_delivery_failed' }],
-    attention: 'required',
-    caseId: null,
-  };
+  const response = kickWithFailedNotification('kicked');
 
   it('shows actual action separately from failed follow-up', async () => {
     const { service, channel } = buildService();

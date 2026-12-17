@@ -1,3 +1,4 @@
+import { kickWithFailedNotification } from '../../../packages/application/testing/kickResponseFixture';
 import type { CaseSummary, ReportQueueItem } from '@drasil/contracts';
 import { describe, expect, it } from 'vitest';
 import {
@@ -460,14 +461,7 @@ it('retains identity review acknowledgement separately from cleanup retry', () =
 });
 
 describe('automatic response presentation', () => {
-  const response = {
-    action: 'kick',
-    outcome: 'kicked',
-    attention: 'required',
-    caseId: null,
-    updatedAt: '2026-11-11T00:00:00.000Z',
-    failures: [{ step: 'notification', code: 'notification_delivery_failed' }],
-  };
+  const response = kickWithFailedNotification('kicked');
   it.each([
     ['kicked', 'Member kicked. Notification delivery failed.'],
     ['failed', 'Automatic kick failed. The member may still have access.'],
