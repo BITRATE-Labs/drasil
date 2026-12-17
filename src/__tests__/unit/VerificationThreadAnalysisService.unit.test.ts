@@ -13,6 +13,7 @@ import {
   setupTraceRecording,
   suspiciousThreadDetection,
   createPendingVerification,
+  pendingThreadWithoutDetection,
   analysisNotifications,
   analysisConfig,
   buildAnalysisService,
@@ -381,20 +382,18 @@ describe('VerificationThreadAnalysisService (unit)', () => {
   });
 
   it('does not rewrite support reminder response metadata after the first target reply', async () => {
-    const verificationRepo = new InMemoryVerificationEventRepository();
-    const detectionRepo = new InMemoryDetectionEventsRepository();
-    const verificationEvent = await createPendingVerification(verificationRepo, null);
-    await verificationRepo.update(verificationEvent.id, {
-      thread_id: 'thread-1',
-      private_evidence_thread_id: 'evidence-thread-1',
-      metadata: {
-        support_thread_reminder: {
-          lastReminderAt: '2026-06-02T12:00:00.000Z',
-          reminderCount: 1,
-          userRespondedAt: '2026-06-03T12:00:00.000Z',
+    const { verificationRepo, detectionRepo, verificationEvent } =
+      await pendingThreadWithoutDetection({
+        thread_id: 'thread-1',
+        private_evidence_thread_id: 'evidence-thread-1',
+        metadata: {
+          support_thread_reminder: {
+            lastReminderAt: '2026-06-02T12:00:00.000Z',
+            reminderCount: 1,
+            userRespondedAt: '2026-06-03T12:00:00.000Z',
+          },
         },
-      },
-    });
+      });
 
     const { gptService, notificationManager, service } = disabledAnalysis(
       verificationRepo,
@@ -415,13 +414,11 @@ describe('VerificationThreadAnalysisService (unit)', () => {
   });
 
   it('still sends the first-response admin ping when support reminder metadata fails to persist', async () => {
-    const verificationRepo = new InMemoryVerificationEventRepository();
-    const detectionRepo = new InMemoryDetectionEventsRepository();
-    const verificationEvent = await createPendingVerification(verificationRepo, null);
-    await verificationRepo.update(verificationEvent.id, {
-      thread_id: 'thread-1',
-      private_evidence_thread_id: 'evidence-thread-1',
-    });
+    const { verificationRepo, detectionRepo, verificationEvent } =
+      await pendingThreadWithoutDetection({
+        thread_id: 'thread-1',
+        private_evidence_thread_id: 'evidence-thread-1',
+      });
 
     const { notificationManager, service } = disabledAnalysis(verificationRepo, detectionRepo);
     const updateSpy = jest
@@ -480,10 +477,7 @@ describe('VerificationThreadAnalysisService (unit)', () => {
   });
 
   it('consumes admin replies in verification threads without running AI analysis', async () => {
-    const verificationRepo = new InMemoryVerificationEventRepository();
-    const detectionRepo = new InMemoryDetectionEventsRepository();
-    const verificationEvent = await createPendingVerification(verificationRepo, null);
-    await verificationRepo.update(verificationEvent.id, {
+    const { verificationRepo, detectionRepo } = await pendingThreadWithoutDetection({
       thread_id: 'thread-1',
       notification_message_id: 'notif-1',
     });

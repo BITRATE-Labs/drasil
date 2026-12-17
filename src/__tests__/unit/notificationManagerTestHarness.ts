@@ -83,6 +83,25 @@ export const buildSuspiciousDetection = (
   ...overrides,
 });
 
+export function notificationDetection({
+  confidence,
+  reason,
+  detectedAt = new Date(),
+}: {
+  confidence: number;
+  reason: string;
+  detectedAt?: Date;
+}) {
+  return {
+    server_id: 'guild-1',
+    user_id: 'user-1',
+    detection_type: DetectionType.SUSPICIOUS_CONTENT,
+    confidence,
+    reasons: [reason],
+    detected_at: detectedAt,
+  };
+}
+
 export const buildClientWithBotBanPermission = (): unknown => ({
   guilds: {
     fetch: jest.fn().mockResolvedValue({

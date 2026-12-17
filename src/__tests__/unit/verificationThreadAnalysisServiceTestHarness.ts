@@ -1,7 +1,14 @@
 import { Collection } from 'discord.js';
 import { createTracingRecorder } from '../fakes/recordingTracing';
-import { DetectionType, VerificationStatus } from '../../repositories/types';
-import { InMemoryVerificationEventRepository } from '../fakes/inMemoryRepositories';
+import {
+  DetectionType,
+  VerificationStatus,
+  type VerificationEvent,
+} from '../../repositories/types';
+import {
+  InMemoryVerificationEventRepository,
+  InMemoryDetectionEventsRepository,
+} from '../fakes/inMemoryRepositories';
 import { VerificationThreadAnalysisService } from '../../services/VerificationThreadAnalysisService';
 
 export function setupTraceRecording() {
@@ -66,6 +73,17 @@ export function createPendingVerification(
     'user-1',
     VerificationStatus.PENDING
   );
+}
+
+export async function pendingThreadWithoutDetection(
+  fields: Partial<VerificationEvent> & { thread_id: string }
+) {
+  const verificationRepo = new InMemoryVerificationEventRepository();
+  const detectionRepo = new InMemoryDetectionEventsRepository();
+  const pending = await createPendingVerification(verificationRepo, null);
+  const verificationEvent = await verificationRepo.update(pending.id, fields);
+  if (!verificationEvent) throw new Error('Could not prepare the pending verification thread');
+  return { verificationRepo, detectionRepo, verificationEvent };
 }
 
 export function analysisConfig(input: {

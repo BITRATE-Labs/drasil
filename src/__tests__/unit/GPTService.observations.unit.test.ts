@@ -1,4 +1,5 @@
 import { sourceRef } from '../fixtures/report-intake/source-associated';
+import { observationProfile } from './gptServiceTestHarness';
 import { createTracingRecorder } from '../fakes/recordingTracing';
 import OpenAI from 'openai';
 import { GPTService, type UserProfileData } from '../../services/GPTService';
@@ -12,13 +13,7 @@ function extractSyntheticReport(client: OpenAI) {
 
 describe('GPT generation observations', () => {
   let recorder: ReturnType<typeof createTracingRecorder>;
-
-  const profile: UserProfileData = {
-    username: 'synthetic',
-    accountCreatedAt: new Date('2020-01-01'),
-    joinedServerAt: new Date('2020-01-01'),
-    recentMessages: ['hello'],
-  };
+  let profile: UserProfileData;
 
   beforeAll(() => {
     recorder = createTracingRecorder();
@@ -30,6 +25,7 @@ describe('GPT generation observations', () => {
 
   beforeEach(() => {
     recorder.spans.length = 0;
+    profile = observationProfile();
   });
 
   const cases: Array<{

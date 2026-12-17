@@ -13,6 +13,7 @@ import { MODERATOR_BAN_ACTION_ENABLED_SETTING_KEY } from '../../utils/detectionR
 import {
   buildMember,
   buildSuspiciousDetection,
+  notificationDetection,
   MockMessage,
   buildClientWithBotBanPermission,
   extractLabels,
@@ -27,12 +28,16 @@ function existingAlert(
 ) {
   const member = buildMember('guild-2', 'user-2');
   const detectionResult: DetectionResult = buildSuspiciousDetection({ confidence: 0.8 });
-  const existingMessage: MockMessage = {
+  const existingMessage = {
     id: 'message-2',
     edit: jest.fn().mockResolvedValue(undefined),
-  };
+  } satisfies MockMessage;
   adminChannel.messages.fetch.mockResolvedValue(existingMessage as unknown as Message<true>);
-  return { member, detectionResult, existingMessage };
+  const verificationEvent = buildVerificationEvent({
+    notification_message_id: existingMessage.id,
+    thread_id: 'thread-1',
+  });
+  return { member, detectionResult, existingMessage, verificationEvent };
 }
 
 describe('NotificationManager (unit)', () => {
@@ -133,14 +138,9 @@ describe('NotificationManager (unit)', () => {
     const detectionResult: DetectionResult = buildSuspiciousDetection();
 
     for (let i = 0; i < 6; i += 1) {
-      await detectionRepository.create({
-        server_id: 'guild-1',
-        user_id: 'user-1',
-        detection_type: DetectionType.SUSPICIOUS_CONTENT,
-        confidence: 0.5,
-        reasons: ['reason'],
-        detected_at: new Date(),
-      });
+      await detectionRepository.create(
+        notificationDetection({ confidence: 0.5, reason: 'reason' })
+      );
     }
 
     await sendNewNotification(member, detectionResult, true);
@@ -356,13 +356,10 @@ describe('NotificationManager (unit)', () => {
       settings: {},
     } as any);
 
-    const { member, detectionResult, existingMessage } = existingAlert(adminChannel);
+    const { member, detectionResult, existingMessage, verificationEvent } =
+      existingAlert(adminChannel);
 
     const manager = createManager(buildClientWithBotBanPermission() as any);
-    const verificationEvent = buildVerificationEvent({
-      notification_message_id: 'message-2',
-      thread_id: 'thread-1',
-    });
 
     await manager.upsertSuspiciousUserNotification(member, detectionResult, verificationEvent);
 
@@ -379,13 +376,10 @@ describe('NotificationManager (unit)', () => {
   it('edits existing notification and omits Create Thread when thread exists', async () => {
     const { adminChannel } = getContext();
 
-    const { member, detectionResult, existingMessage } = existingAlert(adminChannel);
+    const { member, detectionResult, existingMessage, verificationEvent } =
+      existingAlert(adminChannel);
 
     const manager = createManager();
-    const verificationEvent = buildVerificationEvent({
-      notification_message_id: 'message-2',
-      thread_id: 'thread-1',
-    });
 
     await manager.upsertSuspiciousUserNotification(member, detectionResult, verificationEvent);
 

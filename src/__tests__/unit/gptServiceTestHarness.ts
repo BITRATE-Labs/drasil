@@ -11,6 +11,15 @@ export function makeProfile(overrides?: Partial<UserProfileData>): UserProfileDa
   };
 }
 
+export function observationProfile(): UserProfileData {
+  return {
+    username: 'synthetic',
+    accountCreatedAt: new Date('2020-01-01'),
+    joinedServerAt: new Date('2020-01-01'),
+    recentMessages: ['hello'],
+  };
+}
+
 export function buildOpenAiMock(outputParsed: unknown, usage?: Record<string, number>) {
   const parse = jest.fn().mockResolvedValue({
     output:

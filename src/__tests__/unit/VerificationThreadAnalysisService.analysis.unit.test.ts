@@ -9,6 +9,7 @@ import {
   setupTraceRecording,
   suspiciousThreadDetection,
   createPendingVerification,
+  pendingThreadWithoutDetection,
   analysisNotifications,
   analysisConfig,
   buildAnalysisService,
@@ -261,10 +262,7 @@ describe('VerificationThreadAnalysisService (unit)', () => {
 
   it('stops analyzing once the configured message limit is reached', async () => {
     const recorder = startRecording();
-    const verificationRepo = new InMemoryVerificationEventRepository();
-    const detectionRepo = new InMemoryDetectionEventsRepository();
-    const verificationEvent = await createPendingVerification(verificationRepo, null);
-    await verificationRepo.update(verificationEvent.id, {
+    const { verificationRepo, detectionRepo } = await pendingThreadWithoutDetection({
       thread_id: 'thread-1',
       notification_message_id: 'notif-1',
       metadata: {

@@ -1,4 +1,3 @@
-import { kickWithFailedNotification } from '../../../packages/application/testing/kickResponseFixture';
 import type { Page } from '@playwright/test';
 import { fullSource, fullStatement, workspaceIds as id } from './workspaceFixtures';
 import { expect, fixtures, test } from './workspaceTest';
@@ -221,7 +220,15 @@ test('delivery failures outrank recent replies and are distinct from acknowledge
     "delete from moderation_queue_items where server_id=$1 and item_type='quarantine_breach_attention'",
     [id.guild]
   );
-  const response = kickWithFailedNotification('kicked');
+  // Playwright loads this seed as ESM. The application test helpers run under CommonJS.
+  const response = {
+    action: 'kick',
+    outcome: 'kicked',
+    attention: 'required',
+    caseId: null,
+    updatedAt: '2026-11-11T00:00:00.000Z',
+    failures: [{ step: 'notification', code: 'notification_delivery_failed' }],
+  };
   const update = (attention: string) =>
     fixtures.pool.query('update detection_events set metadata=$2 where id=$1', [
       id.observed,

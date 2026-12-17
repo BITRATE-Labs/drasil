@@ -14,6 +14,7 @@ import {
   buildMessage,
   setupTraceRecording,
   createPendingVerification,
+  pendingThreadWithoutDetection,
   threadNotifications,
   expectResponseWithoutAnalysis,
   expectReplyEvidence,
@@ -96,10 +97,8 @@ describe('VerificationThreadAnalysisService (unit)', () => {
   setupTraceRecording();
 
   it('re-alerts moderators when a parked recovery queue item is recreated', async () => {
-    const verificationRepo = new InMemoryVerificationEventRepository();
-    const detectionRepo = new InMemoryDetectionEventsRepository();
-    const verificationEvent = await createPendingVerification(verificationRepo, null);
-    await verificationRepo.update(verificationEvent.id, respondedRecoveryThread());
+    const { verificationRepo, detectionRepo, verificationEvent } =
+      await pendingThreadWithoutDetection(respondedRecoveryThread());
     const moderationQueueService = {
       recordSupportThreadAttention: jest.fn().mockResolvedValue({ delivered: true, created: true }),
     };
@@ -132,9 +131,8 @@ describe('VerificationThreadAnalysisService (unit)', () => {
   });
 
   it('does not repeat the direct recovery alert while queue attention remains open', async () => {
-    const verificationRepo = new InMemoryVerificationEventRepository();
-    const verificationEvent = await createPendingVerification(verificationRepo, null);
-    await verificationRepo.update(verificationEvent.id, respondedRecoveryThread());
+    const { verificationRepo, detectionRepo, verificationEvent } =
+      await pendingThreadWithoutDetection(respondedRecoveryThread());
     const moderationQueueService = {
       recordSupportThreadAttention: jest
         .fn()
@@ -142,6 +140,7 @@ describe('VerificationThreadAnalysisService (unit)', () => {
     };
     const { service, notificationManager } = buildRecoveryService({
       verificationRepo,
+      detectionRepo,
       moderationQueueService,
     });
     const { message } = buildMessage({ id: 'recovery-repeat', content: 'One more detail.' });
@@ -153,14 +152,14 @@ describe('VerificationThreadAnalysisService (unit)', () => {
   });
 
   it('still sends direct recovery attention when the queue write fails', async () => {
-    const verificationRepo = new InMemoryVerificationEventRepository();
-    const verificationEvent = await createPendingVerification(verificationRepo, null);
-    await verificationRepo.update(verificationEvent.id, parkedRecoveryThread());
+    const { verificationRepo, detectionRepo, verificationEvent } =
+      await pendingThreadWithoutDetection(parkedRecoveryThread());
     const moderationQueueService = {
       recordSupportThreadAttention: jest.fn().mockRejectedValue(new Error('queue unavailable')),
     };
     const { service, notificationManager } = buildRecoveryService({
       verificationRepo,
+      detectionRepo,
       moderationQueueService,
     });
     const { message } = buildMessage({ id: 'recovery-direct', content: 'I am back.' });
@@ -172,9 +171,8 @@ describe('VerificationThreadAnalysisService (unit)', () => {
   });
 
   it('still sends direct parked recovery attention when response metadata fails to persist', async () => {
-    const verificationRepo = new InMemoryVerificationEventRepository();
-    const verificationEvent = await createPendingVerification(verificationRepo, null);
-    await verificationRepo.update(verificationEvent.id, parkedRecoveryThread());
+    const { verificationRepo, detectionRepo, verificationEvent } =
+      await pendingThreadWithoutDetection(parkedRecoveryThread());
     jest
       .spyOn(verificationRepo, 'patchMetadata')
       .mockRejectedValueOnce(new Error('db unavailable'));
@@ -185,7 +183,7 @@ describe('VerificationThreadAnalysisService (unit)', () => {
       { analyzeVerificationThreadResponses: jest.fn() } as any,
       notificationManager as any,
       verificationRepo,
-      new InMemoryDetectionEventsRepository()
+      detectionRepo
     );
     const { message } = buildMessage({ id: 'recovery-persist-failed', content: 'I am back.' });
 
@@ -236,10 +234,8 @@ describe('VerificationThreadAnalysisService (unit)', () => {
   });
 
   it('uses the persisted thread id when a recovery thread has been renamed', async () => {
-    const verificationRepo = new InMemoryVerificationEventRepository();
-    const detectionRepo = new InMemoryDetectionEventsRepository();
-    const verificationEvent = await createPendingVerification(verificationRepo, null);
-    await verificationRepo.update(verificationEvent.id, parkedRecoveryThread());
+    const { verificationRepo, detectionRepo } =
+      await pendingThreadWithoutDetection(parkedRecoveryThread());
     const moderationQueueService = {
       recordSupportThreadAttention: jest.fn().mockResolvedValue({ delivered: true, created: true }),
     };
@@ -291,10 +287,8 @@ describe('VerificationThreadAnalysisService (unit)', () => {
   });
 
   it('does not recreate recovery attention when release wins after the initial case read', async () => {
-    const verificationRepo = new InMemoryVerificationEventRepository();
-    const detectionRepo = new InMemoryDetectionEventsRepository();
-    const verificationEvent = await createPendingVerification(verificationRepo, null);
-    await verificationRepo.update(verificationEvent.id, parkedRecoveryThread());
+    const { verificationRepo, detectionRepo, verificationEvent } =
+      await pendingThreadWithoutDetection(parkedRecoveryThread());
     const claimSpy = jest
       .spyOn(verificationRepo, 'claimAccountQuarantineAttention')
       .mockResolvedValueOnce(null);

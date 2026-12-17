@@ -5,6 +5,7 @@ import { AdminActionType, DetectionType } from '../../repositories/types';
 import {
   buildMember,
   buildSuspiciousDetection,
+  notificationDetection,
   MockMessage,
   extractLabels,
   buildClientWithBotBanPermission,
@@ -14,12 +15,7 @@ import {
 
 function observedMessageDetection() {
   return {
-    server_id: 'guild-1',
-    user_id: 'user-1',
-    detection_type: DetectionType.SUSPICIOUS_CONTENT,
-    confidence: 0.9,
-    reasons: ['Suspicious content'],
-    detected_at: new Date(),
+    ...notificationDetection({ confidence: 0.9, reason: 'Suspicious content' }),
     metadata: { observed_notification_message_id: 'message-1' },
   };
 }
@@ -44,25 +40,15 @@ function previousNotice(now: Date) {
 }
 
 function earlierDetection(now: Date) {
-  return {
-    server_id: 'guild-1',
-    user_id: 'user-1',
-    detection_type: DetectionType.SUSPICIOUS_CONTENT,
+  return notificationDetection({
     confidence: 0.9,
-    reasons: ['Previous suspicious content'],
-    detected_at: now,
-  };
+    reason: 'Previous suspicious content',
+    detectedAt: now,
+  });
 }
 
 function latestDetection(now: Date) {
-  return {
-    server_id: 'guild-1',
-    user_id: 'user-1',
-    detection_type: DetectionType.SUSPICIOUS_CONTENT,
-    confidence: 0.85,
-    reasons: ['Suspicious content'],
-    detected_at: now,
-  };
+  return notificationDetection({ confidence: 0.85, reason: 'Suspicious content', detectedAt: now });
 }
 
 describe('NotificationManager (unit)', () => {
@@ -173,14 +159,9 @@ describe('NotificationManager (unit)', () => {
 
     setObservedWindow(configService);
 
-    const detectionEvent = await detectionRepository.create({
-      server_id: 'guild-1',
-      user_id: 'user-1',
-      detection_type: DetectionType.SUSPICIOUS_CONTENT,
-      confidence: 0.9,
-      reasons: ['Suspicious content'],
-      detected_at: new Date(),
-    });
+    const detectionEvent = await detectionRepository.create(
+      notificationDetection({ confidence: 0.9, reason: 'Suspicious content' })
+    );
     const member = buildMember('guild-1', 'user-1');
     const detectionResult: DetectionResult = buildSuspiciousDetection({
       reasons: [
@@ -354,12 +335,11 @@ describe('NotificationManager (unit)', () => {
         },
       });
       await detectionRepository.create({
-        server_id: 'guild-1',
-        user_id: 'user-1',
-        detection_type: DetectionType.SUSPICIOUS_CONTENT,
-        confidence: 0.88,
-        reasons: ['Coalesced suspicious content'],
-        detected_at: now,
+        ...notificationDetection({
+          confidence: 0.88,
+          reason: 'Coalesced suspicious content',
+          detectedAt: now,
+        }),
         metadata: previousNotice(now),
       });
       const currentEvent = await detectionRepository.create(latestDetection(now));

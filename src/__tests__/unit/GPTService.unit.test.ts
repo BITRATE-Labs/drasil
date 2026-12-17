@@ -12,6 +12,21 @@ import {
 } from '../../services/GPTService';
 import { buildOpenAiMock, makeProfile } from './gptServiceTestHarness';
 
+function normalProfileAnalysis(confidence: number) {
+  return {
+    result: 'OK',
+    confidence,
+    summary: 'Context looks normal for the server.',
+    reason_codes: ['normal_context'],
+    primary_signal: 'none',
+  };
+}
+
+function analyzeProfileReply(reply: unknown) {
+  const { openai } = buildOpenAiMock(reply);
+  return new GPTService(openai).analyzeProfile(makeProfile());
+}
+
 describe('GPTService (unit)', () => {
   it('preserves a single profile image description beyond the old limits', async () => {
     const summary =
@@ -70,16 +85,7 @@ describe('GPTService (unit)', () => {
   });
 
   it('parses structured OK profile analysis', async () => {
-    const { openai } = buildOpenAiMock({
-      result: 'OK',
-      confidence: 0.82,
-      summary: 'Context looks normal for the server.',
-      reason_codes: ['normal_context'],
-      primary_signal: 'none',
-    });
-    const service = new GPTService(openai);
-
-    const result = await service.analyzeProfile(makeProfile());
+    const result = await analyzeProfileReply(normalProfileAnalysis(0.82));
 
     expect(result.result).toBe('OK');
     expect(result.confidence).toBe(0.82);
@@ -92,10 +98,7 @@ describe('GPTService (unit)', () => {
   });
 
   it('defaults to OK when OpenAI returns no choices', async () => {
-    const { openai } = buildOpenAiMock(null);
-    const service = new GPTService(openai);
-
-    const result = await service.analyzeProfile(makeProfile());
+    const result = await analyzeProfileReply(null);
 
     expect(result.result).toBe('OK');
     expect(result.reasonCodes).toEqual(['ai_analysis_unavailable']);
@@ -116,10 +119,7 @@ describe('GPTService (unit)', () => {
   });
 
   it('falls back safely when profile analysis returns invalid structured output', async () => {
-    const { openai } = buildOpenAiMock({ result: 'SUSPICIOUS' });
-    const service = new GPTService(openai);
-
-    const result = await service.analyzeProfile(makeProfile());
+    const result = await analyzeProfileReply({ result: 'SUSPICIOUS' });
 
     expect(result.result).toBe('OK');
     expect(result.confidence).toBe(0.1);
@@ -128,10 +128,7 @@ describe('GPTService (unit)', () => {
   });
 
   it('falls back safely when profile analysis omits required fields', async () => {
-    const { openai } = buildOpenAiMock({});
-    const service = new GPTService(openai);
-
-    const result = await service.analyzeProfile(makeProfile());
+    const result = await analyzeProfileReply({});
 
     expect(result.result).toBe('OK');
     expect(result.confidence).toBe(0.1);
@@ -161,47 +158,38 @@ describe('GPTService (unit)', () => {
       expected: 'The user tried to ping [mention removed] and [mention removed] in the summary.',
     },
   ] as const)('$name', async ({ summary, reasonCode, expected }) => {
-    const { openai } = buildOpenAiMock({
+    const result = await analyzeProfileReply({
       result: 'SUSPICIOUS',
       confidence: 0.9,
       summary,
       reason_codes: [reasonCode],
       primary_signal: 'message_content',
     });
-    const service = new GPTService(openai);
-
-    const result = await service.analyzeProfile(makeProfile());
 
     expect(result.summary).toBe(expected);
   });
 
   it('uses a bounded fallback instead of exposing overlong profile summaries', async () => {
-    const { openai } = buildOpenAiMock({
+    const result = await analyzeProfileReply({
       result: 'SUSPICIOUS',
       confidence: 0.9,
       summary: 'This is a very long diagnostic sentence. '.repeat(20),
       reason_codes: ['suspicious_keyword'],
       primary_signal: 'message_content',
     });
-    const service = new GPTService(openai);
-
-    const result = await service.analyzeProfile(makeProfile());
 
     expect(result.summary).toBe('recent message context looked suspicious in risk analysis.');
     expect(result.summary).not.toContain('...');
   });
 
   it('falls back when structured output contains an unsupported primary signal', async () => {
-    const { openai } = buildOpenAiMock({
+    const result = await analyzeProfileReply({
       result: 'SUSPICIOUS',
       confidence: 0.9,
       summary: 'Several weak signals looked suspicious.',
       reason_codes: ['weak_signal'],
       primary_signal: 'unknown',
     });
-    const service = new GPTService(openai);
-
-    const result = await service.analyzeProfile(makeProfile());
 
     expect(result.primarySignal).toBe('none');
     expect(result.reasons).toEqual(['Risk analysis unavailable; review manually']);
@@ -209,31 +197,23 @@ describe('GPTService (unit)', () => {
   });
 
   it('drops unrecognized profile reason codes before exposing diagnostics', async () => {
-    const { openai } = buildOpenAiMock({
+    const result = await analyzeProfileReply({
       result: 'SUSPICIOUS',
       confidence: 0.9,
       summary: 'Several suspicious categories were present.',
       reason_codes: ['suspicious_keyword', 'username_john123_suspicious'],
       primary_signal: 'message_content',
     });
-    const service = new GPTService(openai);
-
-    const result = await service.analyzeProfile(makeProfile());
 
     expect(result.reasonCodes).toEqual(['suspicious_keyword']);
   });
 
   it('includes moderator-provided server context in the GPT prompt', async () => {
-    const { openai, parse } = buildOpenAiMock(
-      {
-        result: 'OK',
-        confidence: 0.8,
-        summary: 'Context looks normal for the server.',
-        reason_codes: ['normal_context'],
-        primary_signal: 'none',
-      },
-      { input_tokens: 1, output_tokens: 2, total_tokens: 3 }
-    );
+    const { openai, parse } = buildOpenAiMock(normalProfileAnalysis(0.8), {
+      input_tokens: 1,
+      output_tokens: 2,
+      total_tokens: 3,
+    });
     const configService = {
       getServerConfig: jest.fn().mockResolvedValue({
         settings: {
@@ -331,13 +311,7 @@ describe('GPTService (unit)', () => {
     async (model) => {
       const originalValue = process.env[OPENAI_MODERATION_MODEL_ENV];
       process.env[OPENAI_MODERATION_MODEL_ENV] = model;
-      const { openai, parse } = buildOpenAiMock({
-        result: 'OK',
-        confidence: 0.82,
-        summary: 'Context looks normal for the server.',
-        reason_codes: ['normal_context'],
-        primary_signal: 'none',
-      });
+      const { openai, parse } = buildOpenAiMock(normalProfileAnalysis(0.82));
 
       try {
         const service = new GPTService(openai);
@@ -366,13 +340,7 @@ describe('GPTService (unit)', () => {
   it('keeps temperature for non-reasoning model overrides', async () => {
     const originalValue = process.env[OPENAI_MODERATION_MODEL_ENV];
     process.env[OPENAI_MODERATION_MODEL_ENV] = 'gpt-4.1-mini';
-    const { openai, parse } = buildOpenAiMock({
-      result: 'OK',
-      confidence: 0.82,
-      summary: 'Context looks normal for the server.',
-      reason_codes: ['normal_context'],
-      primary_signal: 'none',
-    });
+    const { openai, parse } = buildOpenAiMock(normalProfileAnalysis(0.82));
 
     try {
       const service = new GPTService(openai);
