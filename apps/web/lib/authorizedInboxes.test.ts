@@ -1,4 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
+import { currentReadRequestContext } from './readRequestContext';
 import { loadAuthorizedInboxes } from './authorizedInboxes';
 import { DiscordApiError, fetchDiscordGuilds } from './discordApi';
 
@@ -107,6 +108,60 @@ it('counts failed checks and failed data reads without exposing their servers or
     unavailable: 2,
   });
   expect(read).not.toHaveBeenCalledWith(first);
+});
+
+it('records the failing read boundary without logging server or database details', async () => {
+  const log = vi.spyOn(console, 'info').mockImplementation(() => {});
+  try {
+    await loadAuthorizedInboxes(session, token, async (id) => {
+      if (id === first) throw Object.assign(new Error('Sensitive query'), { code: '53300' });
+      return [];
+    });
+    expect(log).toHaveBeenCalledTimes(1);
+    const line = log.mock.calls[0][0];
+    expect(JSON.parse(line)).toMatchObject({
+      operation: 'unified_inbox',
+      boundary: 'query',
+      dependency: 'postgres',
+      category: 'database_capacity',
+    });
+    expect(line).not.toContain(first);
+    expect(line).not.toContain('Sensitive query');
+  } finally {
+    log.mockRestore();
+  }
+});
+
+it('keeps completed servers and stops starting work when the shared deadline expires', async () => {
+  vi.useFakeTimers();
+  const ids = [first, second, third, '910000000000000044', '910000000000000045'];
+  state.directory.mockResolvedValue(ids.map((id) => candidate(id)));
+  const signals: AbortSignal[] = [];
+  state.authority.mockImplementation(async (id: string) => {
+    signals.push(currentReadRequestContext()!.signal!);
+    if (id === third) await new Promise((resolve) => setTimeout(resolve, 15_000));
+    return authority(id);
+  });
+  const read = vi.fn(async (id: string) => {
+    await new Promise((resolve) => setTimeout(resolve, id === first ? 4_000 : 15_000));
+    return id;
+  });
+  try {
+    const pending = loadAuthorizedInboxes(session, token, read);
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(await pending).toMatchObject({
+      kind: 'ready',
+      servers: [{ data: first }],
+      unavailable: 4,
+    });
+    expect(signals).toHaveLength(4);
+    expect(signals.every((signal) => signal.aborted)).toBe(true);
+    await vi.runAllTimersAsync();
+    expect(read.mock.calls).toEqual([[first], [second], [ids[3]]]);
+    expect(state.authority).toHaveBeenCalledTimes(4);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('rejects mismatched identities before looking up any server', async () => {

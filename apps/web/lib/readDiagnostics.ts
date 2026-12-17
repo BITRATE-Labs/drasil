@@ -3,6 +3,7 @@ import { currentReadRequestContext } from './readRequestContext';
 const operations = new Set([
   'mcp_http',
   'selected_workspace_read',
+  'unified_inbox',
   'list_guilds',
   'get_capabilities',
   'list_cases',

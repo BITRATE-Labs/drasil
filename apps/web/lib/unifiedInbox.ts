@@ -60,21 +60,22 @@ const caseReasons = {
   waiting: 'Waiting for review',
 } satisfies Record<CaseReviewReason, string>;
 
+const responseReasons = {
+  ...caseReasons,
+  acknowledged: 'Acknowledged, response incomplete',
+  kick_unknown: 'Kick outcome unknown',
+};
+
 function attentionReason(item: ModerationInboxItem): string {
   const metadata = item.sourceMetadata;
   if (metadata?.attentionCleanupPending) return 'Acknowledged, cleanup pending';
   if (metadata?.identityReview) return 'Confirm report target';
-  const issue = metadata?.responseIssue;
-  if (issue === 'acknowledged') return 'Acknowledged, response incomplete';
-  if (issue === 'kick_unknown') return 'Kick outcome unknown';
-  if (issue) return caseReasons[issue];
+  if (metadata?.responseIssue) return responseReasons[metadata.responseIssue];
   switch (item.kind) {
     case 'report_attention':
       return 'Reporter follow-up';
     case 'support_attention':
-      return item.sourceMetadata?.subtype === 'quarantine_breach'
-        ? 'Quarantine breach'
-        : 'Support reply';
+      return metadata?.subtype === 'quarantine_breach' ? 'Quarantine breach' : 'Support reply';
     case 'pending_screening':
       return 'Screening overdue';
     case 'submitted_report':

@@ -392,12 +392,13 @@ export function reportQueueItemToInboxItem(
 function responseIssue(response: ReturnType<typeof readAutomaticModerationResponse>) {
   if (!response || response.attention === 'resolved') return;
   if (response.attention === 'acknowledged') return 'acknowledged';
+  // The member may still have access. Keep an explicit failed or uncertain kick ahead
+  // of follow-up errors, then use the same step priority as case reviews.
   if (response.action === 'kick' && response.outcome === 'unknown') return 'kick_unknown';
   const steps = response.failures.map(({ step }) => step);
   if (steps.includes('role') || (response.action === 'restrict' && response.outcome === 'failed'))
     return 'protection';
-  if (steps.includes('kick') || (response.action === 'kick' && response.outcome === 'failed'))
-    return 'kick';
+  if (response.action === 'kick' && response.outcome === 'failed') return 'kick';
   if (steps.includes('thread')) return 'contact';
   if (
     steps.includes('notification') ||
@@ -405,6 +406,7 @@ function responseIssue(response: ReturnType<typeof readAutomaticModerationRespon
   )
     return 'delivery';
   if (steps.includes('persistence')) return 'record';
+  if (steps.includes('kick')) return 'kick';
 }
 
 export function parseModerationQueueRow(

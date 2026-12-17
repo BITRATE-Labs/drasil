@@ -104,6 +104,24 @@ test('scheduled cases stay in Waiting while reports and alerts remain available 
   await expect(page.locator(`a[href*="${id.report}"]`)).toHaveCount(0);
 });
 
+test('a waiting review only prompts for refresh within the selected servers', async ({ page }) => {
+  await fixtures.pool.query(
+    "update verification_events set review_after=now()+interval '1 day' where id=$1",
+    [harborCase]
+  );
+  await page.clock.setFixedTime(new Date(Date.now() + 2 * 86_400_000));
+  await page.goto(inbox);
+  const due = page.getByText('A waiting review is due.', { exact: false });
+  await expect(due).toBeVisible();
+  await page.getByRole('button', { name: /^Waiting/ }).click();
+  const filter = page.getByRole('combobox', { name: 'Filter by server' });
+  await filter.selectOption(id.guild);
+  await expect(page.getByText('No waiting cases.')).toBeVisible();
+  await expect(due).toHaveCount(0);
+  await filter.selectOption(id.foreignGuild);
+  await expect(due).toBeVisible();
+});
+
 test('skipping a breach only changes this view and filtering starts with the selected server', async ({
   page,
 }, testInfo) => {

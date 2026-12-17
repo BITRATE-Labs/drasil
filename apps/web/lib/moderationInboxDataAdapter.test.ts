@@ -494,6 +494,26 @@ describe('automatic response presentation', () => {
     expect(item.allowedActions).not.toContain('kick_user');
     expect(item.allowedActions).toEqual(['acknowledge', 'dismiss_no_action', 'view_history']);
   });
+  it.each([
+    ['thread', 'thread_creation_failed', 'contact'],
+    ['notification', 'notification_delivery_failed', 'delivery'],
+    ['persistence', 'persistence_failed', 'record'],
+  ])('uses case priority for kick and %s steps without a final outcome', (step, code, issue) => {
+    const item = parseModerationQueueRow({
+      ...baseQueueRow,
+      detection_metadata: {
+        automatic_moderation_response: {
+          ...response,
+          outcome: 'pending',
+          failures: [
+            { step: 'kick', code: 'kick_rejected' },
+            { step, code },
+          ],
+        },
+      },
+    })!;
+    expect(item.sourceMetadata?.responseIssue).toBe(issue);
+  });
   it('keeps acknowledged outcome truthful', () => {
     const item = parseModerationQueueRow({
       ...baseQueueRow,

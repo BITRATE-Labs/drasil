@@ -1,3 +1,9 @@
+import {
+  getCaseReviewReminderSettings as readSettings,
+  type CaseReviewReminderSettings,
+} from '@drasil/application';
+import type { ServerSettings } from '../repositories/types';
+
 export {
   CASE_REVIEW_REMINDERS_ENABLED_SETTING_KEY,
   CASE_REVIEW_REMINDER_STALE_HOURS_SETTING_KEY,
@@ -13,5 +19,10 @@ export {
   MIN_CASE_REVIEW_VERY_STALE_DAYS,
   MAX_CASE_REVIEW_VERY_STALE_DAYS,
   type CaseReviewReminderSettings,
-  getCaseReviewReminderSettings,
 } from '@drasil/application';
+
+export function getCaseReviewReminderSettings(
+  settings: ServerSettings = {}
+): CaseReviewReminderSettings {
+  return readSettings(settings);
+}

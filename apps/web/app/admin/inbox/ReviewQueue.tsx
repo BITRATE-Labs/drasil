@@ -73,7 +73,7 @@ export function ReviewQueue({ servers, actionable, waiting, unavailable }: Revie
   const next = !showWaiting && rows[0];
   return (
     <TimestampClock>
-      {waiting[0]?.timestamp && <DueNotice deadline={waiting[0].timestamp} />}
+      {later[0]?.timestamp && <DueNotice deadline={later[0].timestamp} />}
       {unavailable > 0 && (
         <p role="alert" className={styles.notice}>
           {unavailable} {unavailable === 1 ? 'server is' : 'servers are'} unavailable.{' '}

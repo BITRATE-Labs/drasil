@@ -78,7 +78,14 @@ test('admin guild list visual baseline @visual', async ({ page }) => {
   await expect(page.getByRole('heading', { name: /choose a server/i })).toBeVisible();
   const entries = page.getByRole('article');
   await expect(entries).toHaveCount(2);
-  await expectInboxLink(page, '/admin/guild/guild-1/inbox');
+  await expect(page.getByRole('link', { name: 'All servers inbox', exact: true })).toHaveAttribute(
+    'href',
+    '/admin/inbox'
+  );
+  await expect(entries.first().getByRole('link', { name: 'Inbox' })).toHaveAttribute(
+    'href',
+    '/admin/guild/guild-1/inbox'
+  );
   await expect(entries.first()).toContainText('Fixture Guild');
   await expect(entries.first().getByRole('link')).toHaveCount(1);
   await expect(entries.nth(1).getByRole('link', { name: /Install Drasil/ })).toHaveAttribute(
