@@ -8,21 +8,17 @@ import { truncateEmbedFieldValue } from './fields';
 
 type VerificationFailure = ReturnType<typeof getVerificationActionFailures>[number];
 
-function failureLabel(failure: VerificationFailure): string {
-  const action =
-    failure.action === 'persistence'
-      ? 'Case update failed'
-      : failure.action === 'notification'
-        ? 'Notification delivery failed'
-        : failure.action === 'case_role' || failure.action === 'restrict'
-          ? 'Case role assignment failed'
-          : failure.action === 'private_evidence_thread'
-            ? 'Admin evidence thread setup failed'
-            : failure.action === 'role_quarantine'
-              ? 'Role quarantine attempt failed'
-              : 'Case thread setup failed';
-  return action;
-}
+const failureLabels: ReadonlyMap<VerificationFailure['action'], string> = new Map([
+  ['persistence', 'Case update failed'],
+  ['notification', 'Notification delivery failed'],
+  ['case_role', 'Case role assignment failed'],
+  ['restrict', 'Case role assignment failed'],
+  ['private_evidence_thread', 'Admin evidence thread setup failed'],
+  ['role_quarantine', 'Role quarantine attempt failed'],
+]);
+
+const failureLabel = (failure: VerificationFailure): string =>
+  failureLabels.get(failure.action) ?? 'Case thread setup failed';
 
 function threadFailureGuidance(message: string): string | null {
   // Retain text matching for shipped action-failure records; new failures use safe codes.
@@ -50,6 +46,13 @@ function threadFailureGuidance(message: string): string | null {
   return null;
 }
 
+const isPermissionFailure = (message: string): boolean =>
+  message === 'missing_permissions' ||
+  message === 'missing_access' ||
+  message.includes('missing permissions') ||
+  message.includes('missing access') ||
+  message.includes('missing thread permissions');
+
 function failureGuidance(failure: VerificationFailure): string {
   const message = failure.message.toLowerCase();
   const canRepairCase =
@@ -58,13 +61,7 @@ function failureGuidance(failure: VerificationFailure): string {
     const guidance = threadFailureGuidance(message);
     if (guidance) return guidance;
   }
-  if (
-    message === 'missing_permissions' ||
-    message === 'missing_access' ||
-    message.includes('missing permissions') ||
-    message.includes('missing access') ||
-    message.includes('missing thread permissions')
-  ) {
+  if (isPermissionFailure(message)) {
     return canRepairCase
       ? 'If unresolved, check bot permissions and role hierarchy, then run case repair.'
       : 'Check bot permissions and role hierarchy.';

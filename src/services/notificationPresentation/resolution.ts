@@ -53,7 +53,7 @@ export function upsertResolvedCasePresentation(
   }
 }
 
-function clearResolvedCasePresentation(embed: EmbedBuilder): void {
+const clearResolvedCasePresentation = (embed: EmbedBuilder): void => {
   const fields = embed.data.fields ?? [];
   const hasResolutionField = fields.some((field) => field.name === RESOLUTION_FIELD_NAME);
   const hasHandledTitle = embed.data.title?.startsWith('Case Handled:') ?? false;
@@ -70,7 +70,7 @@ function clearResolvedCasePresentation(embed: EmbedBuilder): void {
   embed.setFields(
     ...fields.filter((field) => field.name !== RESOLUTION_FIELD_NAME && field.name !== 'Membership')
   );
-}
+};
 
 function getPendingTitleFromExistingEmbed(embed: EmbedBuilder): string {
   if (embed.data.fields?.some((field) => field.name === 'Report')) {
@@ -99,40 +99,25 @@ function getPendingDescriptionFromExistingEmbed(embed: EmbedBuilder): string {
   return 'Case is pending moderator review.';
 }
 
-function formatAdminActionLabel(actionTaken: AdminActionType): string {
-  switch (actionTaken) {
-    case AdminActionType.BAN:
-      return 'Banned';
-    case AdminActionType.KICK:
-      return 'Kicked';
-    case AdminActionType.CLOSE_NO_ACTION:
-      return 'Closed with no action';
-    case AdminActionType.VERIFY:
-      return 'Verified';
-    case AdminActionType.CREATE_THREAD:
-      return 'Created verification thread';
-    case AdminActionType.REOPEN:
-      return 'Reopened verification';
-    case AdminActionType.RESTRICT:
-      return 'Applied case role';
-    case AdminActionType.LIFT_RESTRICTION:
-      return 'Removed case role';
-    case AdminActionType.OPEN_CASE:
-      return 'Opened case';
-    case AdminActionType.DISMISS:
-      return 'Dismissed alert';
-    case AdminActionType.FALSE_POSITIVE:
-      return 'Marked false positive';
-    case AdminActionType.UNDO_OBSERVED_ACTION:
-      return 'Undid observed action';
-    case AdminActionType.REJECT:
-      return 'Rejected';
-    case AdminActionType.QUARANTINE_COMPROMISED_ACCOUNT:
-      return 'Quarantined compromised account';
-    default:
-      return actionTaken;
-  }
-}
+const actionLabels: ReadonlyMap<AdminActionType, string> = new Map([
+  [AdminActionType.BAN, 'Banned'],
+  [AdminActionType.KICK, 'Kicked'],
+  [AdminActionType.CLOSE_NO_ACTION, 'Closed with no action'],
+  [AdminActionType.VERIFY, 'Verified'],
+  [AdminActionType.CREATE_THREAD, 'Created verification thread'],
+  [AdminActionType.REOPEN, 'Reopened verification'],
+  [AdminActionType.RESTRICT, 'Applied case role'],
+  [AdminActionType.LIFT_RESTRICTION, 'Removed case role'],
+  [AdminActionType.OPEN_CASE, 'Opened case'],
+  [AdminActionType.DISMISS, 'Dismissed alert'],
+  [AdminActionType.FALSE_POSITIVE, 'Marked false positive'],
+  [AdminActionType.UNDO_OBSERVED_ACTION, 'Undid observed action'],
+  [AdminActionType.REJECT, 'Rejected'],
+  [AdminActionType.QUARANTINE_COMPROMISED_ACCOUNT, 'Quarantined compromised account'],
+]);
+
+const formatAdminActionLabel = (actionTaken: AdminActionType): string =>
+  actionLabels.get(actionTaken) ?? actionTaken;
 
 export function formatAdminActionEvent(
   actionTaken: AdminActionType,

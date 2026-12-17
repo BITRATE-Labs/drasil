@@ -312,6 +312,17 @@ function buildCaseControls(
   return { actionButtons, retryOffered };
 }
 
+const appendCloseControl = (
+  buttons: ButtonBuilder[],
+  parsed: ParsedAdminActionCustomId,
+  activeCase: VerificationEvent
+): void => {
+  if (activeCase.case_kind === CaseKind.COMPROMISED_ACCOUNT) return;
+  buttons.push(
+    adminActionButton(parsed, 'close_no_action', 'Close No Action', ButtonStyle.Secondary)
+  );
+};
+
 function appendDepartedMemberControls(
   actionButtons: ButtonBuilder[],
   parsed: ParsedAdminActionCustomId,
@@ -326,11 +337,7 @@ function appendDepartedMemberControls(
   } else if (canBan) {
     actionButtons.push(adminActionButton(parsed, 'ban', 'Ban by ID...', ButtonStyle.Danger));
   }
-  if (hasModerationPermission && activeCase.case_kind !== CaseKind.COMPROMISED_ACCOUNT) {
-    actionButtons.push(
-      adminActionButton(parsed, 'close_no_action', 'Close No Action', ButtonStyle.Secondary)
-    );
-  }
+  if (hasModerationPermission) appendCloseControl(actionButtons, parsed, activeCase);
 }
 
 function appendModeratorControls(
@@ -347,11 +354,7 @@ function appendModeratorControls(
     ...(canKick ? [adminActionButton(parsed, 'kick', 'Kick User', ButtonStyle.Danger)] : [])
   );
   if (activeCase.attention_state !== CaseAttentionState.PARKED) {
-    if (activeCase.case_kind !== CaseKind.COMPROMISED_ACCOUNT) {
-      actionButtons.push(
-        adminActionButton(parsed, 'close_no_action', 'Close No Action', ButtonStyle.Secondary)
-      );
-    }
+    appendCloseControl(actionButtons, parsed, activeCase);
     actionButtons.push(
       adminActionButton(parsed, 'repair', 'Repair Active Case', ButtonStyle.Primary)
     );
@@ -381,18 +384,20 @@ function appendModeratorControls(
   return retryOffered;
 }
 
-function isRetryableChallenge(
-  captchaChallenge: NonNullable<VerificationEvent['captcha_challenges']>
-): boolean {
-  return (
-    captchaChallenge.status === CaptchaChallengeStatus.FAILED ||
-    captchaChallenge.status === CaptchaChallengeStatus.EXPIRED ||
-    captchaChallenge.status === CaptchaChallengeStatus.BYPASSED ||
-    captchaChallenge.status === CaptchaChallengeStatus.CANCELLED ||
-    (captchaChallenge.status === CaptchaChallengeStatus.PENDING &&
-      Boolean(captchaChallenge.delivery_error_code))
-  );
-}
+type CaseChallenge = NonNullable<VerificationEvent['captcha_challenges']>;
+
+const isRetryableChallenge = (captchaChallenge: CaseChallenge): boolean =>
+  captchaChallenge.status === CaptchaChallengeStatus.FAILED ||
+  captchaChallenge.status === CaptchaChallengeStatus.EXPIRED ||
+  captchaChallenge.status === CaptchaChallengeStatus.BYPASSED ||
+  captchaChallenge.status === CaptchaChallengeStatus.CANCELLED ||
+  (captchaChallenge.status === CaptchaChallengeStatus.PENDING &&
+    Boolean(captchaChallenge.delivery_error_code));
+
+const canBypassChallenge = (challenge: CaseChallenge): boolean =>
+  challenge.status === CaptchaChallengeStatus.PENDING ||
+  challenge.status === CaptchaChallengeStatus.FAILED ||
+  challenge.status === CaptchaChallengeStatus.EXPIRED;
 
 function appendCaptchaControls(
   actionButtons: ButtonBuilder[],
@@ -425,12 +430,7 @@ function appendCaptchaControls(
       );
     }
   }
-  if (
-    captchaChallenge &&
-    (captchaChallenge.status === CaptchaChallengeStatus.PENDING ||
-      captchaChallenge.status === CaptchaChallengeStatus.FAILED ||
-      captchaChallenge.status === CaptchaChallengeStatus.EXPIRED)
-  ) {
+  if (captchaChallenge && canBypassChallenge(captchaChallenge)) {
     actionButtons.push(
       adminActionButton(
         captchaParsed,

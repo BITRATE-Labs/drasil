@@ -30,6 +30,15 @@ function comparisonLabel(
   return 'Two checks: GPT ' + label + '; Jev ' + jevLabel(jevResult) + '.';
 }
 
+const providerDetails = (analysis: ThreadAnalysis | ReportAIAnalysis): (string | null)[] => [
+  analysis.jevAnalysis && analysis.gptSummary
+    ? `**GPT assessment:** ${formatAiAuthoredInlineCode(analysis.gptSummary)}`
+    : null,
+  analysis.jevAnalysis?.reasonCodes.length
+    ? `Jev reason: ${analysis.jevAnalysis.reasonCodes.join(', ')}`
+    : null,
+];
+
 export function formatThreadAnalysisFieldValue(analysis: ThreadAnalysis): string {
   if (analysis.isFallback) {
     return formatCompactEmbedFieldValue(['**Unavailable**', analysis.summary]);
@@ -55,19 +64,16 @@ export function formatThreadAnalysisFieldValue(analysis: ThreadAnalysis): string
       analysis.recommendedAction
         ? `**Suggested action:** ${formatThreadAnalysisAction(analysis.recommendedAction)}`
         : null,
-      analysis.jevAnalysis && analysis.gptSummary
-        ? `**GPT assessment:** ${formatAiAuthoredInlineCode(analysis.gptSummary)}`
-        : null,
-      analysis.jevAnalysis?.reasonCodes.length
-        ? `Jev reason: ${analysis.jevAnalysis.reasonCodes.join(', ')}`
-        : null,
+      ...providerDetails(analysis),
     ]
   );
 }
 
-function formatAiAuthoredInlineCode(value: string): string {
-  return `\`${value.replace(/`/g, "'")}\``;
-}
+const formatAiAuthoredInlineCode = (value: string): string => {
+  const backtick = '`';
+  const text = value.split(backtick).join("'");
+  return backtick + text + backtick;
+};
 
 function formatThreadAnalysisResult(
   result: 'likely_legitimate' | 'needs_review' | 'likely_suspicious'
@@ -143,12 +149,7 @@ export function formatReportAiFieldValue(analysis: ReportAIAnalysis | null): str
     ],
     [
       `**Suggested action:** ${formatReportAnalysisAction(analysis.recommendedAction)}`,
-      analysis.jevAnalysis && analysis.gptSummary
-        ? `**GPT assessment:** ${formatAiAuthoredInlineCode(analysis.gptSummary)}`
-        : null,
-      analysis.jevAnalysis?.reasonCodes.length
-        ? `Jev reason: ${analysis.jevAnalysis.reasonCodes.join(', ')}`
-        : null,
+      ...providerDetails(analysis),
     ]
   );
 }

@@ -252,10 +252,10 @@ export async function handleReportIntakeAdminAction(
   }
 }
 
-function staleIdentityReview(
+const staleIdentityReview = (
   intake: ReportIntake,
   parsed: ParsedReportIntakeAdminActionCustomId
-): boolean {
+): boolean => {
   const state = projectReportIntakeState(intake);
   if (parsed.action === 'recover_submission')
     return (
@@ -275,7 +275,23 @@ function staleIdentityReview(
     !parsed.promptMessageId ||
     parsed.promptMessageId !== state.promptMessageId
   );
-}
+};
+
+const isReviewChannel = (
+  intake: ReportIntake,
+  interaction: ButtonInteraction | ModalSubmitInteraction
+): boolean => {
+  const analysis = reportAnalysisMetadataSchema.safeParse(
+    intake.metadata && typeof intake.metadata === 'object' && !Array.isArray(intake.metadata)
+      ? intake.metadata.analysis
+      : null
+  );
+  const handoff = analysis.success ? analysis.data.handoff : null;
+  return (
+    interaction.channelId === intake.thread_id ||
+    Boolean(handoff && 'channelId' in handoff && interaction.channelId === handoff.channelId)
+  );
+};
 
 async function currentIdentityReview(
   deps: ReportInteractionDependencies,
@@ -285,17 +301,7 @@ async function currentIdentityReview(
   const intake = await deps.reportIntakeService?.findIntakeById(parsed.intakeId);
   if (!intake || !interaction.guildId || intake.server_id !== interaction.guildId) return null;
   if (staleIdentityReview(intake, parsed)) return null;
-  const analysis = reportAnalysisMetadataSchema.safeParse(
-    intake.metadata && typeof intake.metadata === 'object' && !Array.isArray(intake.metadata)
-      ? intake.metadata.analysis
-      : null
-  );
-  const handoff = analysis.success ? analysis.data.handoff : null;
-  if (
-    interaction.channelId !== intake.thread_id &&
-    (!handoff || !('channelId' in handoff) || interaction.channelId !== handoff.channelId)
-  )
-    return null;
+  if (!isReviewChannel(intake, interaction)) return null;
   const guild = await deps.client.guilds.fetch(interaction.guildId);
   return (await canModerateReportIntake(guild, interaction.user.id, deps.configService))
     ? intake

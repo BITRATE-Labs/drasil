@@ -133,7 +133,7 @@ export function reviewLink(review: PendingReview, adminChannelId: string | null)
   return url ? `[Open case](<${url}>)` : null;
 }
 
-function reviewLinkLabel(kind: ReviewDestination['kind'], review: PendingReview): string {
+const reviewLinkLabel = (kind: ReviewDestination['kind'], review: PendingReview): string => {
   const { item, reason } = review;
   let label = 'Open case';
   if (kind === 'reply') label = 'Read reply';
@@ -141,10 +141,18 @@ function reviewLinkLabel(kind: ReviewDestination['kind'], review: PendingReview)
   else if (kind === 'case' && !item.departed && (reason === 'decision' || reason === 'overdue'))
     label = 'Review access';
   return label;
-}
+};
+
+const digestTiming = ({ item, reason, dueAt }: PendingReview): string | undefined => {
+  if (item.reviewAfter !== undefined) return 'Due ' + reviewTime(dueAt);
+  if (reason === 'evidence' || reason === 'reply') {
+    return item.activityAt !== undefined ? reviewTime(item.activityAt) : undefined;
+  }
+  return !item.failure && reason !== 'trap_review' ? reviewTime(dueAt) : undefined;
+};
 
 function digestRow(review: PendingReview, adminChannelId: string): string {
-  const { item, reason, dueAt } = review;
+  const { item, reason } = review;
   const { url, kind } = reviewDestination(review, adminChannelId);
   const parts = [`- <@${item.event.user_id}>`];
   if (kind !== 'evidence' || item.reviewAfter !== undefined) parts.push(reviewCopy[reason][0]);
@@ -154,10 +162,8 @@ function digestRow(review: PendingReview, adminChannelId: string): string {
     parts.push(`[${label}](<${url}>)`);
   }
   if (item.ownerId) parts.push(`Owner <@${item.ownerId}>`);
-  if (item.reviewAfter !== undefined) parts.push('Due ' + reviewTime(dueAt));
-  else if (reason === 'evidence' || reason === 'reply') {
-    if (item.activityAt !== undefined) parts.push(reviewTime(item.activityAt));
-  } else if (!item.failure && reason !== 'trap_review') parts.push(reviewTime(dueAt));
+  const timing = digestTiming(review);
+  if (timing !== undefined) parts.push(timing);
   return parts.join(' · ');
 }
 
