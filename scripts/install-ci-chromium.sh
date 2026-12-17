@@ -3,9 +3,11 @@ set -euo pipefail
 
 # MCP and smoke use Desktop Chrome without a channel. A headed or channel
 # project would need a different binary and a matching launch check.
+# Keep pixel comparisons in the workspace and visual suites for their fonts.
 probe() (
   cd apps/web
-  node --input-type=module -e '
+  # Bound shutdown as well as launch so a stuck probe can reach the fallback.
+  timeout -k 5s 60s node --input-type=module -e '
     import { chromium } from "@playwright/test";
     const browser = await chromium.launch();
     await browser.close();

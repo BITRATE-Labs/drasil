@@ -23,6 +23,7 @@ test('functional CI checks require a successful Chromium launch and visual check
     ['mcp', 'ready', 0, 'shell probe'],
     ['smoke', 'missing', 0, 'shell probe full probe'],
     ['smoke', 'broken', 1, 'shell probe full probe'],
+    ['mcp', 'timeout', 0, 'shell timeout full probe'],
     ['mcp', 'failed-install', 7, 'shell probe full'],
     ['workspace', 'ready', 0, 'full'],
     ['visual', 'ready', 0, 'full'],
@@ -42,9 +43,11 @@ npm() {
   if [[ "$state" == failed-install ]]; then return 7; fi
   repaired=true
 }
-node() {
+timeout() {
+  [[ "$*" == "-k 5s 60s node --input-type=module -e "* ]] || return 2
+  if [[ "$state" == timeout && "$repaired" == false ]]; then echo timeout; return 124; fi
   echo probe
-  [[ "$state" == ready || ( "$state" == missing && "$repaired" == true ) ]]
+  [[ "$state" == ready || ( "$state" != broken && "$repaired" == true ) ]]
 }
 ${script}`,
     });
