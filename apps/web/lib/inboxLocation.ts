@@ -7,6 +7,7 @@ import {
 } from './moderationInboxViewModel';
 
 export interface InboxLocation {
+  readonly from?: 'unified';
   readonly controls: ModerationInboxViewControls;
   readonly selectedItemId: string | null;
   readonly trackedRequestId: string | null;
@@ -43,6 +44,7 @@ export function parseInboxLocation(params: URLSearchParams): InboxLocation {
   const sort = params.get('sort');
   const selectedItemId = params.get('selected') || null;
   return {
+    from: params.get('from') === 'unified' ? 'unified' : undefined,
     controls: {
       kind: kind === 'all' ? kind : parsedKind.success ? parsedKind.data : preset.controls.kind,
       freshness:
@@ -68,6 +70,7 @@ export function serializeInboxLocation(location: InboxLocation): URLSearchParams
   const preset = moderationInboxSavedViews.find((view) =>
     isModerationInboxSavedViewActive(location.controls, view)
   );
+  if (location.from === 'unified') params.set('from', location.from);
   if (preset) params.set('view', preset.id);
   params.set('kind', location.controls.kind);
   params.set('freshness', location.controls.freshness);

@@ -1,0 +1,176 @@
+import { readAutomaticModerationResponse } from '../moderation/automaticResponse';
+import type { CaseReviewFailure, CaseReviewFacts } from './reviewPriority';
+import type { CaseReviewReminderSettings } from './reviewSettings';
+import {
+  readCaseMetadata,
+  getSupportThreadReminderState,
+  getVerificationActionFailures,
+} from './reviewMetadata';
+
+const HOUR = 60 * 60 * 1000;
+
+/** The fields shared by Discord's staff review and the dashboard's authorized queue read. */
+export interface CaseReviewSnapshot {
+  readonly id: string;
+  readonly created_at: Date;
+  readonly updated_at: Date;
+  readonly review_after?: Date | null;
+  readonly containment_status?: 'not_applicable' | 'in_progress' | 'contained' | 'incomplete';
+  readonly metadata: unknown;
+  readonly captcha_challenges?: {
+    readonly id: string;
+    readonly generation: number;
+    readonly status: 'pending' | 'passed' | 'failed' | 'expired' | 'bypassed' | 'cancelled';
+    readonly request_source: 'moderator' | 'automatic_suspicious_join' | 'automatic_trap_role';
+    readonly pass_effect: 'evidence_only' | 'verify_join_only' | 'verify_trap_only';
+    readonly delivered_at: Date | string | null;
+    readonly delivery_error_code: string | null;
+  } | null;
+}
+
+export function trapReview(
+  event: CaseReviewSnapshot,
+  metadata: Record<string, unknown> = readCaseMetadata(event.metadata)
+): CaseReviewFailure | 'trap_review' | undefined {
+  const hold = readCaseMetadata(metadata.trap_check_hold);
+  const receipt = readCaseMetadata(metadata.trap_check);
+  const current = event.captcha_challenges;
+  const release = readCaseMetadata(metadata.trap_release);
+  const confirmation = readCaseMetadata(metadata.trap_restriction_confirmed);
+  const confirmed =
+    confirmation.case_role_id === metadata.trap_case_role_id &&
+    typeof confirmation.case_role_id === 'string' &&
+    confirmation.attempt_id === (release.attempt_id ?? null) &&
+    confirmation.challenge_id === (hold.challenge_id ?? null) &&
+    confirmation.generation === (hold.generation ?? null);
+  if (release.attempt_id && !confirmed) return 'restriction_unconfirmed';
+  const held = hold.effect === 'held';
+  if (
+    !held &&
+    receipt.effect !== 'delivery_failed' &&
+    receipt.effect !== 'delivered' &&
+    current?.request_source !== 'automatic_trap_role'
+  )
+    return;
+
+  // A retry keeps the challenge ID. Match the generation before using a hold
+  // recorded after a pass. Delivery alone cannot confirm a restriction.
+  const bound = hold.challenge_id !== undefined;
+  const matches = (record: Record<string, unknown>): boolean =>
+    !current || (record.challenge_id === current.id && record.generation === current.generation);
+  if (
+    held &&
+    !confirmed &&
+    (hold.reason === 'trap_compensation_failed' ||
+      hold.reason === 'trap_role_review' ||
+      hold.restriction_unconfirmed === true) &&
+    (!bound || matches(hold))
+  )
+    return 'restriction_unconfirmed';
+
+  if (
+    current &&
+    Array.isArray(metadata.trap_review_history) &&
+    metadata.trap_review_history.some((entry) => matches(readCaseMetadata(entry)))
+  )
+    return;
+  if (current?.delivered_at) {
+    if (current.status === 'failed') return 'check_failed';
+    if (current.status === 'expired') return 'check_expired';
+  }
+  const awaitingDelivery = !current || (current.status === 'pending' && !current.delivered_at);
+  if (
+    awaitingDelivery &&
+    (current?.delivery_error_code || (receipt.effect === 'delivery_failed' && matches(receipt)))
+  )
+    return 'check_delivery';
+
+  // Cancelling an undelivered replacement does not complete a pre-issue handoff.
+  const stillHeld =
+    !current?.delivered_at && current?.status !== 'bypassed' && current?.status !== 'passed';
+  if (held && (bound ? matches(hold) : stillHeld))
+    return hold.staff_notice === 'failed' ? 'trap_alert' : 'trap_review';
+  if (current?.status === 'passed' && current.pass_effect === 'evidence_only') return 'trap_review';
+  return undefined;
+}
+
+function failureFor(
+  event: CaseReviewSnapshot,
+  trap: ReturnType<typeof trapReview>
+): CaseReviewFailure | undefined {
+  if (trap === 'restriction_unconfirmed') return trap;
+  const failures = getVerificationActionFailures(event.metadata).map((f) => f.action);
+  const response = readAutomaticModerationResponse(event.metadata);
+  const steps =
+    response && response.attention !== 'resolved' ? response.failures.map((f) => f.step) : [];
+  if (
+    event.containment_status === 'incomplete' ||
+    failures.some((action) => ['case_role', 'restrict', 'role_quarantine'].includes(action)) ||
+    steps.includes('role')
+  )
+    return 'protection';
+  if (failures.includes('thread') || steps.includes('thread')) return 'contact';
+  if (failures.includes('notification') || steps.includes('notification')) return 'delivery';
+  if (failures.includes('private_evidence_thread')) return 'evidence_thread';
+  if (failures.includes('persistence') || steps.includes('persistence')) return 'record';
+  if (steps.includes('kick')) return 'kick';
+  return trap === 'trap_review' ? undefined : trap;
+}
+
+function outstandingActivity(
+  metadata: Record<string, unknown>
+): { kind: 'reply' | 'evidence'; at: number } | undefined {
+  const activity = metadata.review_activity;
+  // Existing cases can have a first reply but no review marker. A null marker explicitly
+  // acknowledges that history on assignment or reopen. Evidence IDs alone have no date.
+  if (activity === undefined) {
+    const first = getSupportThreadReminderState(metadata).userRespondedAt;
+    if (first && Number.isFinite(Date.parse(first)))
+      return { kind: 'reply', at: Date.parse(first) };
+    return undefined;
+  }
+  if (
+    activity &&
+    typeof activity === 'object' &&
+    'kind' in activity &&
+    'at' in activity &&
+    (activity.kind === 'reply' || activity.kind === 'evidence') &&
+    typeof activity.at === 'string' &&
+    Number.isFinite(Date.parse(activity.at))
+  ) {
+    return { kind: activity.kind, at: Date.parse(activity.at) };
+  }
+  return undefined;
+}
+
+export function readCaseReview(
+  event: CaseReviewSnapshot,
+  settings: CaseReviewReminderSettings,
+  now: number
+): { facts: CaseReviewFacts; departed: boolean } {
+  const metadata = readCaseMetadata(event.metadata);
+  const departed = metadata.membership_state === 'left_or_removed';
+  const trap = trapReview(event, metadata);
+  const activity = outstandingActivity(metadata);
+  const interval = settings.staleHours * HOUR;
+  const reviewAfter = event.review_after?.getTime();
+  // An unrelated write cannot move an unanswered reply back into the waiting queue.
+  const ordinaryDue = Math.min(event.updated_at.getTime(), activity?.at ?? Infinity) + interval;
+  const fresh = activity && (now < activity.at + interval || (reviewAfter ?? 0) > now);
+  const ageDeadline =
+    event.created_at.getTime() + Math.max(settings.veryStaleDays * 24, settings.staleHours) * HOUR;
+  const olderRestriction = !departed && now >= ageDeadline;
+  return {
+    departed,
+    facts: {
+      id: event.id,
+      olderRestriction,
+      dueAt: olderRestriction ? ageDeadline : ordinaryDue,
+      failure: failureFor(event, trap),
+      needsTrapReview: trap === 'trap_review',
+      activity: fresh ? activity.kind : undefined,
+      activityAt: fresh ? activity.at : undefined,
+      reviewAfter,
+    },
+  };
+}

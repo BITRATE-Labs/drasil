@@ -37,6 +37,7 @@ export default async function AdminPage({
           >
             <WorkspaceIcon name="refresh" />
           </a>
+          <a href="/admin/inbox">All servers inbox</a>
           {practiceAvailable() && <a href="/practice">Try the moderation demo</a>}
         </div>
         <ServerDirectory

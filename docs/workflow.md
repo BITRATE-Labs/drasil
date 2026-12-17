@@ -221,6 +221,26 @@ snapshot with profile asset metadata, exact image hashes when fetchable, concise
 profile-image descriptions, stored message context, and recent detection history.
 This snapshot is moderator evidence only and does not make automatic decisions.
 
+## All servers inbox
+
+From **Choose a server**, open **All servers inbox** (`/admin/inbox`). Drasil checks current
+access to each installed server before showing any of its work. Servers you can no longer
+manage disappear. If a server is unavailable, the inbox reports the gap and lets you retry.
+
+**All servers inbox** → **Review next** → **Server inbox** → **All servers inbox**
+
+- **Needs review** puts failed protection or delivery and quarantine breaches first, then
+  replies and new evidence. Cases use the same priorities as the Discord digest. You can
+  filter the list by server or open an individual row.
+- **Waiting** includes scheduled reviews and cases that are not due yet. A failure or new
+  evidence can bring a scheduled case back early.
+- **Skip for now** moves the first item to the end of the current view. It leaves case
+  ownership, reminders and deadlines unchanged. For a shared deferral, use **Review in 24 hours**
+  in Discord when offered.
+- Opening a row checks server access again. Inspect evidence and confirm decisions in that
+  server's inbox. After the result arrives, use **All servers inbox** to reload the queue.
+  A queued request alone does not resolve a case.
+
 ## Daily moderation reminders
 
 `CaseReviewReminderService` runs every 15 minutes and uses a daily, opinionated

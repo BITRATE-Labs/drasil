@@ -486,6 +486,9 @@ describe('automatic response presentation', () => {
       metadata: { automatic_moderation_response: { ...response, outcome } },
     })!;
     expect(item.title).toBe('Automatic response needs review');
+    expect(item.sourceMetadata?.responseIssue).toBe(
+      outcome === 'unknown' ? 'kick_unknown' : outcome === 'failed' ? 'kick' : 'delivery'
+    );
     expect(item.summary).toContain(summary);
     expect(item.links).toEqual([]);
     expect(item.allowedActions).not.toContain('kick_user');
@@ -498,6 +501,7 @@ describe('automatic response presentation', () => {
     })!;
     expect(item.summary).toContain('Member kicked. Notification delivery failed.');
     expect(item.statusLabel).toBe('Acknowledged, response incomplete');
+    expect(item.sourceMetadata?.responseIssue).toBe('acknowledged');
     expect(item.allowedActions).not.toContain('acknowledge');
   });
   it('does not offer acknowledgement for invalid response metadata', () => {

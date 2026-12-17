@@ -1,0 +1,159 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { ServerIcon } from '@/components/workspace/ServerIcon';
+import type { ServerIdentity } from '@/components/workspace/serverDirectory';
+import { Timestamp, TimestampClock, useTimestampNow } from '@/components/workspace/Timestamp';
+import { WorkspaceIcon } from '@/components/workspace/WorkspaceIcon';
+import type { ReviewRow } from '@/lib/unifiedInbox';
+import styles from './inbox.module.css';
+
+interface ReviewQueueProps {
+  readonly servers: readonly ServerIdentity[];
+  readonly unavailable: number;
+  readonly actionable: readonly ReviewRow[];
+  readonly waiting: readonly ReviewRow[];
+}
+
+function Item({ row }: { readonly row: ReviewRow }) {
+  return (
+    <li>
+      <a className={styles.row} href={row.href}>
+        <span className={styles.subject}>
+          <strong>
+            <bdi>{row.subject}</bdi>
+          </strong>
+          <span>{row.kind}</span>
+        </span>
+        <span className={styles.server}>
+          <ServerIcon guild={row.guild} size="current" />
+          <bdi>{row.guild.name}</bdi>
+        </span>
+        <span className={styles.reason} data-urgent={row.urgent}>
+          {row.urgent && <WorkspaceIcon name="warn" size={16} />}
+          {row.reason}
+        </span>
+        <span className={styles.time}>
+          <Timestamp value={row.timestamp} compact />
+        </span>
+        <WorkspaceIcon name="chevron" size={16} />
+      </a>
+    </li>
+  );
+}
+
+function DueNotice({ deadline }: { readonly deadline: string }) {
+  const now = useTimestampNow();
+  if (now === null || now < Date.parse(deadline)) return null;
+  return (
+    <p className={styles.notice} role="status">
+      A waiting review is due. <a href="/admin/inbox">Refresh inbox</a>
+    </p>
+  );
+}
+
+export function ReviewQueue({ servers, actionable, waiting, unavailable }: ReviewQueueProps) {
+  const [guild, setGuild] = useState('');
+  const [showWaiting, setShowWaiting] = useState(false);
+  const [skipped, setSkipped] = useState(0);
+
+  useEffect(() => {
+    // Browser history may restore an old page after a decision or permission change.
+    const recheck = (event: PageTransitionEvent) => {
+      if (event.persisted) window.location.reload();
+    };
+    window.addEventListener('pageshow', recheck);
+    return () => window.removeEventListener('pageshow', recheck);
+  }, []);
+
+  const inScope = (row: ReviewRow) => !guild || row.guild.id === guild;
+  const ready = actionable.filter(inScope);
+  const later = waiting.filter(inScope);
+  const rows = showWaiting ? later : [...ready.slice(skipped), ...ready.slice(0, skipped)];
+  const next = !showWaiting && rows[0];
+  return (
+    <TimestampClock>
+      {waiting[0]?.timestamp && <DueNotice deadline={waiting[0].timestamp} />}
+      {unavailable > 0 && (
+        <p role="alert" className={styles.notice}>
+          {unavailable} {unavailable === 1 ? 'server is' : 'servers are'} unavailable.{' '}
+          {servers.length > 0 && 'Only checked servers are shown. '}
+          <a href="/admin/inbox">Try again</a>
+        </p>
+      )}
+      {servers.length === 0 ? (
+        unavailable === 0 && (
+          <p className={styles.notice}>No installed servers available for review.</p>
+        )
+      ) : (
+        <>
+          <div className={styles.controls}>
+            <div className={styles.tabs} role="group" aria-label="Review status">
+              <button
+                type="button"
+                aria-pressed={!showWaiting}
+                onClick={() => setShowWaiting(false)}
+              >
+                Needs review <span>{ready.length}</span>
+              </button>
+              <button type="button" aria-pressed={showWaiting} onClick={() => setShowWaiting(true)}>
+                Waiting <span>{later.length}</span>
+              </button>
+            </div>
+            <select
+              aria-label="Filter by server"
+              value={guild}
+              onChange={(event) => {
+                setGuild(event.target.value);
+                setSkipped(0);
+              }}
+            >
+              <option value="">All servers ({servers.length})</option>
+              {servers.map((server) => (
+                <option key={server.id} value={server.id}>
+                  {server.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          {next && (
+            <div className={styles.actions}>
+              <a className={styles.primary} href={next.href}>
+                Review next <WorkspaceIcon name="forward" size={16} />
+              </a>
+              {rows.length > 1 && (
+                <button type="button" onClick={() => setSkipped((skipped + 1) % rows.length)}>
+                  Skip for now
+                </button>
+              )}
+              <p role="status">
+                {skipped > 0
+                  ? 'Order changed for this view only.'
+                  : 'Protection issues and new replies come first.'}
+              </p>
+            </div>
+          )}
+          {rows.length ? (
+            <>
+              <div aria-hidden="true" className={styles.columns}>
+                <span>Member</span>
+                <span>Server</span>
+                <span>Reason</span>
+                <span>{showWaiting ? 'Review due' : 'Updated'}</span>
+              </div>
+              <ol className={styles.rows} aria-label={showWaiting ? 'Waiting' : 'Needs review'}>
+                {rows.map((row) => (
+                  <Item key={row.href} row={row} />
+                ))}
+              </ol>
+            </>
+          ) : (
+            <p role="status" className={styles.notice}>
+              {showWaiting ? 'No waiting cases.' : 'Nothing needs review on the selected servers.'}
+            </p>
+          )}
+        </>
+      )}
+    </TimestampClock>
+  );
+}

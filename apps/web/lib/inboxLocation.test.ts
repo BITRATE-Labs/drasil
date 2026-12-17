@@ -25,6 +25,20 @@ describe('inbox location', () => {
       )
     ).toBe(false);
   });
+  it('keeps the unified inbox origin through a record return without accepting a custom destination', () => {
+    const location = parseInboxLocation(new URLSearchParams('selected=case%3AB&from=unified'));
+    const query = serializeInboxLocation({ ...location, trackedRequestId: 'request-1' });
+    const href = explicitInboxReturnHref('one', '/admin/guild/one/inbox?' + query);
+    const params = new URL(href, 'https://internal.invalid').searchParams;
+    expect(params.get('resume')).toBe('case:B');
+    expect(parseInboxLocation(params)).toMatchObject({
+      from: 'unified',
+      selectedItemId: 'case:B',
+      trackedRequestId: 'request-1',
+    });
+    const other = parseInboxLocation(new URLSearchParams('from=https://outside.invalid'));
+    expect(serializeInboxLocation(other).has('from')).toBe(false);
+  });
   it('uses named presets, including all cases, and explicit valid controls override them', () => {
     expect(parseInboxLocation(new URLSearchParams('view=cases')).controls).toEqual({
       kind: 'case',

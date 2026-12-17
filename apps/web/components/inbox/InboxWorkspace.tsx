@@ -145,7 +145,17 @@ function matchesDetailIdentity(
       return true;
   }
 }
-const locationKeys = ['view', 'kind', 'freshness', 'sort', 'q', 'selected', 'request', 'resume'];
+const locationKeys = [
+  'from',
+  'view',
+  'kind',
+  'freshness',
+  'sort',
+  'q',
+  'selected',
+  'request',
+  'resume',
+];
 
 // A document restored from browser history can contain the old queue snapshot.
 // Fetch fresh route data once, carrying only explicit continuation intent in the URL.
@@ -425,6 +435,8 @@ function GuildInboxWorkspace({
     : undefined;
   const returnHref = `/admin/guild/${encodeURIComponent(guildId)}/inbox?${serializeInboxLocation(location)}`;
   const recordLink = selected && fullRecordLink(selected.detail);
+  const allServersLink =
+    location.from === 'unified' ? <a href="/admin/inbox">All servers inbox</a> : null;
   function select(id: string): void {
     ordering.current = visible.map((item) => item.id);
     focusId.current = id;
@@ -467,6 +479,9 @@ function GuildInboxWorkspace({
               focusId.current = event.target.dataset.inboxItem;
           }}
         >
+          {!location.selectedItemId && allServersLink && (
+            <div className={styles.toolbar}>{allServersLink}</div>
+          )}
           <InboxFilters
             count={visible.length}
             controls={location.controls}
@@ -493,6 +508,7 @@ function GuildInboxWorkspace({
               <button type="button" onClick={back} aria-label="Back to inbox">
                 <WorkspaceIcon name="back" size={16} /> Inbox
               </button>
+              {allServersLink}
               {recordLink && (
                 <a href={`${recordLink.url}?${new URLSearchParams({ returnTo: returnHref })}`}>
                   {recordLink.label} <WorkspaceIcon name="open" size={14} />

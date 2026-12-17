@@ -14,16 +14,25 @@ export default async function ModerationInboxPage({
   readonly searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { guildId } = await params;
-  const access = await loadWorkspaceRoute(guildId, `/admin/guild/${guildId}/inbox`);
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(await searchParams))
+    if (typeof value === 'string') query.set(key, value);
+  const location = parseInboxLocation(query);
+  const selected = location.selectedItemId;
+  const path = `/admin/guild/${encodeURIComponent(guildId)}/inbox`;
+  const resume =
+    location.from === 'unified' &&
+    selected &&
+    /^(?:case|report|queue|detection):[\da-f-]{36}$/i.test(selected)
+      ? `${path}?${new URLSearchParams({ selected, from: 'unified' })}`
+      : path;
+  const access = await loadWorkspaceRoute(guildId, resume);
   if (access.kind !== 'ready') return <WorkspaceAccessFailure code={access.kind} />;
   const { guild, session } = access;
   const [items, parkedCases] = await Promise.all([
     createModerationInboxDataAdapter().listInboxItems(guildId),
     createActiveCaseDataAdapter().listParkedCases(guildId),
   ]);
-  const query = new URLSearchParams();
-  for (const [key, value] of Object.entries(await searchParams))
-    if (typeof value === 'string') query.set(key, value);
   return (
     <WorkspaceShell
       guildId={guildId}
@@ -38,7 +47,7 @@ export default async function ModerationInboxPage({
         guildName={guild.name}
         items={items}
         parkedCases={parkedCases}
-        initialLocation={parseInboxLocation(query)}
+        initialLocation={location}
       />
     </WorkspaceShell>
   );
