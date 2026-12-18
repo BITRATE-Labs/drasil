@@ -341,12 +341,11 @@ describeIntegration('CaptchaChallengeRepository (integration)', () => {
     const challenges = new CaptchaChallengeRepository(prisma);
     await enableAutomaticCaptchaResolution(verification.server_id);
     const initial = await challenges.create(
-      challengeInput(verification, {
-        requestSource: CaptchaChallengeRequestSource.AUTOMATIC_SUSPICIOUS_JOIN,
-        passEffect: CaptchaChallengePassEffect.VERIFY_JOIN_ONLY,
-        tokenHash: 'automatic-retry-initial-hash',
-        expiresAt: new Date(Date.now() - 60_000),
-      })
+      automaticJoinChallenge(
+        verification,
+        'automatic-retry-initial-hash',
+        new Date(Date.now() - 60_000)
+      )
     );
     await challenges.expirePending(new Date(), 10);
     await enableManualCaptcha(verification.server_id);

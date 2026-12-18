@@ -1,3 +1,4 @@
+import { deliveredNoMatchAnalysis } from '../../../packages/application/testing/reportIntakeFixture';
 import { userActionContext } from '../../../packages/application/testing/userActionContext';
 import {
   createAttentionActions,
@@ -21,6 +22,7 @@ import type { IReportCandidateService } from '../../services/ReportCandidateServ
 import type { IModerationQueueService } from '../../services/ModerationQueueService';
 import type { IThreadManager } from '../../services/ThreadManager';
 import { getPrismaClient } from '../testDb';
+import { reportResolutionHandlers } from '../fakes/reportIntakeMessages';
 
 const describeIntegration = process.env.JEST_INTEGRATION === '1' ? describe : describe.skip;
 const context = userActionContext({
@@ -60,30 +62,11 @@ describeIntegration('staged report staff resolution', () => {
         retained: 'evidence context',
         admin_review_prompt_revision: 1,
         admin_review_prompt_message_id: 'review-message',
-        analysis: {
-          schemaVersion: 1,
-          sources: {},
-          requestReservations: [],
-          coverage: null,
-          outcome: {
-            kind: 'admin_review',
-            reason: 'no_match',
-            candidates: [],
-            coverage: { kind: 'unavailable', reason: 'transport' },
-            includedEvidenceIds: [],
-            excludedEvidenceIds: [],
-          },
-          handoff: {
-            state: 'delivered',
-            reason: 'no_match',
-            attempts: 1,
-            nextDueAt: null,
-            receipt: 'sent',
-            messageId: 'review-message',
-            channelId: 'review-channel',
-          },
-          presentation: { revision: 1, attempts: 1, nextDueAt: null, lease: null },
-        },
+        analysis: deliveredNoMatchAnalysis({
+          messageId: 'review-message',
+          channelId: 'review-channel',
+          revision: 1,
+        }),
       },
     });
     await prisma.report_intakes.update({
@@ -150,24 +133,7 @@ describeIntegration('staged report staff resolution', () => {
             expectedEvidenceRevision: command.expectedEvidenceRevision,
             promptMessageId: command.promptMessageId,
           }),
-        reject: async () => {
-          throw new Error('not used');
-        },
-        close: async (ctx, state, staff, command) =>
-          service.closeIntakeForThread({
-            threadId: state.threadId!,
-            closedById: ctx.actor.kind === 'user' ? ctx.actor.userId : '',
-            closedByStaff: staff,
-            closeMode: command.closeMode,
-            expectedEvidenceRevision: command.expectedEvidenceRevision,
-            promptMessageId: command.promptMessageId,
-          }),
-        markSubmitted: async (_ctx, state) =>
-          service.markSubmitted({
-            intakeId: state.id,
-            targetUserId: state.confirmedTargetUserId!,
-            submittedById: 'staff',
-          }),
+        ...reportResolutionHandlers(service, 'staff'),
       },
       threads: {
         prepareClose: async () => ({

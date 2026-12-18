@@ -19,6 +19,7 @@ import {
 import { createWebDelegationDatabase } from '../../../apps/web/lib/mcp/adapters/database';
 import { createBotDelegationDatabase } from '../../application/adapters/delegation';
 import { getPrismaClient } from '../testDb';
+import { expirePendingIntent } from './mcpIntentFixtures';
 import { principalFromGrant, singleGuildConnection } from '../fakes/delegatedGuildDirectory';
 
 jest.mock('../../../apps/web/lib/setupDataAdapter', () => ({ getPostgresPool: jest.fn() }));
@@ -102,11 +103,7 @@ integration.each(['pg', 'prisma'] as const)('MCP intents via %s', (driver) => {
       const intent = await service().prepareIntent(principal, invocation);
       if (state === 'cancelled') await store.cancelIntent(principal, intent.confirmationId);
       else if (state === 'denied') await store.denyIntent(principal, intent.confirmationId);
-      else
-        await pool.query(
-          'update mcp_intents set expires_at = created_at where confirmation_id = $1',
-          [intent.confirmationId]
-        );
+      else await expirePendingIntent(pool, intent.confirmationId);
       await expect(
         store.acceptIntent(
           principal,
@@ -238,9 +235,7 @@ integration.each(['pg', 'prisma'] as const)('MCP intents via %s', (driver) => {
     await expect(
       service().prepareIntent(principal, { ...invocation, idempotencyKey: 'overflow' })
     ).rejects.toThrow('capacity');
-    await pool.query('update mcp_intents set expires_at = created_at where confirmation_id = $1', [
-      original.confirmationId,
-    ]);
+    await expirePendingIntent(pool, original.confirmationId);
     expect(
       (await service().prepareIntent(principal, { ...invocation, idempotencyKey: 'after-expiry' }))
         .state

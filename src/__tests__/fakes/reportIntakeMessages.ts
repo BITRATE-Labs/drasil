@@ -1,5 +1,7 @@
+import type { ReportDependencies } from '@drasil/application';
 import type { GuildMember, User } from 'discord.js';
 import type { ReportCandidate } from '../../services/ReportCandidateService';
+import type { ReportIntakeService } from '../../services/ReportIntakeService';
 
 export const buildReporter = (): GuildMember =>
   ({
@@ -23,6 +25,37 @@ export function reportThread() {
     id: 'thread-1',
     isThread: jest.fn().mockReturnValue(true),
     send: jest.fn().mockResolvedValue(buildPrompt()),
+  };
+}
+
+export function reportResolutionHandlers(
+  service: Pick<ReportIntakeService, 'closeIntakeForThread' | 'markSubmitted'>,
+  submittedById: string
+): Pick<ReportDependencies['intakes'], 'reject' | 'close' | 'markSubmitted'> {
+  return {
+    reject: async () => {
+      throw new Error('not used');
+    },
+    close: async (ctx, state, staff, command) => {
+      if (state.threadId === null) throw new Error('Expected an existing report thread');
+      return service.closeIntakeForThread({
+        threadId: state.threadId,
+        closedById: ctx.actor.kind === 'user' ? ctx.actor.userId : '',
+        closedByStaff: staff,
+        closeMode: command.closeMode,
+        expectedEvidenceRevision: command.expectedEvidenceRevision,
+        promptMessageId: command.promptMessageId,
+      });
+    },
+    markSubmitted: async (_ctx, state) => {
+      if (state.confirmedTargetUserId === null)
+        throw new Error('Expected a confirmed report target');
+      return service.markSubmitted({
+        intakeId: state.id,
+        targetUserId: state.confirmedTargetUserId,
+        submittedById,
+      });
+    },
   };
 }
 

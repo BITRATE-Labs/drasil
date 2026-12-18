@@ -15,6 +15,7 @@ import { INotificationManager } from '../../services/NotificationManager';
 import { IRoleManager } from '../../services/RoleManager';
 import { IThreadManager } from '../../services/ThreadManager';
 import { expectCaseResolution } from '../fakes/moderationAssertions';
+import { userModerationManagers } from '../fakes/moderationMocks';
 
 const buildMember = (guildId: string, userId: string): GuildMember =>
   ({
@@ -60,50 +61,7 @@ describeIntegration('UserModerationService (integration)', () => {
       userRepository,
       serverRepository
     );
-    roleManager = {
-      getCaseRoleId: jest.fn().mockResolvedValue('case-role'),
-      assertSafeCaseRole: jest.fn().mockResolvedValue(undefined),
-      assignCaseRole: jest.fn().mockResolvedValue(true),
-      removeCaseRole: jest.fn().mockResolvedValue(true),
-    };
-    notificationManager = {
-      upsertSuspiciousUserNotification: jest.fn().mockResolvedValue({} as any),
-      logActionToMessage: jest.fn().mockResolvedValue(true),
-      setupVerificationChannel: jest.fn().mockResolvedValue('channel-1'),
-      handleHistoryButtonClick: jest.fn().mockResolvedValue(true),
-      updateNotificationButtons: jest.fn().mockResolvedValue(undefined),
-      updateVerificationThreadAnalysis: jest.fn().mockResolvedValue(true),
-      mirrorVerificationThreadMessageToEvidenceThread: jest.fn().mockResolvedValue(false),
-      notifyVerificationThreadUserResponse: jest.fn().mockResolvedValue(true),
-      notifyAccountQuarantineAttention: jest.fn().mockResolvedValue(true),
-      upsertObservedDetectionNotification: jest.fn().mockResolvedValue({} as any),
-      markObservedDetectionActionTaken: jest.fn().mockResolvedValue(true),
-      restoreObservedDetectionActions: jest.fn().mockResolvedValue(true),
-    };
-    threadManager = {
-      retireReportConfirmationPrompts: jest.fn().mockResolvedValue(undefined),
-      retractCaptchaChallenge: jest.fn().mockResolvedValue(true),
-      sendCaptchaChallenge: jest.fn().mockResolvedValue('captcha-message-1'),
-      sendCaptchaStatus: jest.fn().mockResolvedValue(true),
-      createVerificationThread: jest.fn().mockResolvedValue({} as any),
-      createReportReviewThread: jest.fn().mockResolvedValue({} as any),
-      createPrivateEvidenceThread: jest.fn().mockResolvedValue({} as any),
-      createObservedEvidenceThread: jest.fn().mockResolvedValue({} as any),
-      createReportIntakeThread: jest.fn().mockResolvedValue({} as any),
-      activateReportIntakeThread: jest.fn().mockResolvedValue(true),
-      resolveVerificationThread: jest.fn().mockResolvedValue(true),
-      closeResolvedVerificationThreads: jest
-        .fn()
-        .mockResolvedValue({ closedAny: false, results: [] }),
-      reopenVerificationThread: jest.fn().mockResolvedValue(true),
-      repairVerificationThread: jest.fn().mockResolvedValue({
-        threadId: 'thread-1',
-        threadCreated: false,
-        userAdded: true,
-        promptSent: true,
-        promptAlreadyPresent: false,
-      }),
-    };
+    ({ roleManager, notificationManager, threadManager } = userModerationManagers());
   });
 
   async function pendingModerationCase(guildId: string, userId: string) {

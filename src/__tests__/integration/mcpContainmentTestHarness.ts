@@ -5,6 +5,7 @@ import {
   createIntentService,
   createDelegatedAccess,
   type DelegatedPrincipal,
+  type ExecutionRecord,
   type IntentInvocation,
   type IntentRecord,
   decodeQueuedAction,
@@ -146,6 +147,36 @@ export function setupMcpContainment(driver: 'pg' | 'prisma') {
     return { execution, jobId, generation };
   }
 
+  async function completeQuarantinePreview(
+    fingerprint: string,
+    plannedRoles: { role_id: string }[] = []
+  ): Promise<Pick<ExecutionRecord, 'executionId' | 'queueRequestId'>> {
+    const preview = await intents().prepareIntent(
+      principal,
+      invoke('preview_account_quarantine', { caseId, targetUserId: 'target' })
+    );
+    const execution = await intents().acceptWithoutConfirmation(principal, preview.confirmationId);
+    await pool.query('update mcp_executions set started_at=now() where id=$1', [
+      execution.executionId,
+    ]);
+    await pool.query(
+      `update moderation_action_requests set status='completed',completed_at=now(),result=$2::jsonb where id=$1`,
+      [
+        execution.queueRequestId,
+        JSON.stringify({
+          action_type: 'preview_account_quarantine',
+          verification_event_id: caseId,
+          target_user_id: 'target',
+          containment_fingerprint: fingerprint,
+          planned_roles: plannedRoles,
+          retained_roles: [],
+          can_contain: true,
+        }),
+      ]
+    );
+    return { executionId: execution.executionId, queueRequestId: execution.queueRequestId };
+  }
+
   function containmentActions() {
     const effects = jest.fn();
     const service = createDelegatedActionService({
@@ -257,6 +288,7 @@ export function setupMcpContainment(driver: 'pg' | 'prisma') {
     intents,
     prepareCleanup,
     completePreview,
+    completeQuarantinePreview,
     claimPending,
     expireAndReclaim,
     queuedRequest,

@@ -11,6 +11,7 @@ import { readAutomaticModerationResponse } from '@drasil/application';
 
 import { VerificationEventRepository } from '../../repositories/VerificationEventRepository';
 import { AdminActionType } from '../../repositories/types';
+import { existingThreadRepairMock } from '../fakes/moderationMocks';
 import {
   fixture,
   response,
@@ -120,13 +121,7 @@ suite('automatic moderation attention', () => {
         notifications: { updateNotificationButtons: jest.fn() } as unknown as INotificationManager,
         cases: cases,
         threads: {
-          repairVerificationThread: jest.fn().mockResolvedValue({
-            threadId: 'thread',
-            threadCreated: false,
-            userAdded: true,
-            promptSent: true,
-            promptAlreadyPresent: false,
-          }),
+          repairVerificationThread: existingThreadRepairMock('thread'),
         } as unknown as IThreadManager,
         moderation: {
           applyCaseRole: jest.fn().mockResolvedValue(true),
