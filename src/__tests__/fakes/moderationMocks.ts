@@ -66,6 +66,7 @@ export function userModerationManagers() {
     notificationManager: {
       upsertSuspiciousUserNotification: jest.fn().mockResolvedValue({}),
       ...caseNotificationMocks(),
+      updateCaptchaChallengePresentation: jest.fn().mockResolvedValue(true),
       upsertObservedDetectionNotification: jest.fn().mockResolvedValue({}),
     },
     threadManager: userModerationThreadMocks(),

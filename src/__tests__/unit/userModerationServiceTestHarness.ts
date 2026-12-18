@@ -272,7 +272,6 @@ export function setupUserModeration() {
       userRepository
     );
     ({ roleManager, notificationManager, threadManager } = userModerationManagers());
-    notificationManager.updateCaptchaChallengePresentation = jest.fn().mockResolvedValue(true);
   });
 
   function abandonedQuarantine() {
