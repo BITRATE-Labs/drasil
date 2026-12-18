@@ -18,7 +18,7 @@
 .history h1 {
   line-height: 1.2;
   letter-spacing: -0.035em;
-  font-size: clamp(24px, 2.3vw, 30px);
+  font-size: clamp(var(--bl-text-2xl), 2.3vw, var(--bl-text-3xl));
   margin: 0;
 }
 .history p,
@@ -27,7 +27,7 @@
 .toolbar label {
   margin: 0;
   color: var(--dr-muted);
-  font-size: 14px;
+  font-size: var(--bl-text-sm);
 }
 .history a,
 .links summary {
@@ -56,6 +56,9 @@
 .toolbar :is(input, select) {
   min-width: 0;
 }
+.toolbar :global(.export-action) > summary {
+  min-height: var(--dr-action);
+}
 .toolbar details[open] {
   width: 100%;
 }
@@ -82,7 +85,7 @@
   align-items: start;
   border-top: 1px solid var(--dr-line);
   padding-block: 20px;
-  font-size: 15px;
+  font-size: var(--dr-text-body);
   line-height: 1.5;
 }
 .row :global(.case-identity) {
@@ -94,18 +97,23 @@
   height: 40px;
 }
 .row h2 {
-  font-size: 17px;
+  font-size: var(--dr-text-heading);
   margin: 0;
 }
 .row :global(.identity-facts) {
   gap: 4px 10px;
-  font-size: 13px;
+  font-size: var(--dr-text-caption);
 }
 .row :global(.identity-fact) {
-  font-size: 13px;
+  font-size: var(--dr-text-caption);
 }
 .row summary {
   cursor: pointer;
+  min-height: var(--dr-target);
+}
+.row > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .row time {
   display: block;
@@ -138,10 +146,13 @@
     height: auto;
     width: auto;
     color: var(--dr-muted);
-    font-size: 13px;
+    font-size: var(--dr-text-caption);
   }
 }
 @container (width < 560px) {
+  .toolbar select {
+    padding-inline: var(--bl-spacing);
+  }
   .toolbar :global(.inbox-controls) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -158,5 +169,17 @@
   .row > div:nth-child(2) p {
     display: inline;
     padding-left: 8px;
+  }
+}
+@container (width < 20rem) {
+  /* Keep the Search label when its longer hint would be cut off. */
+  .toolbar input::placeholder {
+    opacity: 0;
+  }
+  .row :global(.identity-fact) {
+    flex-wrap: wrap;
+  }
+  .toolbar :global(.inbox-controls) {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

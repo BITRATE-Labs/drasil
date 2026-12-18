@@ -1,56 +1,108 @@
+@import '@bitrate-labs/design-system/foundations.css';
+@import '@bitrate-labs/design-system/palettes/drasil.css';
+
 :root {
   color-scheme: light;
-  --bg: #eef2f6;
-  --bg-alt: #dfe6ee;
-  --bg-glow: rgba(34, 197, 116, 0.14);
+  --dr-canvas: light-dark(var(--bl-light-background), var(--bl-dark-background));
+  --dr-surface: light-dark(var(--bl-light-card), var(--bl-dark-card));
+  --dr-raised: light-dark(var(--bl-light-muted), var(--bl-dark-muted));
+  --dr-selected: light-dark(var(--bl-light-secondary), var(--bl-dark-secondary));
+  --dr-text: light-dark(var(--bl-light-foreground), var(--bl-dark-foreground));
+  --dr-muted: light-dark(var(--bl-light-muted-foreground), var(--bl-dark-muted-foreground));
+  --dr-muted-strong: light-dark(
+    var(--bl-light-secondary-foreground),
+    var(--bl-dark-secondary-foreground)
+  );
+  --dr-line: light-dark(var(--bl-light-border), var(--bl-dark-border));
+  --dr-boundary: light-dark(var(--bl-light-input), var(--bl-dark-input));
+  --dr-positive: light-dark(var(--bl-light-primary), var(--bl-dark-primary));
+  --dr-positive-strong: light-dark(var(--bl-light-primary-text), var(--bl-dark-primary-text));
+  --dr-warning: light-dark(var(--bl-light-warning), var(--bl-dark-warning));
+  --dr-danger: light-dark(var(--bl-light-destructive), var(--bl-dark-destructive));
+  --dr-focus: light-dark(var(--bl-light-ring), var(--bl-dark-ring));
+
+  /* Intermediate steps keep the dashboard density while following the shared scale. */
+  --dr-text-caption: calc((var(--bl-text-xs) + var(--bl-text-sm)) / 2);
+  --dr-text-body: calc((var(--bl-text-sm) + var(--bl-text-base)) / 2);
+  --dr-text-heading: calc((var(--bl-text-base) + var(--bl-text-lg)) / 2);
+
+  /* Keep compact toolbars on desktop and reserve a full target on touch screens. */
+  --dr-target: 0px;
+  --dr-compact: clamp(var(--dr-target), var(--bl-control-xs), var(--bl-target-touch));
+  --dr-dense: max(var(--bl-control-sm), var(--dr-target));
+  --dr-regular: max(var(--bl-control-md), var(--dr-target));
+  --dr-action: max(var(--bl-control-lg), var(--dr-target));
+  --dr-field-text: var(--bl-text-sm);
+
+  /* Legacy field and status roles also serve content outside the workspace. */
+  --bg: var(--dr-canvas);
+  --bg-alt: var(--dr-raised);
+  --bg-glow: light-dark(rgba(34, 197, 116, 0.14), rgba(34, 197, 116, 0.1));
   --transparent: transparent;
-  --panel: #ffffff;
-  --panel-strong: #f4f7fa;
-  --panel-muted: #edf2f7;
-  --field-bg: #f8fafc;
-  --line: #c7d1dc;
-  --line-strong: #9aa8b8;
-  --text: #101820;
-  --muted: #596777;
-  --muted-strong: #334155;
-  --accent: #11885b;
-  --accent-strong: #0a6f49;
-  --accent-soft: #e4f7ee;
-  --accent-line: #8dd8b3;
-  --on-accent: #f8fffb;
-  --ok: #0a7b4b;
-  --ok-bg: #e4f7ee;
-  --ok-line: #9adbb9;
-  --warn: #9a5b00;
-  --warn-bg: #fff3d6;
-  --warn-line: #e3b45e;
-  --danger: #b42318;
-  --danger-bg: #fff0ee;
-  --danger-line: #eea39c;
-  --info: #245bb3;
-  --info-bg: #eaf1ff;
-  --info-line: #a8bfee;
-  --discord: #4752c4;
-  --discord-bg: #eef1ff;
-  --discord-line: #aeb8ff;
-  --neutral-status: #475569;
-  --neutral-status-bg: #eef2f7;
-  --neutral-status-line: #c7d1dc;
-  --signal-low: #946200;
-  --signal-low-bg: #fff7cc;
-  --signal-low-line: #e8c85c;
-  --signal-medium: #b45309;
-  --signal-medium-bg: #fff0d6;
-  --signal-medium-line: #f0aa4f;
+  --panel: var(--dr-surface);
+  --panel-strong: var(--dr-raised);
+  --panel-muted: var(--dr-selected);
+  --field-bg: var(--dr-surface);
+  --line: var(--dr-line);
+  --line-strong: var(--dr-boundary);
+  --text: var(--dr-text);
+  --muted: var(--dr-muted);
+  --muted-strong: var(--dr-muted-strong);
+  --accent: var(--dr-positive);
+  --accent-strong: var(--dr-positive-strong);
+  --accent-soft: light-dark(var(--bl-light-accent), var(--bl-dark-accent));
+  --accent-line: light-dark(var(--bl-light-success-line), var(--bl-dark-success-line));
+  --on-accent: light-dark(var(--bl-light-primary-foreground), var(--bl-dark-primary-foreground));
+  --ok: light-dark(var(--bl-light-success), var(--bl-dark-success));
+  --ok-bg: light-dark(var(--bl-light-success-soft), var(--bl-dark-success-soft));
+  --ok-line: light-dark(var(--bl-light-success-line), var(--bl-dark-success-line));
+  --warn: var(--dr-warning);
+  --warn-bg: light-dark(var(--bl-light-warning-soft), var(--bl-dark-warning-soft));
+  --warn-line: light-dark(var(--bl-light-warning-line), var(--bl-dark-warning-line));
+  --danger: var(--dr-danger);
+  --danger-bg: light-dark(var(--bl-light-destructive-soft), var(--bl-dark-destructive-soft));
+  --danger-line: light-dark(var(--bl-light-destructive-line), var(--bl-dark-destructive-line));
+  --info: light-dark(var(--bl-light-info), var(--bl-dark-info));
+  --info-bg: light-dark(var(--bl-light-info-soft), var(--bl-dark-info-soft));
+  --info-line: light-dark(var(--bl-light-info-line), var(--bl-dark-info-line));
+  --discord: light-dark(#4752c4, #b8c2ff);
+  --discord-bg: light-dark(#eef1ff, #1c2447);
+  --discord-line: light-dark(#aeb8ff, #4a5bb7);
+  --neutral-status: light-dark(#475569, #cbd5e1);
+  --neutral-status-bg: light-dark(#eef2f7, #202936);
+  --neutral-status-line: light-dark(#c7d1dc, #3a4656);
+  --signal-low: light-dark(#946200, #facc15);
+  --signal-low-bg: light-dark(#fff7cc, #332b0d);
+  --signal-low-line: light-dark(#e8c85c, #8c7016);
+  --signal-medium: light-dark(#b45309, #fb923c);
+  --signal-medium-bg: light-dark(#fff0d6, #351f0f);
+  --signal-medium-line: light-dark(#f0aa4f, #9a541d);
   --signal-high: var(--danger);
   --signal-high-bg: var(--danger-bg);
   --signal-high-line: var(--danger-line);
-  --shadow-panel: 0 24px 70px rgba(15, 23, 42, 0.14);
-  --shadow-control: 0 10px 24px rgba(15, 23, 42, 0.08);
-  --radius-panel: 4px;
-  --radius-card: 4px;
-  --radius-control: 3px;
+  --shadow-panel: var(--bl-shadow-lg);
+  --shadow-control: var(--bl-shadow-sm);
+  --radius-panel: var(--bl-panel-radius);
+  --radius-card: var(--bl-panel-radius);
+  --radius-control: var(--bl-control-radius);
   --radius-chip: 2px;
+}
+
+@media (any-pointer: coarse) {
+  :root {
+    --dr-target: var(--bl-target-touch);
+    --dr-field-text: var(--bl-text-base);
+  }
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+  }
 }
 
 .onboarding-wizard {
@@ -116,112 +168,6 @@
 
 .onboarding-navigation {
   justify-content: space-between;
-}
-
-:root[data-theme='light'] {
-  color-scheme: light;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) {
-    color-scheme: dark;
-    --bg: #0b1016;
-    --bg-alt: #111821;
-    --bg-glow: rgba(34, 197, 116, 0.1);
-    --panel: #131a23;
-    --panel-strong: #18212b;
-    --panel-muted: #101720;
-    --field-bg: #0d131b;
-    --line: #2b3745;
-    --line-strong: #425266;
-    --text: #eef3f8;
-    --muted: #a0adbb;
-    --muted-strong: #cbd5e1;
-    --accent: #54d99b;
-    --accent-strong: #9be6bf;
-    --accent-soft: #123525;
-    --accent-line: #2c8f61;
-    --on-accent: #07110d;
-    --ok: #77dba9;
-    --ok-bg: #123525;
-    --ok-line: #2f895f;
-    --warn: #ffd27a;
-    --warn-bg: #352812;
-    --warn-line: #7d5a1c;
-    --danger: #ff9b94;
-    --danger-bg: #351817;
-    --danger-line: #86403b;
-    --info: #9bbcff;
-    --info-bg: #142747;
-    --info-line: #35598f;
-    --discord: #b8c2ff;
-    --discord-bg: #1c2447;
-    --discord-line: #4a5bb7;
-    --neutral-status: #cbd5e1;
-    --neutral-status-bg: #202936;
-    --neutral-status-line: #3a4656;
-    --signal-low: #facc15;
-    --signal-low-bg: #332b0d;
-    --signal-low-line: #8c7016;
-    --signal-medium: #fb923c;
-    --signal-medium-bg: #351f0f;
-    --signal-medium-line: #9a541d;
-    --signal-high: var(--danger);
-    --signal-high-bg: var(--danger-bg);
-    --signal-high-line: var(--danger-line);
-    --shadow-panel: 0 24px 70px rgba(0, 0, 0, 0.34);
-    --shadow-control: 0 10px 24px rgba(0, 0, 0, 0.18);
-  }
-}
-
-:root[data-theme='dark'] {
-  color-scheme: dark;
-  --bg: #0b1016;
-  --bg-alt: #111821;
-  --bg-glow: rgba(34, 197, 116, 0.1);
-  --panel: #131a23;
-  --panel-strong: #18212b;
-  --panel-muted: #101720;
-  --field-bg: #0d131b;
-  --line: #2b3745;
-  --line-strong: #425266;
-  --text: #eef3f8;
-  --muted: #a0adbb;
-  --muted-strong: #cbd5e1;
-  --accent: #54d99b;
-  --accent-strong: #9be6bf;
-  --accent-soft: #123525;
-  --accent-line: #2c8f61;
-  --on-accent: #07110d;
-  --ok: #77dba9;
-  --ok-bg: #123525;
-  --ok-line: #2f895f;
-  --warn: #ffd27a;
-  --warn-bg: #352812;
-  --warn-line: #7d5a1c;
-  --danger: #ff9b94;
-  --danger-bg: #351817;
-  --danger-line: #86403b;
-  --info: #9bbcff;
-  --info-bg: #142747;
-  --info-line: #35598f;
-  --discord: #b8c2ff;
-  --discord-bg: #1c2447;
-  --discord-line: #4a5bb7;
-  --neutral-status: #cbd5e1;
-  --neutral-status-bg: #202936;
-  --neutral-status-line: #3a4656;
-  --signal-low: #facc15;
-  --signal-low-bg: #332b0d;
-  --signal-low-line: #8c7016;
-  --signal-medium: #fb923c;
-  --signal-medium-bg: #351f0f;
-  --signal-medium-line: #9a541d;
-  --signal-high: var(--danger);
-  --signal-high-bg: var(--danger-bg);
-  --signal-high-line: var(--danger-line);
-  --shadow-panel: 0 24px 70px rgba(0, 0, 0, 0.34);
-  --shadow-control: 0 10px 24px rgba(0, 0, 0, 0.18);
 }
 
 * {
@@ -299,7 +245,7 @@ select {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  min-height: 44px;
+  min-height: var(--dr-action);
   border: 1px solid var(--line);
   border-radius: var(--radius-control);
   background: var(--panel);
@@ -430,13 +376,19 @@ select {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 44px;
-  border: 1px solid var(--accent-strong);
+  min-height: var(--dr-action);
+  gap: var(--bl-control-gap);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: center;
+  border: var(--bl-control-border-width) solid var(--accent-strong);
   border-radius: var(--radius-control);
   background: var(--accent);
   color: var(--on-accent);
-  font-weight: 800;
-  padding: 0 18px;
+  font-size: var(--bl-text-sm);
+  font-weight: var(--bl-control-weight);
+  line-height: var(--bl-text-sm--line-height);
+  padding: var(--bl-control-gap) var(--bl-control-padding-x);
   cursor: pointer;
 }
 
@@ -451,22 +403,19 @@ select {
   background: var(--panel-muted);
   color: var(--muted);
   cursor: not-allowed;
-  opacity: 0.72;
+  opacity: var(--bl-control-disabled-opacity);
 }
 
 .button.ghost {
-  min-height: 34px;
   border-color: var(--line);
   background: var(--panel-muted);
   color: var(--muted-strong);
-  padding: 0 12px;
-  font-size: 0.86rem;
 }
 
+.button.ghost,
 .button.compact-button {
-  min-height: 34px;
-  padding: 0 12px;
-  font-size: 0.86rem;
+  min-height: var(--dr-dense);
+  padding: var(--bl-spacing) var(--bl-field-padding-x);
 }
 
 .icon-button,
@@ -483,9 +432,9 @@ select {
 }
 
 .icon-button {
-  width: 32px;
-  min-width: 32px;
-  height: 32px;
+  width: var(--dr-compact);
+  min-width: var(--dr-compact);
+  height: var(--dr-compact);
   padding: 0;
 }
 
@@ -504,7 +453,7 @@ select {
 }
 
 .link-control {
-  min-height: 30px;
+  min-height: var(--dr-compact);
   padding: 0 10px;
   font-size: 0.82rem;
   text-decoration: none;
@@ -677,20 +626,27 @@ select {
 .field select,
 .field textarea {
   width: 100%;
-  border: 1px solid var(--line);
+  min-width: 0;
+  border: var(--bl-control-border-width) solid var(--line-strong);
   border-radius: var(--radius-control);
   background: var(--field-bg);
   color: var(--text);
-  min-height: 42px;
-  padding: 0 12px;
+  min-height: var(--dr-action);
+  font-size: var(--dr-field-text);
+  padding: 0 var(--bl-field-padding-x);
+}
+
+.field input::placeholder,
+.field textarea::placeholder {
+  color: var(--muted);
+  opacity: 1;
 }
 
 .field textarea {
   resize: vertical;
-  min-width: 260px;
-  padding: 10px 12px;
-  font: inherit;
-  line-height: 1.4;
+  padding: var(--bl-control-gap) var(--bl-field-padding-x);
+  font-family: inherit;
+  line-height: var(--bl-text-sm--line-height);
 }
 
 .stack {
@@ -837,8 +793,8 @@ select {
 
 .request-row:target,
 .request-row:focus {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
+  outline: var(--bl-focus-width) solid var(--dr-focus);
+  outline-offset: calc(-1 * var(--bl-focus-offset));
 }
 
 .request-row + .request-row {
@@ -1223,26 +1179,34 @@ select {
   font-size: 0.86rem;
 }
 
-.report-action-forms {
+.report-action-forms,
+.operation-parameter-form {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: var(--bl-control-gap);
+  min-width: 0;
   align-items: flex-start;
 }
 
 .operation-parameter-form {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
   align-items: end;
 }
 
+.operation-parameter-form + .destructive-action:not([open]) {
+  align-self: end;
+}
+
+.operation-parameter-form > .button,
+.operation-parameter-form + .destructive-action > .destructive-summary {
+  min-height: var(--dr-action);
+}
+
 .compact-field {
-  min-width: 96px;
+  min-width: 6rem;
 }
 
 .compact-field input {
-  max-width: 112px;
+  max-width: 7rem;
 }
 
 .wide-field {
@@ -1254,6 +1218,10 @@ select {
   max-width: 280px;
 }
 
+.wide-field select {
+  text-overflow: ellipsis;
+}
+
 .button.danger-button {
   border-color: var(--danger-line);
   background: var(--danger);
@@ -1262,6 +1230,7 @@ select {
 
 .destructive-action {
   position: relative;
+  max-width: 100%;
 }
 
 .inline-action {
@@ -1295,9 +1264,10 @@ select {
 
 .destructive-action-panel {
   display: grid;
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--bl-field-padding-x);
   min-width: min(320px, calc(100vw - 48px));
-  margin-top: 8px;
+  margin-top: var(--bl-control-gap);
   border: 1px solid var(--danger-line);
   border-radius: var(--radius-card);
   background: var(--danger-bg);
@@ -1550,7 +1520,8 @@ select {
 .destructive-confirm,
 .checkbox-field {
   display: flex;
-  gap: 8px;
+  min-height: var(--dr-target);
+  gap: var(--bl-control-gap);
   align-items: center;
   color: var(--muted-strong);
   font-size: 0.9rem;
@@ -1558,9 +1529,9 @@ select {
 }
 
 .checkbox-field input {
-  width: 16px;
-  min-width: 16px;
-  height: 16px;
+  width: var(--bl-icon-sm);
+  min-width: var(--bl-icon-sm);
+  height: var(--bl-icon-sm);
 }
 
 .surface-link,
@@ -1836,15 +1807,15 @@ select {
 
   .surface-link,
   .pill {
-    min-height: 44px;
+    min-height: var(--dr-action);
     display: inline-flex;
     align-items: center;
   }
 }
 
 .welcome-source-picker {
-  border: 1px solid var(--border, #777);
-  border-radius: 6px;
+  border: var(--bl-control-border-width) solid var(--line-strong);
+  border-radius: var(--bl-control-radius);
   padding: 0.6rem;
 }
 .welcome-source-picker summary {
@@ -1864,13 +1835,14 @@ select {
 }
 .welcome-source-options button {
   display: flex;
+  min-height: var(--dr-action);
   align-items: center;
   gap: 0.6rem;
   text-align: left;
 }
 .welcome-source-options button[aria-pressed='true'] {
-  outline: 2px solid currentColor;
-  outline-offset: -2px;
+  outline: var(--bl-focus-width) solid currentColor;
+  outline-offset: calc(-1 * var(--bl-focus-offset));
 }
 .welcome-source-options img {
   border-radius: 50%;

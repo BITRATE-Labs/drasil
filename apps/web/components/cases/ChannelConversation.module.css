@@ -38,22 +38,24 @@
 .reader .paging button {
   color: inherit;
   background: transparent;
-  border: 1px solid var(--dr-boundary, currentColor);
-  padding: 0.5rem 0.7rem;
-  border-radius: 3px;
-  font: inherit;
+  border: var(--bl-control-border-width) solid var(--dr-boundary, currentColor);
+  padding: var(--bl-control-gap) var(--bl-control-padding-x);
+  border-radius: var(--bl-control-radius);
+  min-height: var(--dr-action);
+  font-size: var(--bl-text-sm);
+  font-weight: var(--bl-control-weight);
   cursor: pointer;
 }
 .reader .paging button[aria-disabled='true'] {
-  opacity: 0.55;
+  opacity: var(--bl-control-disabled-opacity);
   cursor: default;
 }
 .reader a:hover {
   text-decoration: underline;
 }
 .reader :focus-visible {
-  outline: 2px solid var(--dr-text, #202020);
-  outline-offset: 3px;
+  outline: var(--bl-focus-width) solid var(--dr-focus);
+  outline-offset: var(--bl-focus-offset);
 }
 .extent {
   padding: 0.6rem 0;

@@ -12,16 +12,16 @@
   margin: 0;
 }
 .report h1 {
-  font-size: clamp(26px, 3vw, 36px);
+  font-size: clamp(1.625rem, 3vw, var(--bl-text-4xl));
   letter-spacing: -0.035em;
 }
 .report h2 {
-  font-size: 20px;
+  font-size: var(--bl-text-xl);
   letter-spacing: -0.015em;
 }
 .report p {
   color: var(--dr-muted);
-  font-size: 15px;
+  font-size: var(--dr-text-body);
   max-width: 70ch;
 }
 .report :global(.section-heading) {
@@ -36,7 +36,7 @@
   min-width: 0;
 }
 .report :is(input, textarea) {
-  font-size: 16px;
+  font-size: var(--bl-text-base);
 }
 .receipt {
   border-left: 3px solid var(--dr-positive);
@@ -45,10 +45,10 @@
 }
 .receipt h2 {
   color: var(--dr-positive);
-  font-size: 17px;
+  font-size: var(--dr-text-heading);
 }
 .receipt summary {
-  font-size: 14px;
+  font-size: var(--bl-text-sm);
   cursor: pointer;
   padding-top: 6px;
 }

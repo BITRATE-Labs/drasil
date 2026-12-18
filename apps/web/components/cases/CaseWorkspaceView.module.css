@@ -3,9 +3,6 @@
   min-width: 0;
   background: var(--dr-surface);
   overflow-wrap: anywhere;
-  --dr-surface: light-dark(#fbfbfc, #171719);
-  --dr-raised: light-dark(#f0f0f3, #242427);
-  --dr-line: light-dark(#c7c7cf, #333338);
 }
 .location {
   min-height: 60px;
@@ -15,10 +12,10 @@
   justify-content: space-between;
   gap: 20px;
   border-bottom: 1px solid var(--dr-line);
-  font-size: 12px;
+  font-size: var(--bl-text-xs);
 }
 .location a {
-  min-height: 44px;
+  min-height: var(--dr-action);
   display: inline-flex;
   align-items: center;
   text-decoration: none;
@@ -47,6 +44,12 @@
   gap: 6px;
   align-items: center;
 }
+.member a svg,
+.location a svg {
+  flex: none;
+  min-width: 1em;
+  min-height: 1em;
+}
 .identity {
   display: flex;
   align-items: baseline;
@@ -54,14 +57,14 @@
   gap: 8px 24px;
 }
 .identity h1 {
-  font-size: 26px;
+  font-size: var(--bl-text-2xl);
   line-height: 1.35;
   font-weight: 600;
   letter-spacing: -0.035em;
 }
 .identity p {
   color: var(--dr-muted);
-  font-size: 12px;
+  font-size: var(--bl-text-xs);
 }
 .member {
   display: flex;
@@ -69,7 +72,7 @@
   flex-wrap: wrap;
   gap: 4px 24px;
   padding-top: 3px;
-  font-size: 13px;
+  font-size: var(--bl-text-sm);
 }
 .status::first-letter {
   text-transform: uppercase;
@@ -80,7 +83,7 @@
   border-left: 2px solid var(--dr-positive);
 }
 .statement strong {
-  font-size: 13px;
+  font-size: var(--bl-text-sm);
   color: var(--dr-positive);
   font-weight: 600;
 }
@@ -88,7 +91,7 @@
   white-space: pre-wrap;
   line-height: 1.6;
   max-width: 76ch;
-  font-size: 16px;
+  font-size: var(--bl-text-base);
   margin: 5px 0 7px;
 }
 .statement > div {
@@ -96,18 +99,18 @@
   flex-wrap: wrap;
   gap: 4px 18px;
   color: var(--dr-muted);
-  font-size: 12px;
+  font-size: var(--bl-text-xs);
 }
 .review {
   padding: 8px 0 13px;
-  font-size: 14px;
+  font-size: var(--bl-text-sm);
   line-height: 1.5;
 }
 .review strong {
   display: block;
   margin-bottom: 4px;
   color: var(--dr-positive);
-  font-size: 16px;
+  font-size: var(--bl-text-base);
   font-weight: 600;
 }
 .review p,
@@ -117,7 +120,7 @@ p.review {
 .member a {
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
+  min-height: var(--dr-action);
 }
 .actionBar {
   display: flex;
@@ -139,7 +142,7 @@ p.review {
 .actionIdentity {
   flex: 0 1 180px;
   max-width: 200px;
-  font-size: 12px;
+  font-size: var(--bl-text-xs);
   line-height: 1.4;
 }
 .actionIdentity strong {
@@ -156,11 +159,11 @@ p.review {
   padding-bottom: 8px;
   margin-bottom: 14px;
   border-bottom: 1px solid var(--dr-line);
-  font-size: 13px;
+  font-size: var(--bl-text-sm);
 }
 .future a {
   display: inline-flex;
-  min-height: 44px;
+  min-height: var(--dr-action);
   align-items: center;
   gap: 8px;
   text-underline-offset: 3px;
@@ -175,7 +178,7 @@ p.review {
   margin: 0 32px !important;
   padding: 12px 0;
   color: var(--dr-warning);
-  font-size: 12px;
+  font-size: var(--bl-text-xs);
   border-bottom: 1px solid var(--dr-line);
 }
 .columns {
@@ -198,7 +201,7 @@ p.review {
   padding-top: 0;
 }
 .rail h2 {
-  font-size: 14px;
+  font-size: var(--bl-text-sm);
 }
 .rail h2[id] {
   scroll-margin-top: var(--case-command-offset, 88px);
@@ -215,7 +218,7 @@ p.review {
   color: var(--dr-muted);
 }
 .record dl {
-  font-size: 12px;
+  font-size: var(--bl-text-xs);
 }
 .record dt {
   margin-top: 10px;
@@ -265,7 +268,7 @@ p.review {
   }
   .location {
     padding: 0 22px;
-    min-height: 44px;
+    min-height: var(--dr-action);
   }
   .columns {
     padding: 0 22px 40px;
@@ -275,17 +278,15 @@ p.review {
     margin-inline: 22px;
     flex-direction: column;
     align-items: stretch;
-    gap: 8px;
+    gap: var(--bl-control-gap);
   }
   .actionIdentity {
     flex: auto;
     max-width: none;
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
     gap: 10px;
-  }
-  .actionBar button {
-    flex: 1 1 110px;
   }
   .stale {
     margin-inline: 22px !important;
@@ -307,19 +308,26 @@ p.review {
   .member {
     gap: 0 15px;
   }
-  .statement blockquote {
-    font-size: 15px;
-  }
   .actionBar > section {
-    gap: 8px;
+    gap: var(--bl-control-gap);
   }
-  .actionBar > section > div:has(> button) {
-    flex: 1 1 40%;
+  .actionBar > section > div:has(> button),
+  .actionBar > section > button {
+    flex: 1 1 max(40%, 8rem);
   }
   .actionBar > section > div > button {
     width: 100%;
-    padding-inline: 6px;
-    gap: 5px;
+  }
+  .actionBar button {
+    padding-inline: var(--bl-spacing);
+    gap: var(--bl-spacing);
+  }
+}
+
+/* Enlarged labels can otherwise pin the whole viewport over the evidence. */
+@container case (width < 18rem) {
+  .actionBar {
+    position: static;
   }
 }
 
@@ -329,13 +337,13 @@ p.review {
 }
 .membership p {
   margin-top: 8px;
-  font-size: 12px;
+  font-size: var(--bl-text-xs);
   color: var(--dr-muted);
 }
 .containment {
   color: var(--dr-warning);
   padding: 8px 0;
-  font-size: 12px;
+  font-size: var(--bl-text-xs);
 }
 .record p {
   white-space: pre-wrap;
@@ -344,8 +352,8 @@ p.review {
   display: inline-flex;
   gap: 6px;
   align-items: center;
-  min-height: 44px;
-  font-size: 12px;
+  min-height: var(--dr-action);
+  font-size: var(--bl-text-xs);
 }
 
 .identity h1 a {
@@ -363,7 +371,7 @@ p.review {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 17px;
+  font-size: var(--bl-text-lg);
   font-weight: 600;
 }
 .opening h2 svg {
@@ -381,12 +389,12 @@ p.review {
   margin-top: 16px;
 }
 .reason strong {
-  font-size: 12px;
+  font-size: var(--bl-text-xs);
   color: var(--dr-muted);
   font-weight: 500;
 }
 .reason p {
-  font-size: 16px;
+  font-size: var(--bl-text-base);
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;

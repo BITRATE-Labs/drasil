@@ -1,27 +1,15 @@
 .bridge {
-  --bg: var(--dr-canvas);
   --bg-alt: var(--dr-canvas);
-  --panel: var(--dr-surface);
-  --panel-strong: var(--dr-raised);
   --panel-muted: var(--dr-canvas);
-  --field-bg: var(--dr-surface);
-  --line: var(--dr-line);
-  --line-strong: var(--dr-boundary);
-  --text: var(--dr-text);
-  --muted: var(--dr-muted);
   --muted-strong: var(--dr-text);
-  --accent: var(--dr-positive);
   --accent-strong: var(--dr-positive);
   --accent-soft: var(--dr-raised);
   --accent-line: var(--dr-boundary);
   --on-accent: var(--dr-surface);
-  --ok: var(--dr-positive);
   --ok-bg: var(--dr-surface);
   --ok-line: var(--dr-positive);
-  --warn: var(--dr-warning);
   --warn-bg: var(--dr-surface);
   --warn-line: var(--dr-warning);
-  --danger: var(--dr-danger);
   --danger-bg: var(--dr-surface);
   --danger-line: var(--dr-danger);
   --info: var(--dr-muted);
@@ -83,7 +71,7 @@
   border-bottom-width: 1px;
 }
 .bridge :global(.page-title) {
-  font-size: clamp(24px, 3vw, 32px);
+  font-size: clamp(var(--bl-text-2xl), 3vw, 2rem);
   line-height: 1.3;
   letter-spacing: -0.025em;
 }
@@ -91,8 +79,6 @@
   background: transparent;
   color: var(--dr-positive);
   border-color: var(--dr-positive);
-  font-size: 13px;
-  font-weight: 500;
   box-shadow: none;
 }
 .bridge :global(.button.danger-button) {

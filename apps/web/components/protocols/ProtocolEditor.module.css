@@ -18,11 +18,12 @@
 }
 .editor h2,
 .editor h3 {
-  font-size: 16px;
+  font-size: var(--bl-text-base);
   line-height: 1.4;
   letter-spacing: -0.012em;
 }
 .editor :where(button, summary) {
+  min-height: var(--dr-target);
   cursor: pointer;
 }
 .current {
@@ -37,7 +38,7 @@
 .example p {
   color: var(--dr-muted);
   margin-top: 8px;
-  font-size: 13px;
+  font-size: var(--dr-text-caption);
 }
 .versions {
   margin-top: 18px;
@@ -56,7 +57,7 @@
 }
 .versions ul {
   color: var(--dr-muted);
-  font-size: 13px;
+  font-size: var(--dr-text-caption);
   padding: 8px 0 0 18px;
 }
 .versions li + li {
@@ -84,8 +85,8 @@
   border: 0;
   background: none;
   padding: 0;
-  min-height: 36px;
-  font-size: 13px;
+  min-height: var(--dr-dense);
+  font-size: var(--dr-text-caption);
 }
 .examples button {
   color: var(--dr-muted);
@@ -106,9 +107,11 @@
 .editor textarea {
   font: inherit;
   font-weight: 400;
-  padding: 12px;
-  border: 1px solid var(--dr-boundary);
-  border-radius: 5px;
+  padding: var(--bl-control-gap) var(--bl-field-padding-x);
+  min-height: var(--dr-action);
+  font-size: var(--dr-field-text);
+  border: var(--bl-control-border-width) solid var(--dr-boundary);
+  border-radius: var(--bl-control-radius);
   background: var(--dr-canvas);
   color: var(--dr-text);
   min-width: 0;
@@ -120,11 +123,11 @@
 }
 .editor textarea {
   resize: vertical;
-  font-size: 15px;
+  font-size: var(--dr-text-body);
 }
 .editor textarea:focus {
-  outline: 2px solid var(--dr-positive);
-  outline-offset: 1px;
+  outline: var(--bl-focus-width) solid var(--dr-focus);
+  outline-offset: var(--bl-focus-offset);
 }
 .buttons {
   margin-top: 14px;
@@ -147,9 +150,6 @@
 .response:not(:empty) {
   padding-block: 22px var(--pad);
   border-top: 1px solid var(--dr-line);
-}
-.response:focus {
-  outline: 0;
 }
 .response a {
   text-decoration: underline;
@@ -191,10 +191,10 @@
 .answers input,
 .threshold input {
   padding: 9px;
-  min-height: 44px;
+  min-height: var(--dr-action);
 }
 .change {
-  font-size: 13px;
+  font-size: var(--dr-text-caption);
   display: grid;
   grid-template-columns: minmax(104px, 22%) minmax(0, 1fr);
   gap: 4px 12px;
@@ -219,14 +219,14 @@
   display: grid;
   grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr) minmax(0, 1fr);
   align-items: center;
-  font-size: 13px;
+  font-size: var(--dr-text-caption);
   gap: 8px;
   position: relative;
   padding: 12px 18px 12px 0;
 }
 .columns {
   color: var(--dr-muted);
-  font-size: 12px;
+  font-size: var(--bl-text-xs);
   padding-block: 5px;
 }
 .example {
@@ -301,7 +301,7 @@
   .editor textarea,
   .editor select,
   .editor input {
-    font-size: 16px;
+    font-size: var(--bl-text-base);
   }
 }
 @media (max-width: 540px) {
@@ -326,7 +326,7 @@
     height: auto;
     width: auto;
     color: var(--dr-muted);
-    font-size: 12px;
+    font-size: var(--bl-text-xs);
     font-weight: 400;
   }
 }

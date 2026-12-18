@@ -40,6 +40,6 @@
 .panel a {
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
+  min-height: var(--dr-action);
   margin-right: 0.75rem;
 }
