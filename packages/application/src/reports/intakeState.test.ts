@@ -1,28 +1,7 @@
+import { deliveredNoMatchAnalysis } from '../../testing/reportIntakeFixture';
 import { projectReportIntakeState, type ReportIntakeSnapshot } from './intakeState';
-const analysis = {
-  schemaVersion: 1,
-  sources: {},
-  requestReservations: [],
-  coverage: null,
-  outcome: {
-    kind: 'admin_review',
-    reason: 'no_match',
-    candidates: [],
-    coverage: { kind: 'unavailable', reason: 'transport' },
-    includedEvidenceIds: [],
-    excludedEvidenceIds: [],
-  },
-  handoff: {
-    state: 'delivered',
-    reason: 'no_match',
-    attempts: 1,
-    nextDueAt: null,
-    receipt: 'sent',
-    messageId: 'review',
-    channelId: 'admin',
-  },
-  presentation: { revision: 2, attempts: 1, nextDueAt: null, lease: null },
-};
+
+const analysis = deliveredNoMatchAnalysis({ messageId: 'review', channelId: 'admin', revision: 2 });
 function snapshot(metadata: unknown): ReportIntakeSnapshot {
   return {
     id: 'intake',

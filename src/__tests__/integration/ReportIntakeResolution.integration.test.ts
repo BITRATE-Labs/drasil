@@ -1,3 +1,4 @@
+import { deliveredNoMatchAnalysis } from '../../../packages/application/testing/reportIntakeFixture';
 import { userActionContext } from '../../../packages/application/testing/userActionContext';
 import {
   createAttentionActions,
@@ -61,30 +62,11 @@ describeIntegration('staged report staff resolution', () => {
         retained: 'evidence context',
         admin_review_prompt_revision: 1,
         admin_review_prompt_message_id: 'review-message',
-        analysis: {
-          schemaVersion: 1,
-          sources: {},
-          requestReservations: [],
-          coverage: null,
-          outcome: {
-            kind: 'admin_review',
-            reason: 'no_match',
-            candidates: [],
-            coverage: { kind: 'unavailable', reason: 'transport' },
-            includedEvidenceIds: [],
-            excludedEvidenceIds: [],
-          },
-          handoff: {
-            state: 'delivered',
-            reason: 'no_match',
-            attempts: 1,
-            nextDueAt: null,
-            receipt: 'sent',
-            messageId: 'review-message',
-            channelId: 'review-channel',
-          },
-          presentation: { revision: 1, attempts: 1, nextDueAt: null, lease: null },
-        },
+        analysis: deliveredNoMatchAnalysis({
+          messageId: 'review-message',
+          channelId: 'review-channel',
+          revision: 1,
+        }),
       },
     });
     await prisma.report_intakes.update({
