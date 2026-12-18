@@ -1,3 +1,5 @@
+import { globSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 
 async function expectAdminPrivacy(page: Page): Promise<void> {
@@ -90,6 +92,26 @@ test('report portal queues a direct user report for a shared configured guild', 
   await expect(target).not.toBeVisible();
   await page.getByText('Reported account', { exact: true }).click();
   await expect(target).toBeVisible();
+});
+
+test('the web app loads every shared token used by the dashboard styles', async ({ page }) => {
+  const web = resolve(import.meta.dirname, '..');
+  const files = globSync('{app,components}/**/*.css', { cwd: web });
+  const tokens = new Set(
+    files.flatMap((file) => readFileSync(resolve(web, file), 'utf8').match(/--bl-[\w-]+/g) ?? [])
+  );
+  expect(tokens.size).toBeGreaterThan(0);
+
+  await page.goto('/admin/guild/guild-1/onboarding');
+  await expect(page.getByRole('heading', { name: /review and finish/i })).toBeVisible();
+  const missing = await page.evaluate(
+    (names) => {
+      const root = getComputedStyle(document.documentElement);
+      return names.filter((name) => !root.getPropertyValue(name).trim());
+    },
+    [...tokens]
+  );
+  expect(missing).toEqual([]);
 });
 
 test('theme toggle persists a selected mode', async ({ page }) => {

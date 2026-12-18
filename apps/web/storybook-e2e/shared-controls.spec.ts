@@ -1,5 +1,3 @@
-import { globSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { expect, test, type Locator } from '@playwright/test';
 
 const inbox = '/iframe.html?id=moderation-workspace-inbox-controller--mixed&viewMode=story';
@@ -17,26 +15,6 @@ async function fontSize(text: Locator) {
 }
 
 test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
-
-test('the case view loads every shared token used by the dashboard styles', async ({ page }) => {
-  const web = resolve(import.meta.dirname, '..');
-  const files = globSync('{app,components}/**/*.css', { cwd: web });
-  const tokens = new Set(
-    files.flatMap((file) => readFileSync(resolve(web, file), 'utf8').match(/--bl-[\w-]+/g) ?? [])
-  );
-  expect(tokens.size).toBeGreaterThan(0);
-
-  await page.goto(story);
-  await expect(page.getByRole('region', { name: 'Case decisions' })).toBeVisible();
-  const missing = await page.evaluate(
-    (names) => {
-      const root = getComputedStyle(document.documentElement);
-      return names.filter((name) => !root.getPropertyValue(name).trim());
-    },
-    [...tokens]
-  );
-  expect(missing).toEqual([]);
-});
 
 test('the phone case actions keep two rows, visible keyboard focus and readable evidence', async ({
   page,

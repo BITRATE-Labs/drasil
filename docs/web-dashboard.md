@@ -74,6 +74,7 @@ its existing Base UI controls with CSS modules. Importing Tailwind-styled wrappe
 a class-merging runtime without supplying their styles. Keep small desktop tools usable on
 touch screens through the common target size and let labels wrap at enlarged text sizes.
 
+The browser smoke suite checks that the dashboard can resolve every shared CSS token it uses.
 Run `npm --workspace apps/web run test:storybook:visual -- shared-controls.spec.ts` for
 phone control sizes, focus, server search and enlarged-text reflow on fixture data.
 Selecting an inbox item normally focuses its details when they load. If the moderator
