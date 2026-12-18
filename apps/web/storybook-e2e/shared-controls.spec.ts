@@ -23,6 +23,7 @@ test('the phone case actions keep two rows, visible keyboard focus and readable 
   const decisions = page.getByRole('region', { name: 'Case decisions' }).getByRole('button');
   await expect(decisions).toHaveCount(4);
   await expect(page.getByRole('region', { name: 'Selected inbox item' })).toBeFocused();
+  await expect(page.getByText('Inbox item loaded', { exact: true })).toHaveCount(0);
   await page.evaluate(() => document.fonts.ready);
   for (const decision of await decisions.all()) await expectTouchTarget(decision);
 
@@ -178,11 +179,17 @@ test('clearing server search by touch returns focus and keeps the current server
   // Let the selected case arrive while the server switcher still owns focus.
   await page.clock.runFor(1000);
   await expect(page.locator('[aria-label="Selected inbox item"]')).toContainText('Prize Patrol');
+  const arrival = page.getByText('Inbox item loaded', { exact: true });
+  await expect.poll(() => page.locator('body').ariaSnapshot()).toContain('Inbox item loaded');
+  await expect(arrival).toHaveAttribute('aria-live', 'polite');
+  await expect(page.getByRole('region', { name: 'Selected inbox item' })).toHaveCount(0);
   await expect(search).toBeFocused();
   await page.clock.resume();
   await page.keyboard.press('Escape');
   await expect(search).toBeHidden();
   await expect(trigger).toBeFocused();
+  await page.getByRole('button', { name: 'Back to inbox' }).tap();
+  await expect(arrival).toHaveCount(0);
 });
 
 test('the restriction chooser keeps enlarged findings and the review action in reach', async ({

@@ -209,6 +209,7 @@ function GuildInboxWorkspace({
   } | null>(null);
   const queue = useRef<HTMLDivElement>(null);
   const detailRegion = useRef<HTMLDivElement>(null);
+  const loadStatus = useRef<HTMLSpanElement>(null);
   const ordering = useRef<readonly string[]>([]);
   const focusId = useRef<string | null>(null);
   const focusedDetail = useRef<string | null>(null);
@@ -424,12 +425,20 @@ function GuildInboxWorkspace({
       ? detailState
       : null;
   useEffect(() => {
-    if (!selected || focusedDetail.current === selected.itemId) return;
+    const status = loadStatus.current;
+    if (!selected) {
+      if (status) status.textContent = '';
+      return;
+    }
+    if (focusedDetail.current === selected.itemId) return;
     focusedDetail.current = selected.itemId;
     // A late response must leave focus with a control the user moved to while waiting.
     const origin = selectionOrigin.current;
     selectionOrigin.current = null;
-    if (document.activeElement !== document.body && document.activeElement !== origin) return;
+    if (document.activeElement !== document.body && document.activeElement !== origin) {
+      if (status) status.textContent = 'Inbox item loaded';
+      return;
+    }
     const region = detailRegion.current;
     region?.focus({ preventScroll: true });
     // A new target should start at its name, even after reading a long thread.
@@ -553,6 +562,8 @@ function GuildInboxWorkspace({
   const renderReadingPane = () =>
     location.selectedItemId ? (
       <div className={styles.readingPane}>
+        {/* Explicit aria-live keeps the announcement available inside the server switcher. */}
+        <span ref={loadStatus} className="visually-hidden" aria-live="polite" />
         <div className={styles.toolbar}>
           <button type="button" onClick={back} aria-label="Back to inbox">
             <WorkspaceIcon name="back" size={16} /> Inbox
