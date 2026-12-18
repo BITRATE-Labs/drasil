@@ -21,6 +21,19 @@ import { expectReportBanGuardsReleased } from '../fakes/reportBanScenario';
 
 jest.mock('../../../apps/web/lib/setupDataAdapter', () => ({ getPostgresPool: jest.fn() }));
 
+function observationAfterReview(f: Awaited<ReturnType<typeof uncertain>>) {
+  // The request uses the database clock and the case uses the app clock.
+  // These observations arrive after both records and the first review snapshot.
+  const requestedAt = f.request.requested_at;
+  if (!requestedAt) throw new Error('Expected a persisted ban request time');
+  const latest = Math.max(
+    requestedAt.getTime(),
+    f.event.created_at.getTime(),
+    f.reference.updatedAt.getTime()
+  );
+  return new Date(latest + 1);
+}
+
 function enqueueNewDecision(f: Awaited<ReturnType<typeof fixture>>, reason: string) {
   return f.requests.enqueue({
     serverId: 'guild',
@@ -40,7 +53,7 @@ integration('report-ban stale worker recovery with real services and Postgres', 
     'retains delivered bans across uncertain review ownership handoff: %s',
     async (ordering) => {
       const f = await uncertain();
-      const observedAt = new Date();
+      const observedAt = observationAfterReview(f);
 
       const reviewLock = createPausePoint();
       const review = f.requests.reviewUncertainReportBan.bind(f.requests);
@@ -133,7 +146,7 @@ integration('report-ban stale worker recovery with real services and Postgres', 
     'preserves newer state when a delivered ban waits on review: %s',
     async (change) => {
       const f = await uncertain();
-      const observedAt = new Date();
+      const observedAt = observationAfterReview(f);
 
       const caseLookup = createPausePoint();
       const find = f.cases.findByUserAndServer.bind(f.cases);
@@ -217,6 +230,7 @@ integration('report-ban stale worker recovery with real services and Postgres', 
     await f.moderation.recordObservedDiscordBan(f.guild, f.user, {
       source: ModerationOutcomeSource.UNKNOWN_EXTERNAL,
       sourceDetail: 'guildBanAdd',
+      occurredAt: observationAfterReview(f),
     });
     const reference = await f.security.prepareReportBanReview(f.guild, f.request.id, f.moderator);
     expect(reference.observedBanId).toBeDefined();

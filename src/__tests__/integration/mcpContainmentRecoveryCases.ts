@@ -31,6 +31,7 @@ export function recoveryCases(context: McpContainmentContext): void {
     invoke,
     intents,
     completePreview,
+    completeQuarantinePreview,
     claimPending,
     expireAndReclaim,
   } = context;
@@ -170,39 +171,14 @@ export function recoveryCases(context: McpContainmentContext): void {
     async (result) => {
       const { principal, caseId, pool, store, access } = getContext();
 
-      const savedPreview = await intents().prepareIntent(
-        principal,
-        invoke('preview_account_quarantine', { caseId, targetUserId: 'target' })
-      );
-      const preview = await intents().acceptWithoutConfirmation(
-        principal,
-        savedPreview.confirmationId
-      );
-      await pool.query('update mcp_executions set started_at=now() where id=$1', [
-        preview.executionId,
-      ]);
-      await pool.query(
-        `update moderation_action_requests set status='completed',completed_at=now(),result=$2 where id=$1`,
-        [
-          preview.queueRequestId,
-          JSON.stringify({
-            action_type: 'preview_account_quarantine',
-            verification_event_id: caseId,
-            target_user_id: 'target',
-            containment_fingerprint: 'private',
-            planned_roles: [],
-            retained_roles: [],
-            can_contain: true,
-          }),
-        ]
-      );
+      const { executionId: previewReference } = await completeQuarantinePreview('private');
       const saved = await intents().prepareIntent(
         principal,
         invoke('quarantine_compromised_account', {
           caseId,
           targetUserId: 'target',
           reason: 'Contain compromise',
-          previewReference: preview.executionId,
+          previewReference,
         })
       );
       const execution = await acceptIntent(saved.confirmationId);

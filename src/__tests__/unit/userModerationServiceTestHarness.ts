@@ -30,12 +30,7 @@ import type { IModerationQueueService } from '../../services/ModerationQueueServ
 import type { IRoleQuarantineService } from '../../services/RoleQuarantineService';
 import type { ICaptchaChallengeRepository } from '../../repositories/CaptchaChallengeRepository';
 import { initialSuspiciousDetection } from '../fakes/detectionEvents';
-import {
-  caseNotificationMocks,
-  captchaDeliveryMocks,
-  threadMaintenanceMocks,
-  memberIdentity,
-} from '../fakes/moderationMocks';
+import { userModerationManagers, memberIdentity } from '../fakes/moderationMocks';
 
 export const buildMember = (guildId: string, userId: string): GuildMember =>
   ({
@@ -276,29 +271,7 @@ export function setupUserModeration() {
       serverRepository,
       userRepository
     );
-    roleManager = {
-      assertSafeCaseRole: jest.fn().mockResolvedValue(undefined),
-      getCaseRoleId: jest.fn().mockResolvedValue('case-role'),
-      assignCaseRole: jest.fn().mockResolvedValue(true),
-      removeCaseRole: jest.fn().mockResolvedValue(true),
-    };
-    notificationManager = {
-      upsertSuspiciousUserNotification: jest.fn().mockResolvedValue({} as any),
-      ...caseNotificationMocks(),
-      upsertObservedDetectionNotification: jest.fn().mockResolvedValue({} as any),
-      updateCaptchaChallengePresentation: jest.fn().mockResolvedValue(true),
-    };
-    threadManager = {
-      ...threadMaintenanceMocks(),
-      ...captchaDeliveryMocks(),
-      createVerificationThread: jest.fn().mockResolvedValue({} as any),
-      createReportReviewThread: jest.fn().mockResolvedValue({} as any),
-      createPrivateEvidenceThread: jest.fn().mockResolvedValue({} as any),
-      createObservedEvidenceThread: jest.fn().mockResolvedValue({} as any),
-      createReportIntakeThread: jest.fn().mockResolvedValue({} as any),
-      resolveVerificationThread: jest.fn().mockResolvedValue(true),
-      reopenVerificationThread: jest.fn().mockResolvedValue(true),
-    };
+    ({ roleManager, notificationManager, threadManager } = userModerationManagers());
   });
 
   function abandonedQuarantine() {

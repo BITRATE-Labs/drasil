@@ -86,13 +86,14 @@ export function setupCaptchaChallenges() {
 
   function automaticJoinChallenge(
     verification: CaseVerification,
-    tokenHash: string
+    tokenHash: string,
+    expiresAt = new Date(Date.now() + 60_000)
   ): ChallengeInput {
     return challengeInput(verification, {
       requestSource: CaptchaChallengeRequestSource.AUTOMATIC_SUSPICIOUS_JOIN,
       passEffect: CaptchaChallengePassEffect.VERIFY_JOIN_ONLY,
       tokenHash,
-      expiresAt: new Date(Date.now() + 60_000),
+      expiresAt,
     });
   }
 

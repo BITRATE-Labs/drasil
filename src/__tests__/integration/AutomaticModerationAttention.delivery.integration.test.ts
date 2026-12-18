@@ -11,7 +11,11 @@ import type {
   IUserModerationService,
   ICombinedBanLifecycleService,
 } from '../../services/UserModerationService';
-import { createAttentionActions, readAutomaticModerationResponse } from '@drasil/application';
+import {
+  createAttentionActions,
+  readAutomaticModerationResponse,
+  type AutomaticModerationResponse,
+} from '@drasil/application';
 import { VerificationEventRepository } from '../../repositories/VerificationEventRepository';
 import {
   CaseAttentionState,
@@ -213,35 +217,22 @@ suite('automatic moderation attention', () => {
   it('persists one case mirror with no Discord destinations and never an observed failure duplicate', async () => {
     const { f, cases, owner } = await caseWithObservedMirror(VerificationStatus.PENDING);
     await f.detections.linkToVerificationEvent(f.event.id, owner.id);
+    const roleFailure = (): AutomaticModerationResponse => ({
+      action: 'restrict',
+      outcome: 'case_opened',
+      updatedAt: new Date().toISOString(),
+      attention: 'required',
+      caseId: owner.id,
+      failures: [{ step: 'role', code: 'role_assignment_failed' }],
+    });
     await f.detections.patchMetadata(f.event.id, {
-      automatic_moderation_response: {
-        action: 'restrict',
-        outcome: 'case_opened',
-        updatedAt: new Date().toISOString(),
-        attention: 'required',
-        caseId: owner.id,
-        failures: [{ step: 'role', code: 'role_assignment_failed' }],
-      },
+      automatic_moderation_response: roleFailure(),
     });
     const security = f.buildSecurity({ cases });
     const member = attentionMember(f);
     const detection = suspiciousDetection(f.event.id);
-    await security.recordAutomaticResponseFailure(member, detection, {
-      action: 'restrict',
-      outcome: 'case_opened',
-      updatedAt: new Date().toISOString(),
-      attention: 'required',
-      caseId: owner.id,
-      failures: [{ step: 'role', code: 'role_assignment_failed' }],
-    });
-    await security.recordAutomaticResponseFailure(member, detection, {
-      action: 'restrict',
-      outcome: 'case_opened',
-      updatedAt: new Date().toISOString(),
-      attention: 'required',
-      caseId: owner.id,
-      failures: [{ step: 'role', code: 'role_assignment_failed' }],
-    });
+    await security.recordAutomaticResponseFailure(member, detection, roleFailure());
+    await security.recordAutomaticResponseFailure(member, detection, roleFailure());
     const rows = await f.queue.listByCase(owner.id);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
@@ -261,35 +252,22 @@ suite('automatic moderation attention', () => {
           data: { attention_state: CaseAttentionState.PARKED },
         });
       await f.detections.linkToVerificationEvent(f.event.id, owner.id);
+      const notificationFailure = (): AutomaticModerationResponse => ({
+        action: 'kick',
+        outcome: 'kicked',
+        updatedAt: new Date().toISOString(),
+        attention: 'required',
+        caseId: owner.id,
+        failures: [{ step: 'notification', code: 'notification_delivery_failed' }],
+      });
       await f.detections.patchMetadata(f.event.id, {
-        automatic_moderation_response: {
-          action: 'kick',
-          outcome: 'kicked',
-          updatedAt: new Date().toISOString(),
-          attention: 'required',
-          caseId: owner.id,
-          failures: [{ step: 'notification', code: 'notification_delivery_failed' }],
-        },
+        automatic_moderation_response: notificationFailure(),
       });
       const security = f.buildSecurity({ cases });
       const member = attentionMember(f);
       const detection = suspiciousDetection(f.event.id);
-      await security.recordAutomaticResponseFailure(member, detection, {
-        action: 'kick',
-        outcome: 'kicked',
-        updatedAt: new Date().toISOString(),
-        attention: 'required',
-        caseId: owner.id,
-        failures: [{ step: 'notification', code: 'notification_delivery_failed' }],
-      });
-      await security.recordAutomaticResponseFailure(member, detection, {
-        action: 'kick',
-        outcome: 'kicked',
-        updatedAt: new Date().toISOString(),
-        attention: 'required',
-        caseId: owner.id,
-        failures: [{ step: 'notification', code: 'notification_delivery_failed' }],
-      });
+      await security.recordAutomaticResponseFailure(member, detection, notificationFailure());
+      await security.recordAutomaticResponseFailure(member, detection, notificationFailure());
       expect(await f.queue.listByCase(owner.id)).toHaveLength(0);
       const item = await f.queue.findByObservedAlert(f.event.id);
       expect(item).not.toBeNull();
