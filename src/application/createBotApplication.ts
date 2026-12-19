@@ -74,6 +74,8 @@ export interface BotApplication {
   readonly caseConfirmations: ReturnType<typeof createCaseConfirmationStore>;
   readonly moderationForms: ModerationReasonForms;
   readonly caseRepository: BotCaseDependencies['verificationEventRepository'];
+  // Read-only: queue writes stay behind the moderation queue service.
+  readonly queueCards: Pick<IModerationQueueRepository, 'findCaseMirrorByMessage'>;
 }
 export function createBotApplication(
   deps: BotSetupDependencies &
@@ -146,6 +148,7 @@ export function createBotApplication(
     caseConfirmations,
     moderationForms: new ModerationReasonForms(),
     caseRepository: deps.verificationEventRepository,
+    queueCards: deps.queueRepository,
     attention,
   };
 }

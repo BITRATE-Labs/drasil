@@ -61,6 +61,11 @@ export interface IModerationQueueRepository extends Pick<
     serverId: string,
     itemTypes: ModerationQueueItemType[]
   ): Promise<ModerationQueueItem[]>;
+  findCaseMirrorByMessage(
+    serverId: string,
+    queueChannelId: string,
+    queueMessageId: string
+  ): Promise<ModerationQueueItem | null>;
   upsert(data: ModerationQueueItemUpsert): Promise<ModerationQueueItem>;
   setReportDeliveryFailure(
     claim: ReportPresentationClaim,
@@ -284,6 +289,26 @@ export class ModerationQueueRepository implements IModerationQueueRepository {
       return items as ModerationQueueItem[];
     } catch (error) {
       handleRepositoryError(error, 'listModerationQueueItemsByServerAndTypes');
+    }
+  }
+
+  async findCaseMirrorByMessage(
+    serverId: string,
+    queueChannelId: string,
+    queueMessageId: string
+  ): Promise<ModerationQueueItem | null> {
+    try {
+      const item = await this.prisma.moderation_queue_items.findFirst({
+        where: {
+          server_id: serverId,
+          queue_channel_id: queueChannelId,
+          queue_message_id: queueMessageId,
+          item_type: ModerationQueueItemType.CASE_MIRROR as moderation_queue_item_type,
+        },
+      });
+      return item as ModerationQueueItem | null;
+    } catch (error) {
+      handleRepositoryError(error, 'findCaseMirrorByMessage');
     }
   }
 
