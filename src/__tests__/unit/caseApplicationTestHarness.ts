@@ -164,7 +164,7 @@ export function buildCaseApplication(
     caseConfirmations,
     moderationForms: new ModerationReasonForms(),
     caseRepository: deps.verificationEventRepository,
-    queueRepository: mock<IModerationQueueRepository>({ listByCase: async () => [] }),
+    queueRepository: mock<IModerationQueueRepository>({ listByServerAndTypes: async () => [] }),
     attention: {
       async acknowledge() {
         throw new Error('Not arranged for case units');

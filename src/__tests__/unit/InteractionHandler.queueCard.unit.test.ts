@@ -37,9 +37,7 @@ describe('InteractionHandler queue mirror card controls (unit)', () => {
     enableModeratorBanActions();
     const handler = createHandler();
     const queue = mock<IModerationQueueRepository>();
-    queue.listByCase.mockImplementation(async (id) =>
-      id === 'ver-1' ? [caseMirror(id, QUEUE_MESSAGE_ID)] : []
-    );
+    queue.listByServerAndTypes.mockResolvedValue([caseMirror('ver-1', QUEUE_MESSAGE_ID)]);
     Object.assign(handlerApplications.get(handler)!, { queueRepository: queue });
     const interaction = buildInteraction(customId, 'guild-1', { id: 'admin-1' } as User);
     Object.assign(interaction, { message: { id: messageId }, channelId: 'queue-channel-1' });
@@ -62,6 +60,7 @@ describe('InteractionHandler queue mirror card controls (unit)', () => {
     const customIds = response.components
       .flatMap((row: ActionRowBuilder<ButtonBuilder>) => row.components)
       .map((button: ButtonBuilder) => (button.toJSON() as { custom_id: string }).custom_id);
+    expect(customIds.length).toBeGreaterThan(0);
     expect(
       customIds.map((id: string) => parseAdminActionCustomId(id)?.verificationEventId)
     ).toEqual(customIds.map(() => 'ver-1'));
