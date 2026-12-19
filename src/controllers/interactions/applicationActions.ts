@@ -52,11 +52,19 @@ export async function resolveCaseControlBinding(
       (interaction.message?.id && event.notification_message_id === interaction.message.id) ||
       (interaction.channelId && event.thread_id === interaction.channelId)
   );
-  if (!matched)
-    throw new Error(
-      'The case control is no longer bound to a stored case. Return to the case and retry.'
-    );
-  return matched.id;
+  if (matched) return matched.id;
+  // Queue mirror cards reuse the legacy case buttons, so bind them through the stored queue card.
+  const messageId = interaction.message?.id;
+  const queue = deps.application?.queueRepository;
+  if (messageId && queue)
+    for (const event of history) {
+      const items = await queue.listByCase(event.id);
+      if (items.some((item) => item.queue_message_id === messageId && item.server_id === guildId))
+        return event.id;
+    }
+  throw new Error(
+    'The case control is no longer bound to a stored case. Return to the case and retry.'
+  );
 }
 
 export async function executeConfirmedCaseAction(

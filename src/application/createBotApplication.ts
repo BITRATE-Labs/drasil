@@ -74,6 +74,7 @@ export interface BotApplication {
   readonly caseConfirmations: ReturnType<typeof createCaseConfirmationStore>;
   readonly moderationForms: ModerationReasonForms;
   readonly caseRepository: BotCaseDependencies['verificationEventRepository'];
+  readonly queueRepository: IModerationQueueRepository;
 }
 export function createBotApplication(
   deps: BotSetupDependencies &
@@ -146,6 +147,7 @@ export function createBotApplication(
     caseConfirmations,
     moderationForms: new ModerationReasonForms(),
     caseRepository: deps.verificationEventRepository,
+    queueRepository: deps.queueRepository,
     attention,
   };
 }
