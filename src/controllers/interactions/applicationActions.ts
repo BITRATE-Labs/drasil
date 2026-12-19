@@ -17,6 +17,7 @@ import {
   StringSelectMenuInteraction,
 } from 'discord.js';
 
+import { VerificationStatus } from '../../repositories/types';
 import { parseAdminActionCustomId } from '../../utils/adminActionCustomIds';
 import { reviewComponents } from '../../utils/caseReviewPresentation';
 import type { InteractionDependencies } from './dependencies';
@@ -55,11 +56,20 @@ export async function resolveCaseControlBinding(
   if (matched) return matched.id;
   // Queue mirror cards reuse the legacy case buttons, so bind them through the stored queue card.
   const messageId = interaction.message?.id;
-  const card = messageId
-    ? await deps.application?.queueCards.findCaseMirrorByMessage(guildId, messageId)
-    : null;
-  if (card?.verification_event_id && history.some((e) => e.id === card.verification_event_id))
-    return card.verification_event_id;
+  const card =
+    messageId && interaction.channelId
+      ? await deps.application?.queueCards.findCaseMirrorByMessage(
+          guildId,
+          interaction.channelId,
+          messageId
+        )
+      : null;
+  // Mirrors exist only for pending cases; a card left behind by failed cleanup must not bind.
+  const bound = history.find(
+    (event) =>
+      event.id === card?.verification_event_id && event.status === VerificationStatus.PENDING
+  );
+  if (bound) return bound.id;
   throw new Error(
     'The case control is no longer bound to a stored case. Return to the case and retry.'
   );

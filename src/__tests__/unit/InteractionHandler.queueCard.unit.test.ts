@@ -37,7 +37,7 @@ describe('InteractionHandler queue mirror card controls (unit)', () => {
     enableModeratorBanActions();
     const handler = createHandler();
     const queue = mock<IModerationQueueRepository>();
-    queue.findCaseMirrorByMessage.mockImplementation(async (_server, messageId) =>
+    queue.findCaseMirrorByMessage.mockImplementation(async (_server, _channel, messageId) =>
       messageId === QUEUE_MESSAGE_ID ? caseMirror('ver-1', QUEUE_MESSAGE_ID) : null
     );
     Object.assign(handlerApplications.get(handler)!, { queueCards: queue });

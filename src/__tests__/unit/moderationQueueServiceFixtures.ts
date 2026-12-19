@@ -281,11 +281,13 @@ export class FakeModerationQueueRepository implements IModerationQueueRepository
 
   async findCaseMirrorByMessage(
     serverId: string,
+    queueChannelId: string,
     queueMessageId: string
   ): Promise<ModerationQueueItem | null> {
     const item = this.items.find(
       (candidate) =>
         candidate.server_id === serverId &&
+        candidate.queue_channel_id === queueChannelId &&
         candidate.queue_message_id === queueMessageId &&
         candidate.item_type === ModerationQueueItemType.CASE_MIRROR
     );
