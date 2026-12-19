@@ -20,7 +20,6 @@ import { createBotCaseReviews } from '../../application/adapters/caseReviews';
 import { ModerationReasonForms } from '../../utils/moderationReasonForms';
 import { createCaseActions, type AuthorityPort } from '@drasil/application';
 import type { BotApplication } from '../../application/createBotApplication';
-import type { IModerationQueueRepository } from '../../repositories/ModerationQueueRepository';
 import {
   createBotCaseDependencies,
   type BotCaseDependencies,
@@ -164,7 +163,7 @@ export function buildCaseApplication(
     caseConfirmations,
     moderationForms: new ModerationReasonForms(),
     caseRepository: deps.verificationEventRepository,
-    queueRepository: mock<IModerationQueueRepository>({ listByServerAndTypes: async () => [] }),
+    queueCards: { findCaseMirrorByMessage: async () => null },
     attention: {
       async acknowledge() {
         throw new Error('Not arranged for case units');

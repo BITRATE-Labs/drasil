@@ -17,7 +17,6 @@ import {
   StringSelectMenuInteraction,
 } from 'discord.js';
 
-import { ModerationQueueItemType } from '../../repositories/types';
 import { parseAdminActionCustomId } from '../../utils/adminActionCustomIds';
 import { reviewComponents } from '../../utils/caseReviewPresentation';
 import type { InteractionDependencies } from './dependencies';
@@ -56,19 +55,11 @@ export async function resolveCaseControlBinding(
   if (matched) return matched.id;
   // Queue mirror cards reuse the legacy case buttons, so bind them through the stored queue card.
   const messageId = interaction.message?.id;
-  const queue = deps.application?.queueRepository;
-  if (messageId && queue) {
-    // One query: opening a ban form cannot defer, so it must not scale with case history.
-    const mirrors = await queue.listByServerAndTypes(guildId, [
-      ModerationQueueItemType.CASE_MIRROR,
-    ]);
-    const card = mirrors.find(
-      (item) =>
-        item.queue_message_id === messageId &&
-        history.some((event) => event.id === item.verification_event_id)
-    );
-    if (card?.verification_event_id) return card.verification_event_id;
-  }
+  const card = messageId
+    ? await deps.application?.queueCards.findCaseMirrorByMessage(guildId, messageId)
+    : null;
+  if (card?.verification_event_id && history.some((e) => e.id === card.verification_event_id))
+    return card.verification_event_id;
   throw new Error(
     'The case control is no longer bound to a stored case. Return to the case and retry.'
   );
