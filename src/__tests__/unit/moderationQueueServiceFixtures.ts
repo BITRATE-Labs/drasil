@@ -279,6 +279,21 @@ export class FakeModerationQueueRepository implements IModerationQueueRepository
       .map((item) => ({ ...item }));
   }
 
+  async findCaseMirrorByMessage(
+    serverId: string,
+    queueChannelId: string,
+    queueMessageId: string
+  ): Promise<ModerationQueueItem | null> {
+    const item = this.items.find(
+      (candidate) =>
+        candidate.server_id === serverId &&
+        candidate.queue_channel_id === queueChannelId &&
+        candidate.queue_message_id === queueMessageId &&
+        candidate.item_type === ModerationQueueItemType.CASE_MIRROR
+    );
+    return item ? { ...item } : null;
+  }
+
   async setReportDeliveryFailure(): Promise<void> {
     throw new Error('Not used by this fixture');
   }

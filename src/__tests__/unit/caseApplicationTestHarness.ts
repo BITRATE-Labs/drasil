@@ -163,6 +163,7 @@ export function buildCaseApplication(
     caseConfirmations,
     moderationForms: new ModerationReasonForms(),
     caseRepository: deps.verificationEventRepository,
+    queueCards: { findCaseMirrorByMessage: async () => null },
     attention: {
       async acknowledge() {
         throw new Error('Not arranged for case units');
