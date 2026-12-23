@@ -312,9 +312,10 @@ describe('CaseReviewReminderService inactivity closures', () => {
   });
 
   describe('report cadence', () => {
-    function trackedServer() {
+    function trackedServer(
+      stale = staleCases([warning('1')], [dismissal('1', 'access_restored')])
+    ) {
       const server = buildServer({});
-      const stale = staleCases([warning('1')], [dismissal('1', 'access_restored')]);
       const fixture = remind(stale, undefined, server);
       fixture.configService.updateServerSettings.mockImplementation(async (_guild, patch) => {
         server.settings = { ...server.settings, ...patch };
@@ -364,6 +365,30 @@ describe('CaseReviewReminderService inactivity closures', () => {
         admin_reminder_digest_last_sent_at: now.toISOString(),
         case_auto_dismiss_report_last_sent_at: now.toISOString(),
       });
+    });
+
+    it('leaves the inactivity window open after a review digest with no inactivity content', async () => {
+      const { service, serverMemberRepository, server } = trackedServer(staleCases([], []));
+      serverMemberRepository.findLongPendingDiscordMembersNeedingDigest.mockResolvedValue([
+        buildPendingScreeningMember(),
+      ]);
+
+      await service.runOnce(now);
+
+      expect(server.settings.admin_reminder_digest_last_sent_at).toBe(now.toISOString());
+      expect(server.settings.case_auto_dismiss_report_last_sent_at).toBeUndefined();
+    });
+
+    it('does not repost leftovers between digests while delivery cannot be recorded', async () => {
+      const entries = Array.from({ length: 40 }, (_, index) =>
+        dismissal(String(index + 1).padStart(2, '0'), 'departed')
+      );
+      const { service, adminSend } = trackedServer(staleCases([], entries, false));
+
+      await service.runOnce(now);
+      await service.runOnce(new Date(now.getTime() + HOUR));
+
+      expect(adminSend).toHaveBeenCalledTimes(1);
     });
   });
 });

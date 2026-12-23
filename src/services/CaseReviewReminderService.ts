@@ -52,6 +52,8 @@ export interface ICaseReviewReminderService {
 export class CaseReviewReminderService implements ICaseReviewReminderService {
   private timer: ReturnType<typeof setInterval> | null = null;
   private running = false;
+  /** Servers whose last inactivity delivery could not be recorded. */
+  private readonly unrecordedDelivery = new Set<string>();
   private readonly presentationBuilder = new NotificationPresentationBuilder();
 
   constructor(
@@ -207,7 +209,8 @@ export class CaseReviewReminderService implements ICaseReviewReminderService {
         lastStaleReportAt !== null &&
         (dismissal.completed_at ?? dismissal.started_at).getTime() <= lastStaleReportAt.getTime()
     );
-    if (!leftovers.length) return;
+    // A delivery record that would not save is not retried here, or the message would repeat.
+    if (!leftovers.length || this.unrecordedDelivery.has(server.guild_id)) return;
     const channel = await this.configService
       .getAdminChannel(server.guild_id)
       .catch(() => undefined);
@@ -242,12 +245,16 @@ export class CaseReviewReminderService implements ICaseReviewReminderService {
         console.warn(`Failed to send admin digest continuation in ${channel.id}:`, error);
         return;
       }
-      if (!(await this.recordStaleDelivery(message, now))) return;
+      if (!(await this.recordStaleDelivery(channel.guildId, message, now))) return;
     }
   }
 
   /** False when delivery was not persisted; further messages would risk repeats, so stop. */
-  private async recordStaleDelivery(message: DigestMessage, now: Date): Promise<boolean> {
+  private async recordStaleDelivery(
+    guildId: string,
+    message: DigestMessage,
+    now: Date
+  ): Promise<boolean> {
     const service = this.staleCaseDismissalService;
     if (!service) return true;
     const warned = message.warnings.length
@@ -256,6 +263,8 @@ export class CaseReviewReminderService implements ICaseReviewReminderService {
     const reported = message.dismissalIds.length
       ? await service.markReported(message.dismissalIds, now)
       : true;
+    if (warned && reported) this.unrecordedDelivery.delete(guildId);
+    else this.unrecordedDelivery.add(guildId);
     return warned && reported;
   }
 
@@ -388,26 +397,36 @@ export class CaseReviewReminderService implements ICaseReviewReminderService {
         includeCases || reviews.waiting.length > 0
       ),
     });
-    await this.stampAdminDigestSent(server.guild_id, now, includesReview, includeCases);
-    if (await this.recordStaleDelivery(messages[0], now))
+    await this.stampAdminDigestSent(server.guild_id, now, {
+      includesReview,
+      includesCaseReview: includeCases,
+      includesInactivity: stale.warnings.length > 0 || stale.dismissals.length > 0,
+    });
+    if (await this.recordStaleDelivery(server.guild_id, messages[0], now))
       await this.continueDigest(channel, messages, now, 1);
     return true;
   }
 
-  // Every send carries any due inactivity content, so it always advances that window
-  // when inactivity closing is wired in.
+  // Each window advances only for content the message carried, so later content is not delayed.
   private async stampAdminDigestSent(
     guildId: string,
     now: Date,
-    includesReview: boolean,
-    includesCaseReview: boolean
+    sent: {
+      readonly includesReview: boolean;
+      readonly includesCaseReview: boolean;
+      readonly includesInactivity: boolean;
+    }
   ): Promise<void> {
     try {
       const sentAt = now.toISOString();
       await this.configService.updateServerSettings(guildId, {
-        ...(includesReview ? { [ADMIN_REMINDER_DIGEST_LAST_SENT_AT_SETTING_KEY]: sentAt } : {}),
-        ...(includesCaseReview ? { [CASE_REVIEW_DIGEST_LAST_SENT_AT_SETTING_KEY]: sentAt } : {}),
-        ...(this.staleCaseDismissalService
+        ...(sent.includesReview
+          ? { [ADMIN_REMINDER_DIGEST_LAST_SENT_AT_SETTING_KEY]: sentAt }
+          : {}),
+        ...(sent.includesCaseReview
+          ? { [CASE_REVIEW_DIGEST_LAST_SENT_AT_SETTING_KEY]: sentAt }
+          : {}),
+        ...(sent.includesInactivity
           ? { [CASE_AUTO_DISMISS_REPORT_LAST_SENT_AT_SETTING_KEY]: sentAt }
           : {}),
       });

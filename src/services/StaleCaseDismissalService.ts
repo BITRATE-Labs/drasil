@@ -34,11 +34,16 @@ import {
 // At most 10 automated closes per server per 15-minute run; raise if backlogs persist.
 export const MAX_STALE_DISMISSALS_PER_RUN = 10;
 /** A started attempt older than this was interrupted; it is completed as unknown and reported. */
-export const STALE_DISMISSAL_IN_FLIGHT_MS = 15 * 60 * 1000;
+// Several sweep intervals, so a slow close is not mistaken for a crashed one.
+export const STALE_DISMISSAL_IN_FLIGHT_MS = 60 * 60 * 1000;
+/** A backlog is warned over several reminders instead of flooding the staff channel. */
+export const MAX_STALE_WARNINGS_PER_REPORT = 30;
 const STALE_CASE_SOURCE = 'stale_case_dismissal';
 
 export interface StaleCaseDigest {
   readonly warnings: readonly StaleCaseWarning[];
+  /** Cases due a warning that wait for a later reminder. */
+  readonly deferredWarnings?: number;
   readonly dismissals: readonly UnreportedCaseAutoDismissal[];
 }
 
@@ -79,7 +84,10 @@ export class StaleCaseDismissalService implements IStaleCaseDismissalService {
         epoch,
         now
       );
-      warnings = plan.warnings;
+      // Longest-idle first, so the cases closest to closing are warned first.
+      warnings = [...plan.warnings].sort(
+        (left, right) => left.lastActivityAt.getTime() - right.lastActivityAt.getTime()
+      );
       for (const member of plan.dismissible.slice(0, MAX_STALE_DISMISSALS_PER_RUN)) {
         await this.dismissMember(server.guild_id, member, epoch, now).catch((error) => {
           console.error(
@@ -90,7 +98,8 @@ export class StaleCaseDismissalService implements IStaleCaseDismissalService {
       }
     }
     return {
-      warnings,
+      warnings: warnings.slice(0, MAX_STALE_WARNINGS_PER_REPORT),
+      deferredWarnings: Math.max(0, warnings.length - MAX_STALE_WARNINGS_PER_REPORT),
       dismissals: await this.dismissals.findUnreported(server.guild_id),
     };
   }

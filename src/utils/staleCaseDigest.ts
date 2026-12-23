@@ -72,6 +72,7 @@ function settledSummary(settled: readonly { outcome: SettledOutcome }[]): string
 export function staleCaseLines(input: {
   readonly warnings: readonly StaleCaseWarning[];
   readonly dismissals: readonly UnreportedCaseAutoDismissal[];
+  readonly deferredWarnings?: number;
   readonly adminChannelId: string;
 }): DigestLine[] {
   const { warnings, dismissals, adminChannelId } = input;
@@ -117,6 +118,10 @@ export function staleCaseLines(input: {
         warning,
       });
   }
+  if (input.deferredWarnings)
+    lines.push({
+      text: `${plural(input.deferredWarnings, 'more case')} will be listed in later reminders`,
+    });
   return lines;
 }
 

@@ -10,6 +10,7 @@ import {
 } from '../../repositories/types';
 import {
   MAX_STALE_DISMISSALS_PER_RUN,
+  MAX_STALE_WARNINGS_PER_REPORT,
   StaleCaseDismissalService,
 } from '../../services/StaleCaseDismissalService';
 import {
@@ -150,7 +151,7 @@ describe('StaleCaseDismissalService', () => {
     const fixture = arrange({ case_auto_dismiss_enabled: false });
     fixture.cases.seed(pendingCase('case-1', 'user-1', warnedAt(23)));
     const result = await fixture.service.sweep(fixture.server, at(40));
-    expect(result).toEqual({ warnings: [], dismissals: [] });
+    expect(result).toEqual({ warnings: [], deferredWarnings: 0, dismissals: [] });
     expect(fixture.execute).not.toHaveBeenCalled();
     expect(fixture.server.settings).toMatchObject({ case_auto_dismiss_policy_seen: 'false:30' });
   });
@@ -364,8 +365,9 @@ describe('StaleCaseDismissalService', () => {
 
     // Act
     const inFlight = await fixture.service.sweep(fixture.server, at(31, 60_000));
-    const expired = await fixture.service.sweep(fixture.server, at(31, 16 * 60_000));
-    await fixture.service.markReported([interrupted.id], at(31, 16 * 60_000));
+    const slow = await fixture.service.sweep(fixture.server, at(31, 16 * 60_000));
+    const expired = await fixture.service.sweep(fixture.server, at(31, 61 * 60_000));
+    await fixture.service.markReported([interrupted.id], at(31, 61 * 60_000));
     await fixture.dismissals.complete([interrupted.id], 'access_restored', {}, at(32));
     const sameEpoch = await fixture.service.sweep(fixture.server, at(40));
     fixture.dismissals.facts.set('case-1', { latestHumanActionAt: at(41) });
@@ -375,12 +377,13 @@ describe('StaleCaseDismissalService', () => {
 
     // Assert
     expect(inFlight.dismissals).toEqual([]);
+    expect(slow.dismissals).toEqual([]);
     expect(expired.dismissals).toEqual([
       expect.objectContaining({ outcome: 'unknown', detail: { interrupted: true } }),
     ]);
     expect(sameEpoch.dismissals).toEqual([]);
     expect(fixture.dismissals.records[0]).toEqual(
-      expect.objectContaining({ outcome: 'unknown', reported_at: at(31, 16 * 60_000) })
+      expect.objectContaining({ outcome: 'unknown', reported_at: at(31, 61 * 60_000) })
     );
     expect(rewarn.warnings.map((warning) => warning.event.id)).toEqual(['case-1']);
     expect(fixture.execute).toHaveBeenCalledTimes(1);
@@ -408,5 +411,20 @@ describe('StaleCaseDismissalService', () => {
     // Assert
     expect(fixture.execute).toHaveBeenCalledTimes(2);
     expect(fixture.dismissals.records.map((record) => record.case_revision)).toEqual([0, 1]);
+  });
+
+  it('warns a backlog over several reminders, longest idle first', async () => {
+    // Arrange
+    const fixture = arrange();
+    for (let index = 0; index < MAX_STALE_WARNINGS_PER_REPORT + 5; index++)
+      fixture.cases.seed(pendingCase(`case-${index}`, `user-${index}`));
+
+    // Act
+    const result = await fixture.service.sweep(fixture.server, at(40));
+
+    // Assert
+    expect(result.warnings).toHaveLength(MAX_STALE_WARNINGS_PER_REPORT);
+    expect(result.deferredWarnings).toBe(5);
+    expect(fixture.execute).not.toHaveBeenCalled();
   });
 });
