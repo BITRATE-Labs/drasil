@@ -10,12 +10,16 @@ import {
   lastActivityAt,
   planStaleCases,
   readPolicyEpoch,
+  ROLLOUT_BACKLOG_EPOCH_WINDOW_MS,
+  ROLLOUT_BACKLOG_EXPIRES_AT,
+  ROLLOUT_BACKLOG_OVERDUE_BY,
   staffActivityPatch,
   type StaleCasePolicyEpoch,
 } from '../../services/staleCaseDismissal/policy';
 import { buildPendingCase } from './caseReviewReminderServiceTestHarness';
 
-const DAY = 24 * 60 * 60 * 1000;
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
 const created = new Date('2026-10-01T00:00:00.000Z');
 const at = (days: number, ms = 0): Date => new Date(created.getTime() + days * DAY + ms);
 const epoch: StaleCasePolicyEpoch = {
@@ -246,5 +250,143 @@ describe('member planning', () => {
       ['newer', at(34)],
       ['older', at(34)],
     ]);
+  });
+});
+
+describe('rollout backlog exception', () => {
+  const rollout = ROLLOUT_BACKLOG_OVERDUE_BY;
+  const after = (ms: number): Date => new Date(rollout.getTime() + ms);
+  const backlogEpoch: StaleCasePolicyEpoch = {
+    enabled: true,
+    inactivityDays: 30,
+    since: after(-2 * 60 * 1000),
+  };
+  /** A case whose 30-day inactivity period ended `offsetMs` relative to the rollout. */
+  const startedAt = (offsetMs = 0): Date => new Date(rollout.getTime() - 30 * DAY + offsetMs);
+  const overdue = (
+    offsetMs = 0,
+    metadata: Record<string, unknown> | null = null,
+    overrides: Partial<VerificationEvent> = {}
+  ): VerificationEvent => pending(metadata, { created_at: startedAt(offsetMs), ...overrides });
+  const backlog = { kind: 'dismissible', warningException: 'rollout_backlog' };
+
+  it('closes an unwarned backlog case without inventing a warning time', () => {
+    expect(evaluateCase(overdue(-DAY), facts(), backlogEpoch, after(DAY))).toEqual({
+      ...backlog,
+      lastActivityAt: startedAt(-DAY),
+      warnedAt: null,
+    });
+  });
+
+  it('closes a backlog case inside its warning period and keeps the real warning time', () => {
+    const event = overdue(-DAY, warned(after(DAY), startedAt(-DAY)));
+    expect(evaluateCase(event, facts(), backlogEpoch, after(2 * DAY))).toEqual({
+      ...backlog,
+      lastActivityAt: startedAt(-DAY),
+      warnedAt: after(DAY),
+    });
+  });
+
+  it('records no exception once a backlog case has had its full warning period', () => {
+    const event = overdue(-DAY, warned(after(-60 * 1000), startedAt(-DAY)));
+    expect(evaluateCase(event, facts(), backlogEpoch, after(7 * DAY - 60 * 1000))).toMatchObject({
+      kind: 'dismissible',
+      warningException: null,
+    });
+  });
+
+  it('includes a case due exactly at the rollout and warns one due a millisecond later', () => {
+    expect(evaluateCase(overdue(0), facts(), backlogEpoch, after(DAY))).toMatchObject(backlog);
+    expect(evaluateCase(overdue(1), facts(), backlogEpoch, after(DAY)).kind).toBe('needs_warning');
+    expect(
+      evaluateCase(overdue(1, warned(after(HOUR), startedAt(1))), facts(), backlogEpoch, after(DAY))
+        .kind
+    ).toBe('warned');
+  });
+
+  it('uses the server threshold to decide what was overdue', () => {
+    const sixtyDays = { ...backlogEpoch, inactivityDays: 60 };
+    expect(evaluateCase(overdue(-DAY), facts(), sixtyDays, after(DAY)).kind).toBe('idle');
+    expect(evaluateCase(overdue(-31 * DAY), facts(), sixtyDays, after(DAY)).kind).toBe(
+      'dismissible'
+    );
+  });
+
+  it('expires: the last millisecond still closes, the expiry instant warns again', () => {
+    const lastMoment = new Date(ROLLOUT_BACKLOG_EXPIRES_AT.getTime() - 1);
+    expect(evaluateCase(overdue(-DAY), facts(), backlogEpoch, lastMoment)).toMatchObject(backlog);
+    expect(
+      evaluateCase(overdue(-DAY), facts(), backlogEpoch, ROLLOUT_BACKLOG_EXPIRES_AT).kind
+    ).toBe('needs_warning');
+  });
+
+  it.each([
+    ['as the rollout completed', 0, 'dismissible'],
+    ['a millisecond after the rollout', 1, 'needs_warning'],
+    ['on the first sweep after the rollout', 15 * 60 * 1000, 'needs_warning'],
+    ['at the early edge of the rollout window', -ROLLOUT_BACKLOG_EPOCH_WINDOW_MS, 'dismissible'],
+    ['before the rollout window', -ROLLOUT_BACKLOG_EPOCH_WINDOW_MS - 1, 'needs_warning'],
+  ])('checks a policy first observed %s', (_label, offset, kind) => {
+    const observed = { ...backlogEpoch, since: after(offset) };
+    expect(evaluateCase(overdue(-DAY), facts(), observed, after(DAY)).kind).toBe(kind);
+  });
+
+  it.each([
+    ['re-enabled', 'false:30', { enabled: true, inactivityDays: 30 }],
+    ['given a new day count', 'true:30', { enabled: true, inactivityDays: 14 }],
+  ])('warns instead when the policy was %s after the rollout', (_label, seen, next) => {
+    const settings = {
+      case_auto_dismiss_policy_seen: seen,
+      case_auto_dismiss_policy_since: backlogEpoch.since.toISOString(),
+    };
+    const { epoch: changed } = readPolicyEpoch(settings, next, after(2 * HOUR));
+    expect(evaluateCase(overdue(-DAY), facts(), changed, after(DAY)).kind).toBe('needs_warning');
+  });
+
+  it.each<[string, Partial<PendingCaseActivityFacts>, Record<string, unknown>]>([
+    ['a moderator action', { latestHumanActionAt: after(HOUR) }, {}],
+    ['a new detection', { latestDetectionAt: after(HOUR) }, {}],
+    ['a member reply', {}, { review_activity: { kind: 'reply', at: after(HOUR).toISOString() } }],
+    ['a moderator thread message', {}, { staff_activity_at: after(HOUR).toISOString() }],
+  ])('drops a case from the backlog after %s', (_label, overrides, metadata) => {
+    expect(
+      evaluateCase(overdue(-DAY, metadata), facts(overrides), backlogEpoch, after(DAY)).kind
+    ).toBe('idle');
+  });
+
+  it.each<[string, Partial<VerificationEvent>, Record<string, unknown>]>([
+    ['account quarantine', { case_kind: CaseKind.COMPROMISED_ACCOUNT }, {}],
+    ['containment in progress', { containment_status: CaseContainmentStatus.IN_PROGRESS }, {}],
+    ['parked case', { attention_state: CaseAttentionState.PARKED }, {}],
+    ['future review date', { review_after: after(3 * DAY) }, {}],
+    ['trap-check hold', {}, { trap_check_hold: { effect: 'held' } }],
+    ['active moderation operation', {}, { active_moderation_operation: { id: 'op' } }],
+  ])('still excludes a backlog %s', (_label, overrides, metadata) => {
+    expect(
+      evaluateCase(overdue(-DAY, metadata, overrides), facts(), backlogEpoch, after(DAY)).kind
+    ).toBe('blocked');
+  });
+
+  it.each<[string, Partial<PendingCaseActivityFacts>]>([
+    ['queued moderation request', { activeActionRequest: true }],
+    ['pending security check', { pendingChallenge: true }],
+    ['compromised-account snapshot', { compromisedSnapshot: true }],
+    ['started attempt', { attemptInFlight: true }],
+    ['earlier attempt for this activity', { latestAttemptActivityAt: startedAt(-DAY) }],
+  ])('still excludes a backlog case with a %s', (_label, overrides) => {
+    expect(evaluateCase(overdue(-DAY), facts(overrides), backlogEpoch, after(DAY)).kind).toBe(
+      'blocked'
+    );
+  });
+
+  it('keeps a member open while one of their cases is outside the backlog', () => {
+    const old = overdue(-DAY, null, { id: 'old' });
+    const recent = pending(null, { id: 'recent', created_at: after(-DAY) });
+    const all = new Map([
+      ['old', facts()],
+      ['recent', facts()],
+    ]);
+    expect(planStaleCases([old, recent], all, backlogEpoch, after(DAY)).dismissible).toEqual([]);
+    expect(planStaleCases([old], all, backlogEpoch, after(DAY)).dismissible).toHaveLength(1);
   });
 });

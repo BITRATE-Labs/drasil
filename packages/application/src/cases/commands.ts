@@ -10,6 +10,8 @@ export const caseCloseAutomationSchema = z
     reason: z.literal('inactivity'),
     inactivityDays: z.number().int().positive(),
     lastActivityAt: z.string().datetime(),
+    /** Set when the case closed without the full warning period. */
+    warningException: z.literal('rollout_backlog').optional(),
   })
   .strict();
 export type CaseCloseAutomation = z.infer<typeof caseCloseAutomationSchema>;

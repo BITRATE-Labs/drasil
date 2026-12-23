@@ -41,6 +41,11 @@ For a real-server walkthrough, use `docs/manual-qa.md`.
   **Drasil inactivity policy**, and the daily report lists the case with its outcome. Excluded
   cases, a server without an admin channel, and cases with new activity after the warning stay
   open. See [Inactive case closing](workflow.md#inactive-case-closing).
+- Rollout backlog exception: a case already overdue at the rollout cutoff closes without the
+  seven-day wait, warned or not, and is recorded and reported with its exception. A case due one
+  millisecond after the cutoff, a run at or after the expiry, a policy enabled or changed after the
+  rollout, a disabled policy, new activity, and every excluded or in-flight case keep the normal
+  behavior.
 - User-facing support reminder: pings only the target user in their verification thread, not admins, and stops after the target replies or reaches the very-stale day threshold.
 - Manual browser security check: a moderator can challenge a pending standard case, the exact user
   confirms their Discord account and completes Turnstile, `Security check completed.` appears, and

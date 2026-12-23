@@ -1351,7 +1351,9 @@ model case_auto_dismissals {
   verification_event_id String                       @db.Uuid
   case_revision         Int
   last_activity_at      DateTime                     @db.Timestamptz(6)
-  warned_at             DateTime                     @db.Timestamptz(6)
+  /// Null only when warning_exception is set and no warning was delivered.
+  warned_at             DateTime?                    @db.Timestamptz(6)
+  warning_exception     String?
   status                case_auto_dismissal_status   @default(started)
   outcome               case_auto_dismissal_outcome?
   detail                Json                         @default("{}")

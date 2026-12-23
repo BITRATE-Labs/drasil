@@ -1,5 +1,5 @@
 import type { ActionContext, CaseOutcome } from '@drasil/application';
-import type { Client, Guild } from 'discord.js';
+import { PermissionFlagsBits, type Client, type Guild } from 'discord.js';
 import { inject, injectable } from 'inversify';
 import type { BotApplication } from '../application/createBotApplication';
 import type { IConfigService } from '../config/ConfigService';
@@ -205,7 +205,8 @@ export class StaleCaseDismissalService implements IStaleCaseDismissalService {
       dismissal.cases.every(
         (entry, index) =>
           entry.event.id === member.cases[index].event.id &&
-          entry.event.case_revision === member.cases[index].event.case_revision
+          entry.event.case_revision === member.cases[index].event.case_revision &&
+          entry.warningException === member.cases[index].warningException
       );
     return unchanged ? { dismissal, caseRoleId: server.case_role_id } : null;
   }
@@ -218,6 +219,13 @@ export class StaleCaseDismissalService implements IStaleCaseDismissalService {
   ): Promise<void> {
     const checked = await this.recheck(guildId, member, epoch, now);
     if (!checked) return;
+    // A normal closure follows a delivered warning, which proves staff can be told. A closure
+    // under an exception has no such proof, so Drasil must be able to post the report.
+    if (
+      checked.dismissal.cases.some((entry) => entry.warningException) &&
+      !(await this.canPostReport(guildId))
+    )
+      return;
     const guild = await this.client.guilds.fetch(guildId);
     // Observe first: without a before-state nothing can be verified, so nothing is claimed.
     const before = await observeMember(guild, member.userId);
@@ -237,6 +245,7 @@ export class StaleCaseDismissalService implements IStaleCaseDismissalService {
         revision: entry.event.case_revision,
         lastActivityAt: entry.lastActivityAt,
         warnedAt: entry.warnedAt,
+        warningException: entry.warningException,
       })),
     });
     if (!claimed) return;
@@ -255,6 +264,15 @@ export class StaleCaseDismissalService implements IStaleCaseDismissalService {
     else await this.dismissals.release(ids);
   }
 
+  private async canPostReport(guildId: string): Promise<boolean> {
+    const channel = await this.configService.getAdminChannel(guildId).catch(() => undefined);
+    const self = channel?.guild.members.me;
+    if (!channel || !self) return false;
+    return channel
+      .permissionsFor(self)
+      .has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages]);
+  }
+
   /** Returns null when the shared close refused a changed case before any effect. */
   private async closeAndObserve(
     guild: Guild,
@@ -266,6 +284,8 @@ export class StaleCaseDismissalService implements IStaleCaseDismissalService {
     now: Date
   ): Promise<DismissalClassification | null> {
     const newest = dismissal.cases[0];
+    // One close resolves every case of the member, so one excepted case marks the whole action.
+    const exception = dismissal.cases.find((entry) => entry.warningException)?.warningException;
     const context: ActionContext = {
       guildId: guild.id,
       requestId: claimed[0].id,
@@ -285,6 +305,7 @@ export class StaleCaseDismissalService implements IStaleCaseDismissalService {
             reason: 'inactivity',
             inactivityDays: epoch.inactivityDays,
             lastActivityAt: newest.lastActivityAt.toISOString(),
+            ...(exception ? { warningException: exception } : {}),
           },
         },
         { caseId: newest.event.id, revision: newest.event.case_revision }

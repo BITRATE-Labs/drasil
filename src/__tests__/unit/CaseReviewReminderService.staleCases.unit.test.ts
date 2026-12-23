@@ -32,6 +32,7 @@ function dismissal(
     case_revision: 0,
     last_activity_at: new Date('2026-10-01T00:00:00.000Z'),
     warned_at: new Date('2026-12-10T00:00:00.000Z'),
+    warning_exception: null,
     status: outcome ? 'completed' : 'started',
     outcome,
     detail: {},
@@ -266,6 +267,33 @@ describe('CaseReviewReminderService inactivity closures', () => {
       'Access restored',
       'Already unrestricted',
       'Left the server',
+    ]);
+  });
+
+  it('marks closures made without the full warning period, settled or not', async () => {
+    const backlog = { warned_at: null, warning_exception: 'rollout_backlog' };
+    const stale = staleCases(
+      [],
+      [
+        dismissal('1', 'access_restored', backlog),
+        dismissal('2', 'failed', { ...backlog, detail: { case_open: true } }),
+        dismissal('3', 'departed'),
+        dismissal('4', 'departed', { warned_at: null, warning_exception: 'another_exception' }),
+      ]
+    );
+    const { service, adminSend } = remind(stale);
+
+    await service.runOnce(now);
+
+    const states = sentContents(adminSend)[0]
+      .split('\n')
+      .filter((line) => line.startsWith('- '))
+      .map((line) => line.split(' · ').slice(2).join(' · '));
+    expect(states).toEqual([
+      'Case still open · dismissal failed · Overdue backlog · 7-day warning period not applied',
+      'Access restored · Overdue backlog · 7-day warning period not applied',
+      'Left the server',
+      'Left the server · 7-day warning period not applied',
     ]);
   });
 

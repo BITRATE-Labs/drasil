@@ -14,7 +14,10 @@ export interface CaseAutoDismissal {
   readonly verification_event_id: string;
   readonly case_revision: number;
   readonly last_activity_at: Date;
-  readonly warned_at: Date;
+  /** Null only for a closure made under warning_exception before any warning was delivered. */
+  readonly warned_at: Date | null;
+  /** Why the full warning period was not applied; null for a normal closure. */
+  readonly warning_exception: string | null;
   readonly status: 'started' | 'completed';
   readonly outcome: CaseAutoDismissalOutcome | null;
   readonly detail: Prisma.JsonValue;
@@ -50,7 +53,8 @@ export interface CaseAutoDismissalClaimCase {
   readonly id: string;
   readonly revision: number;
   readonly lastActivityAt: Date;
-  readonly warnedAt: Date;
+  readonly warnedAt: Date | null;
+  readonly warningException: string | null;
 }
 
 export interface CaseAutoDismissalClaim {
@@ -256,13 +260,18 @@ export class CaseAutoDismissalRepository implements ICaseAutoDismissalRepository
       JOIN unnest(
         ${input.cases.map((entry) => entry.id)}::text[],
         ${input.cases.map((entry) => entry.lastActivityAt.toISOString())}::text[],
-        ${input.cases.map((entry) => entry.warnedAt.toISOString())}::text[]
+        ${input.cases.map((entry) => entry.warnedAt?.toISOString() ?? '')}::text[]
       ) AS claimed(id, activity_at, warned_at) ON v.id::text = claimed.id
       WHERE ${LATEST_UNREVISED_ACTIVITY} > claimed.activity_at::timestamptz
-        OR ${metadataTime(`v.metadata->'stale_dismissal'->'activity_at'`)}
-          IS DISTINCT FROM claimed.activity_at::timestamptz
-        OR ${metadataTime(`v.metadata->'stale_dismissal'->'warned_at'`)}
-          IS DISTINCT FROM claimed.warned_at::timestamptz
+        OR CASE WHEN claimed.warned_at = ''
+          -- Claimed as never warned: a warning recorded for this activity since then voids it.
+          THEN ${metadataTime(`v.metadata->'stale_dismissal'->'activity_at'`)}
+            IS NOT DISTINCT FROM claimed.activity_at::timestamptz
+          ELSE ${metadataTime(`v.metadata->'stale_dismissal'->'activity_at'`)}
+              IS DISTINCT FROM claimed.activity_at::timestamptz
+            OR ${metadataTime(`v.metadata->'stale_dismissal'->'warned_at'`)}
+              IS DISTINCT FROM claimed.warned_at::timestamptz
+          END
         OR ${ACTIVE_ACTION_REQUEST} OR ${ACTIVE_MESSAGE_DELETION}
         OR ${pendingChallenge(input.startedAt)} OR ${COMPROMISED_SNAPSHOT}
       LIMIT 1`;
@@ -275,6 +284,7 @@ export class CaseAutoDismissalRepository implements ICaseAutoDismissalRepository
         case_revision: entry.revision,
         last_activity_at: entry.lastActivityAt,
         warned_at: entry.warnedAt,
+        warning_exception: entry.warningException,
         started_at: input.startedAt,
       })),
     })) as CaseAutoDismissal[];

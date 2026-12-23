@@ -123,6 +123,7 @@ export class InMemoryCaseAutoDismissalRepository implements ICaseAutoDismissalRe
       case_revision: entry.revision,
       last_activity_at: entry.lastActivityAt,
       warned_at: entry.warnedAt,
+      warning_exception: entry.warningException,
       status: 'started' as const,
       outcome: null,
       detail: {},
@@ -147,11 +148,11 @@ export class InMemoryCaseAutoDismissalRepository implements ICaseAutoDismissalRe
       ...this.facts.get(event.id),
     });
     const warning = readStaleWarning(event);
-    return (
-      activity.getTime() > entry.lastActivityAt.getTime() ||
-      warning?.activityAt.getTime() !== entry.lastActivityAt.getTime() ||
-      warning.warnedAt.getTime() !== entry.warnedAt.getTime()
-    );
+    if (activity.getTime() > entry.lastActivityAt.getTime()) return true;
+    if (warning?.activityAt.getTime() !== entry.lastActivityAt.getTime())
+      return entry.warnedAt !== null;
+    // An unwarned claim is void once a warning for this activity exists.
+    return warning.warnedAt.getTime() !== entry.warnedAt?.getTime();
   }
 
   async complete(

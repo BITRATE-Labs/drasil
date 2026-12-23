@@ -23,6 +23,22 @@ export const CASE_AUTO_DISMISS_POLICY_SINCE_SETTING_KEY = 'case_auto_dismiss_pol
 /** Cadence of inactivity-only reports, separate from the case-review digest window. */
 export const CASE_AUTO_DISMISS_REPORT_LAST_SENT_AT_SETTING_KEY =
   'case_auto_dismiss_report_last_sent_at';
+/**
+ * One-time exception: cases already overdue when automatic closing first rolled out close
+ * without the seven-day warning period. Delete this block once the exception has expired.
+ */
+export const ROLLOUT_BACKLOG_EXCEPTION = 'rollout_backlog';
+/** A case belongs to the backlog only if its inactivity period had fully elapsed by this instant. */
+export const ROLLOUT_BACKLOG_OVERDUE_BY = new Date('2026-12-23T19:29:33.000Z');
+// The new release stamped each server's policy on its first sweep, while the rollout was still
+// finishing. A stamp after the rollout, or before this window, means the server enabled or
+// changed its policy at another time, which always needs fresh warnings.
+export const ROLLOUT_BACKLOG_EPOCH_WINDOW_MS = 10 * 60 * 1000;
+// Backlog cases warned at rollout close normally from here on, so the exception has no use after it.
+export const ROLLOUT_BACKLOG_EXPIRES_AT = new Date(
+  ROLLOUT_BACKLOG_OVERDUE_BY.getTime() + STALE_CASE_WARNING_MS
+);
+export type StaleWarningException = typeof ROLLOUT_BACKLOG_EXCEPTION;
 export const STALE_DISMISSAL_METADATA_KEY = 'stale_dismissal';
 export const STAFF_ACTIVITY_METADATA_KEY = 'staff_activity_at';
 
@@ -42,7 +58,10 @@ export interface StaleCaseWarning {
 export interface StaleCaseDismissalCase {
   readonly event: VerificationEvent;
   readonly lastActivityAt: Date;
-  readonly warnedAt: Date;
+  /** Null when the case closes under an exception before any warning was delivered. */
+  readonly warnedAt: Date | null;
+  /** Why the full warning period was not applied; null for a normal closure. */
+  readonly warningException: StaleWarningException | null;
 }
 
 export interface StaleMemberDismissal {
@@ -61,7 +80,12 @@ type CaseEvaluation =
   | { readonly kind: 'idle'; readonly dueAt: number }
   | { readonly kind: 'needs_warning'; readonly dueAt: number; readonly lastActivityAt: Date }
   | { readonly kind: 'warned'; readonly dueAt: number; readonly warnedAt: Date }
-  | { readonly kind: 'dismissible'; readonly lastActivityAt: Date; readonly warnedAt: Date };
+  | {
+      readonly kind: 'dismissible';
+      readonly lastActivityAt: Date;
+      readonly warnedAt: Date | null;
+      readonly warningException: StaleWarningException | null;
+    };
 
 function parseTime(value: unknown): number | null {
   if (typeof value !== 'string') return null;
@@ -155,6 +179,19 @@ export function readStaleWarning(
     : { warnedAt: new Date(warnedAt), activityAt: new Date(activityAt) };
 }
 
+// Fresh activity moves the due time past the cutoff, so it removes a case from the backlog.
+function inRolloutBacklog(dueAt: number, epoch: StaleCasePolicyEpoch, now: Date): boolean {
+  const rollout = ROLLOUT_BACKLOG_OVERDUE_BY.getTime();
+  const since = epoch.since.getTime();
+  return (
+    dueAt <= rollout &&
+    now.getTime() >= dueAt &&
+    now.getTime() < ROLLOUT_BACKLOG_EXPIRES_AT.getTime() &&
+    since <= rollout &&
+    since >= rollout - ROLLOUT_BACKLOG_EPOCH_WINDOW_MS
+  );
+}
+
 export function evaluateCase(
   event: VerificationEvent,
   facts: PendingCaseActivityFacts | undefined,
@@ -170,12 +207,18 @@ export function evaluateCase(
     warning !== null &&
     warning.activityAt.getTime() === activity.getTime() &&
     warning.warnedAt.getTime() >= epoch.since.getTime();
-  if (valid) {
-    return now.getTime() >= warning.warnedAt.getTime() + STALE_CASE_WARNING_MS &&
-      now.getTime() >= dueAt
-      ? { kind: 'dismissible', lastActivityAt: activity, warnedAt: warning.warnedAt }
-      : { kind: 'warned', dueAt, warnedAt: warning.warnedAt };
-  }
+  const warnedAt = valid ? warning.warnedAt : null;
+  const dismissible = { kind: 'dismissible', lastActivityAt: activity, warnedAt } as const;
+  if (
+    warnedAt !== null &&
+    now.getTime() >= warnedAt.getTime() + STALE_CASE_WARNING_MS &&
+    now.getTime() >= dueAt
+  )
+    return { ...dismissible, warningException: null };
+  // The real warning time is kept, or none at all; the exception is recorded instead.
+  if (inRolloutBacklog(dueAt, epoch, now))
+    return { ...dismissible, warningException: ROLLOUT_BACKLOG_EXCEPTION };
+  if (warnedAt !== null) return { kind: 'warned', dueAt, warnedAt };
   return now.getTime() >= dueAt - STALE_CASE_WARNING_MS
     ? { kind: 'needs_warning', dueAt, lastActivityAt: activity }
     : { kind: 'idle', dueAt };
@@ -213,11 +256,14 @@ function planMember(
       warnings: [],
       dismissal: {
         userId,
-        cases: dismissible.map(({ event, lastActivityAt: activity, warnedAt }) => ({
-          event,
-          lastActivityAt: activity,
-          warnedAt,
-        })),
+        cases: dismissible.map(
+          ({ event, lastActivityAt: activity, warnedAt, warningException }) => ({
+            event,
+            lastActivityAt: activity,
+            warnedAt,
+            warningException,
+          })
+        ),
       },
     };
   const closesAt = new Date(memberClosesAt(evaluations, now));
