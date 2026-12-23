@@ -78,6 +78,16 @@ export class InMemoryCaseAutoDismissalRepository implements ICaseAutoDismissalRe
     );
   }
 
+  private blockingWork(caseId: string): boolean {
+    const facts = this.facts.get(caseId);
+    return Boolean(
+      facts?.activeActionRequest ||
+      facts?.activeMessageDeletion ||
+      facts?.pendingChallenge ||
+      facts?.compromisedSnapshot
+    );
+  }
+
   async claim(input: CaseAutoDismissalClaim): Promise<CaseAutoDismissal[] | null> {
     const pending = this.cases
       .all()
@@ -92,6 +102,7 @@ export class InMemoryCaseAutoDismissalRepository implements ICaseAutoDismissalRe
       return (
         current?.case_revision !== entry.revision ||
         this.activityChanged(current, entry) ||
+        this.blockingWork(entry.id) ||
         this.records.some(
           (record) =>
             record.verification_event_id === entry.id &&

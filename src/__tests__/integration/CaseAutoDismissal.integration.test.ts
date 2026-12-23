@@ -96,6 +96,24 @@ suite('inactivity closures (integration)', () => {
     expect(await repository.claim(claimFor(created.id))).toHaveLength(1);
   });
 
+  it('rejects a claim when moderation work was queued for the case after planning', async () => {
+    const { prisma, repository, created } = await pendingCase();
+    await prisma.moderation_action_requests.create({
+      data: {
+        server_id: serverId,
+        action_type: 'ban_case_user',
+        target_user_id: userId,
+        actor_id: '987654321098765432',
+        actor_surface: 'web',
+        verification_event_id: created.id,
+        idempotency_key: 'auto-dismiss-queued-ban',
+      },
+    });
+
+    expect(await repository.claim(claimFor(created.id))).toBeNull();
+    expect(await prisma.case_auto_dismissals.count()).toBe(0);
+  });
+
   it('rejects a claim whose warning no longer matches the stored warning', async () => {
     const { repository, created } = await pendingCase();
     await warn(created.id, ACTIVITY, new Date('2026-10-25T00:00:00Z'));

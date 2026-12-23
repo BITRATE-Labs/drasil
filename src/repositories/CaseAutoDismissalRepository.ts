@@ -116,6 +116,20 @@ const LATEST_UNREVISED_ACTIVITY = Prisma.sql`date_trunc('milliseconds', greatest
   ${LATEST_DETECTION}
 ))`;
 
+// Work owned by another flow. Enqueuing it does not touch the case row, so the claim repeats it.
+const ACTIVE_ACTION_REQUEST = Prisma.sql`EXISTS (SELECT 1 FROM moderation_action_requests r
+  WHERE r.verification_event_id = v.id AND r.status IN ('queued', 'processing'))`;
+const ACTIVE_MESSAGE_DELETION = Prisma.sql`EXISTS (SELECT 1 FROM message_deletion_jobs j
+  WHERE j.verification_event_id = v.id
+    AND (j.status NOT IN ('completed', 'failed') OR j.ban_status = 'pending'
+      OR j.case_finalization_status = 'pending'))`;
+const COMPROMISED_SNAPSHOT = Prisma.sql`EXISTS (SELECT 1 FROM role_quarantine_snapshots s
+  WHERE s.server_id = v.server_id AND s.user_id = v.user_id AND s.status = 'active'
+    AND s.purpose = 'compromised_account')`;
+const pendingChallenge = (now: Date): Prisma.Sql =>
+  Prisma.sql`EXISTS (SELECT 1 FROM captcha_challenges c
+  WHERE c.verification_event_id = v.id AND c.status = 'pending' AND c.expires_at > ${now})`;
+
 class ClaimRejected extends Error {}
 
 @injectable()
@@ -133,17 +147,10 @@ export class CaseAutoDismissalRepository implements ICaseAutoDismissalRepository
         SELECT v.id::text AS id,
           ${LATEST_HUMAN_ACTION} AS latest_human_action_at,
           ${LATEST_DETECTION} AS latest_detection_at,
-          EXISTS (SELECT 1 FROM moderation_action_requests r
-            WHERE r.verification_event_id = v.id AND r.status IN ('queued', 'processing')) AS active_action_request,
-          EXISTS (SELECT 1 FROM message_deletion_jobs j
-            WHERE j.verification_event_id = v.id
-              AND (j.status NOT IN ('completed', 'failed') OR j.ban_status = 'pending'
-                OR j.case_finalization_status = 'pending')) AS active_message_deletion,
-          EXISTS (SELECT 1 FROM captcha_challenges c
-            WHERE c.verification_event_id = v.id AND c.status = 'pending' AND c.expires_at > ${now}) AS pending_challenge,
-          EXISTS (SELECT 1 FROM role_quarantine_snapshots s
-            WHERE s.server_id = v.server_id AND s.user_id = v.user_id AND s.status = 'active'
-              AND s.purpose = 'compromised_account') AS compromised_snapshot,
+          ${ACTIVE_ACTION_REQUEST} AS active_action_request,
+          ${ACTIVE_MESSAGE_DELETION} AS active_message_deletion,
+          ${pendingChallenge(now)} AS pending_challenge,
+          ${COMPROMISED_SNAPSHOT} AS compromised_snapshot,
           EXISTS (SELECT 1 FROM case_auto_dismissals x
             WHERE x.verification_event_id = v.id AND x.case_revision = v.case_revision
               AND x.status = 'started') AS attempt_in_flight,
@@ -223,7 +230,7 @@ export class CaseAutoDismissalRepository implements ICaseAutoDismissalRepository
       WHERE x.status = 'started' OR x.last_activity_at >= claimed.activity_at::timestamptz
       LIMIT 1`;
     if (prior.length) throw new ClaimRejected();
-    // Staff messages and moderator actions need not bump the revision, so recheck under the lock.
+    // Staff messages, moderator actions and queued work need not bump the revision, so recheck under the lock.
     const changed = await transaction.$queryRaw<Array<{ id: string }>>`
       SELECT v.id::text FROM verification_events v
       JOIN unnest(
@@ -236,6 +243,8 @@ export class CaseAutoDismissalRepository implements ICaseAutoDismissalRepository
           IS DISTINCT FROM claimed.activity_at::timestamptz
         OR ${metadataTime(`v.metadata->'stale_dismissal'->'warned_at'`)}
           IS DISTINCT FROM claimed.warned_at::timestamptz
+        OR ${ACTIVE_ACTION_REQUEST} OR ${ACTIVE_MESSAGE_DELETION}
+        OR ${pendingChallenge(input.startedAt)} OR ${COMPROMISED_SNAPSHOT}
       LIMIT 1`;
     if (changed.length) throw new ClaimRejected();
     return (await transaction.case_auto_dismissals.createManyAndReturn({
