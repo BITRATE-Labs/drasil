@@ -194,6 +194,10 @@
   align-items: start;
   gap: 20px;
 }
+/* A lone field keeps a column's width instead of stretching across the row. */
+.fields :global(.form-grid-fill) {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15.5rem), 1fr));
+}
 .fields :global(.field) {
   min-width: 0;
 }

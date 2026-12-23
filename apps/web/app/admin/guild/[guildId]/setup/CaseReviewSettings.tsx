@@ -141,6 +141,14 @@ export function CaseReviewSettings({
         </div>
       </div>
 
+      <div>
+        <h2>Inactive Cases</h2>
+        <p className="muted" id="caseAutoDismissHelp">
+          Staff are warned {CASE_AUTO_DISMISS_WARNING_LEAD_DAYS} days before in the daily moderation
+          reminder. A reply in the case thread or any case action keeps the case open.
+        </p>
+      </div>
+
       <div className="actions">
         <label>
           <input
@@ -151,7 +159,7 @@ export function CaseReviewSettings({
           Close inactive cases automatically
         </label>
       </div>
-      <div className="form-grid">
+      <div className="form-grid form-grid-fill">
         <div className="field">
           <label htmlFor="caseAutoDismissInactivityDays">
             Days without activity before a case closes
@@ -167,10 +175,6 @@ export function CaseReviewSettings({
           />
         </div>
       </div>
-      <p className="muted" id="caseAutoDismissHelp">
-        Staff are warned {CASE_AUTO_DISMISS_WARNING_LEAD_DAYS} days before in the daily moderation
-        reminder. A reply in the case thread or any case action keeps the case open.
-      </p>
     </SettingsSection>
   );
 }
