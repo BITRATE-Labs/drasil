@@ -81,19 +81,6 @@ export function caseRequiredPermissions(
           : MANAGE_GUILD | MODERATE_MEMBERS;
 }
 
-// The inactivity policy may only close a case, and only with its automation record.
-function authorizeSystemCase(
-  context: ActionContext,
-  command: CaseCommand
-): ActionDenialCode | null {
-  return context.actor.kind === 'system' &&
-    context.actor.purpose === 'stale_case_dismissal' &&
-    command.kind === 'close_case_no_action' &&
-    command.automation !== undefined
-    ? null
-    : 'permission_denied';
-}
-
 async function authorizeCase(
   deps: CaseDependencies,
   context: ActionContext,
@@ -113,6 +100,20 @@ async function authorizeCase(
     return 'permission_denied';
 
   return null;
+}
+
+// The inactivity policy may only close a case, and only with its automation record.
+function authorizeSystemCase(
+  context: ActionContext,
+  command: CaseCommand
+): ActionDenialCode | null {
+  const allowed =
+    context.actor.kind === 'system' &&
+    context.actor.purpose === 'stale_case_dismissal' &&
+    command.kind === 'close_case_no_action' &&
+    command.automation !== undefined;
+  if (allowed) return null;
+  return 'permission_denied';
 }
 
 function matchesExpectedCase(state: CaseState, expected?: ExpectedCaseRevision): boolean {

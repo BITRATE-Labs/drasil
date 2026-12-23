@@ -98,16 +98,17 @@ function reviewActivityTime(metadata: Readonly<Record<string, unknown>>): number
 /** Evidence, member replies and moderator activity reset the timer; reminders never do. */
 export function lastActivityAt(event: VerificationEvent, facts: PendingCaseActivityFacts): Date {
   const metadata = readCaseMetadata(event.metadata);
+  // Missing sources count as the epoch, which never exceeds the creation time.
   const times = [
     event.created_at.getTime(),
-    facts.latestDetectionAt?.getTime() ?? null,
+    facts.latestDetectionAt?.getTime(),
     reviewActivityTime(metadata),
     parseTime(getSupportThreadReminderState(metadata).userRespondedAt),
-    facts.latestHumanActionAt?.getTime() ?? null,
-    event.review_after?.getTime() ?? null,
+    facts.latestHumanActionAt?.getTime(),
+    event.review_after?.getTime(),
     parseTime(metadata[STAFF_ACTIVITY_METADATA_KEY]),
-  ].filter((time): time is number => time !== null);
-  return new Date(Math.max(...times));
+  ];
+  return new Date(Math.max(...times.map((time) => time ?? 0)));
 }
 
 function rowExclusion(event: VerificationEvent, now: Date): boolean {
