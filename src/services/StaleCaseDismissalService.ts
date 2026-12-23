@@ -219,6 +219,13 @@ export class StaleCaseDismissalService implements IStaleCaseDismissalService {
   ): Promise<void> {
     const checked = await this.recheck(guildId, member, epoch, now);
     if (!checked) return;
+    // A normal closure follows a delivered warning, which proves staff can be told. A closure
+    // under an exception has no such proof, so it needs a reachable admin channel of its own.
+    if (
+      checked.dismissal.cases.some((entry) => entry.warningException) &&
+      !(await this.configService.getAdminChannel(guildId).catch(() => undefined))
+    )
+      return;
     const guild = await this.client.guilds.fetch(guildId);
     // Observe first: without a before-state nothing can be verified, so nothing is claimed.
     const before = await observeMember(guild, member.userId);

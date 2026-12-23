@@ -69,6 +69,7 @@ function arrange(settings: Record<string, unknown> = SEEN_POLICY) {
   } as unknown as Client;
   const configService = {
     getServerConfig: jest.fn(async () => ({ ...server, settings: { ...server.settings } })),
+    getAdminChannel: jest.fn(async () => ({ id: 'admin-channel' })),
     updateServerSettings: jest.fn(async (_guild: string, patch: Record<string, unknown>) => {
       server.settings = { ...server.settings, ...patch };
       return server;
@@ -584,6 +585,25 @@ describe('StaleCaseDismissalService rollout backlog', () => {
     expect(fixture.dismissals.records).toEqual([
       expect.objectContaining({ warned_at: after(DAY), warning_exception: 'rollout_backlog' }),
     ]);
+  });
+
+  it.each([
+    ['has no admin channel', async () => undefined],
+    [
+      'cannot resolve its admin channel',
+      async () => {
+        throw new Error('Missing Access');
+      },
+    ],
+  ])('leaves the backlog open while the server %s', async (_label, adminChannel) => {
+    const fixture = arrange(ROLLOUT_POLICY);
+    fixture.cases.seed(pendingCase('case-1', 'user-1'));
+    (fixture.configService.getAdminChannel as jest.Mock).mockImplementation(adminChannel);
+
+    await fixture.service.sweep(fixture.server, after(2 * DAY));
+
+    expect(fixture.execute).not.toHaveBeenCalled();
+    expect(fixture.dismissals.records).toEqual([]);
   });
 
   it('executes a racing backlog claim once', async () => {

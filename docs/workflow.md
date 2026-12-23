@@ -320,7 +320,8 @@ off with `/config case-review` or the web case review settings.
   rollout completed. A
   server that enables the policy or changes its day count later, and any case that
   becomes overdue later, gets the normal warning. New activity removes a case from the
-  backlog. Every other rule on this page still applies, including exclusions, the
+  backlog. A server without a reachable admin channel is skipped, as it could not be
+  told. Every other rule on this page still applies, including exclusions, the
   rechecks, the claim, the limit of 10 closures per server per run and the access
   check. No warning is invented: the closure record keeps the real warning time, or
   none, together with the exception `rollout_backlog`. The admin action stores
