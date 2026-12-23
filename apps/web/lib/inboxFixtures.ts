@@ -1,5 +1,6 @@
 import { moderationInboxItemSchema, sortModerationInboxItems } from '@drasil/contracts';
 import type { ModerationInboxItem } from '@drasil/contracts';
+import { recordLabel } from './recordLabel';
 
 // Keep fixture avatars local and deterministic for Storybook and Playwright snapshots.
 const fixtureAvatarUrl = null;
@@ -34,7 +35,7 @@ export function fixtureModerationInboxItems(guildId = 'guild-1'): ModerationInbo
         avatarUrl: fixtureAvatarUrl,
       },
       title: 'Pending moderation case',
-      summary: 'Latest detection: gpt_analysis.',
+      summary: `Latest detection: ${recordLabel('gpt_analysis')}.`,
       statusLabel: 'in_server',
       signalLabel: '91% confidence',
       createdAt: '2026-06-01T08:00:00.000Z',

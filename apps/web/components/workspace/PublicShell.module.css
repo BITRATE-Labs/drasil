@@ -18,7 +18,7 @@
   min-width: 0;
 }
 .actions > a {
-  min-height: 44px;
+  min-height: var(--dr-action);
   display: inline-flex;
   align-items: center;
 }
@@ -33,6 +33,9 @@
 }
 .actions :global(.account-avatar) {
   flex: none;
+  width: 2rem;
+  height: 2rem;
+  line-height: 1;
   border-radius: 50%;
 }
 .actions :global(.account-label) {
@@ -42,7 +45,7 @@
   max-width: none;
   white-space: normal;
   overflow-wrap: anywhere;
-  font-size: 12px;
+  font-size: var(--bl-text-xs);
   font-weight: 400;
 }
 @media (max-width: 499px) {

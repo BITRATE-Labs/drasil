@@ -37,21 +37,21 @@
   border-bottom: 1px solid var(--dr-line);
 }
 .index h2 {
-  font-size: 13px;
+  font-size: var(--bl-text-sm);
   font-weight: 600;
 }
 .index header span {
-  font-size: 10px;
+  font-size: var(--bl-text-xs);
   color: var(--dr-muted);
 }
 .index a {
   display: block;
   padding: 10px 14px;
-  min-height: 44px;
+  min-height: var(--dr-action);
   border-left: 2px solid transparent;
   color: var(--dr-muted);
   text-decoration: none;
-  font-size: 11px;
+  font-size: var(--bl-text-xs);
 }
 .index a:hover {
   color: var(--dr-text);
@@ -64,7 +64,7 @@
 }
 .index strong {
   display: block;
-  font-size: 12px;
+  font-size: var(--bl-text-xs);
   font-weight: 500;
 }
 .index > a {
@@ -73,7 +73,7 @@
 .index > a time {
   display: block;
   margin-top: 3px;
-  font-size: 10px;
+  font-size: var(--bl-text-xs);
 }
 .index a > span {
   display: block;
@@ -95,32 +95,38 @@
   justify-content: space-between;
   align-items: center;
   gap: 12px;
-  min-height: 36px;
+  min-height: var(--dr-dense);
   margin-bottom: 12px;
 }
 .sourceHeading :is(h2, h3) {
-  font-size: 14px;
+  font-size: var(--bl-text-sm);
   font-weight: 600;
   scroll-margin-top: var(--case-command-offset, 88px);
 }
 .sourceHeading p,
 .sourceHeading > span {
-  font-size: 10px;
+  font-size: var(--bl-text-xs);
   color: var(--dr-muted);
 }
 .sourceLinks a,
 .sourceLinks button {
   display: inline-flex;
+  max-width: 100%;
   align-items: center;
   gap: 6px;
-  min-height: 40px;
+  min-height: var(--dr-regular);
   border: 0;
   padding: 0;
   color: var(--dr-positive);
   background: transparent;
-  font-size: 12px;
+  font-size: var(--bl-text-xs);
   text-decoration: none;
   cursor: pointer;
+}
+.sourceLinks svg {
+  flex: none;
+  width: var(--bl-icon-sm);
+  height: var(--bl-icon-sm);
 }
 .sourceLinks a:hover,
 .sourceLinks button:hover {
@@ -136,7 +142,7 @@
 .sourceLinks > span {
   align-self: center;
   color: var(--dr-muted);
-  font-size: 10px;
+  font-size: var(--bl-text-xs);
 }
 .message {
   display: flex;
@@ -202,7 +208,7 @@
   .contextJumps a {
     display: inline-flex;
     align-items: center;
-    flex: none;
+    max-width: 100%;
     padding-inline: 9px;
     gap: 6px;
   }
@@ -231,9 +237,6 @@
   .index > a {
     padding-inline: 8px;
   }
-  .message blockquote {
-    font-size: 13px;
-  }
 }
 
 .message header {
@@ -244,7 +247,7 @@
   margin-bottom: 5px;
 }
 .message :is(h2, h3, h4) {
-  font-size: 12px;
+  font-size: var(--bl-text-xs);
   font-weight: 600;
   margin: 0;
 }
@@ -253,44 +256,44 @@
   padding: 0;
 }
 .message[data-inline] h2 {
-  font-size: 15px;
+  font-size: var(--dr-text-body);
 }
 .message[data-inline] blockquote {
-  font-size: 16px;
+  font-size: var(--bl-text-base);
 }
 .message[data-inline] .sourceLinks {
   margin-top: 4px;
 }
 .message[data-inline] .sourceLinks a,
 .message[data-inline] .sourceLinks button {
-  min-height: 34px;
+  min-height: var(--dr-dense);
 }
 .message time,
 .message header > span,
 .message > p {
   color: var(--dr-muted);
-  font-size: 11px;
+  font-size: var(--bl-text-xs);
 }
 .message blockquote {
-  font-size: 14px;
+  font-size: var(--bl-text-sm);
   line-height: 1.65;
   max-width: 76ch;
   white-space: pre-wrap;
 }
 .messageBody > p.outcome {
   color: var(--dr-text);
-  font-size: 14px;
+  font-size: var(--bl-text-sm);
 }
 .previewLabel {
   color: var(--dr-muted);
-  font-size: 12px;
+  font-size: var(--bl-text-xs);
   margin-bottom: 12px !important;
 }
 .previewLink {
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
-  font-size: 12px;
+  min-height: var(--dr-action);
+  font-size: var(--bl-text-xs);
 }
 .reader section > div + div {
   margin-top: 6px;
@@ -315,7 +318,7 @@
   flex: 1;
 }
 .messageBody > p {
-  font-size: 11px;
+  font-size: var(--bl-text-xs);
   color: var(--dr-muted);
 }
 
@@ -324,7 +327,7 @@
 }
 
 .file {
-  font-size: 13px;
+  font-size: var(--bl-text-sm);
   color: var(--dr-muted);
   overflow-wrap: anywhere;
 }
@@ -333,16 +336,34 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  min-height: 40px;
+  min-height: var(--dr-regular);
   color: var(--dr-positive);
 }
 .file svg {
   flex-shrink: 0;
+  min-width: 1em;
+  min-height: 1em;
+}
+@container evidence (width < 16rem) {
+  .file a:has(.filename) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: var(--bl-spacing);
+  }
+  .filename {
+    font-size: var(--bl-text-xs);
+  }
+  .filename > span {
+    display: none;
+  }
+  .file a:has(.filename) svg:last-of-type {
+    grid-area: 2 / 1;
+  }
 }
 
 .sourceState {
   display: block;
   color: var(--dr-warning);
-  font-size: 12px;
+  font-size: var(--bl-text-xs);
   margin-bottom: 6px;
 }

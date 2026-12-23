@@ -8,22 +8,26 @@
   margin: 0;
 }
 .profile h1 {
-  font-size: clamp(24px, 2.3vw, 30px);
+  font-size: clamp(var(--bl-text-2xl), 2.3vw, var(--bl-text-3xl));
   line-height: 1.2;
 }
 .profile h2 {
-  font-size: 19px;
+  font-size: 1.1875rem;
   scroll-margin-top: 18px;
 }
 .profile h3 {
-  font-size: 16px;
+  font-size: var(--bl-text-base);
 }
 .profile nav,
 .facts {
   display: flex;
   gap: 8px 24px;
   flex-wrap: wrap;
-  font-size: 14px;
+  font-size: var(--bl-text-sm);
+}
+.profile nav a {
+  align-content: center;
+  min-height: var(--dr-target);
 }
 .profile nav a,
 .profile :global(.inline-link) {
@@ -42,6 +46,9 @@
   display: block;
   font-weight: 500;
 }
+.profile :global(.identity-fact) {
+  flex-wrap: wrap;
+}
 .profile :global(.section-heading) {
   border: 0;
   padding: 0;
@@ -58,7 +65,7 @@
   border: 0;
   border-radius: 0;
   box-shadow: none;
-  font-size: 14px;
+  font-size: var(--bl-text-sm);
 }
 .profile :global(.timeline-item + .timeline-item) {
   border-top: 1px solid var(--dr-line);
@@ -72,14 +79,15 @@
   text-transform: none;
   letter-spacing: normal;
   line-height: 1.5;
-  font-size: 14px;
+  font-size: var(--bl-text-sm);
   white-space: normal;
 }
 .profile details:not(:global(.inline-action)) summary {
+  min-height: var(--dr-target);
   cursor: pointer;
   color: var(--dr-muted);
   width: fit-content;
-  font-size: 13px;
+  font-size: var(--dr-text-caption);
 }
 .profile :global(.panel) {
   gap: 12px;
@@ -88,12 +96,15 @@
   margin-top: 6px;
 }
 @media (max-width: 660px) {
+  .profile :global(.case-identity) {
+    flex-wrap: wrap;
+  }
   .profile :global(.timeline-item) {
     grid-template-columns: minmax(0, 1fr);
   }
   .facts {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
     gap: 10px;
   }
 }

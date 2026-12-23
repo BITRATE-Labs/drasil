@@ -263,3 +263,64 @@ test('losing permission blocks an existing link and removes the server on the ne
   for (const privateValue of [id.case, id.report, id.observed, 'Pine Grove'])
     expect(html).not.toContain(privateValue);
 });
+
+test.describe('cross-server inbox on touch screens', () => {
+  test.use({ hasTouch: true, viewport: { width: 320, height: 720 } });
+
+  test('server controls stay reachable and row details scale with enlarged text', async ({
+    page,
+  }) => {
+    await page.goto('/admin');
+    const open = allServers(page);
+    await expect(open).toBeVisible();
+    expect((await open.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    await page.locator('html').evaluate((el) => (el.style.fontSize = '200%'));
+    const server = page.getByRole('article').filter({ hasText: 'Pine Grove' });
+    const setup = server.getByRole('link', { name: /Finish setup/ });
+    const alternate = server.getByRole('link', { name: 'Inbox', exact: true });
+    await expect(setup).toBeVisible();
+    const setupBox = (await setup.boundingBox())!;
+    expect((await alternate.boundingBox())?.y).toBeGreaterThanOrEqual(setupBox.y + setupBox.height);
+    const arrow = setup.locator('svg');
+    const labelSize = await arrow.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+    expect((await arrow.boundingBox())?.width).toBeGreaterThanOrEqual(labelSize);
+    await open.tap();
+    await expect(page).toHaveURL(inbox);
+
+    const filter = page.getByRole('combobox', { name: 'Filter by server' });
+    const refresh = page.getByRole('link', { name: 'Refresh inbox', exact: true });
+    const waiting = page.getByRole('button', { name: /^Waiting/ });
+    const ready = page.getByRole('button', { name: /^Needs review/ });
+    const skip = page.getByRole('button', { name: 'Skip for now' });
+    for (const control of [filter, refresh, waiting, ready, skip, next(page)]) {
+      await expect(control).toBeVisible();
+      const target = await control.boundingBox();
+      expect(target?.height).toBeGreaterThanOrEqual(44);
+      expect(target?.width).toBeGreaterThanOrEqual(44);
+    }
+
+    const timestamp = page.getByRole('list', { name: 'Needs review' }).locator('time').first();
+    const size = () => timestamp.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+    const original = await size();
+    await page.locator('html').evaluate((el) => (el.style.fontSize = '200%'));
+    expect(await size()).toBeCloseTo(2 * original);
+    const reason = page.getByText('Quarantine breach', { exact: true }).first();
+    const reasonBox = (await reason.boundingBox())!;
+    expect((await timestamp.boundingBox())?.y).toBeGreaterThanOrEqual(
+      reasonBox.y + reasonBox.height
+    );
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true
+    );
+
+    await waiting.tap();
+    await expect(waiting).toHaveAttribute('aria-pressed', 'true');
+    await ready.tap();
+    await filter.selectOption(id.foreignGuild);
+    await expect(next(page)).toHaveAttribute('href', new RegExp(harborCase));
+    await next(page).tap();
+    await allServers(page).tap();
+    await expect(page).toHaveURL(inbox);
+    await expect(next(page)).toHaveAttribute('href', new RegExp(id.breach));
+  });
+});

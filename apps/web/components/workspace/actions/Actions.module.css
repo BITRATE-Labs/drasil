@@ -2,8 +2,8 @@
   width: min(480px, calc(100vw - 32px));
   max-height: calc(100dvh - 32px);
   padding: 24px;
-  border: 1px solid var(--dr-boundary);
-  border-radius: 6px;
+  border: var(--bl-control-border-width) solid var(--dr-boundary);
+  border-radius: var(--bl-panel-radius);
   background: var(--dr-surface);
   color: var(--dr-text);
 }
@@ -12,10 +12,12 @@
 }
 .confirmation form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: 16px;
 }
 .confirmation h2 {
-  font-size: 18px;
+  font-size: var(--bl-text-lg);
 }
 .memberContext {
   display: grid;
@@ -23,11 +25,11 @@
   overflow-wrap: anywhere;
 }
 .memberContext strong {
-  font-size: 16px;
+  font-size: var(--bl-text-base);
 }
 .memberContext span,
 .identifiers {
-  font-size: 13px;
+  font-size: var(--bl-text-sm);
   color: var(--dr-muted);
 }
 .identifiers {
@@ -35,6 +37,7 @@
 }
 .identifiers summary {
   cursor: pointer;
+  min-height: var(--dr-target);
   width: fit-content;
   padding-block: 6px;
 }
@@ -56,13 +59,23 @@
   resize: vertical;
   background: var(--dr-raised);
   color: var(--dr-text);
-  border: 1px solid var(--dr-boundary);
-  padding: 8px;
+  border: var(--bl-control-border-width) solid var(--dr-boundary);
+  padding: var(--bl-control-gap) var(--bl-field-padding-x);
+  border-radius: var(--bl-control-radius);
+  font-size: var(--dr-field-text);
+  min-height: var(--dr-action);
+  min-width: 0;
 }
 .confirm {
   display: flex;
   align-items: center;
-  gap: 8px;
+  min-height: var(--dr-target);
+  gap: var(--bl-control-gap);
+}
+.confirm input {
+  flex: none;
+  width: var(--bl-icon-md);
+  height: var(--bl-icon-md);
 }
 .buttons {
   display: flex;
@@ -75,12 +88,12 @@
   max-width: 100%;
 }
 .receipt {
-  min-height: 44px;
+  min-height: var(--dr-action);
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 4px 18px;
-  font-size: 14px;
+  font-size: var(--bl-text-sm);
   padding-block: 3px;
   max-width: 42rem;
   overflow-wrap: anywhere;
@@ -112,11 +125,12 @@
   padding-inline-start: 25px;
 }
 .audit {
-  font-size: 13px;
+  font-size: var(--bl-text-sm);
   color: var(--dr-muted);
 }
 .audit summary {
   cursor: pointer;
+  min-height: var(--dr-target);
   padding-block: 6px;
   width: fit-content;
 }

@@ -60,6 +60,27 @@ Initial capabilities:
 
 The bot runtime remains in the repository root for this slice. Do not move bot files into `apps/bot` until the web package is stable and the deploy impact is separated.
 
+## Web controls and themes
+
+The app and Storybook both load `apps/web/app/globals.css`. It imports the shared control
+scales and Drasil palette from `@bitrate-labs/design-system` and maps them to the dashboard's
+semantic roles. Next.js and Storybook compile both stylesheets at build time. The package
+is a web devDependency, so include development dependencies when building either target.
+The saved theme overrides the system preference. Server artwork, Manrope, Discord colors
+and signal categories stay local.
+
+Use `ActionButton` for case decisions and `IconAction` for named icon actions. Drasil styles
+its existing Base UI controls with CSS modules. Importing Tailwind-styled wrappers here adds
+a class-merging runtime without supplying their styles. Keep small desktop tools usable on
+touch screens through the common target size and let labels wrap at enlarged text sizes.
+
+The browser smoke suite checks that the dashboard can resolve every shared CSS token it uses.
+Run `npm --workspace apps/web run test:storybook:visual -- shared-controls.spec.ts` for
+phone control sizes, focus, server search and enlarged-text reflow on fixture data.
+Selecting an inbox item normally focuses its details when they load. If the moderator
+moves to another control first, such as server search, focus stays there. A polite
+status announces that the item loaded without reading out case details.
+
 ## Persistence Direction
 
 Drasil remains Supabase/Postgres-backed for production today.

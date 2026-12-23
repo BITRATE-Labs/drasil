@@ -20,14 +20,14 @@
   border: none;
   padding: 15px 4px;
   background: none;
-  min-height: 48px;
+  min-height: var(--bl-control-xl);
   font: inherit;
-  font-size: 15px;
-  font-weight: 600;
+  font-size: var(--bl-text-base);
+  font-weight: var(--bl-control-weight);
 }
 .outcome {
   color: var(--dr-muted);
-  font-size: 0.875rem;
+  font-size: var(--bl-text-sm);
   font-weight: 400;
 }
 .trigger[aria-expanded='true'] .outcome {
@@ -37,15 +37,15 @@
   background: color-mix(in srgb, var(--dr-positive) 6%, transparent);
 }
 .trigger:focus-visible {
-  outline-offset: -2px;
+  outline-offset: calc(-1 * var(--bl-focus-offset));
 }
 .trigger svg {
   color: var(--dr-muted);
   flex: none;
 }
 .trigger [data-slot='accordion-trigger-icon'] {
-  width: 16px;
-  height: 16px;
+  width: var(--bl-icon-sm);
+  height: var(--bl-icon-sm);
   margin-left: auto;
 }
 .trigger[aria-expanded='true'] [data-slot='accordion-trigger-icon']:not(:last-child),
