@@ -218,4 +218,11 @@ describe('classifying an automated close', () => {
       detail: { role_gate_warnings: 1 },
     });
   });
+
+  it('reports access as unconfirmed when the case could not be read back after the close', () => {
+    expect(classifyDismissal(evidence({ cases: [null] }))).toMatchObject({
+      outcome: 'unknown',
+      detail: { case_lookup_failed: true },
+    });
+  });
 });

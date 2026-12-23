@@ -160,6 +160,9 @@ export function classifyDismissal(evidence: DismissalEvidence): DismissalClassif
         case_role_present: hasRole(after, evidence.caseRoleId),
       },
     };
+  // A case that could not be read back is not known to be open.
+  if (evidence.cases.includes(null))
+    return { outcome: 'unknown', detail: { ...detail, case_lookup_failed: true } };
   if (!casesClosed(evidence.cases)) return { outcome: 'failed', detail };
   if (before.kind === 'absent') return { outcome: 'departed', detail };
   if (after.kind === 'unavailable') return { outcome: 'unknown', detail };
