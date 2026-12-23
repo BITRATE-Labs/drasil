@@ -113,6 +113,28 @@ describe('CaseReviewReminderService inactivity closures', () => {
     expect(configService.updateServerSettings).toHaveBeenCalled();
   });
 
+  it('pings staff roles for warnings and unsettled closures but not for settled closures alone', async () => {
+    // Arrange
+    const roles = (stale: IStaleCaseDismissalService) =>
+      remind(stale, undefined, {
+        ...buildServer(REMINDERS_OFF),
+        admin_notification_role_id: 'staff-role',
+      });
+    const settled = roles(staleCases([], [dismissal('1', 'departed')]));
+    const warned = roles(staleCases([warning('1')], []));
+    const unsettled = roles(staleCases([], [dismissal('2', 'partial')]));
+
+    // Act
+    for (const fixture of [settled, warned, unsettled]) await fixture.service.runOnce(now);
+
+    // Assert
+    const pinged = (send: jest.Mock): string[] => send.mock.calls[0][0].allowedMentions.roles;
+    expect(pinged(settled.adminSend)).toEqual([]);
+    expect(sentContents(settled.adminSend)[0]).not.toContain('<@&staff-role>');
+    expect(pinged(warned.adminSend)).toEqual(['staff-role']);
+    expect(pinged(unsettled.adminSend)).toEqual(['staff-role']);
+  });
+
   it('sends a digest with only warnings and records them after delivery', async () => {
     const warnings = [warning('1')];
     const stale = staleCases(warnings, []);

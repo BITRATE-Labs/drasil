@@ -37,6 +37,14 @@ function isSettled(
   return dismissal.outcome !== null && dismissal.outcome in SETTLED_COPY;
 }
 
+/** Warnings and unsettled closures may need a decision; settled closures are a record only. */
+export function staleCasesNeedStaff(input: {
+  readonly warnings: readonly StaleCaseWarning[];
+  readonly dismissals: readonly UnreportedCaseAutoDismissal[];
+}): boolean {
+  return input.warnings.length > 0 || input.dismissals.some((entry) => !isSettled(entry));
+}
+
 function staffReviewState(dismissal: UnreportedCaseAutoDismissal): string {
   const detail = readCaseMetadata(dismissal.detail);
   if (dismissal.outcome === 'unknown') return 'Access not confirmed';

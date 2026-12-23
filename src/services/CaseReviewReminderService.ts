@@ -25,7 +25,12 @@ import { getPendingScreeningSettings } from '../utils/pendingScreeningSettings';
 import { IModerationQueueService } from './ModerationQueueService';
 import { NotificationPresentationBuilder } from './NotificationPresentationBuilder';
 import type { IStaleCaseDismissalService, StaleCaseDigest } from './StaleCaseDismissalService';
-import { packDigest, staleCaseLines, type DigestMessage } from '../utils/staleCaseDigest';
+import {
+  packDigest,
+  staleCaseLines,
+  staleCasesNeedStaff,
+  type DigestMessage,
+} from '../utils/staleCaseDigest';
 import { CASE_AUTO_DISMISS_REPORT_LAST_SENT_AT_SETTING_KEY } from './staleCaseDismissal/policy';
 import { REPORT_REVIEW_THREAD_TYPE, VERIFICATION_THREAD_TYPE_METADATA_KEY } from './ThreadManager';
 
@@ -379,9 +384,12 @@ export class CaseReviewReminderService implements ICaseReviewReminderService {
       queueChannelId: screening.queueChannelId,
       thresholdDays: screening.thresholdDays,
     });
+    // A report of settled closures alone is a record, so it does not ping staff roles.
     const { content, roleIds } = withDigestRoles(
       digest,
-      this.presentationBuilder.getCaseNotificationRoleIds(server)
+      includesReview || staleCasesNeedStaff(stale)
+        ? this.presentationBuilder.getCaseNotificationRoleIds(server)
+        : []
     );
     const messages = packDigest(
       content,
