@@ -1,5 +1,5 @@
 import type { ActionContext, CaseActions, CaseCommand } from '@drasil/application';
-import type { Client } from 'discord.js';
+import { PermissionFlagsBits, PermissionsBitField, type Client } from 'discord.js';
 import type { IConfigService } from '../../config/ConfigService';
 import {
   CaseContainmentStatus,
@@ -51,6 +51,16 @@ const warnedAt = (days: number, activity = created): Record<string, unknown> => 
   stale_dismissal: { warned_at: at(days).toISOString(), activity_at: activity.toISOString() },
 });
 
+function adminChannel(
+  permissions = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages]
+) {
+  return {
+    id: 'admin-channel',
+    guild: { members: { me: { id: 'drasil' } } },
+    permissionsFor: () => new PermissionsBitField(permissions),
+  };
+}
+
 function arrange(settings: Record<string, unknown> = SEEN_POLICY) {
   const server: Server = { ...buildServer({ ...settings }), case_role_id: 'case-role' };
   const cases = new SeededVerificationEvents();
@@ -69,7 +79,7 @@ function arrange(settings: Record<string, unknown> = SEEN_POLICY) {
   } as unknown as Client;
   const configService = {
     getServerConfig: jest.fn(async () => ({ ...server, settings: { ...server.settings } })),
-    getAdminChannel: jest.fn(async () => ({ id: 'admin-channel' })),
+    getAdminChannel: jest.fn(async () => adminChannel()),
     updateServerSettings: jest.fn(async (_guild: string, patch: Record<string, unknown>) => {
       server.settings = { ...server.settings, ...patch };
       return server;
@@ -578,6 +588,13 @@ describe('StaleCaseDismissalService rollout backlog', () => {
       'the server has no admin channel',
       (fixture: ReturnType<typeof arrange>) =>
         jest.mocked(fixture.configService.getAdminChannel).mockResolvedValue(undefined),
+    ],
+    [
+      'Drasil cannot post in the admin channel',
+      (fixture: ReturnType<typeof arrange>) =>
+        jest
+          .mocked(fixture.configService.getAdminChannel)
+          .mockResolvedValue(adminChannel([PermissionFlagsBits.ViewChannel]) as never),
     ],
     [
       'the admin channel cannot be resolved',

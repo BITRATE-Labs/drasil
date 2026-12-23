@@ -3,7 +3,10 @@ import type {
   UnreportedCaseAutoDismissal,
 } from '../repositories/CaseAutoDismissalRepository';
 import type { VerificationEvent } from '../repositories/types';
-import type { StaleCaseWarning } from '../services/staleCaseDismissal/policy';
+import {
+  ROLLOUT_BACKLOG_EXCEPTION,
+  type StaleCaseWarning,
+} from '../services/staleCaseDismissal/policy';
 import { caseLink, MESSAGE_LIMIT, reviewTime } from './caseReviewPresentation';
 import { readCaseMetadata } from '@drasil/application';
 
@@ -70,9 +73,10 @@ function possibleRepeat(dismissal: UnreportedCaseAutoDismissal): string | false 
 }
 
 function warningException(dismissal: UnreportedCaseAutoDismissal): string | false {
-  return (
-    dismissal.warning_exception !== null && 'Overdue backlog · 7-day warning period not applied'
-  );
+  if (dismissal.warning_exception === null) return false;
+  return dismissal.warning_exception === ROLLOUT_BACKLOG_EXCEPTION
+    ? 'Overdue backlog · 7-day warning period not applied'
+    : '7-day warning period not applied';
 }
 
 function plural(count: number, noun: string): string {

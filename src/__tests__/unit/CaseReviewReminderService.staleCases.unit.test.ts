@@ -278,6 +278,7 @@ describe('CaseReviewReminderService inactivity closures', () => {
         dismissal('1', 'access_restored', backlog),
         dismissal('2', 'failed', { ...backlog, detail: { case_open: true } }),
         dismissal('3', 'departed'),
+        dismissal('4', 'departed', { warned_at: null, warning_exception: 'another_exception' }),
       ]
     );
     const { service, adminSend } = remind(stale);
@@ -292,6 +293,7 @@ describe('CaseReviewReminderService inactivity closures', () => {
       'Case still open · dismissal failed · Overdue backlog · 7-day warning period not applied',
       'Access restored · Overdue backlog · 7-day warning period not applied',
       'Left the server',
+      'Left the server · 7-day warning period not applied',
     ]);
   });
 
