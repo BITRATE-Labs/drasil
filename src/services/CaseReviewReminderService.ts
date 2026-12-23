@@ -246,11 +246,19 @@ export class CaseReviewReminderService implements ICaseReviewReminderService {
       dismissals: leftovers,
       adminChannelId: channel.id,
     });
+    // Leftovers that need a staff decision ping as they would have in the report they missed.
+    const { content, roleIds } = withDigestRoles(
+      DIGEST_CONTINUED_HEADING,
+      staleCasesNeedStaff({ warnings: [], dismissals: leftovers })
+        ? this.presentationBuilder.getCaseNotificationRoleIds(server)
+        : []
+    );
     await this.continueDigest(
       channel,
-      packDigest(DIGEST_CONTINUED_HEADING, DIGEST_CONTINUED_HEADING, lines),
+      packDigest(content, DIGEST_CONTINUED_HEADING, lines),
       now,
-      0
+      0,
+      roleIds
     );
   }
 
@@ -259,15 +267,18 @@ export class CaseReviewReminderService implements ICaseReviewReminderService {
     channel: TextChannel,
     messages: readonly DigestMessage[],
     now: Date,
-    from: number
+    from: number,
+    firstRoleIds: string[] = []
   ): Promise<void> {
+    let roleIds = firstRoleIds;
     for (const message of messages.slice(from)) {
       if (!(await this.beginStaleReport(message))) return;
       try {
         await channel.send({
           content: message.content,
-          allowedMentions: this.presentationBuilder.createAdminAllowedMentions([]),
+          allowedMentions: this.presentationBuilder.createAdminAllowedMentions(roleIds),
         });
+        roleIds = [];
       } catch (error) {
         console.warn(`Failed to send admin digest continuation in ${channel.id}:`, error);
         await this.releaseStaleReport(message);

@@ -157,6 +157,43 @@ describe('CaseReviewReminderService inactivity closures', () => {
     expect(pinged(unsettled.adminSend)).toEqual(['staff-role']);
   });
 
+  it('pings staff roles when carried-over closures need staff review, on the first message only', async () => {
+    // Arrange: an earlier report was stamped but these closures never went out.
+    const carryOver = async (outcome: CaseAutoDismissalOutcome): Promise<jest.Mock> => {
+      const entries = Array.from({ length: 40 }, (_, index) =>
+        dismissal(String(index + 1).padStart(2, '0'), outcome)
+      );
+      const { service, adminSend } = remind(staleCases([], entries), undefined, {
+        ...buildServer({
+          ...REMINDERS_OFF,
+          case_auto_dismiss_report_last_sent_at: now.toISOString(),
+        }),
+        admin_notification_role_id: 'staff-role',
+      });
+      await service.runOnce(new Date(now.getTime() + HOUR));
+      return adminSend;
+    };
+
+    // Act
+    const unsettled = await carryOver('failed');
+    const settled = await carryOver('departed');
+
+    // Assert
+    const pinged = (send: jest.Mock): string[][] =>
+      send.mock.calls.map(([payload]) => payload.allowedMentions.roles);
+    expect(pinged(unsettled).length).toBeGreaterThan(1);
+    expect(pinged(unsettled)).toEqual([
+      ['staff-role'],
+      ...pinged(unsettled)
+        .slice(1)
+        .map(() => []),
+    ]);
+    expect(sentContents(unsettled)[0].split('\n')[0]).toBe(
+      'Daily moderation reminder (continued) <@&staff-role>'
+    );
+    expect(pinged(settled).flat()).toEqual([]);
+  });
+
   it('sends a digest with only warnings and records them after delivery', async () => {
     const warnings = [warning('1')];
     const stale = staleCases(warnings, []);
