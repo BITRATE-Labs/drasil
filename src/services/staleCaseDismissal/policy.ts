@@ -20,6 +20,9 @@ export const STAFF_ACTIVITY_STAMP_INTERVAL_MS = HOUR_MS;
 
 export const CASE_AUTO_DISMISS_POLICY_SEEN_SETTING_KEY = 'case_auto_dismiss_policy_seen';
 export const CASE_AUTO_DISMISS_POLICY_SINCE_SETTING_KEY = 'case_auto_dismiss_policy_since';
+/** Cadence of inactivity-only reports, separate from the case-review digest window. */
+export const CASE_AUTO_DISMISS_REPORT_LAST_SENT_AT_SETTING_KEY =
+  'case_auto_dismiss_report_last_sent_at';
 export const STALE_DISMISSAL_METADATA_KEY = 'stale_dismissal';
 export const STAFF_ACTIVITY_METADATA_KEY = 'staff_activity_at';
 

@@ -108,6 +108,7 @@ export interface ServerSettings {
   // Bot-written policy stamps; not editable through setup sections.
   case_auto_dismiss_policy_seen?: string;
   case_auto_dismiss_policy_since?: string;
+  case_auto_dismiss_report_last_sent_at?: string;
   case_review_digest_last_sent_at?: string | null;
   admin_reminder_digest_last_sent_at?: string | null;
   pending_screening_alerts_enabled?: boolean;

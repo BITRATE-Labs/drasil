@@ -26,6 +26,7 @@ import { IModerationQueueService } from './ModerationQueueService';
 import { NotificationPresentationBuilder } from './NotificationPresentationBuilder';
 import type { IStaleCaseDismissalService, StaleCaseDigest } from './StaleCaseDismissalService';
 import { packDigest, staleCaseLines, type DigestMessage } from '../utils/staleCaseDigest';
+import { CASE_AUTO_DISMISS_REPORT_LAST_SENT_AT_SETTING_KEY } from './staleCaseDismissal/policy';
 import { REPORT_REVIEW_THREAD_TYPE, VERIFICATION_THREAD_TYPE_METADATA_KEY } from './ThreadManager';
 
 const CASE_REVIEW_REMINDER_INTERVAL_MS = 15 * 60 * 1000;
@@ -125,33 +126,17 @@ export class CaseReviewReminderService implements ICaseReviewReminderService {
     const lastAdminDigestAt =
       this.parseDate(server.settings[ADMIN_REMINDER_DIGEST_LAST_SENT_AT_SETTING_KEY]) ??
       lastCaseReviewDigestAt;
-    let adminDigestSentAt: Date | null = null;
-
     const reviews = pendingCaseReviews(server.guild_id, pendingCases, settings, now.getTime());
-    const digestDue = this.shouldSendDigest(lastAdminDigestAt, now, settings.repeatHours);
-    if (!digestDue) await this.sendStaleCarryOver(server, stale, lastAdminDigestAt, now);
-    if (
-      (reviews.actionable.length ||
-        pendingScreeningDigest.members.length ||
-        stale.warnings.length ||
-        stale.dismissals.length) &&
-      digestDue
-    ) {
-      const sent = await this.sendAdminDigest(
-        server,
-        reviews,
-        pendingScreeningDigest,
-        stale,
-        now
-      ).catch((error) => {
-        console.warn(`Failed to send admin reminder digest for guild ${server.guild_id}:`, error);
-        return false;
-      });
-      if (sent && reviews.actionable.length) adminDigestSentAt = now;
-      if (sent && pendingScreeningDigest.members.length) {
-        await this.markPendingScreeningDigestSent(server, pendingScreeningDigest.members, now);
-      }
-    }
+    const reviewDue =
+      (reviews.actionable.length > 0 || pendingScreeningDigest.members.length > 0) &&
+      this.shouldSendDigest(lastAdminDigestAt, now, settings.repeatHours);
+    const sent = await this.sendDueDigest(
+      server,
+      { reviews, screening: pendingScreeningDigest, stale, reviewDue },
+      settings.repeatHours,
+      now
+    );
+    const adminDigestSentAt = sent && reviewDue && reviews.actionable.length ? now : null;
 
     if (settings.enabled) {
       await this.processUserThreadReminders(
@@ -161,6 +146,45 @@ export class CaseReviewReminderService implements ICaseReviewReminderService {
         adminDigestSentAt ?? lastCaseReviewDigestAt
       );
     }
+  }
+
+  /** Returns whether a digest went out; inactivity content keeps its own cadence. */
+  private async sendDueDigest(
+    server: Server,
+    content: {
+      readonly reviews: CaseReviews;
+      readonly screening: PendingScreeningDigest;
+      readonly stale: StaleCaseDigest;
+      readonly reviewDue: boolean;
+    },
+    repeatHours: number,
+    now: Date
+  ): Promise<boolean> {
+    const { reviews, screening, stale, reviewDue } = content;
+    const lastStaleReportAt = this.parseDate(
+      server.settings[CASE_AUTO_DISMISS_REPORT_LAST_SENT_AT_SETTING_KEY]
+    );
+    const staleDue =
+      (stale.warnings.length > 0 || stale.dismissals.length > 0) &&
+      this.shouldSendDigest(lastStaleReportAt, now, repeatHours);
+    if (!reviewDue && !staleDue) {
+      await this.sendStaleCarryOver(server, stale, lastStaleReportAt, now);
+      return false;
+    }
+    const sent = await this.sendAdminDigest(
+      server,
+      reviewDue ? reviews : { actionable: [], waiting: reviews.waiting },
+      reviewDue ? screening : { ...screening, members: [] },
+      stale,
+      now,
+      reviewDue
+    ).catch((error) => {
+      console.warn(`Failed to send admin reminder digest for guild ${server.guild_id}:`, error);
+      return false;
+    });
+    if (sent && reviewDue && screening.members.length)
+      await this.markPendingScreeningDigestSent(server, screening.members, now);
+    return sent;
   }
 
   private async collectStaleCases(server: Server, now: Date): Promise<StaleCaseDigest> {
@@ -175,13 +199,13 @@ export class CaseReviewReminderService implements ICaseReviewReminderService {
   private async sendStaleCarryOver(
     server: Server,
     stale: StaleCaseDigest,
-    lastAdminDigestAt: Date | null,
+    lastStaleReportAt: Date | null,
     now: Date
   ): Promise<void> {
     const leftovers = stale.dismissals.filter(
       (dismissal) =>
-        lastAdminDigestAt !== null &&
-        (dismissal.completed_at ?? dismissal.started_at).getTime() <= lastAdminDigestAt.getTime()
+        lastStaleReportAt !== null &&
+        (dismissal.completed_at ?? dismissal.started_at).getTime() <= lastStaleReportAt.getTime()
     );
     if (!leftovers.length) return;
     const channel = await this.configService
@@ -218,16 +242,21 @@ export class CaseReviewReminderService implements ICaseReviewReminderService {
         console.warn(`Failed to send admin digest continuation in ${channel.id}:`, error);
         return;
       }
-      await this.recordStaleDelivery(message, now);
+      if (!(await this.recordStaleDelivery(message, now))) return;
     }
   }
 
-  private async recordStaleDelivery(message: DigestMessage, now: Date): Promise<void> {
-    if (!this.staleCaseDismissalService) return;
-    if (message.warnings.length)
-      await this.staleCaseDismissalService.recordWarnings(message.warnings, now);
-    if (message.dismissalIds.length)
-      await this.staleCaseDismissalService.markReported(message.dismissalIds, now);
+  /** False when delivery was not persisted; further messages would risk repeats, so stop. */
+  private async recordStaleDelivery(message: DigestMessage, now: Date): Promise<boolean> {
+    const service = this.staleCaseDismissalService;
+    if (!service) return true;
+    const warned = message.warnings.length
+      ? await service.recordWarnings(message.warnings, now)
+      : true;
+    const reported = message.dismissalIds.length
+      ? await service.markReported(message.dismissalIds, now)
+      : true;
+    return warned && reported;
   }
 
   private async collectLongPendingScreeningMembers(
@@ -327,7 +356,8 @@ export class CaseReviewReminderService implements ICaseReviewReminderService {
     reviews: CaseReviews,
     screening: PendingScreeningDigest,
     stale: StaleCaseDigest,
-    now: Date
+    now: Date,
+    includesReview: boolean
   ): Promise<boolean> {
     const channel = await this.configService.getAdminChannel(server.guild_id);
     if (!channel) return false;
@@ -358,22 +388,28 @@ export class CaseReviewReminderService implements ICaseReviewReminderService {
         includeCases || reviews.waiting.length > 0
       ),
     });
-    await this.stampAdminDigestSent(server.guild_id, now, includeCases);
-    await this.recordStaleDelivery(messages[0], now);
-    await this.continueDigest(channel, messages, now, 1);
+    await this.stampAdminDigestSent(server.guild_id, now, includesReview, includeCases);
+    if (await this.recordStaleDelivery(messages[0], now))
+      await this.continueDigest(channel, messages, now, 1);
     return true;
   }
 
+  // Every send carries any due inactivity content, so it always advances that window
+  // when inactivity closing is wired in.
   private async stampAdminDigestSent(
     guildId: string,
     now: Date,
+    includesReview: boolean,
     includesCaseReview: boolean
   ): Promise<void> {
     try {
       const sentAt = now.toISOString();
       await this.configService.updateServerSettings(guildId, {
-        [ADMIN_REMINDER_DIGEST_LAST_SENT_AT_SETTING_KEY]: sentAt,
+        ...(includesReview ? { [ADMIN_REMINDER_DIGEST_LAST_SENT_AT_SETTING_KEY]: sentAt } : {}),
         ...(includesCaseReview ? { [CASE_REVIEW_DIGEST_LAST_SENT_AT_SETTING_KEY]: sentAt } : {}),
+        ...(this.staleCaseDismissalService
+          ? { [CASE_AUTO_DISMISS_REPORT_LAST_SENT_AT_SETTING_KEY]: sentAt }
+          : {}),
       });
     } catch (error) {
       console.error(`Failed to stamp admin reminder digest metadata for ${guildId}:`, error);

@@ -71,10 +71,9 @@ export interface ICaseAutoDismissalRepository {
   ): Promise<void>;
   /** Drops a claim only when the close was refused before any effect. */
   release(ids: readonly string[]): Promise<void>;
-  findUnreported(
-    serverId: string,
-    staleStartedBefore: Date
-  ): Promise<UnreportedCaseAutoDismissal[]>;
+  /** Completes interrupted attempts as unknown; a late completion then no longer applies. */
+  expireInterrupted(serverId: string, startedBefore: Date, completedAt: Date): Promise<number>;
+  findUnreported(serverId: string): Promise<UnreportedCaseAutoDismissal[]>;
   markReported(ids: readonly string[], reportedAt: Date): Promise<void>;
 }
 
@@ -92,6 +91,31 @@ interface FactRow {
 
 const DISCORD_USER_ID_PATTERN = '^[0-9]{17,20}$';
 
+// Shared by selection and the claim so both read activity the same way. Callers alias the case `v`.
+const LATEST_HUMAN_ACTION = Prisma.sql`(SELECT max(a.action_at) FROM admin_actions a
+  WHERE a.verification_event_id = v.id AND a.admin_id ~ ${DISCORD_USER_ID_PATTERN})`;
+const LATEST_DETECTION = Prisma.sql`(SELECT max(d.detected_at) FROM detection_events d
+  WHERE d.latest_verification_event_id = v.id OR d.id = v.detection_event_id)`;
+
+/** An ISO timestamp stored in case metadata, or NULL for missing or non-string values. */
+function metadataTime(path: string): Prisma.Sql {
+  return Prisma.raw(
+    `CASE WHEN jsonb_typeof(${path}) = 'string' AND (${path} #>> '{}') ~ '^\\d{4}-\\d{2}-\\d{2}T'` +
+      ` THEN (${path} #>> '{}')::timestamptz END`
+  );
+}
+
+// Activity that bypasses the case revision. Millisecond precision matches what selection saw.
+const LATEST_UNREVISED_ACTIVITY = Prisma.sql`date_trunc('milliseconds', greatest(
+  ${metadataTime(`v.metadata->'staff_activity_at'`)},
+  CASE WHEN v.metadata->'review_activity'->>'kind' IN ('reply', 'evidence')
+    THEN ${metadataTime(`v.metadata->'review_activity'->'at'`)} END,
+  ${metadataTime(`v.metadata->'support_thread_reminder'->'userRespondedAt'`)},
+  v.review_after,
+  ${LATEST_HUMAN_ACTION},
+  ${LATEST_DETECTION}
+))`;
+
 class ClaimRejected extends Error {}
 
 @injectable()
@@ -107,10 +131,8 @@ export class CaseAutoDismissalRepository implements ICaseAutoDismissalRepository
       // System actors (drasil:*) and reminders never count as moderator activity.
       const rows = await this.prisma.$queryRaw<FactRow[]>`
         SELECT v.id::text AS id,
-          (SELECT max(a.action_at) FROM admin_actions a
-            WHERE a.verification_event_id = v.id AND a.admin_id ~ ${DISCORD_USER_ID_PATTERN}) AS latest_human_action_at,
-          (SELECT max(d.detected_at) FROM detection_events d
-            WHERE d.latest_verification_event_id = v.id OR d.id = v.detection_event_id) AS latest_detection_at,
+          ${LATEST_HUMAN_ACTION} AS latest_human_action_at,
+          ${LATEST_DETECTION} AS latest_detection_at,
           EXISTS (SELECT 1 FROM moderation_action_requests r
             WHERE r.verification_event_id = v.id AND r.status IN ('queued', 'processing')) AS active_action_request,
           EXISTS (SELECT 1 FROM message_deletion_jobs j
@@ -201,6 +223,21 @@ export class CaseAutoDismissalRepository implements ICaseAutoDismissalRepository
       WHERE x.status = 'started' OR x.last_activity_at >= claimed.activity_at::timestamptz
       LIMIT 1`;
     if (prior.length) throw new ClaimRejected();
+    // Staff messages and moderator actions need not bump the revision, so recheck under the lock.
+    const changed = await transaction.$queryRaw<Array<{ id: string }>>`
+      SELECT v.id::text FROM verification_events v
+      JOIN unnest(
+        ${input.cases.map((entry) => entry.id)}::text[],
+        ${input.cases.map((entry) => entry.lastActivityAt.toISOString())}::text[],
+        ${input.cases.map((entry) => entry.warnedAt.toISOString())}::text[]
+      ) AS claimed(id, activity_at, warned_at) ON v.id::text = claimed.id
+      WHERE ${LATEST_UNREVISED_ACTIVITY} > claimed.activity_at::timestamptz
+        OR ${metadataTime(`v.metadata->'stale_dismissal'->'activity_at'`)}
+          IS DISTINCT FROM claimed.activity_at::timestamptz
+        OR ${metadataTime(`v.metadata->'stale_dismissal'->'warned_at'`)}
+          IS DISTINCT FROM claimed.warned_at::timestamptz
+      LIMIT 1`;
+    if (changed.length) throw new ClaimRejected();
     return (await transaction.case_auto_dismissals.createManyAndReturn({
       data: input.cases.map((entry) => ({
         server_id: input.serverId,
@@ -245,17 +282,31 @@ export class CaseAutoDismissalRepository implements ICaseAutoDismissalRepository
     }
   }
 
-  async findUnreported(
+  async expireInterrupted(
     serverId: string,
-    staleStartedBefore: Date
-  ): Promise<UnreportedCaseAutoDismissal[]> {
+    startedBefore: Date,
+    completedAt: Date
+  ): Promise<number> {
+    try {
+      const expired = await this.prisma.case_auto_dismissals.updateMany({
+        where: { server_id: serverId, status: 'started', started_at: { lte: startedBefore } },
+        data: {
+          status: 'completed',
+          outcome: 'unknown',
+          detail: { interrupted: true },
+          completed_at: completedAt,
+        },
+      });
+      return expired.count;
+    } catch (error) {
+      handleError(error, 'expireInterruptedCaseAutoDismissals');
+    }
+  }
+
+  async findUnreported(serverId: string): Promise<UnreportedCaseAutoDismissal[]> {
     try {
       return (await this.prisma.case_auto_dismissals.findMany({
-        where: {
-          server_id: serverId,
-          reported_at: null,
-          OR: [{ status: 'completed' }, { started_at: { lte: staleStartedBefore } }],
-        },
+        where: { server_id: serverId, reported_at: null, status: 'completed' },
         include: { verification_events: true },
         orderBy: [{ started_at: 'asc' }, { id: 'asc' }],
       })) as UnreportedCaseAutoDismissal[];

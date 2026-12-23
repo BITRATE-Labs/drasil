@@ -29,9 +29,9 @@ import {
   type StaleMemberDismissal,
 } from './staleCaseDismissal/policy';
 
-// ponytail: at most 10 automated closes per server per 15-minute run; raise if backlogs persist.
+// At most 10 automated closes per server per 15-minute run; raise if backlogs persist.
 export const MAX_STALE_DISMISSALS_PER_RUN = 10;
-/** A started attempt older than this crashed mid-flight; it is reported, never re-executed. */
+/** A started attempt older than this was interrupted; it is completed as unknown and reported. */
 export const STALE_DISMISSAL_IN_FLIGHT_MS = 15 * 60 * 1000;
 const STALE_CASE_SOURCE = 'stale_case_dismissal';
 
@@ -43,8 +43,9 @@ export interface StaleCaseDigest {
 export interface IStaleCaseDismissalService {
   /** Applies due closures and returns what the next admin digest must report. */
   sweep(server: Server, now: Date): Promise<StaleCaseDigest>;
-  recordWarnings(warnings: readonly StaleCaseWarning[], warnedAt: Date): Promise<void>;
-  markReported(ids: readonly string[], reportedAt: Date): Promise<void>;
+  /** Returns false when a delivery could not be persisted, so the caller stops sending. */
+  recordWarnings(warnings: readonly StaleCaseWarning[], warnedAt: Date): Promise<boolean>;
+  markReported(ids: readonly string[], reportedAt: Date): Promise<boolean>;
 }
 
 @injectable()
@@ -63,6 +64,11 @@ export class StaleCaseDismissalService implements IStaleCaseDismissalService {
 
   public async sweep(server: Server, now: Date): Promise<StaleCaseDigest> {
     let warnings: StaleCaseWarning[] = [];
+    await this.dismissals.expireInterrupted(
+      server.guild_id,
+      new Date(now.getTime() - STALE_DISMISSAL_IN_FLIGHT_MS),
+      now
+    );
     const epoch = await this.observePolicy(server, now);
     if (epoch?.enabled) {
       const plan = planStaleCases(
@@ -83,33 +89,38 @@ export class StaleCaseDismissalService implements IStaleCaseDismissalService {
     }
     return {
       warnings,
-      dismissals: await this.dismissals.findUnreported(
-        server.guild_id,
-        new Date(now.getTime() - STALE_DISMISSAL_IN_FLIGHT_MS)
-      ),
+      dismissals: await this.dismissals.findUnreported(server.guild_id),
     };
   }
 
   public async recordWarnings(
     warnings: readonly StaleCaseWarning[],
     warnedAt: Date
-  ): Promise<void> {
+  ): Promise<boolean> {
+    let persisted = true;
     for (const warning of warnings) {
+      // A changed case rejects the patch; its next selection decides whether to warn again.
       await this.cases
         .patchMetadata(warning.event.id, staleWarningPatch(warning, warnedAt), {
           touchUpdatedAt: false,
           expectedCaseRevision: warning.event.case_revision,
         })
         .catch((error) => {
+          persisted = false;
           console.error(`Failed to record inactivity warning for case ${warning.event.id}:`, error);
         });
     }
+    return persisted;
   }
 
-  public async markReported(ids: readonly string[], reportedAt: Date): Promise<void> {
-    await this.dismissals.markReported(ids, reportedAt).catch((error) => {
-      console.error(`Failed to mark inactivity closures reported (${ids.join(', ')}):`, error);
-    });
+  public async markReported(ids: readonly string[], reportedAt: Date): Promise<boolean> {
+    return this.dismissals.markReported(ids, reportedAt).then(
+      () => true,
+      (error) => {
+        console.error(`Failed to mark inactivity closures reported (${ids.join(', ')}):`, error);
+        return false;
+      }
+    );
   }
 
   // A failed stamp leaves the policy unobserved for this run, so nothing is warned or closed.

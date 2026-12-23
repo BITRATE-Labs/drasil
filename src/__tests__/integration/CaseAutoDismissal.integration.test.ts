@@ -34,18 +34,72 @@ suite('inactivity closures (integration)', () => {
       user,
       VerificationStatus.PENDING
     );
+    await warn(created.id);
     return { prisma, cases, repository: new CaseAutoDismissalRepository(prisma), created };
   }
 
-  const claimFor = (
-    id: string,
-    revision = 0,
-    lastActivityAt = new Date('2026-10-01T00:00:00Z')
-  ) => ({
+  const ACTIVITY = new Date('2026-10-01T00:00:00Z');
+  const WARNED = new Date('2026-10-24T00:00:00Z');
+
+  /** Stores the delivered warning that a claim must match. */
+  async function warn(id: string, activity = ACTIVITY, warned = WARNED): Promise<void> {
+    const prisma = getPrismaClient();
+    const current = await prisma.verification_events.findUniqueOrThrow({ where: { id } });
+    await prisma.verification_events.update({
+      where: { id },
+      data: {
+        metadata: {
+          ...(current.metadata as Record<string, unknown>),
+          stale_dismissal: { warned_at: warned.toISOString(), activity_at: activity.toISOString() },
+        },
+      },
+    });
+  }
+
+  const claimFor = (id: string, revision = 0, lastActivityAt = ACTIVITY, warnedAt = WARNED) => ({
     serverId,
     userId,
     startedAt: new Date(),
-    cases: [{ id, revision, lastActivityAt, warnedAt: new Date('2026-10-24T00:00:00Z') }],
+    cases: [{ id, revision, lastActivityAt, warnedAt }],
+  });
+
+  it('claims an unchanged case but not after staff or moderator activity since planning', async () => {
+    const { prisma, repository, created } = await pendingCase();
+    const staff = await pendingCase('223456789012345678');
+    await prisma.verification_events.update({
+      where: { id: staff.created.id },
+      data: {
+        metadata: {
+          stale_dismissal: { warned_at: WARNED.toISOString(), activity_at: ACTIVITY.toISOString() },
+          staff_activity_at: '2026-11-02T00:00:00.000Z',
+        },
+      },
+    });
+    const moderated = await pendingCase('323456789012345678');
+    await prisma.admin_actions.create({
+      data: {
+        server_id: serverId,
+        user_id: '323456789012345678',
+        admin_id: '987654321098765432',
+        verification_event_id: moderated.created.id,
+        action_type: AdminActionType.OPEN_CASE,
+        action_at: new Date('2026-11-03T00:00:00.123456Z'),
+      },
+    });
+    const claimForUser = (id: string, user: string) => ({ ...claimFor(id), userId: user });
+
+    expect(await repository.claim(claimForUser(staff.created.id, '223456789012345678'))).toBeNull();
+    expect(
+      await repository.claim(claimForUser(moderated.created.id, '323456789012345678'))
+    ).toBeNull();
+    expect(await prisma.case_auto_dismissals.count()).toBe(0);
+    expect(await repository.claim(claimFor(created.id))).toHaveLength(1);
+  });
+
+  it('rejects a claim whose warning no longer matches the stored warning', async () => {
+    const { repository, created } = await pendingCase();
+    await warn(created.id, ACTIVITY, new Date('2026-10-25T00:00:00Z'));
+    expect(await repository.claim(claimFor(created.id))).toBeNull();
   });
 
   it('lets exactly one of two racing claims own the case epoch', async () => {
@@ -89,9 +143,9 @@ suite('inactivity closures (integration)', () => {
     const [first] = (await repository.claim(claimFor(created.id))) ?? [];
     await repository.complete([first.id], 'failed', { case_open: true }, new Date());
     expect(await repository.claim(claimFor(created.id))).toBeNull();
-    expect(
-      await repository.claim(claimFor(created.id, 0, new Date('2026-11-01T00:00:00Z')))
-    ).toHaveLength(1);
+    const later = new Date('2026-11-01T00:00:00Z');
+    await warn(created.id, later);
+    expect(await repository.claim(claimFor(created.id, 0, later))).toHaveLength(1);
   });
 
   it('reads moderator activity, linked detections and blocking work in one query', async () => {
@@ -160,22 +214,31 @@ suite('inactivity closures (integration)', () => {
     });
   });
 
-  it('reports completed and crashed attempts until marked reported', async () => {
+  it('completes interrupted attempts as unknown and reports completed attempts once', async () => {
     const { repository, created } = await pendingCase();
     const [record] = (await repository.claim(claimFor(created.id))) ?? [];
+    expect(await repository.findUnreported(serverId)).toEqual([]);
     expect(
-      await repository.findUnreported(serverId, new Date(Date.now() - 15 * 60 * 1000))
-    ).toEqual([]);
-    expect(await repository.findUnreported(serverId, new Date(Date.now() + 1000))).toEqual([
+      await repository.expireInterrupted(
+        serverId,
+        new Date(Date.now() - 15 * 60 * 1000),
+        new Date()
+      )
+    ).toBe(0);
+    expect(
+      await repository.expireInterrupted(serverId, new Date(Date.now() + 1000), new Date())
+    ).toBe(1);
+    await repository.complete([record.id], 'access_restored', {}, new Date());
+    expect(await repository.findUnreported(serverId)).toEqual([
       expect.objectContaining({
         id: record.id,
-        status: 'started',
+        outcome: 'unknown',
+        detail: { interrupted: true },
         verification_events: expect.objectContaining({ id: created.id }),
       }),
     ]);
-    await repository.complete([record.id], 'departed', {}, new Date());
     await repository.markReported([record.id], new Date());
-    expect(await repository.findUnreported(serverId, new Date(Date.now() + 1000))).toEqual([]);
+    expect(await repository.findUnreported(serverId)).toEqual([]);
   });
 
   it('closes through the shared moderator path as the automated actor and allows a new cycle after reopen', async () => {
@@ -284,6 +347,7 @@ suite('inactivity closures (integration)', () => {
       expect.objectContaining({ outcome: 'access_restored', case_revision: 0 }),
     ]);
     expect(reopened?.case_revision).toBe(1);
+    await warn(created.id, createdAt);
     expect(await repository.claim(claimFor(created.id, 1, createdAt))).toHaveLength(1);
   });
 });

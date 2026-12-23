@@ -8,6 +8,7 @@ import type {
 } from '../../repositories/CaseAutoDismissalRepository';
 import { VerificationStatus, type VerificationEvent } from '../../repositories/types';
 import { InMemoryVerificationEventRepository } from './inMemoryVerifications';
+import { lastActivityAt, readStaleWarning } from '../../services/staleCaseDismissal/policy';
 
 type MutableDismissal = { -readonly [K in keyof CaseAutoDismissal]: CaseAutoDismissal[K] };
 
@@ -90,6 +91,7 @@ export class InMemoryCaseAutoDismissalRepository implements ICaseAutoDismissalRe
       const current = pending.find((event) => event.id === entry.id);
       return (
         current?.case_revision !== entry.revision ||
+        this.activityChanged(current, entry) ||
         this.records.some(
           (record) =>
             record.verification_event_id === entry.id &&
@@ -119,6 +121,25 @@ export class InMemoryCaseAutoDismissalRepository implements ICaseAutoDismissalRe
     return created.map((record) => ({ ...record }));
   }
 
+  // Mirrors the claim lock: activity that bypasses the revision still voids the claim.
+  private activityChanged(
+    event: VerificationEvent,
+    entry: CaseAutoDismissalClaim['cases'][number]
+  ): boolean {
+    const activity = lastActivityAt(event, {
+      ...NO_FACTS,
+      attemptInFlight: false,
+      latestAttemptActivityAt: null,
+      ...this.facts.get(event.id),
+    });
+    const warning = readStaleWarning(event);
+    return (
+      activity.getTime() > entry.lastActivityAt.getTime() ||
+      warning?.activityAt.getTime() !== entry.lastActivityAt.getTime() ||
+      warning.warnedAt.getTime() !== entry.warnedAt.getTime()
+    );
+  }
+
   async complete(
     ids: readonly string[],
     outcome: CaseAutoDismissalOutcome,
@@ -139,18 +160,35 @@ export class InMemoryCaseAutoDismissalRepository implements ICaseAutoDismissalRe
     }
   }
 
-  async findUnreported(
+  async expireInterrupted(
     serverId: string,
-    staleStartedBefore: Date
-  ): Promise<UnreportedCaseAutoDismissal[]> {
+    startedBefore: Date,
+    completedAt: Date
+  ): Promise<number> {
+    const expired = this.records.filter(
+      (record) =>
+        record.server_id === serverId &&
+        record.status === 'started' &&
+        record.started_at.getTime() <= startedBefore.getTime()
+    );
+    for (const record of expired)
+      Object.assign(record, {
+        status: 'completed',
+        outcome: 'unknown',
+        detail: { interrupted: true },
+        completed_at: completedAt,
+      });
+    return expired.length;
+  }
+
+  async findUnreported(serverId: string): Promise<UnreportedCaseAutoDismissal[]> {
     const cases = this.cases.all();
     return this.records
       .filter(
         (record) =>
           record.server_id === serverId &&
           record.reported_at === null &&
-          (record.status === 'completed' ||
-            record.started_at.getTime() <= staleStartedBefore.getTime())
+          record.status === 'completed'
       )
       .map((record) => ({
         ...record,

@@ -308,7 +308,8 @@ off with `/config case-review` or the web case review settings.
 - **Warning first.** The daily moderation reminder warns staff seven days before a case
   closes. Drasil closes a case only after that warning was delivered and seven full days
   have passed. Cases already overdue when the policy starts therefore get seven days.
-  Turning the policy off and on, or changing the day count, starts a new warning. A
+  Turning the policy off and on, or changing the day count, starts a new warning, even
+  when both changes land between two reminder runs or while the bot is offline. A
   server without an admin channel receives no warning, so nothing closes there.
 - **Excluded:** compromised-account cases and quarantines, parked cases, scheduled reviews
   that are not due, trap-check holds, and cases with a claim or operation in flight
@@ -319,7 +320,9 @@ off with `/config case-review` or the web case review settings.
   eligibility again and reads the member's current roles. If Discord cannot return the
   member, nothing is claimed and the case is checked again on the next run. Drasil then
   claims the case in the database. A claim is unique per case revision and activity
-  period, so several bot instances cannot close it twice. A present member regains
+  period, so several bot instances cannot close it twice. The claim also fails if any
+  staff message, member reply, moderator action or new evidence arrived after the case
+  was selected, or if the delivered warning changed. A present member regains
   access through the normal case-role removal, [role gate](#role-gate) cleanup and role
   restoration. Drasil reads the member's roles again afterwards and checks for a role
   snapshot that is still active, then records one outcome: access restored, already
@@ -331,16 +334,21 @@ off with `/config case-review` or the web case review settings.
 - **Failures are not retried.** Failed, partial and unknown outcomes are listed for staff
   under **Automatic closures need staff review** in the daily report. An attempt for the
   same case revision and activity period never runs again. Drasil only tries again after
-  new activity, which needs a new warning, or after the case is reopened.
+  new activity, which needs a new warning, or after the case is reopened. An attempt that
+  is still marked started after 15 minutes was interrupted. The next run records it as
+  **Access not confirmed** and reports it once; it is not re-executed.
 
 The daily report lists every automatically closed case since the last successful report,
-even when nothing else is due. Each entry shows the member, a case link and the outcome,
+even when nothing else is due. Warnings and closures have their own daily window, so a
+report with only that content never delays a case-review or screening reminder. When a
+review reminder is due, the inactivity content goes out with it. Each entry shows the member, a case link and the outcome,
 with summary counts. Long reports continue across several messages, and each entry is
 marked delivered only after the message that lists it is sent. If a later message fails,
 delivered entries are not repeated. The remaining closures are resent on the next run in
 a continuation message that contains only closures. Remaining warnings wait for the next
-regular digest, and their seven days start only once a warning is delivered. Reports are
-scoped to one server.
+regular report, and their seven days start only once a warning is delivered. If Drasil
+cannot record that a message was delivered, it stops sending further messages for that
+server until the next run. Reports are scoped to one server.
 
 ## Manual resolved-thread sweep
 

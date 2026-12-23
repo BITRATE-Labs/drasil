@@ -34,17 +34,12 @@ export interface DigestMessage {
 function isSettled(
   dismissal: UnreportedCaseAutoDismissal
 ): dismissal is UnreportedCaseAutoDismissal & { outcome: SettledOutcome } {
-  return (
-    dismissal.status === 'completed' &&
-    dismissal.outcome !== null &&
-    dismissal.outcome in SETTLED_COPY
-  );
+  return dismissal.outcome !== null && dismissal.outcome in SETTLED_COPY;
 }
 
 function staffReviewState(dismissal: UnreportedCaseAutoDismissal): string {
   const detail = readCaseMetadata(dismissal.detail);
-  if (dismissal.status !== 'completed' || dismissal.outcome === 'unknown')
-    return 'Access not confirmed';
+  if (dismissal.outcome === 'unknown') return 'Access not confirmed';
   if (dismissal.outcome === 'partial') return 'Case closed · roles partly restored';
   if (detail.case_open === true) return 'Case still open · dismissal failed';
   if (detail.case_role_present === true) return 'Case closed · case role still applied';

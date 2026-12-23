@@ -210,6 +210,29 @@ describe('StaleCaseDismissalService', () => {
     expect(fixture.dismissals.records).toHaveLength(1);
   });
 
+  it('skips a close when staff activity lands during the member fetch and warns again later', async () => {
+    // Arrange
+    const fixture = arrange();
+    fixture.cases.seed(pendingCase('case-1', 'user-1', warnedAt(23)));
+    fixture.members.set('user-1', { roles: ['case-role'] });
+    fixture.memberFetch.mockImplementationOnce(async () => {
+      fixture.cases.replace('case-1', {
+        metadata: { ...warnedAt(23), staff_activity_at: at(31).toISOString() },
+      });
+      return { roles: { cache: new Map([['case-role', {}]]) } };
+    });
+
+    // Act
+    await fixture.service.sweep(fixture.server, at(31));
+    const later = await fixture.service.sweep(fixture.server, at(54));
+
+    // Assert
+    expect(fixture.execute).not.toHaveBeenCalled();
+    expect(fixture.dismissals.records).toEqual([]);
+    expect((await fixture.cases.findById('case-1'))?.status).toBe(VerificationStatus.PENDING);
+    expect(later.warnings.map((warning) => warning.event.id)).toEqual(['case-1']);
+  });
+
   it('caps closures per server per run', async () => {
     const fixture = arrange();
     for (let index = 0; index < MAX_STALE_DISMISSALS_PER_RUN + 2; index++) {
@@ -322,25 +345,41 @@ describe('StaleCaseDismissalService', () => {
     expect(fixture.dismissals.records).toEqual([]);
   });
 
-  it('reports a crashed attempt as unknown and never re-executes it', async () => {
+  it('completes an interrupted attempt as unknown, reports it once and only retries after new activity', async () => {
     // Arrange
     const fixture = arrange();
     fixture.cases.seed(pendingCase('case-1', 'user-1', warnedAt(23)));
-    await fixture.dismissals.claim({
-      serverId: 'guild-1',
-      userId: 'user-1',
-      startedAt: at(31),
-      cases: [{ id: 'case-1', revision: 0, lastActivityAt: created, warnedAt: at(23) }],
-    });
+    fixture.members.set('user-1', { roles: ['case-role'] });
+    const [interrupted] =
+      (await fixture.dismissals.claim({
+        serverId: 'guild-1',
+        userId: 'user-1',
+        startedAt: at(31),
+        cases: [{ id: 'case-1', revision: 0, lastActivityAt: created, warnedAt: at(23) }],
+      })) ?? [];
 
     // Act
     const inFlight = await fixture.service.sweep(fixture.server, at(31, 60_000));
-    const crashed = await fixture.service.sweep(fixture.server, at(31, 16 * 60_000));
+    const expired = await fixture.service.sweep(fixture.server, at(31, 16 * 60_000));
+    await fixture.service.markReported([interrupted.id], at(31, 16 * 60_000));
+    await fixture.dismissals.complete([interrupted.id], 'access_restored', {}, at(32));
+    const sameEpoch = await fixture.service.sweep(fixture.server, at(40));
+    fixture.dismissals.facts.set('case-1', { latestHumanActionAt: at(41) });
+    const rewarn = await fixture.service.sweep(fixture.server, at(64));
+    await fixture.service.recordWarnings(rewarn.warnings, at(64));
+    await fixture.service.sweep(fixture.server, at(71));
 
     // Assert
-    expect(fixture.execute).not.toHaveBeenCalled();
     expect(inFlight.dismissals).toEqual([]);
-    expect(crashed.dismissals).toEqual([expect.objectContaining({ status: 'started' })]);
+    expect(expired.dismissals).toEqual([
+      expect.objectContaining({ outcome: 'unknown', detail: { interrupted: true } }),
+    ]);
+    expect(sameEpoch.dismissals).toEqual([]);
+    expect(fixture.dismissals.records[0]).toEqual(
+      expect.objectContaining({ outcome: 'unknown', reported_at: at(31, 16 * 60_000) })
+    );
+    expect(rewarn.warnings.map((warning) => warning.event.id)).toEqual(['case-1']);
+    expect(fixture.execute).toHaveBeenCalledTimes(1);
   });
 
   it('allows a new cycle after the case is reopened', async () => {

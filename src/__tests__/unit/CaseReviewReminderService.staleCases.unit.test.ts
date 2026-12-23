@@ -8,6 +8,7 @@ import type { StaleCaseWarning } from '../../services/staleCaseDismissal/policy'
 import type { IStaleCaseDismissalService } from '../../services/StaleCaseDismissalService';
 import {
   buildPendingCase,
+  buildPendingScreeningMember,
   buildServer,
   buildService,
   setupCaseReminders,
@@ -56,7 +57,8 @@ function warning(id: string): StaleCaseWarning {
 
 function staleCases(
   warnings: StaleCaseWarning[],
-  dismissals: UnreportedCaseAutoDismissal[]
+  dismissals: UnreportedCaseAutoDismissal[],
+  persisted = true
 ): IStaleCaseDismissalService & { reported: Set<string> } {
   const reported = new Set<string>();
   return {
@@ -67,9 +69,10 @@ function staleCases(
         (entry) => entry.server_id === server.guild_id && !reported.has(entry.id)
       ),
     })),
-    recordWarnings: jest.fn(async () => undefined),
+    recordWarnings: jest.fn(async () => persisted),
     markReported: jest.fn(async (ids: readonly string[]) => {
-      ids.forEach((id) => reported.add(id));
+      if (persisted) ids.forEach((id) => reported.add(id));
+      return persisted;
     }),
   };
 }
@@ -152,7 +155,7 @@ describe('CaseReviewReminderService inactivity closures', () => {
         dismissal('5', 'failed', { detail: { case_open: false, case_role_present: true } }),
         dismissal('6', 'partial'),
         dismissal('7', 'unknown'),
-        dismissal('8', null),
+        dismissal('8', 'unknown', { detail: { interrupted: true } }),
       ]
     );
     const { service, adminSend } = remind(stale);
@@ -252,7 +255,7 @@ describe('CaseReviewReminderService inactivity closures', () => {
       undefined,
       buildServer({
         ...REMINDERS_OFF,
-        admin_reminder_digest_last_sent_at: new Date(now.getTime() - HOUR).toISOString(),
+        case_auto_dismiss_report_last_sent_at: new Date(now.getTime() - HOUR).toISOString(),
       })
     );
 
@@ -295,5 +298,72 @@ describe('CaseReviewReminderService inactivity closures', () => {
     expect(first).not.toContain(`<@${other.user_id}>`);
     expect(second).toContain(`<@${other.user_id}>`);
     expect(second).not.toContain(`<@${dismissal('1', 'access_restored').user_id}>`);
+  });
+
+  it('stops sending further messages when delivery could not be recorded', async () => {
+    const entries = Array.from({ length: 40 }, (_, index) =>
+      dismissal(String(index + 1).padStart(2, '0'), 'departed')
+    );
+    const { service, adminSend } = remind(staleCases([], entries, false));
+
+    await service.runOnce(now);
+
+    expect(adminSend).toHaveBeenCalledTimes(1);
+  });
+
+  describe('report cadence', () => {
+    function trackedServer() {
+      const server = buildServer({});
+      const stale = staleCases([warning('1')], [dismissal('1', 'access_restored')]);
+      const fixture = remind(stale, undefined, server);
+      fixture.configService.updateServerSettings.mockImplementation(async (_guild, patch) => {
+        server.settings = { ...server.settings, ...patch };
+        return server;
+      });
+      return { ...fixture, server, stale };
+    }
+
+    it('does not let a closures-only report delay a review digest that becomes due later', async () => {
+      // Arrange
+      const { service, adminSend, serverMemberRepository, server } = trackedServer();
+      serverMemberRepository.findLongPendingDiscordMembersNeedingDigest
+        .mockResolvedValueOnce([])
+        .mockResolvedValue([buildPendingScreeningMember()]);
+
+      // Act
+      await service.runOnce(now);
+      const stampsAfterInactivity = { ...server.settings };
+      await service.runOnce(new Date(now.getTime() + 2 * HOUR));
+
+      // Assert
+      expect(stampsAfterInactivity.admin_reminder_digest_last_sent_at).toBeUndefined();
+      expect(stampsAfterInactivity.case_auto_dismiss_report_last_sent_at).toBe(now.toISOString());
+      expect(adminSend).toHaveBeenCalledTimes(2);
+      expect(sentContents(adminSend)[1]).toContain('Membership screening');
+    });
+
+    it('sends inactivity content on its own at most once per repeat window', async () => {
+      const { service, adminSend } = trackedServer();
+
+      await service.runOnce(now);
+      await service.runOnce(new Date(now.getTime() + HOUR));
+      await service.runOnce(new Date(now.getTime() + 24 * HOUR));
+
+      expect(adminSend).toHaveBeenCalledTimes(2);
+    });
+
+    it('stamps the review and inactivity windows on a combined send', async () => {
+      const { service, serverMemberRepository, server } = trackedServer();
+      serverMemberRepository.findLongPendingDiscordMembersNeedingDigest.mockResolvedValue([
+        buildPendingScreeningMember(),
+      ]);
+
+      await service.runOnce(now);
+
+      expect(server.settings).toMatchObject({
+        admin_reminder_digest_last_sent_at: now.toISOString(),
+        case_auto_dismiss_report_last_sent_at: now.toISOString(),
+      });
+    });
   });
 });
