@@ -30,9 +30,10 @@ export const CASE_AUTO_DISMISS_REPORT_LAST_SENT_AT_SETTING_KEY =
 export const ROLLOUT_BACKLOG_EXCEPTION = 'rollout_backlog';
 /** A case belongs to the backlog only if its inactivity period had fully elapsed by this instant. */
 export const ROLLOUT_BACKLOG_OVERDUE_BY = new Date('2026-12-23T19:29:33.000Z');
-// Every server's policy was first stamped by the sweep around that rollout. A stamp outside this
-// window means the server enabled or changed its policy later, which always needs fresh warnings.
-export const ROLLOUT_BACKLOG_EPOCH_WINDOW_MS = HOUR_MS;
+// The new release stamped each server's policy on its first sweep, while the rollout was still
+// finishing. A stamp after the rollout, or before this window, means the server enabled or
+// changed its policy at another time, which always needs fresh warnings.
+export const ROLLOUT_BACKLOG_EPOCH_WINDOW_MS = 10 * 60 * 1000;
 // Backlog cases warned at rollout close normally from here on, so the exception has no use after it.
 export const ROLLOUT_BACKLOG_EXPIRES_AT = new Date(
   ROLLOUT_BACKLOG_OVERDUE_BY.getTime() + STALE_CASE_WARNING_MS
@@ -181,11 +182,13 @@ export function readStaleWarning(
 // Fresh activity moves the due time past the cutoff, so it removes a case from the backlog.
 function inRolloutBacklog(dueAt: number, epoch: StaleCasePolicyEpoch, now: Date): boolean {
   const rollout = ROLLOUT_BACKLOG_OVERDUE_BY.getTime();
+  const since = epoch.since.getTime();
   return (
     dueAt <= rollout &&
     now.getTime() >= dueAt &&
     now.getTime() < ROLLOUT_BACKLOG_EXPIRES_AT.getTime() &&
-    Math.abs(epoch.since.getTime() - rollout) <= ROLLOUT_BACKLOG_EPOCH_WINDOW_MS
+    since <= rollout &&
+    since >= rollout - ROLLOUT_BACKLOG_EPOCH_WINDOW_MS
   );
 }
 

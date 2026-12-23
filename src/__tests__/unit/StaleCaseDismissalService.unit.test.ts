@@ -445,7 +445,7 @@ describe('StaleCaseDismissalService rollout backlog', () => {
   const after = (ms: number): Date => new Date(ROLLOUT_BACKLOG_OVERDUE_BY.getTime() + ms);
   const ROLLOUT_POLICY = {
     case_auto_dismiss_policy_seen: 'true:30',
-    case_auto_dismiss_policy_since: after(5 * 60_000).toISOString(),
+    case_auto_dismiss_policy_since: after(-2 * 60_000).toISOString(),
   };
   const warnedAfterRollout = {
     stale_dismissal: { warned_at: after(DAY).toISOString(), activity_at: created.toISOString() },

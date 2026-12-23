@@ -316,7 +316,8 @@ off with `/config case-review` or the web case review settings.
   inactive case closing first rolled out (2026-12-23 19:29:33 UTC), counted with the
   server's own day setting, close without the seven-day wait, whether or not a warning
   has been delivered. The exception ends on 2026-12-30 19:29:33 UTC, and it applies only
-  while the server's policy is the one first observed within an hour of that rollout. A
+  while the server's policy is the one first observed in the ten minutes before that
+  rollout completed. A
   server that enables the policy or changes its day count later, and any case that
   becomes overdue later, gets the normal warning. New activity removes a case from the
   backlog. Every other rule on this page still applies, including exclusions, the

@@ -259,7 +259,7 @@ describe('rollout backlog exception', () => {
   const backlogEpoch: StaleCasePolicyEpoch = {
     enabled: true,
     inactivityDays: 30,
-    since: after(5 * 60 * 1000),
+    since: after(-2 * 60 * 1000),
   };
   /** A case whose 30-day inactivity period ended `offsetMs` relative to the rollout. */
   const startedAt = (offsetMs = 0): Date => new Date(rollout.getTime() - 30 * DAY + offsetMs);
@@ -288,9 +288,8 @@ describe('rollout backlog exception', () => {
   });
 
   it('records no exception once a backlog case has had its full warning period', () => {
-    const early = { ...backlogEpoch, since: after(-HOUR) };
-    const event = overdue(-DAY, warned(after(-HOUR), startedAt(-DAY)));
-    expect(evaluateCase(event, facts(), early, after(7 * DAY - HOUR))).toMatchObject({
+    const event = overdue(-DAY, warned(after(-60 * 1000), startedAt(-DAY)));
+    expect(evaluateCase(event, facts(), backlogEpoch, after(7 * DAY - 60 * 1000))).toMatchObject({
       kind: 'dismissible',
       warningException: null,
     });
@@ -322,8 +321,9 @@ describe('rollout backlog exception', () => {
   });
 
   it.each([
-    ['at the late edge of the rollout window', ROLLOUT_BACKLOG_EPOCH_WINDOW_MS, 'dismissible'],
-    ['after the rollout window', ROLLOUT_BACKLOG_EPOCH_WINDOW_MS + 1, 'needs_warning'],
+    ['as the rollout completed', 0, 'dismissible'],
+    ['a millisecond after the rollout', 1, 'needs_warning'],
+    ['on the first sweep after the rollout', 15 * 60 * 1000, 'needs_warning'],
     ['at the early edge of the rollout window', -ROLLOUT_BACKLOG_EPOCH_WINDOW_MS, 'dismissible'],
     ['before the rollout window', -ROLLOUT_BACKLOG_EPOCH_WINDOW_MS - 1, 'needs_warning'],
   ])('checks a policy first observed %s', (_label, offset, kind) => {
