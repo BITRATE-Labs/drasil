@@ -57,8 +57,8 @@ export interface ICaseReviewReminderService {
 export class CaseReviewReminderService implements ICaseReviewReminderService {
   private timer: ReturnType<typeof setInterval> | null = null;
   private running = false;
-  /** Servers whose last inactivity delivery could not be recorded. */
-  private readonly unrecordedDelivery = new Set<string>();
+  /** Closures this process delivered but could not mark reported; the mark is retried, not the send. */
+  private readonly deliveredUnrecorded = new Set<string>();
   private readonly presentationBuilder = new NotificationPresentationBuilder();
 
   constructor(
@@ -195,11 +195,33 @@ export class CaseReviewReminderService implements ICaseReviewReminderService {
   }
 
   private async collectStaleCases(server: Server, now: Date): Promise<StaleCaseDigest> {
-    if (!this.staleCaseDismissalService) return NO_STALE_CASES;
-    return this.staleCaseDismissalService.sweep(server, now).catch((error) => {
+    const service = this.staleCaseDismissalService;
+    if (!service) return NO_STALE_CASES;
+    const stale = await service.sweep(server, now).catch((error) => {
       console.error(`Failed to run inactivity closures for guild ${server.guild_id}:`, error);
       return NO_STALE_CASES;
     });
+    const delivered = stale.dismissals
+      .map((dismissal) => dismissal.id)
+      .filter((id) => this.deliveredUnrecorded.has(id));
+    if (!delivered.length) return stale;
+    if (await service.markReported(delivered, now))
+      delivered.forEach((id) => this.deliveredUnrecorded.delete(id));
+    return {
+      ...stale,
+      dismissals: stale.dismissals.filter((dismissal) => !delivered.includes(dismissal.id)),
+    };
+  }
+
+  /** Commits closures to this send beforehand; false means nothing may be sent. */
+  private async beginStaleReport(message: DigestMessage): Promise<boolean> {
+    const service = this.staleCaseDismissalService;
+    return !service || !message.dismissalIds.length || service.beginReport(message.dismissalIds);
+  }
+
+  private async releaseStaleReport(message: DigestMessage): Promise<void> {
+    if (message.dismissalIds.length)
+      await this.staleCaseDismissalService?.releaseReport(message.dismissalIds);
   }
 
   /** Re-sends closures that a failed earlier digest left unreported, without review content. */
@@ -214,8 +236,7 @@ export class CaseReviewReminderService implements ICaseReviewReminderService {
         lastStaleReportAt !== null &&
         (dismissal.completed_at ?? dismissal.started_at).getTime() <= lastStaleReportAt.getTime()
     );
-    // A delivery record that would not save is not retried here, or the message would repeat.
-    if (!leftovers.length || this.unrecordedDelivery.has(server.guild_id)) return;
+    if (!leftovers.length) return;
     const channel = await this.configService
       .getAdminChannel(server.guild_id)
       .catch(() => undefined);
@@ -241,6 +262,7 @@ export class CaseReviewReminderService implements ICaseReviewReminderService {
     from: number
   ): Promise<void> {
     for (const message of messages.slice(from)) {
+      if (!(await this.beginStaleReport(message))) return;
       try {
         await channel.send({
           content: message.content,
@@ -248,18 +270,15 @@ export class CaseReviewReminderService implements ICaseReviewReminderService {
         });
       } catch (error) {
         console.warn(`Failed to send admin digest continuation in ${channel.id}:`, error);
+        await this.releaseStaleReport(message);
         return;
       }
-      if (!(await this.recordStaleDelivery(channel.guildId, message, now))) return;
+      if (!(await this.recordStaleDelivery(message, now))) return;
     }
   }
 
   /** False when delivery was not persisted; further messages would risk repeats, so stop. */
-  private async recordStaleDelivery(
-    guildId: string,
-    message: DigestMessage,
-    now: Date
-  ): Promise<boolean> {
+  private async recordStaleDelivery(message: DigestMessage, now: Date): Promise<boolean> {
     const service = this.staleCaseDismissalService;
     if (!service) return true;
     const warned = message.warnings.length
@@ -268,8 +287,7 @@ export class CaseReviewReminderService implements ICaseReviewReminderService {
     const reported = message.dismissalIds.length
       ? await service.markReported(message.dismissalIds, now)
       : true;
-    if (warned && reported) this.unrecordedDelivery.delete(guildId);
-    else this.unrecordedDelivery.add(guildId);
+    if (!reported) message.dismissalIds.forEach((id) => this.deliveredUnrecorded.add(id));
     return warned && reported;
   }
 
@@ -396,21 +414,27 @@ export class CaseReviewReminderService implements ICaseReviewReminderService {
       DIGEST_CONTINUED_HEADING,
       staleCaseLines({ ...stale, adminChannelId: channel.id })
     );
-    await channel.send({
-      content: messages[0].content,
-      allowedMentions: this.presentationBuilder.createAdminAllowedMentions(roleIds),
-      components: reviewComponents(
-        server.guild_id,
-        includeCases,
-        includeCases || reviews.waiting.length > 0
-      ),
-    });
+    if (!(await this.beginStaleReport(messages[0]))) return false;
+    try {
+      await channel.send({
+        content: messages[0].content,
+        allowedMentions: this.presentationBuilder.createAdminAllowedMentions(roleIds),
+        components: reviewComponents(
+          server.guild_id,
+          includeCases,
+          includeCases || reviews.waiting.length > 0
+        ),
+      });
+    } catch (error) {
+      await this.releaseStaleReport(messages[0]);
+      throw error;
+    }
     await this.stampAdminDigestSent(server.guild_id, now, {
       includesReview,
       includesCaseReview: includeCases,
       includesInactivity: stale.warnings.length > 0 || stale.dismissals.length > 0,
     });
-    if (await this.recordStaleDelivery(server.guild_id, messages[0], now))
+    if (await this.recordStaleDelivery(messages[0], now))
       await this.continueDigest(channel, messages, now, 1);
     return true;
   }

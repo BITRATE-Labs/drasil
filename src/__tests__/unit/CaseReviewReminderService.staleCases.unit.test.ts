@@ -38,6 +38,7 @@ function dismissal(
     started_at: new Date(now.getTime() - HOUR),
     completed_at: outcome ? new Date(now.getTime() - HOUR) : null,
     reported_at: null,
+    report_attempts: 0,
     verification_events: buildPendingCase(now, null, {
       id: `case-${id}`,
       user_id: userId,
@@ -55,24 +56,45 @@ function warning(id: string): StaleCaseWarning {
   };
 }
 
+/** Models what the database keeps across a restart: reported entries and begun sends. */
 function staleCases(
   warnings: StaleCaseWarning[],
   dismissals: UnreportedCaseAutoDismissal[],
   persisted = true
-): IStaleCaseDismissalService & { reported: Set<string> } {
+): IStaleCaseDismissalService & {
+  reported: Set<string>;
+  attempts: Map<string, number>;
+  failing: { marks: boolean; begins: boolean };
+} {
   const reported = new Set<string>();
+  const attempts = new Map<string, number>();
+  const failing = { marks: !persisted, begins: false };
+  const adjust = (ids: readonly string[], change: number): void =>
+    ids.forEach((id) => attempts.set(id, (attempts.get(id) ?? 0) + change));
   return {
     reported,
+    attempts,
+    failing,
     sweep: jest.fn(async (server: Server) => ({
       warnings,
-      dismissals: dismissals.filter(
-        (entry) => entry.server_id === server.guild_id && !reported.has(entry.id)
-      ),
+      dismissals: dismissals
+        .filter(
+          (entry) =>
+            entry.server_id === server.guild_id &&
+            !reported.has(entry.id) &&
+            (attempts.get(entry.id) ?? 0) < 2
+        )
+        .map((entry) => ({ ...entry, report_attempts: attempts.get(entry.id) ?? 0 })),
     })),
     recordWarnings: jest.fn(async () => persisted),
+    beginReport: jest.fn(async (ids: readonly string[]) => {
+      if (!failing.begins) adjust(ids, 1);
+      return !failing.begins;
+    }),
+    releaseReport: jest.fn(async (ids: readonly string[]) => adjust(ids, -1)),
     markReported: jest.fn(async (ids: readonly string[]) => {
-      if (persisted) ids.forEach((id) => reported.add(id));
-      return persisted;
+      if (!failing.marks) ids.forEach((id) => reported.add(id));
+      return !failing.marks;
     }),
   };
 }
@@ -401,16 +423,89 @@ describe('CaseReviewReminderService inactivity closures', () => {
       expect(server.settings.case_auto_dismiss_report_last_sent_at).toBeUndefined();
     });
 
-    it('does not repost leftovers between digests while delivery cannot be recorded', async () => {
+    it('sends each unsent batch once and repeats none while delivery cannot be recorded', async () => {
       const entries = Array.from({ length: 40 }, (_, index) =>
         dismissal(String(index + 1).padStart(2, '0'), 'departed')
       );
       const { service, adminSend } = trackedServer(staleCases([], entries, false));
 
+      for (const hours of [0, 1, 2, 3])
+        await service.runOnce(new Date(now.getTime() + hours * HOUR));
+
+      const contents = sentContents(adminSend);
+      expect(contents.length).toBeGreaterThan(1);
+      for (const entry of entries)
+        expect(contents.filter((content) => content.includes(`<@${entry.user_id}>`))).toHaveLength(
+          1
+        );
+    });
+
+    it('finishes the record without resending once a delivered closure can be marked', async () => {
+      const { service, adminSend, stale } = trackedServer(
+        staleCases([], [dismissal('1', 'departed')], false)
+      );
+
+      await service.runOnce(now);
+      stale.failing.marks = false;
+      await service.runOnce(new Date(now.getTime() + HOUR));
+      await service.runOnce(new Date(now.getTime() + 25 * HOUR));
+
+      expect(adminSend).toHaveBeenCalledTimes(1);
+      expect([...stale.reported]).toEqual(['1']);
+    });
+
+    it('repeats an unconfirmed closure once after a restart, labelled, and never again', async () => {
+      // Arrange: the delivery is never recorded, and every run is a fresh process.
+      const stale = staleCases([], [dismissal('1', 'departed')], false);
+      const { server, adminSend } = trackedServer(stale);
+      const restarted = (): ReturnType<typeof buildService>['service'] =>
+        buildService({ server, pendingCases: [], adminSend, staleCaseDismissalService: stale })
+          .service;
+
+      // Act
+      await restarted().runOnce(now);
+      await restarted().runOnce(new Date(now.getTime() + HOUR));
+      await restarted().runOnce(new Date(now.getTime() + 2 * HOUR));
+      await restarted().runOnce(new Date(now.getTime() + 25 * HOUR));
+
+      // Assert
+      const [first, repeat, ...later] = sentContents(adminSend);
+      expect(first).not.toContain('May repeat an earlier report');
+      expect(repeat).toContain(`<@${dismissal('1', 'departed').user_id}>`);
+      expect(repeat).toContain('Left the server · May repeat an earlier report');
+      expect(later).toEqual([]);
+    });
+
+    it('sends nothing while a report cannot be begun and sends it once that works', async () => {
+      const { service, adminSend, stale } = trackedServer(
+        staleCases([], [dismissal('1', 'departed')])
+      );
+      stale.failing.begins = true;
+
+      await service.runOnce(now);
+      const sentWhileFailing = adminSend.mock.calls.length;
+      stale.failing.begins = false;
+      await service.runOnce(new Date(now.getTime() + HOUR));
+
+      expect(sentWhileFailing).toBe(0);
+      expect(sentContents(adminSend)).toHaveLength(1);
+      expect(sentContents(adminSend)[0]).not.toContain('May repeat an earlier report');
+    });
+
+    it('releases a closure whose send failed so the retry is not labelled a repeat', async () => {
+      const stale = staleCases([], [dismissal('1', 'departed')]);
+      const adminSend = jest
+        .fn()
+        .mockRejectedValueOnce(new Error('rate limited'))
+        .mockResolvedValue(undefined);
+      const { service } = remind(stale, adminSend);
+
       await service.runOnce(now);
       await service.runOnce(new Date(now.getTime() + HOUR));
 
-      expect(adminSend).toHaveBeenCalledTimes(1);
+      expect(stale.attempts.get('1')).toBe(1);
+      expect(sentContents(adminSend)[1]).not.toContain('May repeat an earlier report');
+      expect([...stale.reported]).toEqual(['1']);
     });
   });
 });

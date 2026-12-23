@@ -53,6 +53,10 @@ export interface IStaleCaseDismissalService {
   /** Returns false when a delivery could not be persisted, so the caller stops sending. */
   recordWarnings(warnings: readonly StaleCaseWarning[], warnedAt: Date): Promise<boolean>;
   markReported(ids: readonly string[], reportedAt: Date): Promise<boolean>;
+  /** Call before sending closures; false means the send must not happen. */
+  beginReport(ids: readonly string[]): Promise<boolean>;
+  /** Call when that send is known to have failed. */
+  releaseReport(ids: readonly string[]): Promise<void>;
 }
 
 @injectable()
@@ -122,6 +126,23 @@ export class StaleCaseDismissalService implements IStaleCaseDismissalService {
         });
     }
     return persisted;
+  }
+
+  public async beginReport(ids: readonly string[]): Promise<boolean> {
+    return this.dismissals.beginReport(ids).then(
+      () => true,
+      (error) => {
+        console.error(`Failed to begin an inactivity closure report (${ids.join(', ')}):`, error);
+        return false;
+      }
+    );
+  }
+
+  public async releaseReport(ids: readonly string[]): Promise<void> {
+    // An unreleased entry is listed once more as possibly reported, never dropped.
+    await this.dismissals.releaseReport(ids).catch((error) => {
+      console.error(`Failed to release an inactivity closure report (${ids.join(', ')}):`, error);
+    });
   }
 
   public async markReported(ids: readonly string[], reportedAt: Date): Promise<boolean> {

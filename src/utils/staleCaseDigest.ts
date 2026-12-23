@@ -54,10 +54,19 @@ function staffReviewState(dismissal: UnreportedCaseAutoDismissal): string {
   return 'Case closed · dismissal failed';
 }
 
-function memberLine(event: VerificationEvent, adminChannelId: string, ...parts: string[]): string {
+function memberLine(
+  event: VerificationEvent,
+  adminChannelId: string,
+  ...parts: (string | false)[]
+): string {
   return [`- <@${event.user_id}>`, caseLink(event, adminChannelId), ...parts]
     .filter((part): part is string => Boolean(part))
     .join(' · ');
+}
+
+/** An earlier send of this entry was never confirmed or released, so staff may have seen it. */
+function possibleRepeat(dismissal: UnreportedCaseAutoDismissal): string | false {
+  return dismissal.report_attempts > 0 && 'May repeat an earlier report';
 }
 
 function plural(count: number, noun: string): string {
@@ -94,7 +103,8 @@ export function staleCaseLines(input: {
         text: memberLine(
           dismissal.verification_events,
           adminChannelId,
-          staffReviewState(dismissal)
+          staffReviewState(dismissal),
+          possibleRepeat(dismissal)
         ),
         dismissalId: dismissal.id,
       });
@@ -106,7 +116,8 @@ export function staleCaseLines(input: {
         text: memberLine(
           dismissal.verification_events,
           adminChannelId,
-          SETTLED_COPY[dismissal.outcome]
+          SETTLED_COPY[dismissal.outcome],
+          possibleRepeat(dismissal)
         ),
         dismissalId: dismissal.id,
       });

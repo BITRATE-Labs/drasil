@@ -21,7 +21,12 @@ export interface CaseAutoDismissal {
   readonly started_at: Date;
   readonly completed_at: Date | null;
   readonly reported_at: Date | null;
+  /** Sends begun and not known to have failed; above zero while unreported means unconfirmed. */
+  readonly report_attempts: number;
 }
+
+/** One repeat is allowed for an unconfirmed delivery; after that the entry is not sent again. */
+export const MAX_REPORT_ATTEMPTS = 2;
 
 export interface UnreportedCaseAutoDismissal extends CaseAutoDismissal {
   readonly verification_events: VerificationEvent;
@@ -76,6 +81,10 @@ export interface ICaseAutoDismissalRepository {
   /** Completes interrupted attempts as unknown; a late completion then no longer applies. */
   expireInterrupted(serverId: string, startedBefore: Date, completedAt: Date): Promise<number>;
   findUnreported(serverId: string): Promise<UnreportedCaseAutoDismissal[]>;
+  /** Persists the intent to send before the send, so an unconfirmed delivery survives a restart. */
+  beginReport(ids: readonly string[]): Promise<void>;
+  /** Undoes beginReport for a send that is known to have failed. */
+  releaseReport(ids: readonly string[]): Promise<void>;
   markReported(ids: readonly string[], reportedAt: Date): Promise<void>;
 }
 
@@ -325,12 +334,41 @@ export class CaseAutoDismissalRepository implements ICaseAutoDismissalRepository
   async findUnreported(serverId: string): Promise<UnreportedCaseAutoDismissal[]> {
     try {
       return (await this.prisma.case_auto_dismissals.findMany({
-        where: { server_id: serverId, reported_at: null, status: 'completed' },
+        where: {
+          server_id: serverId,
+          reported_at: null,
+          status: 'completed',
+          report_attempts: { lt: MAX_REPORT_ATTEMPTS },
+        },
         include: { verification_events: true },
         orderBy: [{ started_at: 'asc' }, { id: 'asc' }],
       })) as UnreportedCaseAutoDismissal[];
     } catch (error) {
       handleError(error, 'findUnreportedCaseAutoDismissals');
+    }
+  }
+
+  async beginReport(ids: readonly string[]): Promise<void> {
+    await this.adjustReportAttempts(ids, { increment: 1 }, 'beginCaseAutoDismissalReport');
+  }
+
+  async releaseReport(ids: readonly string[]): Promise<void> {
+    await this.adjustReportAttempts(ids, { decrement: 1 }, 'releaseCaseAutoDismissalReport');
+  }
+
+  private async adjustReportAttempts(
+    ids: readonly string[],
+    change: { increment: number } | { decrement: number },
+    operation: string
+  ): Promise<void> {
+    if (!ids.length) return;
+    try {
+      await this.prisma.case_auto_dismissals.updateMany({
+        where: { id: { in: [...ids] }, reported_at: null },
+        data: { report_attempts: change },
+      });
+    } catch (error) {
+      handleError(error, operation);
     }
   }
 

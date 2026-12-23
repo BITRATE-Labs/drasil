@@ -104,7 +104,9 @@ For a real-server walkthrough, use `docs/manual-qa.md`.
   - Records access restored, already unrestricted, departed, partial, failed or unknown. Failures
     are never retried and appear under **Needs staff review**.
   - The daily report lists every close since the last successful report, continues across
-    messages and does not repeat entries already delivered after a failed send.
+    messages and does not repeat entries already delivered after a failed send. A delivery
+    that could not be marked is retried as a mark only; after a restart it is listed once
+    more, labelled as a possible repeat, then never again.
 - `RoleGateService`
   - Supports honeypot-only, member-access-only, and combined role-gate setups.
   - Removes/keeps removed the honeypot role during verify and close-no-action.

@@ -350,9 +350,14 @@ with summary counts. Long reports continue across several messages, and each ent
 marked delivered only after the message that lists it is sent. If a later message fails,
 delivered entries are not repeated. The remaining closures are resent on the next run in
 a continuation message that contains only closures. Remaining warnings wait for the next
-regular report, and their seven days start only once a warning is delivered. If Drasil
-cannot record that a message was delivered, it stops sending further messages for that
-server until the next run. Reports are scoped to one server.
+regular report, and their seven days start only once a warning is delivered.
+
+Drasil records that it is about to send a closure before each message, and nothing is sent
+if that record fails. If the message is delivered but cannot then be marked delivered, the
+running bot retries the mark and does not send the entry again. If the bot restarts first,
+the entry is listed one more time, labelled **May repeat an earlier report**, and never
+after that. A send that is known to have failed is not counted. Reports are scoped to one
+server.
 
 ## Manual resolved-thread sweep
 

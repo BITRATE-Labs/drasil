@@ -1,10 +1,11 @@
-import type {
-  CaseAutoDismissal,
-  CaseAutoDismissalClaim,
-  CaseAutoDismissalOutcome,
-  ICaseAutoDismissalRepository,
-  PendingCaseActivityFacts,
-  UnreportedCaseAutoDismissal,
+import {
+  MAX_REPORT_ATTEMPTS,
+  type CaseAutoDismissal,
+  type CaseAutoDismissalClaim,
+  type CaseAutoDismissalOutcome,
+  type ICaseAutoDismissalRepository,
+  type PendingCaseActivityFacts,
+  type UnreportedCaseAutoDismissal,
 } from '../../repositories/CaseAutoDismissalRepository';
 import { VerificationStatus, type VerificationEvent } from '../../repositories/types';
 import { InMemoryVerificationEventRepository } from './inMemoryVerifications';
@@ -127,6 +128,7 @@ export class InMemoryCaseAutoDismissalRepository implements ICaseAutoDismissalRe
       started_at: input.startedAt,
       completed_at: null,
       reported_at: null,
+      report_attempts: 0,
     }));
     this.records.push(...created);
     return created.map((record) => ({ ...record }));
@@ -199,6 +201,7 @@ export class InMemoryCaseAutoDismissalRepository implements ICaseAutoDismissalRe
         (record) =>
           record.server_id === serverId &&
           record.reported_at === null &&
+          record.report_attempts < MAX_REPORT_ATTEMPTS &&
           record.status === 'completed'
       )
       .map((record) => ({
@@ -207,6 +210,19 @@ export class InMemoryCaseAutoDismissalRepository implements ICaseAutoDismissalRe
           (event) => event.id === record.verification_event_id
         ) as VerificationEvent,
       }));
+  }
+
+  async beginReport(ids: readonly string[]): Promise<void> {
+    this.adjustReportAttempts(ids, 1);
+  }
+
+  async releaseReport(ids: readonly string[]): Promise<void> {
+    this.adjustReportAttempts(ids, -1);
+  }
+
+  private adjustReportAttempts(ids: readonly string[], change: number): void {
+    for (const record of this.records)
+      if (ids.includes(record.id) && record.reported_at === null) record.report_attempts += change;
   }
 
   async markReported(ids: readonly string[], reportedAt: Date): Promise<void> {

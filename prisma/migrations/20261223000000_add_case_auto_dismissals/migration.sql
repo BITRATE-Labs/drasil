@@ -23,6 +23,7 @@ CREATE TABLE public.case_auto_dismissals (
   started_at TIMESTAMPTZ(6) NOT NULL,
   completed_at TIMESTAMPTZ(6),
   reported_at TIMESTAMPTZ(6),
+  report_attempts INTEGER NOT NULL DEFAULT 0,
   CONSTRAINT case_auto_dismissals_pkey PRIMARY KEY (id),
   CONSTRAINT case_auto_dismissals_completed_outcome CHECK (
     (status = 'started' AND outcome IS NULL AND completed_at IS NULL)

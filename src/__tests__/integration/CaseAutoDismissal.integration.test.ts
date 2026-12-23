@@ -281,6 +281,25 @@ suite('inactivity closures (integration)', () => {
     expect(await repository.findUnreported(serverId)).toEqual([]);
   });
 
+  it('keeps an unconfirmed report across restarts and stops listing it after one repeat', async () => {
+    const { repository, created } = await pendingCase();
+    const [record] = (await repository.claim(claimFor(created.id))) ?? [];
+    await repository.complete([record.id], 'departed', {}, new Date());
+    const attempts = async (): Promise<number[]> =>
+      (await repository.findUnreported(serverId)).map((entry) => entry.report_attempts);
+
+    // A send that is known to have failed leaves no trace.
+    await repository.beginReport([record.id]);
+    await repository.releaseReport([record.id]);
+    expect(await attempts()).toEqual([0]);
+
+    // A begun send with no outcome is listed once more as unconfirmed, then not again.
+    await repository.beginReport([record.id]);
+    expect(await attempts()).toEqual([1]);
+    await repository.beginReport([record.id]);
+    expect(await attempts()).toEqual([]);
+  });
+
   it('closes through the shared moderator path as the automated actor and allows a new cycle after reopen', async () => {
     // Arrange
     const { prisma, cases, repository, created } = await pendingCase();
