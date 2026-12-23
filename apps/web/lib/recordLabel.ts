@@ -1,3 +1,14 @@
+// Mirrors systemActorLabel in @drasil/application, which client bundles cannot import.
+const systemActorLabels: Readonly<Record<string, string>> = {
+  'drasil:captcha': 'Drasil security check',
+  'drasil:stale-case': 'Drasil inactivity policy',
+};
+
+/** Automated actor ids render as product labels; other ids pass through unchanged. */
+export function actorLabel(actorId: string): string {
+  return systemActorLabels[actorId] ?? actorId;
+}
+
 export function recordLabel(value: string): string {
   const labels: Readonly<Record<string, string>> = {
     gpt_analysis: 'Content analysis',

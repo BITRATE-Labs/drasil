@@ -182,6 +182,34 @@ Prefer deterministic flows first. Use `/flaguser` instead of hoping heuristics t
   - the screening moderation queue item is still reconciled
   - the member is included and marked notified when the next admin reminder window opens
 
+### 10a. Inactive case closing
+
+Use the staging server and synthetic test members only. Shorten waiting with test-database
+timestamps rather than real days, as in flow 10.
+
+- Run `/config case-review view`. Expect inactive case closing on, 30 days and the warning note.
+  Set `/config case-review set-auto-close-days days:14`, then check the web case review settings
+  show the same value.
+- Open a case for a synthetic member and backdate its last activity by 8 days, so it is
+  within seven days of the 14-day threshold. Run the reminder service.
+  - The `Daily moderation reminder` warns that the case will close.
+  - No case closes on this run.
+- Backdate the delivered warning by more than seven days and run the service again.
+  - The case is closed without action and the member regains access, including role gate and
+    restored roles. No ban or verify happens.
+  - The case, admin action and history show **Drasil inactivity policy**. The case notes read
+    **Closed automatically after 14 days without activity.** and the web history shows
+    **Closed automatically after inactivity**.
+  - The daily report lists the member, case link and outcome, even with nothing else due.
+- Repeat with a member who replies in the case thread after the warning. The case stays open.
+- Repeat with a compromised-account case, a parked case and a case with a scheduled review that
+  is not due. None of them is warned or closed.
+- Remove the case role permission from the bot before closing. Expect a `partial` or `failed`
+  outcome under **Automatic closures need staff review** and no automatic retry on the next run.
+- Run `/config case-review disable-auto-close`, then enable it again. A case that had been
+  warned gets a new warning before it can close.
+- Reopen an automatically closed case. It returns to pending as usual.
+
 ### 11. Observe-only notification coalescing
 
 - Keep detection mode set to `notify_only`.

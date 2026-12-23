@@ -352,6 +352,7 @@ export function adminChannelPrivacyWarnings(count: number) {
 
 export interface ConfigRequestReaders {
   getString?: (name: string) => string | null;
+  getInteger?: (name: string) => number | null;
   getChannel?: () => { id: string; type: number };
 }
 

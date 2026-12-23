@@ -174,6 +174,8 @@ function initialFixtureServerRecord(): SetupServerRecord {
       case_review_reminder_stale_hours: 24,
       case_review_reminder_repeat_hours: 24,
       case_review_very_stale_days: 3,
+      case_auto_dismiss_enabled: true,
+      case_auto_dismiss_inactivity_days: 30,
       case_responder_role_ids: [],
       case_responder_routing_mode: 'off',
       case_responder_thread_member_cap: 25,
@@ -317,6 +319,8 @@ function applyFixtureServerSettingsUpdate(
   setIfDefined(settings, 'case_review_reminder_stale_hours', update.caseReviewReminderStaleHours);
   setIfDefined(settings, 'case_review_reminder_repeat_hours', update.caseReviewReminderRepeatHours);
   setIfDefined(settings, 'case_review_very_stale_days', update.caseReviewVeryStaleDays);
+  setIfDefined(settings, 'case_auto_dismiss_enabled', update.caseAutoDismissEnabled);
+  setIfDefined(settings, 'case_auto_dismiss_inactivity_days', update.caseAutoDismissInactivityDays);
   setIfDefined(settings, 'report_ai_triage_enabled', update.reportAiTriageEnabled);
   setIfDefined(settings, 'report_ai_analyze_text', update.reportAiAnalyzeText);
   setIfDefined(settings, 'report_ai_analyze_images', update.reportAiAnalyzeImages);

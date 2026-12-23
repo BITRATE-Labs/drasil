@@ -302,9 +302,10 @@ export class UserModerationService implements IUserModerationService, ICombinedB
     guild: Guild,
     userId: string,
     moderator: User,
-    notes?: string | null
+    notes?: string | null,
+    actionMetadata?: Record<string, unknown>
   ): Promise<number> {
-    return closeCaseNoAction(this.dependencies, guild, userId, moderator, notes);
+    return closeCaseNoAction(this.dependencies, guild, userId, moderator, notes, actionMetadata);
   }
 
   public recordObservedDiscordBan(

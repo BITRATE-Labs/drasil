@@ -46,7 +46,8 @@ Primary flow (see `docs/workflow.md`):
 ## Data Model
 
 - Tables: `servers`, `users`, `server_members`, `detection_events`,
-  `verification_events`, `admin_actions`, `global_message_watchlist_entries`.
+  `verification_events`, `admin_actions`, `global_message_watchlist_entries`,
+  `case_auto_dismissals`.
 - Enums: `detection_type` (includes `user_report`), `verification_status`,
   `admin_action_type`.
 - Source of truth: `prisma/schema.prisma`.

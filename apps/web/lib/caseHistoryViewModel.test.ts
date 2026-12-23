@@ -50,6 +50,18 @@ describe('caseHistoryViewModel', () => {
     );
   });
 
+  it('labels cases closed by the inactivity policy in history and export', () => {
+    const closed = {
+      ...fixtureResolvedCaseSummaries()[0],
+      status: 'closed_no_action',
+      closureSource: 'inactivity_policy',
+    } as const;
+    expect(historyActionLabel(closed)).toBe('Closed automatically after inactivity');
+    expect(buildVisibleHistoryExportText('guild-1', [closed])).toContain(
+      'Closed automatically after inactivity'
+    );
+  });
+
   it('does not rank the certainty of a submitted report above a scored concern', () => {
     const [source] = fixtureResolvedCaseSummaries();
     const report = { ...source, latestDetectionType: 'user_report', confidence: 1 };

@@ -1,0 +1,278 @@
+import { inject, injectable } from 'inversify';
+import { Prisma, PrismaClient } from '../db/prisma';
+import { TYPES } from '../di/symbols';
+import { handleRepositoryError as handleError } from './repositoryErrors';
+import type { VerificationEvent } from './types';
+
+export type CaseAutoDismissalOutcome =
+  'access_restored' | 'already_unrestricted' | 'departed' | 'partial' | 'failed' | 'unknown';
+
+export interface CaseAutoDismissal {
+  readonly id: string;
+  readonly server_id: string;
+  readonly user_id: string;
+  readonly verification_event_id: string;
+  readonly case_revision: number;
+  readonly last_activity_at: Date;
+  readonly warned_at: Date;
+  readonly status: 'started' | 'completed';
+  readonly outcome: CaseAutoDismissalOutcome | null;
+  readonly detail: Prisma.JsonValue;
+  readonly started_at: Date;
+  readonly completed_at: Date | null;
+  readonly reported_at: Date | null;
+}
+
+export interface UnreportedCaseAutoDismissal extends CaseAutoDismissal {
+  readonly verification_events: VerificationEvent;
+}
+
+/** Facts about a pending case that live outside its own row. */
+export interface PendingCaseActivityFacts {
+  readonly latestHumanActionAt: Date | null;
+  readonly latestDetectionAt: Date | null;
+  readonly activeActionRequest: boolean;
+  readonly activeMessageDeletion: boolean;
+  readonly pendingChallenge: boolean;
+  readonly compromisedSnapshot: boolean;
+  /** An attempt for the current revision has not completed. It is never re-executed. */
+  readonly attemptInFlight: boolean;
+  readonly latestAttemptActivityAt: Date | null;
+}
+
+export interface CaseAutoDismissalClaimCase {
+  readonly id: string;
+  readonly revision: number;
+  readonly lastActivityAt: Date;
+  readonly warnedAt: Date;
+}
+
+export interface CaseAutoDismissalClaim {
+  readonly serverId: string;
+  readonly userId: string;
+  readonly startedAt: Date;
+  /** Every pending case of the member. The shared close resolves all of them. */
+  readonly cases: readonly CaseAutoDismissalClaimCase[];
+}
+
+export interface ICaseAutoDismissalRepository {
+  findPendingCaseFacts(
+    serverId: string,
+    now: Date,
+    userId?: string
+  ): Promise<Map<string, PendingCaseActivityFacts>>;
+  /** Returns null when the cases changed or another run already owns this epoch. */
+  claim(input: CaseAutoDismissalClaim): Promise<CaseAutoDismissal[] | null>;
+  complete(
+    ids: readonly string[],
+    outcome: CaseAutoDismissalOutcome,
+    detail: Record<string, unknown>,
+    completedAt: Date
+  ): Promise<void>;
+  /** Drops a claim only when the close was refused before any effect. */
+  release(ids: readonly string[]): Promise<void>;
+  findUnreported(
+    serverId: string,
+    staleStartedBefore: Date
+  ): Promise<UnreportedCaseAutoDismissal[]>;
+  markReported(ids: readonly string[], reportedAt: Date): Promise<void>;
+}
+
+interface FactRow {
+  id: string;
+  latest_human_action_at: Date | null;
+  latest_detection_at: Date | null;
+  active_action_request: boolean;
+  active_message_deletion: boolean;
+  pending_challenge: boolean;
+  compromised_snapshot: boolean;
+  attempt_in_flight: boolean;
+  latest_attempt_activity_at: Date | null;
+}
+
+const DISCORD_USER_ID_PATTERN = '^[0-9]{17,20}$';
+
+class ClaimRejected extends Error {}
+
+@injectable()
+export class CaseAutoDismissalRepository implements ICaseAutoDismissalRepository {
+  constructor(@inject(TYPES.PrismaClient) private readonly prisma: PrismaClient) {}
+
+  async findPendingCaseFacts(
+    serverId: string,
+    now: Date,
+    userId?: string
+  ): Promise<Map<string, PendingCaseActivityFacts>> {
+    try {
+      // System actors (drasil:*) and reminders never count as moderator activity.
+      const rows = await this.prisma.$queryRaw<FactRow[]>`
+        SELECT v.id::text AS id,
+          (SELECT max(a.action_at) FROM admin_actions a
+            WHERE a.verification_event_id = v.id AND a.admin_id ~ ${DISCORD_USER_ID_PATTERN}) AS latest_human_action_at,
+          (SELECT max(d.detected_at) FROM detection_events d
+            WHERE d.latest_verification_event_id = v.id OR d.id = v.detection_event_id) AS latest_detection_at,
+          EXISTS (SELECT 1 FROM moderation_action_requests r
+            WHERE r.verification_event_id = v.id AND r.status IN ('queued', 'processing')) AS active_action_request,
+          EXISTS (SELECT 1 FROM message_deletion_jobs j
+            WHERE j.verification_event_id = v.id
+              AND (j.status NOT IN ('completed', 'failed') OR j.ban_status = 'pending'
+                OR j.case_finalization_status = 'pending')) AS active_message_deletion,
+          EXISTS (SELECT 1 FROM captcha_challenges c
+            WHERE c.verification_event_id = v.id AND c.status = 'pending' AND c.expires_at > ${now}) AS pending_challenge,
+          EXISTS (SELECT 1 FROM role_quarantine_snapshots s
+            WHERE s.server_id = v.server_id AND s.user_id = v.user_id AND s.status = 'active'
+              AND s.purpose = 'compromised_account') AS compromised_snapshot,
+          EXISTS (SELECT 1 FROM case_auto_dismissals x
+            WHERE x.verification_event_id = v.id AND x.case_revision = v.case_revision
+              AND x.status = 'started') AS attempt_in_flight,
+          (SELECT max(x.last_activity_at) FROM case_auto_dismissals x
+            WHERE x.verification_event_id = v.id AND x.case_revision = v.case_revision) AS latest_attempt_activity_at
+        FROM verification_events v
+        WHERE v.server_id = ${serverId} AND v.status = 'pending'
+          AND (${userId ?? null}::text IS NULL OR v.user_id = ${userId ?? null})
+      `;
+      return new Map(
+        rows.map((row) => [
+          row.id,
+          {
+            latestHumanActionAt: row.latest_human_action_at,
+            latestDetectionAt: row.latest_detection_at,
+            activeActionRequest: row.active_action_request,
+            activeMessageDeletion: row.active_message_deletion,
+            pendingChallenge: row.pending_challenge,
+            compromisedSnapshot: row.compromised_snapshot,
+            attemptInFlight: row.attempt_in_flight,
+            latestAttemptActivityAt: row.latest_attempt_activity_at,
+          },
+        ])
+      );
+    } catch (error) {
+      handleError(error, 'findPendingCaseFacts');
+    }
+  }
+
+  async claim(input: CaseAutoDismissalClaim): Promise<CaseAutoDismissal[] | null> {
+    try {
+      return await this.prisma.$transaction((transaction) => this.insertClaim(transaction, input));
+    } catch (error) {
+      if (error instanceof ClaimRejected) return null;
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        return null;
+      }
+      handleError(error, 'claimCaseAutoDismissal');
+    }
+  }
+
+  private async insertClaim(
+    transaction: Prisma.TransactionClient,
+    input: CaseAutoDismissalClaim
+  ): Promise<CaseAutoDismissal[]> {
+    const ids = input.cases.map((entry) => entry.id).sort();
+    // Lock the case rows so a moderator action and this claim see one order.
+    const locked = await transaction.$queryRaw<Array<{ id: string; case_revision: number }>>`
+      SELECT id::text, case_revision FROM verification_events
+      WHERE id::text = ANY(${ids}::text[]) AND server_id = ${input.serverId}
+        AND user_id = ${input.userId} AND status = 'pending' AND resolved_at IS NULL
+        AND case_kind = 'standard' AND containment_status = 'not_applicable'
+        AND attention_state = 'review_required' AND quarantine_attempt_id IS NULL
+        AND (review_after IS NULL OR review_after <= ${input.startedAt})
+        AND coalesce(jsonb_typeof(metadata->'trap_check_hold'), 'null') = 'null'
+        AND metadata->>'active_moderation_operation' IS NULL
+        AND metadata->>'report_ban_enforcement_operation_id' IS NULL
+      ORDER BY id FOR UPDATE`;
+    const pending = await transaction.$queryRaw<Array<{ id: string }>>`
+      SELECT id::text FROM verification_events
+      WHERE server_id = ${input.serverId} AND user_id = ${input.userId} AND status = 'pending'`;
+    const revisions = new Map(locked.map((row) => [row.id, row.case_revision]));
+    if (
+      pending.length !== ids.length ||
+      input.cases.some((entry) => revisions.get(entry.id) !== entry.revision)
+    )
+      throw new ClaimRejected();
+    // Any attempt at or after this epoch for the same revision is never repeated.
+    const prior = await transaction.$queryRaw<Array<{ id: string }>>`
+      SELECT x.id::text FROM case_auto_dismissals x
+      JOIN unnest(
+        ${input.cases.map((entry) => entry.id)}::text[],
+        ${input.cases.map((entry) => entry.revision)}::int[],
+        ${input.cases.map((entry) => entry.lastActivityAt.toISOString())}::text[]
+      ) AS claimed(id, revision, activity_at)
+        ON x.verification_event_id::text = claimed.id AND x.case_revision = claimed.revision
+      WHERE x.status = 'started' OR x.last_activity_at >= claimed.activity_at::timestamptz
+      LIMIT 1`;
+    if (prior.length) throw new ClaimRejected();
+    return (await transaction.case_auto_dismissals.createManyAndReturn({
+      data: input.cases.map((entry) => ({
+        server_id: input.serverId,
+        user_id: input.userId,
+        verification_event_id: entry.id,
+        case_revision: entry.revision,
+        last_activity_at: entry.lastActivityAt,
+        warned_at: entry.warnedAt,
+        started_at: input.startedAt,
+      })),
+    })) as CaseAutoDismissal[];
+  }
+
+  async complete(
+    ids: readonly string[],
+    outcome: CaseAutoDismissalOutcome,
+    detail: Record<string, unknown>,
+    completedAt: Date
+  ): Promise<void> {
+    try {
+      await this.prisma.case_auto_dismissals.updateMany({
+        where: { id: { in: [...ids] }, status: 'started' },
+        data: {
+          status: 'completed',
+          outcome,
+          detail: detail as Prisma.InputJsonValue,
+          completed_at: completedAt,
+        },
+      });
+    } catch (error) {
+      handleError(error, 'completeCaseAutoDismissal');
+    }
+  }
+
+  async release(ids: readonly string[]): Promise<void> {
+    try {
+      await this.prisma.case_auto_dismissals.deleteMany({
+        where: { id: { in: [...ids] }, status: 'started' },
+      });
+    } catch (error) {
+      handleError(error, 'releaseCaseAutoDismissal');
+    }
+  }
+
+  async findUnreported(
+    serverId: string,
+    staleStartedBefore: Date
+  ): Promise<UnreportedCaseAutoDismissal[]> {
+    try {
+      return (await this.prisma.case_auto_dismissals.findMany({
+        where: {
+          server_id: serverId,
+          reported_at: null,
+          OR: [{ status: 'completed' }, { started_at: { lte: staleStartedBefore } }],
+        },
+        include: { verification_events: true },
+        orderBy: [{ started_at: 'asc' }, { id: 'asc' }],
+      })) as UnreportedCaseAutoDismissal[];
+    } catch (error) {
+      handleError(error, 'findUnreportedCaseAutoDismissals');
+    }
+  }
+
+  async markReported(ids: readonly string[], reportedAt: Date): Promise<void> {
+    if (!ids.length) return;
+    try {
+      await this.prisma.case_auto_dismissals.updateMany({
+        where: { id: { in: [...ids] }, reported_at: null },
+        data: { reported_at: reportedAt },
+      });
+    } catch (error) {
+      handleError(error, 'markCaseAutoDismissalsReported');
+    }
+  }
+}

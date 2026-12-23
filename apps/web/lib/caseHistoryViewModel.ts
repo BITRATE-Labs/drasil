@@ -35,6 +35,7 @@ export const caseHistorySortOptions: readonly {
 ];
 
 export function historyActionLabel(item: CaseSummary): string {
+  if (item.closureSource === 'inactivity_policy') return 'Closed automatically after inactivity';
   if (item.status === 'verified' && item.lastActionType === 'verify') {
     if (item.verificationSource === 'security_check') return 'Verified automatically';
     if (item.verificationSource === 'moderator') return 'Verified by staff';

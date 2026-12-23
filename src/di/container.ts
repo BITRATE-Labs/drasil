@@ -133,6 +133,14 @@ import {
   ICaseReviewReminderService,
 } from '../services/CaseReviewReminderService';
 import {
+  IStaleCaseDismissalService,
+  StaleCaseDismissalService,
+} from '../services/StaleCaseDismissalService';
+import {
+  CaseAutoDismissalRepository,
+  ICaseAutoDismissalRepository,
+} from '../repositories/CaseAutoDismissalRepository';
+import {
   IReportIntakeAgentService,
   ReportIntakeAgentService,
 } from '../services/ReportIntakeAgentService';
@@ -298,6 +306,11 @@ function configureRepositories(container: Container): void {
   container
     .bind<ICaptchaChallengeRepository>(TYPES.CaptchaChallengeRepository)
     .to(CaptchaChallengeRepository)
+    .inSingletonScope();
+
+  container
+    .bind<ICaseAutoDismissalRepository>(TYPES.CaseAutoDismissalRepository)
+    .to(CaseAutoDismissalRepository)
     .inSingletonScope();
 
   // Add more repository bindings as they're refactored
@@ -491,6 +504,11 @@ function configureServices(container: Container): void {
   container
     .bind<ICaseReviewReminderService>(TYPES.CaseReviewReminderService)
     .to(CaseReviewReminderService)
+    .inSingletonScope();
+
+  container
+    .bind<IStaleCaseDismissalService>(TYPES.StaleCaseDismissalService)
+    .to(StaleCaseDismissalService)
     .inSingletonScope();
 
   container

@@ -32,6 +32,11 @@ export function verificationSource(row: CaseSummaryRow): CaseSummary['verificati
     return 'moderator';
 }
 
+export function closureSource(row: CaseSummaryRow): CaseSummary['closureSource'] {
+  if (row.status === 'closed_no_action' && row.resolved_by === 'drasil:stale-case')
+    return 'inactivity_policy';
+}
+
 function createDiscordSurface(input: DiscordSurfaceInput): CaseSurfaceLink {
   const { kind, label, guildId, channelId, messageId = null } = input;
   const url = discordMessageUrl(guildId, channelId, messageId);

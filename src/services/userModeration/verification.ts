@@ -366,6 +366,8 @@ interface CloseContext {
   resolvedEvents: ResolvedEvent[];
   resolvedAt: Date;
   resolutionNotes: string;
+  /** Extra admin-action metadata, such as the automated actor's reason. */
+  actionMetadata?: Record<string, unknown>;
 }
 
 async function finalizeClosure(
@@ -374,6 +376,10 @@ async function finalizeClosure(
   roleQuarantine: Record<string, unknown> | null
 ): Promise<void> {
   const { member, guild, userId, moderator, resolvedEvents, resolvedAt, resolutionNotes } = context;
+  const actionMetadata = {
+    ...context.actionMetadata,
+    ...(roleQuarantine ? { role_quarantine: roleQuarantine } : {}),
+  };
   await deps.serverMemberRepository.upsertMember(guild.id, userId, {
     case_role_active: false,
     verification_status: VerificationStatus.CLOSED_NO_ACTION,
@@ -404,7 +410,7 @@ async function finalizeClosure(
       {
         notes: resolutionNotes,
         detectionEventId: resolvedEvent.event.detection_event_id,
-        metadata: roleQuarantine ? { role_quarantine: roleQuarantine } : undefined,
+        metadata: Object.keys(actionMetadata).length ? actionMetadata : undefined,
       }
     );
   }
@@ -446,7 +452,8 @@ export async function closeCaseNoAction(
   guild: Guild,
   userId: string,
   moderator: User,
-  notes?: string | null
+  notes?: string | null,
+  actionMetadata?: Record<string, unknown>
 ): Promise<number> {
   try {
     const verificationEvents = await deps.verificationEventRepository.findByUserAndServer(
@@ -513,7 +520,16 @@ export async function closeCaseNoAction(
     recordRestoredEvent(resolvedEvents, restoreResult.verificationEvent);
     await finalizeClosure(
       deps,
-      { member, guild, userId, moderator, resolvedEvents, resolvedAt, resolutionNotes },
+      {
+        member,
+        guild,
+        userId,
+        moderator,
+        resolvedEvents,
+        resolvedAt,
+        resolutionNotes,
+        actionMetadata,
+      },
       restoreResult.metadata
     );
     return resolvedEvents.length;

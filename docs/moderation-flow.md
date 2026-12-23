@@ -108,6 +108,12 @@ flowchart LR
     KickUser --> Kicked
     BanUser --> Banned
     RepairCase -->|"Yes"| CaseMenu
+
+    ActiveCaseState --> Inactive{"No activity for the configured days?"}
+    Inactive -->|"Yes"| InactivityWarning["Warn in daily moderation reminder"]
+    InactivityWarning --> StillInactive{"Still eligible 7 days after the warning?"}
+    StillInactive -->|"Yes"| RoleGateClose
+    StillInactive -->|"No"| ActiveCaseState
   end
 
   subgraph Terminals["Terminal Outcomes"]
@@ -128,7 +134,7 @@ flowchart LR
 
   class NewMessage,NewJoin,RoleUpdate,ReportButton,DirectReport,ModeratorCase,AdminFlag start
   class ExistingThread,IntakeClosed,NoModeration,RecordedOnly,AlertDismissed,FalsePositive,Verified,ClosedNoAction,Kicked,Banned,CaseResolved terminal
-  class ExistingIntake,CandidateFound,TargetRejected,HoneypotAssigned,Suspicious,ResponseMode,ActiveCase,OpenObserved,DismissObserved,FalsePositiveObserved,VerifyUser,CloseNoAction,RepairCase decision
-  class CreateIntake,AddReporter,CollectEvidence,ExtractTargets,NeedMore,AskTargetConfirm,TargetConfirmed,SubmitIntakeReport,Detection,UserReport,ObservedAlert,ObservedMenu,RequestCase,ApplyCaseRole,CaseThread,EvidenceThread,CaseNotification,CaseMenu,RoleGateVerify,RoleGateClose,Resolve,KickObserved,BanObserved,KickUser,BanUser,LinkEvidence action
+  class ExistingIntake,CandidateFound,TargetRejected,HoneypotAssigned,Suspicious,ResponseMode,ActiveCase,OpenObserved,DismissObserved,FalsePositiveObserved,VerifyUser,CloseNoAction,RepairCase,Inactive,StillInactive decision
+  class CreateIntake,AddReporter,CollectEvidence,ExtractTargets,NeedMore,AskTargetConfirm,TargetConfirmed,SubmitIntakeReport,Detection,UserReport,ObservedAlert,ObservedMenu,RequestCase,ApplyCaseRole,CaseThread,EvidenceThread,CaseNotification,CaseMenu,RoleGateVerify,RoleGateClose,InactivityWarning,Resolve,KickObserved,BanObserved,KickUser,BanUser,LinkEvidence action
   class ActiveCaseState state
 ```

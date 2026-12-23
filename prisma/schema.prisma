@@ -395,6 +395,7 @@ model servers {
   role_quarantine_snapshots           role_quarantine_snapshots[]
   server_members                      server_members[]
   verification_events                 verification_events[]
+  case_auto_dismissals                case_auto_dismissals[]
 }
 
 /// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
@@ -511,6 +512,7 @@ model verification_events {
   moderation_outcomes                                                                 moderation_outcomes[]
   moderation_queue_items                                                              moderation_queue_items[]
   role_quarantine_snapshots                                                           role_quarantine_snapshots[]
+  case_auto_dismissals                                                                case_auto_dismissals[]
   servers                                                                             servers?                     @relation(fields: [server_id], references: [guild_id], onDelete: Cascade, onUpdate: NoAction)
   users                                                                               users?                       @relation(fields: [user_id], references: [discord_id], onDelete: Cascade, onUpdate: NoAction)
 
@@ -1338,4 +1340,41 @@ model welcome_message_candidates {
   @@index([server_id, channel_id, bot_id, created_at], map: "welcome_message_candidates_source_time_idx")
   @@index([server_id, created_at(sort: Desc), message_id(sort: Desc)], map: "welcome_message_candidates_cap_idx")
   @@index([expires_at], map: "welcome_message_candidates_expiry_idx")
+}
+
+/// One automated inactivity closure attempt per case revision and activity epoch.
+/// Inserting the started row is the cross-instance claim; rows are never re-executed.
+model case_auto_dismissals {
+  id                    String                       @id @default(dbgenerated("extensions.uuid_generate_v4()")) @db.Uuid
+  server_id             String
+  user_id               String
+  verification_event_id String                       @db.Uuid
+  case_revision         Int
+  last_activity_at      DateTime                     @db.Timestamptz(6)
+  warned_at             DateTime                     @db.Timestamptz(6)
+  status                case_auto_dismissal_status   @default(started)
+  outcome               case_auto_dismissal_outcome?
+  detail                Json                         @default("{}")
+  started_at            DateTime                     @db.Timestamptz(6)
+  completed_at          DateTime?                    @db.Timestamptz(6)
+  reported_at           DateTime?                    @db.Timestamptz(6)
+  servers               servers                      @relation(fields: [server_id], references: [guild_id], onDelete: Cascade, onUpdate: NoAction)
+  verification_events   verification_events          @relation(fields: [verification_event_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([verification_event_id, case_revision, last_activity_at], map: "case_auto_dismissals_case_epoch_key")
+  @@index([server_id, reported_at], map: "idx_case_auto_dismissals_report")
+}
+
+enum case_auto_dismissal_status {
+  started
+  completed
+}
+
+enum case_auto_dismissal_outcome {
+  access_restored
+  already_unrestricted
+  departed
+  partial
+  failed
+  unknown
 }

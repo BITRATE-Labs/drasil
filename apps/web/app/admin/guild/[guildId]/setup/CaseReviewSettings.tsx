@@ -1,5 +1,9 @@
 import { SettingsSection } from '@/components/setup/SettingsSection';
 import {
+  CASE_AUTO_DISMISS_DEFAULT_INACTIVITY_DAYS,
+  CASE_AUTO_DISMISS_MAX_INACTIVITY_DAYS,
+  CASE_AUTO_DISMISS_MIN_INACTIVITY_DAYS,
+  CASE_AUTO_DISMISS_WARNING_LEAD_DAYS,
   CASE_RESPONDER_DEFAULT_THREAD_MEMBER_CAP,
   CASE_RESPONDER_MAX_THREAD_MEMBER_CAP,
   CASE_RESPONDER_MIN_THREAD_MEMBER_CAP,
@@ -31,6 +35,9 @@ export function CaseReviewSettings({
     settings.case_review_reminder_repeat_hours ?? CASE_REVIEW_REMINDER_DEFAULT_REPEAT_HOURS;
   const caseReviewVeryStaleDays =
     settings.case_review_very_stale_days ?? CASE_REVIEW_REMINDER_DEFAULT_VERY_STALE_DAYS;
+  const caseAutoDismissEnabled = settings.case_auto_dismiss_enabled ?? true;
+  const caseAutoDismissInactivityDays =
+    settings.case_auto_dismiss_inactivity_days ?? CASE_AUTO_DISMISS_DEFAULT_INACTIVITY_DAYS;
   return (
     <SettingsSection
       title="Case review and reminders"
@@ -133,6 +140,37 @@ export function CaseReviewSettings({
           />
         </div>
       </div>
+
+      <div className="actions">
+        <label>
+          <input
+            defaultChecked={caseAutoDismissEnabled}
+            name="caseAutoDismissEnabled"
+            type="checkbox"
+          />{' '}
+          Close inactive cases automatically
+        </label>
+      </div>
+      <div className="form-grid">
+        <div className="field">
+          <label htmlFor="caseAutoDismissInactivityDays">
+            Days without activity before a case closes
+          </label>
+          <input
+            aria-describedby="caseAutoDismissHelp"
+            defaultValue={caseAutoDismissInactivityDays}
+            id="caseAutoDismissInactivityDays"
+            max={CASE_AUTO_DISMISS_MAX_INACTIVITY_DAYS}
+            min={CASE_AUTO_DISMISS_MIN_INACTIVITY_DAYS}
+            name="caseAutoDismissInactivityDays"
+            type="number"
+          />
+        </div>
+      </div>
+      <p className="muted" id="caseAutoDismissHelp">
+        Staff are warned {CASE_AUTO_DISMISS_WARNING_LEAD_DAYS} days before in the daily moderation
+        reminder. A reply in the case thread or any case action keeps the case open.
+      </p>
     </SettingsSection>
   );
 }

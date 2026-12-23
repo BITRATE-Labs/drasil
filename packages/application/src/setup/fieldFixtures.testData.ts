@@ -281,6 +281,20 @@ export const fixtures = {
       value: 1,
     },
     {
+      input: 'caseAutoDismissEnabled',
+      location: 'settings.case_auto_dismiss_enabled',
+      normalizer: null,
+      section: 'caseReview',
+      value: false,
+    },
+    {
+      input: 'caseAutoDismissInactivityDays',
+      location: 'settings.case_auto_dismiss_inactivity_days',
+      normalizer: null,
+      section: 'caseReview',
+      value: 14,
+    },
+    {
       input: 'reportAiTriageEnabled',
       location: 'settings.report_ai_triage_enabled',
       normalizer: null,
@@ -575,6 +589,8 @@ export const fixtures = {
       'case_review_reminder_stale_hours',
       'case_review_reminder_repeat_hours',
       'case_review_very_stale_days',
+      'case_auto_dismiss_enabled',
+      'case_auto_dismiss_inactivity_days',
     ],
     report: [
       'report_instructions_channel_id',

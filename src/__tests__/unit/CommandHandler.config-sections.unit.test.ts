@@ -30,6 +30,8 @@ const rows = [
     { case_responder_routing_mode: 'ping_only' },
   ],
   ['case-review', 'disable', {}, { case_review_reminders_enabled: false }],
+  ['case-review', 'disable-auto-close', {}, { case_auto_dismiss_enabled: false }],
+  ['case-review', 'set-auto-close-days', { days: 45 }, { case_auto_dismiss_inactivity_days: 45 }],
   ['report', 'reason-require', {}, { user_report_reason_required: true }],
   ['analytics', 'set-level', { level: 'anonymous' }, { analytics_consent_level: 'anonymous' }],
   ['verification', 'analysis-disable', {}, { verification_ai_thread_analysis_enabled: false }],
@@ -40,7 +42,7 @@ test.each(rows)(
   'config %s %s reaches the shared boundary and preserves other settings',
   async (group, subcommand, values, patch) => {
     let settings: ServerSettings = { captcha_mode: 'manual', expected_topics: ['keep'] };
-    const options: Record<string, string> = values;
+    const options: Record<string, string | number> = values;
     const updateServerSettings = jest.fn(
       async (_guildId: string, changes: Partial<ServerSettings>) => {
         settings = { ...settings, ...changes };
@@ -52,7 +54,14 @@ test.each(rows)(
       updateServerSettings,
     });
     const interaction = configRequest(group, subcommand, {
-      getString: (name: string) => options[name] ?? null,
+      getString: (name: string) => {
+        const value = options[name];
+        return typeof value === 'string' ? value : null;
+      },
+      getInteger: (name: string) => {
+        const value = options[name];
+        return typeof value === 'number' ? value : null;
+      },
       getChannel: () => ({ id: 'channel', type: ChannelType.GuildText }),
     });
     await handler.handleSlashCommand(interaction);
@@ -99,4 +108,18 @@ test('bare config set preserves its single column write without an empty setting
     })
   );
   expect(configService.updateServerSettings).not.toHaveBeenCalled();
+});
+
+test('config case-review view shows the inactivity policy and its warning lead', async () => {
+  const { handler } = buildHandler({
+    getServerConfig: jest.fn(async () => ({
+      settings: { case_auto_dismiss_enabled: false, case_auto_dismiss_inactivity_days: 60 },
+    })),
+  });
+  const interaction = configRequest('case-review', 'view');
+  await handler.handleSlashCommand(interaction);
+  const { content } = (interaction.reply as jest.Mock).mock.calls[0][0];
+  expect(content).toContain('Close inactive cases automatically: `no`');
+  expect(content).toContain('Days without activity before a case closes: `60d`');
+  expect(content).toContain('Staff are warned 7 days before in the daily moderation reminder.');
 });

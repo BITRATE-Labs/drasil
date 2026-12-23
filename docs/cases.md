@@ -16,7 +16,9 @@ captures the near-term lifecycle for one user in one server.
 - `pending`: the case is open and needs moderator review.
 - `verified`: the case was resolved as legitimate, and the case role was removed.
 - `banned`: the case was resolved by banning the user.
-- `closed_no_action`: the case was resolved without verifying or banning the user.
+- `closed_no_action`: the case was resolved without verifying or banning the user,
+  by a moderator or by the [inactive case policy](workflow.md#inactive-case-closing)
+  (`resolved_by = drasil:stale-case`).
 
 Additional product labels such as `duplicate`, `needs_more_info`, or
 `false_report` should be added only when a concrete UI or moderation workflow
@@ -54,6 +56,13 @@ manual intake trigger role after a case is resolved, Drasil should open a new
 case. During the original case, the trigger role is consumed by manual intake
 cleanup and excluded from role-quarantine snapshots/restores so verify and
 close-no-action resolutions do not recreate the trigger role and loop the case.
+
+## Inactive Case Closing
+
+A pending standard case with no activity for the configured period (default 30 days)
+closes as `closed_no_action` after a seven-day warning in the daily moderation reminder.
+Compromised-account cases, parked cases and cases with work in flight are excluded.
+Reopening works as usual. See [Inactive case closing](workflow.md#inactive-case-closing).
 
 ## Role-Gate Resolution Cleanup
 

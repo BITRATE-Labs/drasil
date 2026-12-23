@@ -1,0 +1,299 @@
+import type { TextChannel } from 'discord.js';
+import type {
+  CaseAutoDismissalOutcome,
+  UnreportedCaseAutoDismissal,
+} from '../../repositories/CaseAutoDismissalRepository';
+import type { Server } from '../../repositories/types';
+import type { StaleCaseWarning } from '../../services/staleCaseDismissal/policy';
+import type { IStaleCaseDismissalService } from '../../services/StaleCaseDismissalService';
+import {
+  buildPendingCase,
+  buildServer,
+  buildService,
+  setupCaseReminders,
+} from './caseReviewReminderServiceTestHarness';
+
+const now = new Date('2026-12-20T12:00:00.000Z');
+const HOUR = 60 * 60 * 1000;
+const REMINDERS_OFF = { case_review_reminders_enabled: false };
+
+function dismissal(
+  id: string,
+  outcome: CaseAutoDismissalOutcome | null,
+  overrides: Partial<UnreportedCaseAutoDismissal> = {}
+): UnreportedCaseAutoDismissal {
+  const userId = id.padEnd(18, '0');
+  return {
+    id,
+    server_id: 'guild-1',
+    user_id: userId,
+    verification_event_id: `case-${id}`,
+    case_revision: 0,
+    last_activity_at: new Date('2026-10-01T00:00:00.000Z'),
+    warned_at: new Date('2026-12-10T00:00:00.000Z'),
+    status: outcome ? 'completed' : 'started',
+    outcome,
+    detail: {},
+    started_at: new Date(now.getTime() - HOUR),
+    completed_at: outcome ? new Date(now.getTime() - HOUR) : null,
+    reported_at: null,
+    verification_events: buildPendingCase(now, null, {
+      id: `case-${id}`,
+      user_id: userId,
+      notification_message_id: `message-${id}`,
+    }),
+    ...overrides,
+  };
+}
+
+function warning(id: string): StaleCaseWarning {
+  return {
+    event: buildPendingCase(now, null, { id: `case-${id}`, user_id: `warned-${id}` }),
+    lastActivityAt: new Date('2026-11-20T00:00:00.000Z'),
+    closesAt: new Date('2026-12-27T12:00:00.000Z'),
+  };
+}
+
+function staleCases(
+  warnings: StaleCaseWarning[],
+  dismissals: UnreportedCaseAutoDismissal[]
+): IStaleCaseDismissalService & { reported: Set<string> } {
+  const reported = new Set<string>();
+  return {
+    reported,
+    sweep: jest.fn(async (server: Server) => ({
+      warnings,
+      dismissals: dismissals.filter(
+        (entry) => entry.server_id === server.guild_id && !reported.has(entry.id)
+      ),
+    })),
+    recordWarnings: jest.fn(async () => undefined),
+    markReported: jest.fn(async (ids: readonly string[]) => {
+      ids.forEach((id) => reported.add(id));
+    }),
+  };
+}
+
+function remind(
+  stale: IStaleCaseDismissalService,
+  adminSend: jest.Mock = jest.fn().mockResolvedValue(undefined),
+  server = buildServer(REMINDERS_OFF)
+): ReturnType<typeof buildService> & { adminSend: jest.Mock } {
+  return {
+    ...buildService({ server, pendingCases: [], adminSend, staleCaseDismissalService: stale }),
+    adminSend,
+  };
+}
+
+function sentContents(send: jest.Mock): string[] {
+  return send.mock.calls.map(([payload]) => payload.content as string);
+}
+
+describe('CaseReviewReminderService inactivity closures', () => {
+  setupCaseReminders();
+
+  it('sends a digest with only closure content while case reminders are off', async () => {
+    // Arrange
+    const stale = staleCases([], [dismissal('1', 'access_restored')]);
+    const { service, configService, adminSend: send } = remind(stale);
+
+    // Act
+    await service.runOnce(now);
+
+    // Assert
+    const [content] = sentContents(send);
+    expect(content).toContain('Closed automatically for inactivity · 1 case · 1 regained access');
+    expect(content).toContain(
+      '<@100000000000000000> · [Open case](<https://discord.com/channels/guild-1/admin-channel-actual/message-1>) · Access restored'
+    );
+    expect(stale.markReported).toHaveBeenCalledWith(['1'], now);
+    expect(configService.updateServerSettings).toHaveBeenCalled();
+  });
+
+  it('sends a digest with only warnings and records them after delivery', async () => {
+    const warnings = [warning('1')];
+    const stale = staleCases(warnings, []);
+    const { service, adminSend } = remind(stale);
+
+    await service.runOnce(now);
+
+    const [content] = sentContents(adminSend);
+    expect(content).toContain(
+      'Closing automatically · reply in the case thread or take any case action to keep a case open'
+    );
+    expect(content).toContain('<@warned-1>');
+    expect(content).toContain('Closing automatically <t:1798372800:D>');
+    expect(stale.recordWarnings).toHaveBeenCalledWith(warnings, now);
+  });
+
+  it('records no warning when the admin channel is missing or the send fails', async () => {
+    const missing = staleCases([warning('1')], []);
+    const first = remind(missing);
+    first.configService.getAdminChannel.mockResolvedValue(undefined);
+    const failed = staleCases([warning('1')], []);
+    const second = remind(failed, jest.fn().mockRejectedValue(new Error('Missing Access')));
+
+    await first.service.runOnce(now);
+    await second.service.runOnce(now);
+
+    expect(missing.recordWarnings).not.toHaveBeenCalled();
+    expect(failed.recordWarnings).not.toHaveBeenCalled();
+  });
+
+  it('lists outcomes needing staff review first, then counted closures', async () => {
+    // Arrange
+    const stale = staleCases(
+      [],
+      [
+        dismissal('1', 'access_restored'),
+        dismissal('2', 'already_unrestricted'),
+        dismissal('3', 'departed'),
+        dismissal('4', 'failed', { detail: { case_open: true } }),
+        dismissal('5', 'failed', { detail: { case_open: false, case_role_present: true } }),
+        dismissal('6', 'partial'),
+        dismissal('7', 'unknown'),
+        dismissal('8', null),
+      ]
+    );
+    const { service, adminSend } = remind(stale);
+
+    // Act
+    await service.runOnce(now);
+
+    // Assert
+    const lines = sentContents(adminSend)[0].split('\n');
+    const review = lines.indexOf('Automatic closures need staff review');
+    const summary = lines.indexOf(
+      'Closed automatically for inactivity · 3 cases · 1 regained access · 1 already unrestricted · 1 left the server'
+    );
+    expect(review).toBeGreaterThan(0);
+    expect(summary).toBeGreaterThan(review);
+    const states = lines
+      .slice(review + 1, summary)
+      .map((line) => line.split(' · ').slice(2).join(' · '));
+    expect(states).toEqual([
+      'Case still open · dismissal failed',
+      'Case closed · case role still applied',
+      'Case closed · roles partly restored',
+      'Access not confirmed',
+      'Access not confirmed',
+    ]);
+    expect(lines.slice(summary + 1).map((line) => line.split(' · ').at(-1))).toEqual([
+      'Access restored',
+      'Already unrestricted',
+      'Left the server',
+    ]);
+  });
+
+  it('lists every closure across messages without pinging members', async () => {
+    // Arrange
+    const entries = Array.from({ length: 40 }, (_, index) =>
+      dismissal(String(index + 1).padStart(2, '0'), 'access_restored')
+    );
+    const stale = staleCases([], entries);
+    const { service, adminSend } = remind(stale);
+
+    // Act
+    await service.runOnce(now);
+
+    // Assert
+    const contents = sentContents(adminSend);
+    expect(contents.length).toBeGreaterThan(1);
+    expect(contents.every((content) => content.length <= 2000)).toBe(true);
+    expect(contents[1].startsWith('Daily moderation reminder (continued)')).toBe(true);
+    for (const entry of entries) expect(contents.join('\n')).toContain(`<@${entry.user_id}>`);
+    expect(
+      adminSend.mock.calls.every(([payload]) => payload.allowedMentions.users.length === 0)
+    ).toBe(true);
+    const reportedPerMessage = (stale.markReported as jest.Mock).mock.calls.map(([ids]) => ids);
+    expect(reportedPerMessage).toHaveLength(contents.length);
+    expect(reportedPerMessage.flat()).toEqual(entries.map((entry) => entry.id));
+  });
+
+  it('keeps delivered entries after a failed continuation and sends only the rest next run', async () => {
+    // Arrange
+    const entries = Array.from({ length: 40 }, (_, index) =>
+      dismissal(String(index + 1).padStart(2, '0'), 'departed')
+    );
+    const stale = staleCases([], entries);
+    const server = buildServer(REMINDERS_OFF);
+    const adminSend = jest
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('rate limited'))
+      .mockResolvedValue(undefined);
+    const { service, configService } = remind(stale, adminSend, server);
+    configService.updateServerSettings.mockImplementation(async (_guild, patch) => {
+      server.settings = { ...server.settings, ...patch };
+      return server;
+    });
+
+    // Act
+    await service.runOnce(now);
+    const deliveredFirst = new Set(stale.reported);
+    await service.runOnce(new Date(now.getTime() + HOUR));
+
+    // Assert
+    const [first, , ...carried] = sentContents(adminSend);
+    expect(deliveredFirst.size).toBeGreaterThan(0);
+    expect(deliveredFirst.size).toBeLessThan(entries.length);
+    expect(carried[0].startsWith('Daily moderation reminder (continued)')).toBe(true);
+    for (const entry of entries) {
+      const mention = `<@${entry.user_id}>`;
+      expect([first, ...carried].filter((content) => content.includes(mention))).toHaveLength(1);
+    }
+    expect(stale.reported.size).toBe(entries.length);
+  });
+
+  it('does not resend between digests when nothing was left over', async () => {
+    const stale = staleCases([], [dismissal('1', 'access_restored', { completed_at: now })]);
+    const { service, adminSend } = remind(
+      stale,
+      undefined,
+      buildServer({
+        ...REMINDERS_OFF,
+        admin_reminder_digest_last_sent_at: new Date(now.getTime() - HOUR).toISOString(),
+      })
+    );
+
+    await service.runOnce(now);
+
+    expect(adminSend).not.toHaveBeenCalled();
+  });
+
+  it('reports each server only its own closures', async () => {
+    // Arrange
+    const other: UnreportedCaseAutoDismissal = {
+      ...dismissal('9', 'departed'),
+      server_id: 'guild-2',
+    };
+    const stale = staleCases([], [dismissal('1', 'access_restored'), other]);
+    const sends = new Map([
+      ['guild-1', jest.fn().mockResolvedValue(undefined)],
+      ['guild-2', jest.fn().mockResolvedValue(undefined)],
+    ]);
+    const { service, configService } = remind(stale);
+    const serverRepository = (
+      service as unknown as { serverRepository: { findAllActive: jest.Mock } }
+    ).serverRepository;
+    serverRepository.findAllActive.mockResolvedValue([
+      buildServer(REMINDERS_OFF),
+      { ...buildServer(REMINDERS_OFF), guild_id: 'guild-2' },
+    ]);
+    configService.getAdminChannel.mockImplementation(
+      async (guildId: string) =>
+        ({ id: `admin-${guildId}`, send: sends.get(guildId) }) as unknown as TextChannel
+    );
+
+    // Act
+    await service.runOnce(now);
+
+    // Assert
+    const first = sentContents(sends.get('guild-1') as jest.Mock).join('\n');
+    const second = sentContents(sends.get('guild-2') as jest.Mock).join('\n');
+    expect(first).toContain(`<@${dismissal('1', 'access_restored').user_id}>`);
+    expect(first).not.toContain(`<@${other.user_id}>`);
+    expect(second).toContain(`<@${other.user_id}>`);
+    expect(second).not.toContain(`<@${dismissal('1', 'access_restored').user_id}>`);
+  });
+});

@@ -1,4 +1,4 @@
-import { Client, ThreadChannel } from 'discord.js';
+import { Client, TextChannel, ThreadChannel } from 'discord.js';
 import { inject, injectable, optional } from 'inversify';
 import { IConfigService } from '../config/ConfigService';
 import { TYPES } from '../di/symbols';
@@ -24,11 +24,16 @@ import {
 import { getPendingScreeningSettings } from '../utils/pendingScreeningSettings';
 import { IModerationQueueService } from './ModerationQueueService';
 import { NotificationPresentationBuilder } from './NotificationPresentationBuilder';
+import type { IStaleCaseDismissalService, StaleCaseDigest } from './StaleCaseDismissalService';
+import { packDigest, staleCaseLines, type DigestMessage } from '../utils/staleCaseDigest';
 import { REPORT_REVIEW_THREAD_TYPE, VERIFICATION_THREAD_TYPE_METADATA_KEY } from './ThreadManager';
 
 const CASE_REVIEW_REMINDER_INTERVAL_MS = 15 * 60 * 1000;
 const PENDING_SCREENING_DIGEST_MAX_MEMBERS = 25;
 const PENDING_SCREENING_QUEUE_SYNC_MAX_MEMBERS = 100;
+const DIGEST_HEADING = 'Daily moderation reminder';
+const DIGEST_CONTINUED_HEADING = `${DIGEST_HEADING} (continued)`;
+const NO_STALE_CASES: StaleCaseDigest = { warnings: [], dismissals: [] };
 
 interface PendingScreeningDigest {
   readonly members: ServerMember[];
@@ -59,7 +64,10 @@ export class CaseReviewReminderService implements ICaseReviewReminderService {
     private readonly serverMemberRepository?: IServerMemberRepository,
     @inject(TYPES.ModerationQueueService)
     @optional()
-    private readonly moderationQueueService?: IModerationQueueService
+    private readonly moderationQueueService?: IModerationQueueService,
+    @inject(TYPES.StaleCaseDismissalService)
+    @optional()
+    private readonly staleCaseDismissalService?: IStaleCaseDismissalService
   ) {}
 
   public start(): void {
@@ -104,6 +112,8 @@ export class CaseReviewReminderService implements ICaseReviewReminderService {
   }
 
   private async processServer(server: Server, now: Date): Promise<void> {
+    // Closures run on every pass; only their report follows the digest cadence.
+    const stale = await this.collectStaleCases(server, now);
     const pendingScreeningDigest = await this.collectLongPendingScreeningMembers(server, now);
     const settings = getCaseReviewReminderSettings(server.settings);
     const pendingCases = settings.enabled
@@ -118,16 +128,25 @@ export class CaseReviewReminderService implements ICaseReviewReminderService {
     let adminDigestSentAt: Date | null = null;
 
     const reviews = pendingCaseReviews(server.guild_id, pendingCases, settings, now.getTime());
+    const digestDue = this.shouldSendDigest(lastAdminDigestAt, now, settings.repeatHours);
+    if (!digestDue) await this.sendStaleCarryOver(server, stale, lastAdminDigestAt, now);
     if (
-      (reviews.actionable.length || pendingScreeningDigest.members.length) &&
-      this.shouldSendDigest(lastAdminDigestAt, now, settings.repeatHours)
+      (reviews.actionable.length ||
+        pendingScreeningDigest.members.length ||
+        stale.warnings.length ||
+        stale.dismissals.length) &&
+      digestDue
     ) {
-      const sent = await this.sendAdminDigest(server, reviews, pendingScreeningDigest, now).catch(
-        (error) => {
-          console.warn(`Failed to send admin reminder digest for guild ${server.guild_id}:`, error);
-          return false;
-        }
-      );
+      const sent = await this.sendAdminDigest(
+        server,
+        reviews,
+        pendingScreeningDigest,
+        stale,
+        now
+      ).catch((error) => {
+        console.warn(`Failed to send admin reminder digest for guild ${server.guild_id}:`, error);
+        return false;
+      });
       if (sent && reviews.actionable.length) adminDigestSentAt = now;
       if (sent && pendingScreeningDigest.members.length) {
         await this.markPendingScreeningDigestSent(server, pendingScreeningDigest.members, now);
@@ -142,6 +161,73 @@ export class CaseReviewReminderService implements ICaseReviewReminderService {
         adminDigestSentAt ?? lastCaseReviewDigestAt
       );
     }
+  }
+
+  private async collectStaleCases(server: Server, now: Date): Promise<StaleCaseDigest> {
+    if (!this.staleCaseDismissalService) return NO_STALE_CASES;
+    return this.staleCaseDismissalService.sweep(server, now).catch((error) => {
+      console.error(`Failed to run inactivity closures for guild ${server.guild_id}:`, error);
+      return NO_STALE_CASES;
+    });
+  }
+
+  /** Re-sends closures that a failed earlier digest left unreported, without review content. */
+  private async sendStaleCarryOver(
+    server: Server,
+    stale: StaleCaseDigest,
+    lastAdminDigestAt: Date | null,
+    now: Date
+  ): Promise<void> {
+    const leftovers = stale.dismissals.filter(
+      (dismissal) =>
+        lastAdminDigestAt !== null &&
+        (dismissal.completed_at ?? dismissal.started_at).getTime() <= lastAdminDigestAt.getTime()
+    );
+    if (!leftovers.length) return;
+    const channel = await this.configService
+      .getAdminChannel(server.guild_id)
+      .catch(() => undefined);
+    if (!channel) return;
+    const lines = staleCaseLines({
+      warnings: [],
+      dismissals: leftovers,
+      adminChannelId: channel.id,
+    });
+    await this.continueDigest(
+      channel,
+      packDigest(DIGEST_CONTINUED_HEADING, DIGEST_CONTINUED_HEADING, lines),
+      now,
+      0
+    );
+  }
+
+  /** Sends the remaining messages, recording delivery after each one so nothing repeats. */
+  private async continueDigest(
+    channel: TextChannel,
+    messages: readonly DigestMessage[],
+    now: Date,
+    from: number
+  ): Promise<void> {
+    for (const message of messages.slice(from)) {
+      try {
+        await channel.send({
+          content: message.content,
+          allowedMentions: this.presentationBuilder.createAdminAllowedMentions([]),
+        });
+      } catch (error) {
+        console.warn(`Failed to send admin digest continuation in ${channel.id}:`, error);
+        return;
+      }
+      await this.recordStaleDelivery(message, now);
+    }
+  }
+
+  private async recordStaleDelivery(message: DigestMessage, now: Date): Promise<void> {
+    if (!this.staleCaseDismissalService) return;
+    if (message.warnings.length)
+      await this.staleCaseDismissalService.recordWarnings(message.warnings, now);
+    if (message.dismissalIds.length)
+      await this.staleCaseDismissalService.markReported(message.dismissalIds, now);
   }
 
   private async collectLongPendingScreeningMembers(
@@ -240,13 +326,14 @@ export class CaseReviewReminderService implements ICaseReviewReminderService {
     server: Server,
     reviews: CaseReviews,
     screening: PendingScreeningDigest,
+    stale: StaleCaseDigest,
     now: Date
   ): Promise<boolean> {
     const channel = await this.configService.getAdminChannel(server.guild_id);
     if (!channel) return false;
     const includeCases = reviews.actionable.length > 0;
     const digest = digestContent({
-      heading: 'Daily moderation reminder',
+      heading: DIGEST_HEADING,
       reviews,
       adminChannelId: channel.id,
       screeningIds: screening.members.map((member) => member.user_id),
@@ -257,8 +344,13 @@ export class CaseReviewReminderService implements ICaseReviewReminderService {
       digest,
       this.presentationBuilder.getCaseNotificationRoleIds(server)
     );
-    await channel.send({
+    const messages = packDigest(
       content,
+      DIGEST_CONTINUED_HEADING,
+      staleCaseLines({ ...stale, adminChannelId: channel.id })
+    );
+    await channel.send({
+      content: messages[0].content,
       allowedMentions: this.presentationBuilder.createAdminAllowedMentions(roleIds),
       components: reviewComponents(
         server.guild_id,
@@ -267,6 +359,8 @@ export class CaseReviewReminderService implements ICaseReviewReminderService {
       ),
     });
     await this.stampAdminDigestSent(server.guild_id, now, includeCases);
+    await this.recordStaleDelivery(messages[0], now);
+    await this.continueDigest(channel, messages, now, 1);
     return true;
   }
 

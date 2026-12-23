@@ -1,5 +1,6 @@
 import type { CaseDetail } from '@drasil/contracts';
 import { Timestamp } from '@/components/workspace/Timestamp';
+import { actorLabel } from '@/lib/recordLabel';
 import { recordLabel } from '../caseRecordLabel';
 import styles from './CaseLayoutStudy.module.css';
 
@@ -66,7 +67,7 @@ function RecordContent({
           <h3>{recordLabel(record.value.outcomeType)}</h3>
           <p className={styles.origin}>
             {recordLabel(record.value.source)}
-            {record.value.actorId ? ` · ${record.value.actorId}` : ''}
+            {record.value.actorId ? ` · ${actorLabel(record.value.actorId)}` : ''}
           </p>
           {record.value.reason ? <p>{record.value.reason}</p> : null}
         </>
@@ -85,36 +86,28 @@ function SourceLink({ url }: { readonly url: string | null }) {
 export function CaseChronology({ detail }: { readonly detail: CaseDetail }) {
   const records: DatedRecord[] = [
     { id: 'case-opened', at: detail.createdAt, record: { kind: 'opened', value: detail } },
-    ...detail.evidenceItems.map(
-      (value): DatedRecord => ({
-        id: `evidence-${value.id}`,
-        at: value.createdAt,
-        record: { kind: 'evidence', value },
-      })
-    ),
+    ...detail.evidenceItems.map((value): DatedRecord => ({
+      id: `evidence-${value.id}`,
+      at: value.createdAt,
+      record: { kind: 'evidence', value },
+    })),
     ...detail.messageContext
       .filter((item) => item.isSource)
-      .map(
-        (value): DatedRecord => ({
-          id: `message-${value.id}`,
-          at: value.createdAt,
-          record: { kind: 'message', value },
-        })
-      ),
-    ...detail.detectionHistory.map(
-      (value): DatedRecord => ({
-        id: `check-${value.id}`,
-        at: value.detectedAt,
-        record: { kind: 'check', value },
-      })
-    ),
-    ...detail.moderationOutcomes.map(
-      (value): DatedRecord => ({
-        id: `outcome-${value.id}`,
-        at: value.occurredAt,
-        record: { kind: 'outcome', value },
-      })
-    ),
+      .map((value): DatedRecord => ({
+        id: `message-${value.id}`,
+        at: value.createdAt,
+        record: { kind: 'message', value },
+      })),
+    ...detail.detectionHistory.map((value): DatedRecord => ({
+      id: `check-${value.id}`,
+      at: value.detectedAt,
+      record: { kind: 'check', value },
+    })),
+    ...detail.moderationOutcomes.map((value): DatedRecord => ({
+      id: `outcome-${value.id}`,
+      at: value.occurredAt,
+      record: { kind: 'outcome', value },
+    })),
   ];
   records.sort(
     (a, b) => (a.at ? Date.parse(a.at) : Infinity) - (b.at ? Date.parse(b.at) : Infinity)
