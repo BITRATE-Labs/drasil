@@ -356,7 +356,9 @@ Drasil records that it is about to send a closure before each message, and nothi
 if that record fails. If the message is delivered but cannot then be marked delivered, the
 running bot retries the mark and does not send the entry again. If the bot restarts first,
 the entry is listed one more time, labelled **May repeat an earlier report**, and never
-after that. A send that is known to have failed is not counted. Reports are scoped to one
+after that, unless it needs staff review: those stay listed until they are marked
+delivered. If the record before sending fails, the rest of the reminder is still sent and
+the closures follow on a later run. A send that is known to have failed is not counted. Reports are scoped to one
 server.
 
 ## Manual resolved-thread sweep

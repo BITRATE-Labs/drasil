@@ -1,5 +1,6 @@
 import {
   MAX_REPORT_ATTEMPTS,
+  UNSETTLED_OUTCOMES,
   type CaseAutoDismissal,
   type CaseAutoDismissalClaim,
   type CaseAutoDismissalOutcome,
@@ -201,7 +202,8 @@ export class InMemoryCaseAutoDismissalRepository implements ICaseAutoDismissalRe
         (record) =>
           record.server_id === serverId &&
           record.reported_at === null &&
-          record.report_attempts < MAX_REPORT_ATTEMPTS &&
+          (record.report_attempts < MAX_REPORT_ATTEMPTS ||
+            UNSETTLED_OUTCOMES.some((outcome) => outcome === record.outcome)) &&
           record.status === 'completed'
       )
       .map((record) => ({

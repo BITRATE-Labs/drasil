@@ -300,6 +300,20 @@ suite('inactivity closures (integration)', () => {
     expect(await attempts()).toEqual([]);
   });
 
+  it('never stops listing an unreported closure that needs staff review', async () => {
+    const { repository, created } = await pendingCase();
+    const [record] = (await repository.claim(claimFor(created.id))) ?? [];
+    await repository.complete([record.id], 'failed', {}, new Date());
+
+    await repository.beginReport([record.id]);
+    await repository.beginReport([record.id]);
+    await repository.beginReport([record.id]);
+
+    expect(await repository.findUnreported(serverId)).toEqual([
+      expect.objectContaining({ id: record.id, report_attempts: 3 }),
+    ]);
+  });
+
   it('closes through the shared moderator path as the automated actor and allows a new cycle after reopen', async () => {
     // Arrange
     const { prisma, cases, repository, created } = await pendingCase();

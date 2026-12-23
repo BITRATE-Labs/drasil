@@ -414,7 +414,18 @@ export class CaseReviewReminderService implements ICaseReviewReminderService {
       DIGEST_CONTINUED_HEADING,
       staleCaseLines({ ...stale, adminChannelId: channel.id })
     );
-    if (!(await this.beginStaleReport(messages[0]))) return false;
+    if (!(await this.beginStaleReport(messages[0]))) {
+      // Closures wait for a later run; the rest of the reminder must not wait with them.
+      if (!includesReview && !stale.warnings.length) return false;
+      return this.sendAdminDigest(
+        server,
+        reviews,
+        screening,
+        { ...stale, dismissals: [] },
+        now,
+        includesReview
+      );
+    }
     try {
       await channel.send({
         content: messages[0].content,

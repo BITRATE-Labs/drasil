@@ -25,8 +25,9 @@ export interface CaseAutoDismissal {
   readonly report_attempts: number;
 }
 
-/** One repeat is allowed for an unconfirmed delivery; after that the entry is not sent again. */
+/** One repeat is allowed for an unconfirmed delivery; after that a settled entry is not sent again. */
 export const MAX_REPORT_ATTEMPTS = 2;
+export const UNSETTLED_OUTCOMES = ['partial', 'failed', 'unknown'] as const;
 
 export interface UnreportedCaseAutoDismissal extends CaseAutoDismissal {
   readonly verification_events: VerificationEvent;
@@ -338,7 +339,11 @@ export class CaseAutoDismissalRepository implements ICaseAutoDismissalRepository
           server_id: serverId,
           reported_at: null,
           status: 'completed',
-          report_attempts: { lt: MAX_REPORT_ATTEMPTS },
+          // Entries staff must act on are never retired; they repeat, labelled, until marked.
+          OR: [
+            { report_attempts: { lt: MAX_REPORT_ATTEMPTS } },
+            { outcome: { in: [...UNSETTLED_OUTCOMES] } },
+          ],
         },
         include: { verification_events: true },
         orderBy: [{ started_at: 'asc' }, { id: 'asc' }],

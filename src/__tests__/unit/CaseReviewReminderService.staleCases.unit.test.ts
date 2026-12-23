@@ -492,6 +492,21 @@ describe('CaseReviewReminderService inactivity closures', () => {
       expect(sentContents(adminSend)[0]).not.toContain('May repeat an earlier report');
     });
 
+    it('still sends warnings when the closures in the same report cannot be begun', async () => {
+      const { service, adminSend, stale } = trackedServer();
+      stale.failing.begins = true;
+
+      await service.runOnce(now);
+      stale.failing.begins = false;
+      await service.runOnce(new Date(now.getTime() + HOUR));
+
+      const [first, carried] = sentContents(adminSend);
+      expect(first).toContain('Closing automatically');
+      expect(first).not.toContain('Closed automatically for inactivity');
+      expect(carried).toContain('Closed automatically for inactivity');
+      expect(carried).not.toContain('May repeat an earlier report');
+    });
+
     it('releases a closure whose send failed so the retry is not labelled a repeat', async () => {
       const stale = staleCases([], [dismissal('1', 'departed')]);
       const adminSend = jest
