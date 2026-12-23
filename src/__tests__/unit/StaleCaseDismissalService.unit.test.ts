@@ -529,20 +529,6 @@ describe('StaleCaseDismissalService rollout backlog', () => {
     expect(digest.warnings).toHaveLength(warnings);
   });
 
-  it('takes no action when the policy changes between selection and execution', async () => {
-    const fixture = arrange(ROLLOUT_POLICY);
-    fixture.cases.seed(pendingCase('case-1', 'user-1'));
-    fixture.configService.getServerConfig.mockImplementationOnce(async () => {
-      fixture.server.settings = { ...fixture.server.settings, case_auto_dismiss_enabled: false };
-      return { ...fixture.server, settings: { ...fixture.server.settings } };
-    });
-
-    await fixture.service.sweep(fixture.server, after(2 * DAY));
-
-    expect(fixture.execute).not.toHaveBeenCalled();
-    expect(fixture.dismissals.records).toEqual([]);
-  });
-
   it('skips a backlog close when activity lands during the member fetch', async () => {
     // Arrange
     const fixture = arrange(ROLLOUT_POLICY);
@@ -588,17 +574,33 @@ describe('StaleCaseDismissalService rollout backlog', () => {
   });
 
   it.each([
-    ['has no admin channel', async () => undefined],
     [
-      'cannot resolve its admin channel',
-      async () => {
-        throw new Error('Missing Access');
-      },
+      'the server has no admin channel',
+      (fixture: ReturnType<typeof arrange>) =>
+        jest.mocked(fixture.configService.getAdminChannel).mockResolvedValue(undefined),
     ],
-  ])('leaves the backlog open while the server %s', async (_label, adminChannel) => {
+    [
+      'the admin channel cannot be resolved',
+      (fixture: ReturnType<typeof arrange>) =>
+        jest
+          .mocked(fixture.configService.getAdminChannel)
+          .mockRejectedValue(new Error('Missing Access')),
+    ],
+    [
+      'the policy is turned off between selection and execution',
+      (fixture: ReturnType<typeof arrange>) =>
+        fixture.configService.getServerConfig.mockImplementationOnce(async () => {
+          fixture.server.settings = {
+            ...fixture.server.settings,
+            case_auto_dismiss_enabled: false,
+          };
+          return { ...fixture.server, settings: { ...fixture.server.settings } };
+        }),
+    ],
+  ])('leaves the backlog open when %s', async (_label, prepare) => {
     const fixture = arrange(ROLLOUT_POLICY);
     fixture.cases.seed(pendingCase('case-1', 'user-1'));
-    (fixture.configService.getAdminChannel as jest.Mock).mockImplementation(adminChannel);
+    prepare(fixture);
 
     await fixture.service.sweep(fixture.server, after(2 * DAY));
 
