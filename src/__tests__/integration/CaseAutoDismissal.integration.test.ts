@@ -66,12 +66,68 @@ suite('inactivity closures (integration)', () => {
     });
   }
 
-  const claimFor = (id: string, revision = 0, lastActivityAt = ACTIVITY, warnedAt = WARNED) => ({
+  const claimFor = (
+    id: string,
+    revision = 0,
+    lastActivityAt = ACTIVITY,
+    warnedAt: Date | null = WARNED,
+    warningException: string | null = null
+  ) => ({
     serverId,
     userId,
     startedAt: new Date(),
     policy: POLICY,
-    cases: [{ id, revision, lastActivityAt, warnedAt }],
+    cases: [{ id, revision, lastActivityAt, warnedAt, warningException }],
+  });
+
+  it('stores an unwarned closure with its exception and no warning time', async () => {
+    const { prisma, repository, created } = await pendingCase();
+    await prisma.verification_events.update({ where: { id: created.id }, data: { metadata: {} } });
+
+    const claimed = await repository.claim(
+      claimFor(created.id, 0, ACTIVITY, null, 'rollout_backlog')
+    );
+
+    expect(claimed).toEqual([
+      expect.objectContaining({ warned_at: null, warning_exception: 'rollout_backlog' }),
+    ]);
+    expect(
+      await repository.claim(claimFor(created.id, 0, ACTIVITY, null, 'rollout_backlog'))
+    ).toBeNull();
+  });
+
+  it('rejects an unwarned claim once a warning for the same activity has been recorded', async () => {
+    const { prisma, repository, created } = await pendingCase();
+
+    expect(
+      await repository.claim(claimFor(created.id, 0, ACTIVITY, null, 'rollout_backlog'))
+    ).toBeNull();
+    expect(await prisma.case_auto_dismissals.count()).toBe(0);
+    expect(
+      await repository.claim(claimFor(created.id, 0, ACTIVITY, WARNED, 'rollout_backlog'))
+    ).toEqual([
+      expect.objectContaining({ warned_at: WARNED, warning_exception: 'rollout_backlog' }),
+    ]);
+  });
+
+  it('rejects an unwarned claim after activity since planning', async () => {
+    const { prisma, repository, created } = await pendingCase();
+    await prisma.verification_events.update({
+      where: { id: created.id },
+      data: { metadata: { staff_activity_at: '2026-11-02T00:00:00.000Z' } },
+    });
+
+    expect(
+      await repository.claim(claimFor(created.id, 0, ACTIVITY, null, 'rollout_backlog'))
+    ).toBeNull();
+  });
+
+  it('refuses a row with neither a warning time nor an exception', async () => {
+    const { prisma, repository, created } = await pendingCase();
+    await prisma.verification_events.update({ where: { id: created.id }, data: { metadata: {} } });
+
+    await expect(repository.claim(claimFor(created.id, 0, ACTIVITY, null, null))).rejects.toThrow();
+    expect(await prisma.case_auto_dismissals.count()).toBe(0);
   });
 
   it('claims an unchanged case but not after staff or moderator activity since planning', async () => {

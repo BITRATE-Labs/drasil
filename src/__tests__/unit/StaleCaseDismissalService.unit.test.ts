@@ -14,6 +14,10 @@ import {
   StaleCaseDismissalService,
 } from '../../services/StaleCaseDismissalService';
 import {
+  ROLLOUT_BACKLOG_EXPIRES_AT,
+  ROLLOUT_BACKLOG_OVERDUE_BY,
+} from '../../services/staleCaseDismissal/policy';
+import {
   InMemoryCaseAutoDismissalRepository,
   SeededVerificationEvents,
 } from '../fakes/inMemoryCaseAutoDismissals';
@@ -360,7 +364,15 @@ describe('StaleCaseDismissalService', () => {
         userId: 'user-1',
         startedAt: at(31),
         policy: { seen: 'true:30', since: at(0).toISOString() },
-        cases: [{ id: 'case-1', revision: 0, lastActivityAt: created, warnedAt: at(23) }],
+        cases: [
+          {
+            id: 'case-1',
+            revision: 0,
+            lastActivityAt: created,
+            warnedAt: at(23),
+            warningException: null,
+          },
+        ],
       })) ?? [];
 
     // Act
@@ -426,5 +438,203 @@ describe('StaleCaseDismissalService', () => {
     expect(result.warnings).toHaveLength(MAX_STALE_WARNINGS_PER_REPORT);
     expect(result.deferredWarnings).toBe(5);
     expect(fixture.execute).not.toHaveBeenCalled();
+  });
+});
+
+describe('StaleCaseDismissalService rollout backlog', () => {
+  const after = (ms: number): Date => new Date(ROLLOUT_BACKLOG_OVERDUE_BY.getTime() + ms);
+  const ROLLOUT_POLICY = {
+    case_auto_dismiss_policy_seen: 'true:30',
+    case_auto_dismiss_policy_since: after(5 * 60_000).toISOString(),
+  };
+  const warnedAfterRollout = {
+    stale_dismissal: { warned_at: after(DAY).toISOString(), activity_at: created.toISOString() },
+  };
+
+  it('closes an unwarned backlog case once and records the exception instead of a warning', async () => {
+    // Arrange
+    const fixture = arrange(ROLLOUT_POLICY);
+    fixture.cases.seed(pendingCase('case-1', 'user-1'));
+    fixture.members.set('user-1', { roles: ['case-role'] });
+
+    // Act
+    const digest = await fixture.service.sweep(fixture.server, after(2 * DAY));
+    await fixture.service.sweep(fixture.server, after(2 * DAY + 15 * 60_000));
+
+    // Assert
+    expect(digest.warnings).toEqual([]);
+    expect(fixture.execute).toHaveBeenCalledTimes(1);
+    expect(fixture.execute.mock.calls[0][1]).toMatchObject({
+      kind: 'close_case_no_action',
+      automation: { reason: 'inactivity', inactivityDays: 30, warningException: 'rollout_backlog' },
+    });
+    expect(digest.dismissals).toEqual([
+      expect.objectContaining({
+        outcome: 'access_restored',
+        warned_at: null,
+        warning_exception: 'rollout_backlog',
+      }),
+    ]);
+    expect((await fixture.cases.findById('case-1'))?.metadata).toBeNull();
+  });
+
+  it('closes a backlog case inside its warning period and keeps the delivered warning time', async () => {
+    const fixture = arrange(ROLLOUT_POLICY);
+    fixture.cases.seed(pendingCase('case-1', 'user-1', warnedAfterRollout));
+    fixture.members.set('user-1', { roles: ['case-role'] });
+
+    await fixture.service.sweep(fixture.server, after(2 * DAY));
+
+    expect(fixture.dismissals.records).toEqual([
+      expect.objectContaining({ warned_at: after(DAY), warning_exception: 'rollout_backlog' }),
+    ]);
+  });
+
+  it('records a normal closure when the warning period has fully elapsed', async () => {
+    const fixture = arrange(ROLLOUT_POLICY);
+    fixture.cases.seed(pendingCase('case-1', 'user-1', warnedAfterRollout));
+    fixture.members.set('user-1', { roles: ['case-role'] });
+
+    await fixture.service.sweep(fixture.server, after(8 * DAY));
+
+    expect(fixture.execute.mock.calls[0][1]).not.toHaveProperty('automation.warningException');
+    expect(fixture.dismissals.records).toEqual([
+      expect.objectContaining({ warned_at: after(DAY), warning_exception: null }),
+    ]);
+  });
+
+  it('warns instead of closing once the exception has expired', async () => {
+    const fixture = arrange(ROLLOUT_POLICY);
+    fixture.cases.seed(pendingCase('case-1', 'user-1'));
+
+    const digest = await fixture.service.sweep(fixture.server, ROLLOUT_BACKLOG_EXPIRES_AT);
+
+    expect(fixture.execute).not.toHaveBeenCalled();
+    expect(digest.warnings.map((warning) => warning.event.id)).toEqual(['case-1']);
+  });
+
+  it.each<[string, Record<string, unknown>, number]>([
+    ['first observed after the rollout', {}, 1],
+    ['changed after the rollout', { ...ROLLOUT_POLICY, case_auto_dismiss_inactivity_days: 14 }, 1],
+    ['turned off', { ...ROLLOUT_POLICY, case_auto_dismiss_enabled: false }, 0],
+  ])('never closes a backlog case under a policy %s', async (_label, settings, warnings) => {
+    const fixture = arrange(settings);
+    fixture.cases.seed(pendingCase('case-1', 'user-1'));
+
+    const digest = await fixture.service.sweep(fixture.server, after(2 * DAY));
+
+    expect(fixture.execute).not.toHaveBeenCalled();
+    expect(fixture.dismissals.records).toEqual([]);
+    expect(digest.warnings).toHaveLength(warnings);
+  });
+
+  it('takes no action when the policy changes between selection and execution', async () => {
+    const fixture = arrange(ROLLOUT_POLICY);
+    fixture.cases.seed(pendingCase('case-1', 'user-1'));
+    fixture.configService.getServerConfig.mockImplementationOnce(async () => {
+      fixture.server.settings = { ...fixture.server.settings, case_auto_dismiss_enabled: false };
+      return { ...fixture.server, settings: { ...fixture.server.settings } };
+    });
+
+    await fixture.service.sweep(fixture.server, after(2 * DAY));
+
+    expect(fixture.execute).not.toHaveBeenCalled();
+    expect(fixture.dismissals.records).toEqual([]);
+  });
+
+  it('skips a backlog close when activity lands during the member fetch', async () => {
+    // Arrange
+    const fixture = arrange(ROLLOUT_POLICY);
+    fixture.cases.seed(pendingCase('case-1', 'user-1'));
+    fixture.memberFetch.mockImplementationOnce(async () => {
+      fixture.cases.replace('case-1', {
+        metadata: { staff_activity_at: after(2 * DAY).toISOString() },
+      });
+      return { roles: { cache: new Map([['case-role', {}]]) } };
+    });
+
+    // Act
+    await fixture.service.sweep(fixture.server, after(2 * DAY));
+    const later = await fixture.service.sweep(fixture.server, after(3 * DAY));
+
+    // Assert
+    expect(fixture.execute).not.toHaveBeenCalled();
+    expect(fixture.dismissals.records).toEqual([]);
+    expect(later.warnings).toEqual([]);
+    expect((await fixture.cases.findById('case-1'))?.status).toBe(VerificationStatus.PENDING);
+  });
+
+  it('does not record an unwarned closure when a warning lands first, and then keeps its time', async () => {
+    // Arrange
+    const fixture = arrange(ROLLOUT_POLICY);
+    fixture.cases.seed(pendingCase('case-1', 'user-1'));
+    fixture.members.set('user-1', { roles: ['case-role'] });
+    fixture.memberFetch.mockImplementationOnce(async () => {
+      fixture.cases.replace('case-1', { metadata: warnedAfterRollout });
+      return { roles: { cache: new Map([['case-role', {}]]) } };
+    });
+
+    // Act
+    await fixture.service.sweep(fixture.server, after(2 * DAY));
+    const recordsAfterRace = [...fixture.dismissals.records];
+    await fixture.service.sweep(fixture.server, after(2 * DAY + 15 * 60_000));
+
+    // Assert
+    expect(recordsAfterRace).toEqual([]);
+    expect(fixture.dismissals.records).toEqual([
+      expect.objectContaining({ warned_at: after(DAY), warning_exception: 'rollout_backlog' }),
+    ]);
+  });
+
+  it('executes a racing backlog claim once', async () => {
+    const fixture = arrange(ROLLOUT_POLICY);
+    fixture.cases.seed(pendingCase('case-1', 'user-1'));
+    fixture.members.set('user-1', { roles: ['case-role'] });
+
+    await Promise.all([
+      fixture.service.sweep(fixture.server, after(2 * DAY)),
+      fixture.service.sweep(fixture.server, after(2 * DAY)),
+    ]);
+
+    expect(fixture.execute).toHaveBeenCalledTimes(1);
+    expect(fixture.dismissals.records).toHaveLength(1);
+  });
+
+  it('closes the backlog in batches without warning the cases still waiting', async () => {
+    const fixture = arrange(ROLLOUT_POLICY);
+    for (let index = 0; index < MAX_STALE_DISMISSALS_PER_RUN + 2; index++)
+      fixture.cases.seed(pendingCase(`case-${index}`, `user-${index}`));
+
+    const digest = await fixture.service.sweep(fixture.server, after(2 * DAY));
+
+    expect(fixture.execute).toHaveBeenCalledTimes(MAX_STALE_DISMISSALS_PER_RUN);
+    expect(digest.warnings).toEqual([]);
+  });
+
+  it('keeps every case of a member open while one of them is outside the backlog', async () => {
+    const fixture = arrange(ROLLOUT_POLICY);
+    fixture.cases.seed(pendingCase('old', 'user-1'), {
+      ...pendingCase('recent', 'user-1'),
+      created_at: after(-DAY),
+    });
+
+    await fixture.service.sweep(fixture.server, after(2 * DAY));
+
+    expect(fixture.execute).not.toHaveBeenCalled();
+  });
+
+  it('reports a failed backlog closure for staff review with its exception', async () => {
+    const fixture = arrange(ROLLOUT_POLICY);
+    fixture.cases.seed(pendingCase('case-1', 'user-1'));
+    fixture.members.set('user-1', { roles: ['case-role'] });
+    fixture.execute.mockRejectedValueOnce(new Error('discord down'));
+
+    const digest = await fixture.service.sweep(fixture.server, after(2 * DAY));
+    await fixture.service.sweep(fixture.server, after(2 * DAY + 15 * 60_000));
+
+    expect(fixture.execute).toHaveBeenCalledTimes(1);
+    expect(digest.dismissals).toEqual([
+      expect.objectContaining({ outcome: 'failed', warning_exception: 'rollout_backlog' }),
+    ]);
   });
 });

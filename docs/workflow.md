@@ -307,10 +307,25 @@ off with `/config case-review` or the web case review settings.
   count.
 - **Warning first.** The daily moderation reminder warns staff seven days before a case
   closes. Drasil closes a case only after that warning was delivered and seven full days
-  have passed. Cases already overdue when the policy starts therefore get seven days.
+  have passed. Cases already overdue when the policy starts therefore get seven days,
+  apart from the one-time rollout backlog below.
   Turning the policy off and on, or changing the day count, starts a new warning, even
   when both changes land between two reminder runs or while the bot is offline. A
   server without an admin channel receives no warning, so nothing closes there.
+- **Rollout backlog, one time.** Cases whose inactivity period had already ended when
+  inactive case closing first rolled out (2026-12-23 19:29:33 UTC), counted with the
+  server's own day setting, close without the seven-day wait, whether or not a warning
+  has been delivered. The exception ends on 2026-12-30 19:29:33 UTC, and it applies only
+  while the server's policy is the one first observed within an hour of that rollout. A
+  server that enables the policy or changes its day count later, and any case that
+  becomes overdue later, gets the normal warning. New activity removes a case from the
+  backlog. Every other rule on this page still applies, including exclusions, the
+  rechecks, the claim, the limit of 10 closures per server per run and the access
+  check. No warning is invented: the closure record keeps the real warning time, or
+  none, together with the exception `rollout_backlog`. The admin action stores
+  `warning_exception`, the case notes add **Already overdue when automatic closing
+  began, so the 7-day warning period was not applied.**, and the daily report marks the
+  entry **Overdue backlog · 7-day warning period not applied**.
 - **Excluded:** compromised-account cases and quarantines, parked cases, scheduled reviews
   that are not due, trap-check holds, and cases with a claim or operation in flight
   (queued or processing action requests, message deletion jobs, report-ban enforcement,

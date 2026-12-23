@@ -197,7 +197,7 @@ export function createBotCaseDependencies(deps: BotCaseDependencies): CaseDepend
             await guild(input.guildId),
             input.targetUserId,
             await moderator(input.actorId),
-            `Closed automatically after ${input.automation.inactivityDays} days without activity.`,
+            automatedCloseNote(input.automation),
             automatedCloseMetadata(input.actorId, input.automation)
           );
         return deps.userModerationService.closeCaseNoAction(
@@ -298,6 +298,12 @@ export function createBotCaseDependencies(deps: BotCaseDependencies): CaseDepend
     },
   };
 }
+function automatedCloseNote(automation: CaseCloseAutomation): string {
+  const note = `Closed automatically after ${automation.inactivityDays} days without activity.`;
+  return automation.warningException
+    ? `${note} Already overdue when automatic closing began, so the 7-day warning period was not applied.`
+    : note;
+}
 function automatedCloseMetadata(
   actorId: string,
   automation: CaseCloseAutomation
@@ -308,6 +314,7 @@ function automatedCloseMetadata(
     reason: automation.reason,
     inactivity_days: automation.inactivityDays,
     last_activity_at: automation.lastActivityAt,
+    ...(automation.warningException ? { warning_exception: automation.warningException } : {}),
   };
 }
 export class CaseActionDeniedError extends ActionDeniedError {

@@ -69,6 +69,12 @@ function possibleRepeat(dismissal: UnreportedCaseAutoDismissal): string | false 
   return dismissal.report_attempts > 0 && 'May repeat an earlier report';
 }
 
+function warningException(dismissal: UnreportedCaseAutoDismissal): string | false {
+  return (
+    dismissal.warning_exception !== null && 'Overdue backlog · 7-day warning period not applied'
+  );
+}
+
 function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
@@ -104,6 +110,7 @@ export function staleCaseLines(input: {
           dismissal.verification_events,
           adminChannelId,
           staffReviewState(dismissal),
+          warningException(dismissal),
           possibleRepeat(dismissal)
         ),
         dismissalId: dismissal.id,
@@ -117,6 +124,7 @@ export function staleCaseLines(input: {
           dismissal.verification_events,
           adminChannelId,
           SETTLED_COPY[dismissal.outcome],
+          warningException(dismissal),
           possibleRepeat(dismissal)
         ),
         dismissalId: dismissal.id,

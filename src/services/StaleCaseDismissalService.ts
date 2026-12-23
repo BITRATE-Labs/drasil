@@ -205,7 +205,8 @@ export class StaleCaseDismissalService implements IStaleCaseDismissalService {
       dismissal.cases.every(
         (entry, index) =>
           entry.event.id === member.cases[index].event.id &&
-          entry.event.case_revision === member.cases[index].event.case_revision
+          entry.event.case_revision === member.cases[index].event.case_revision &&
+          entry.warningException === member.cases[index].warningException
       );
     return unchanged ? { dismissal, caseRoleId: server.case_role_id } : null;
   }
@@ -237,6 +238,7 @@ export class StaleCaseDismissalService implements IStaleCaseDismissalService {
         revision: entry.event.case_revision,
         lastActivityAt: entry.lastActivityAt,
         warnedAt: entry.warnedAt,
+        warningException: entry.warningException,
       })),
     });
     if (!claimed) return;
@@ -266,6 +268,8 @@ export class StaleCaseDismissalService implements IStaleCaseDismissalService {
     now: Date
   ): Promise<DismissalClassification | null> {
     const newest = dismissal.cases[0];
+    // One close resolves every case of the member, so one excepted case marks the whole action.
+    const exception = dismissal.cases.find((entry) => entry.warningException)?.warningException;
     const context: ActionContext = {
       guildId: guild.id,
       requestId: claimed[0].id,
@@ -285,6 +289,7 @@ export class StaleCaseDismissalService implements IStaleCaseDismissalService {
             reason: 'inactivity',
             inactivityDays: epoch.inactivityDays,
             lastActivityAt: newest.lastActivityAt.toISOString(),
+            ...(exception ? { warningException: exception } : {}),
           },
         },
         { caseId: newest.event.id, revision: newest.event.case_revision }
