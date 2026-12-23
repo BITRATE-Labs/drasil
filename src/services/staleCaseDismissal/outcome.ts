@@ -1,7 +1,7 @@
 import {
   getVerificationActionFailures,
   readCaseMetadata,
-  type RoleGateRoleResult,
+  type RoleGateResolutionResult,
 } from '@drasil/application';
 import type { Guild } from 'discord.js';
 import type { CaseAutoDismissalOutcome } from '../../repositories/CaseAutoDismissalRepository';
@@ -45,7 +45,8 @@ export interface DismissalEvidence {
   /** Fresh reads of the claimed cases after the close attempt. */
   readonly cases: readonly (VerificationEvent | null)[];
   readonly startedAt: Date;
-  readonly roleGateResults: readonly RoleGateRoleResult[];
+  /** Null when the role gate did not run, for example because its preview failed. */
+  readonly roleGate: Pick<RoleGateResolutionResult, 'results' | 'warnings'> | null;
   /** Whether a role snapshot is still active after the close; null when it could not be read. */
   readonly activeSnapshot: boolean | null;
 }
@@ -112,7 +113,7 @@ function accessDetail(evidence: DismissalEvidence, restore: RestoreFacts): Recor
         : { present: after.kind === 'present', case_role: hasRole(after, caseRoleId) },
     case_open: !casesClosed(evidence.cases),
     restore_status: restore.status,
-    role_gate: evidence.roleGateResults.map((result) => ({
+    role_gate: (evidence.roleGate?.results ?? []).map((result) => ({
       role_id: result.roleId,
       operation: result.operation,
       status: result.status,
@@ -127,7 +128,7 @@ function restoration(
 ): { readonly needed: boolean; readonly missing: string[]; readonly incomplete: boolean } {
   const added = [
     ...restore.restoredRoleIds,
-    ...evidence.roleGateResults
+    ...(evidence.roleGate?.results ?? [])
       .filter((result) => result.status === 'added')
       .map((result) => result.roleId),
   ];
@@ -140,7 +141,8 @@ function restoration(
       restore.failureRecorded ||
       evidence.activeSnapshot === true ||
       (restore.status !== null && INCOMPLETE_RESTORE_STATUSES.has(restore.status)) ||
-      evidence.roleGateResults.some((result) => result.status === 'failed'),
+      (evidence.roleGate?.warnings.length ?? 0) > 0 ||
+      (evidence.roleGate?.results ?? []).some((result) => result.status === 'failed'),
   };
 }
 
@@ -168,6 +170,9 @@ export function classifyDismissal(evidence: DismissalEvidence): DismissalClassif
   // Roles still held in a snapshot were not restored, whatever the restore record says.
   if (evidence.activeSnapshot === null)
     return { outcome: 'unknown', detail: { ...detail, snapshot_lookup_failed: true } };
+  // A role gate that never ran cannot confirm the member-access role.
+  if (evidence.roleGate === null)
+    return { outcome: 'unknown', detail: { ...detail, role_gate_unconfirmed: true } };
   const restored = restoration(evidence, restore, after);
   if (restored.incomplete)
     return {
@@ -177,6 +182,7 @@ export function classifyDismissal(evidence: DismissalEvidence): DismissalClassif
         missing_role_ids: restored.missing,
         snapshot_active: evidence.activeSnapshot,
         restore_failure_recorded: restore.failureRecorded,
+        role_gate_warnings: evidence.roleGate.warnings.length,
       },
     };
   return { outcome: restored.needed ? 'access_restored' : 'already_unrestricted', detail };

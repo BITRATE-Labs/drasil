@@ -51,6 +51,8 @@ export interface CaseAutoDismissalClaim {
   readonly serverId: string;
   readonly userId: string;
   readonly startedAt: Date;
+  /** The policy stamp the plan was made under; a settings change clears or replaces it. */
+  readonly policy: { readonly seen: string; readonly since: string };
   /** Every pending case of the member. The shared close resolves all of them. */
   readonly cases: readonly CaseAutoDismissalClaimCase[];
 }
@@ -197,6 +199,14 @@ export class CaseAutoDismissalRepository implements ICaseAutoDismissalRepository
     input: CaseAutoDismissalClaim
   ): Promise<CaseAutoDismissal[]> {
     const ids = input.cases.map((entry) => entry.id).sort();
+    // Hold the server row so a policy change either lands first and rejects this claim, or waits.
+    const policy = await transaction.$queryRaw<Array<{ guild_id: string }>>`
+      SELECT guild_id FROM servers
+      WHERE guild_id = ${input.serverId}
+        AND settings->>'case_auto_dismiss_policy_seen' = ${input.policy.seen}
+        AND settings->>'case_auto_dismiss_policy_since' = ${input.policy.since}
+      FOR SHARE`;
+    if (!policy.length) throw new ClaimRejected();
     // Lock the case rows so a moderator action and this claim see one order.
     const locked = await transaction.$queryRaw<Array<{ id: string; case_revision: number }>>`
       SELECT id::text, case_revision FROM verification_events

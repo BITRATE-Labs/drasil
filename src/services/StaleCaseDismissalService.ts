@@ -18,12 +18,14 @@ import {
   errorDetail,
   observeMember,
   type DismissalClassification,
+  type DismissalEvidence,
   type MemberObservation,
 } from './staleCaseDismissal/outcome';
 import {
   planStaleCases,
   readPolicyEpoch,
   staleWarningPatch,
+  policyFingerprint,
   type StaleCasePolicyEpoch,
   type StaleCaseWarning,
   type StaleMemberDismissal,
@@ -199,6 +201,7 @@ export class StaleCaseDismissalService implements IStaleCaseDismissalService {
       serverId: guildId,
       userId: member.userId,
       startedAt: now,
+      policy: { seen: policyFingerprint(epoch), since: epoch.since.toISOString() },
       cases: checked.dismissal.cases.map((entry) => ({
         id: entry.event.id,
         revision: entry.event.case_revision,
@@ -278,8 +281,15 @@ export class StaleCaseDismissalService implements IStaleCaseDismissalService {
       closeError,
       cases,
       startedAt: now,
-      roleGateResults:
-        outcome?.kind === 'close_case_no_action' ? (outcome.roleGateResult?.results ?? []) : [],
+      roleGate: roleGateEvidence(outcome),
     });
   }
+}
+
+const NO_ROLE_GATE = { results: [], warnings: [] };
+
+/** Null when a configured role gate could not run; empty when the server has none to apply. */
+function roleGateEvidence(outcome: CaseOutcome | null): DismissalEvidence['roleGate'] {
+  if (outcome?.kind !== 'close_case_no_action') return NO_ROLE_GATE;
+  return outcome.roleGateUnconfirmed ? null : (outcome.roleGateResult ?? NO_ROLE_GATE);
 }

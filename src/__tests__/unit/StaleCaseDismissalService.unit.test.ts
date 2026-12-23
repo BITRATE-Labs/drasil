@@ -83,7 +83,10 @@ function arrange(settings: Record<string, unknown> = SEEN_POLICY) {
   const execute = jest.fn(
     async (_context: ActionContext, command: CaseCommand): ReturnType<CaseActions['execute']> => {
       closeMember(command.targetUserId);
-      return { kind: 'outcome', outcome: { kind: 'close_case_no_action', count: 1 } };
+      return {
+        kind: 'outcome',
+        outcome: { kind: 'close_case_no_action', count: 1 },
+      };
     }
   );
   const snapshots = { findActiveByServerAndUser: jest.fn().mockResolvedValue(null) };
@@ -355,6 +358,7 @@ describe('StaleCaseDismissalService', () => {
         serverId: 'guild-1',
         userId: 'user-1',
         startedAt: at(31),
+        policy: { seen: 'true:30', since: at(0).toISOString() },
         cases: [{ id: 'case-1', revision: 0, lastActivityAt: created, warnedAt: at(23) }],
       })) ?? [];
 

@@ -50,6 +50,8 @@ export type CaseOutcome =
       readonly kind: 'close_case_no_action';
       readonly count: number;
       readonly roleGateResult?: RoleGateResolutionResult;
+      /** The case closed but the role gate could not be previewed, so it was not applied. */
+      readonly roleGateUnconfirmed?: true;
     }
   | { readonly kind: 'sync_existing_ban'; readonly count: number }
   | BooleanCaseOutcome;
@@ -374,6 +376,13 @@ function trimmedReason(command: CaseCommand): string | undefined {
   return 'reason' in command ? command.reason?.trim() || undefined : undefined;
 }
 
+// Reached only when the role gate was not applied after a workflow.
+function markUnconfirmedRoleGate(outcome: CaseOutcome, roleGateConfigured: boolean): CaseOutcome {
+  return roleGateConfigured && outcome.kind === 'close_case_no_action' && outcome.count > 0
+    ? { ...outcome, roleGateUnconfirmed: true }
+    : outcome;
+}
+
 export function createCaseActions(deps: CaseDependencies): CaseActions {
   return {
     async execute(context, command, expectedCase): Promise<ActionResult<CaseOutcome>> {
@@ -412,7 +421,7 @@ export function createCaseActions(deps: CaseDependencies): CaseActions {
 
         return { kind: 'outcome', outcome: { ...resolution.outcome, roleGateResult } };
       }
-      return { kind: 'outcome', outcome };
+      return { kind: 'outcome', outcome: markUnconfirmedRoleGate(outcome, Boolean(deps.roleGate)) };
     },
   };
 }

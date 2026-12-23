@@ -31,7 +31,7 @@ const evidence = (overrides: Partial<DismissalEvidence> = {}): DismissalEvidence
   closeError: null,
   cases: [closed()],
   startedAt,
-  roleGateResults: [],
+  roleGate: { results: [], warnings: [] },
   activeSnapshot: false,
   ...overrides,
 });
@@ -65,7 +65,7 @@ describe('classifying an automated close', () => {
       evidence({
         after: { kind: 'present', roleIds: ['member', 'restored', 'access'] },
         cases: [closed(restore('restored', ['restored']))],
-        roleGateResults: [gate('added')],
+        roleGate: { results: [gate('added')], warnings: [] },
       })
     );
     expect(result.outcome).toBe('access_restored');
@@ -117,7 +117,7 @@ describe('classifying an automated close', () => {
       evidence({
         after: { kind: 'present', roleIds },
         cases: [closed(metadata)],
-        roleGateResults: results,
+        roleGate: { results, warnings: [] },
       })
     );
     expect(result.outcome).toBe('partial');
@@ -198,5 +198,24 @@ describe('classifying an automated close', () => {
     expect(classifyDismissal(evidence({ activeSnapshot: false, cases: [closed()] })).outcome).toBe(
       'access_restored'
     );
+  });
+
+  it('reports access as unconfirmed when the role gate did not run', () => {
+    expect(classifyDismissal(evidence({ roleGate: null }))).toMatchObject({
+      outcome: 'unknown',
+      detail: { role_gate_unconfirmed: true },
+    });
+  });
+
+  it('reports a partial restoration when the role gate warned about its configuration', () => {
+    const roleGate = {
+      results: [],
+      warnings: ['Configured member access role 1 no longer exists.'],
+    };
+
+    expect(classifyDismissal(evidence({ roleGate }))).toMatchObject({
+      outcome: 'partial',
+      detail: { role_gate_warnings: 1 },
+    });
   });
 });

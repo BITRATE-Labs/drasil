@@ -378,6 +378,33 @@ describe('inactivity policy close', () => {
     );
   });
 
+  test('marks the role gate unconfirmed when its preview fails', async () => {
+    // Arrange
+    const fixture = arrange('0');
+    fixture.deps.workflows.closeNoAction = async (): Promise<number> => 1;
+    const apply = jest.fn();
+    const deps: CaseDependencies = {
+      ...fixture.deps,
+      roleGate: {
+        preview: async (): Promise<never> => Promise.reject(new Error('member unavailable')),
+        apply,
+      },
+    };
+
+    // Act
+    const result = await createCaseActions(deps).execute(system, close, {
+      caseId: 'case-1',
+      revision: 0,
+    });
+
+    // Assert
+    expect(result).toEqual({
+      kind: 'outcome',
+      outcome: { kind: 'close_case_no_action', count: 1, roleGateUnconfirmed: true },
+    });
+    expect(apply).not.toHaveBeenCalled();
+  });
+
   test('refuses other commands, other purposes and missing automation for system actors', async () => {
     const fixture = arrange();
     const denied = { kind: 'denied', code: 'permission_denied' };

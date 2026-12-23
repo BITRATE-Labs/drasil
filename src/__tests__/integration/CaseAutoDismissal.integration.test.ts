@@ -26,6 +26,15 @@ suite('inactivity closures (integration)', () => {
   async function pendingCase(user = userId) {
     const prisma = getPrismaClient();
     await new ServerRepository(prisma).getOrCreateServer(serverId);
+    await prisma.servers.update({
+      where: { guild_id: serverId },
+      data: {
+        settings: {
+          case_auto_dismiss_policy_seen: POLICY.seen,
+          case_auto_dismiss_policy_since: POLICY.since,
+        },
+      },
+    });
     await new UserRepository(prisma).getOrCreateUser(user, 'synthetic');
     const cases = new VerificationEventRepository(prisma);
     const created = await cases.createFromDetection(
@@ -38,6 +47,7 @@ suite('inactivity closures (integration)', () => {
     return { prisma, cases, repository: new CaseAutoDismissalRepository(prisma), created };
   }
 
+  const POLICY = { seen: 'true:30', since: '2026-10-20T00:00:00.000Z' };
   const ACTIVITY = new Date('2026-10-01T00:00:00Z');
   const WARNED = new Date('2026-10-24T00:00:00Z');
 
@@ -60,6 +70,7 @@ suite('inactivity closures (integration)', () => {
     serverId,
     userId,
     startedAt: new Date(),
+    policy: POLICY,
     cases: [{ id, revision, lastActivityAt, warnedAt }],
   });
 
@@ -108,6 +119,17 @@ suite('inactivity closures (integration)', () => {
         verification_event_id: created.id,
         idempotency_key: 'auto-dismiss-queued-ban',
       },
+    });
+
+    expect(await repository.claim(claimFor(created.id))).toBeNull();
+    expect(await prisma.case_auto_dismissals.count()).toBe(0);
+  });
+
+  it('rejects a claim after the policy was turned off or changed since planning', async () => {
+    const { prisma, repository, created } = await pendingCase();
+    await prisma.servers.update({
+      where: { guild_id: serverId },
+      data: { settings: { ...POLICY, case_auto_dismiss_enabled: false } },
     });
 
     expect(await repository.claim(claimFor(created.id))).toBeNull();
@@ -310,8 +332,8 @@ suite('inactivity closures (integration)', () => {
       ...((await new ServerRepository(prisma).getOrCreateServer(serverId)) as Server),
       case_role_id: 'case-role',
       settings: {
-        case_auto_dismiss_policy_seen: 'true:30',
-        case_auto_dismiss_policy_since: '2020-01-01T00:00:00.000Z',
+        case_auto_dismiss_policy_seen: POLICY.seen,
+        case_auto_dismiss_policy_since: POLICY.since,
       },
     };
     const configService = {
