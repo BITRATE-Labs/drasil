@@ -373,6 +373,11 @@ function reportAndReviewSettings(formData: FormData) {
       'caseReviewReminderRepeatHours'
     ),
     caseReviewVeryStaleDays: readOptionalIntegerFormValue(formData, 'caseReviewVeryStaleDays'),
+    caseAutoDismissEnabled: formData.get('caseAutoDismissEnabled') === 'on',
+    caseAutoDismissInactivityDays: readOptionalIntegerFormValue(
+      formData,
+      'caseAutoDismissInactivityDays'
+    ),
     reportAiTriageEnabled: formData.get('reportAiTriageEnabled') === 'on',
     reportAiAnalyzeText: formData.get('reportAiAnalyzeText') === 'on',
     reportAiAnalyzeImages: formData.get('reportAiAnalyzeImages') === 'on',

@@ -19,6 +19,7 @@ interface Fixture {
     status: string;
     case_kind: string;
     attention_state: string;
+    case_revision: number;
   };
   readonly actions: ReturnType<typeof createCaseActions>;
   setPermissions(bits: string): void;
@@ -33,6 +34,7 @@ function arrange(permissions = (1n << 40n).toString(), roleIds: readonly string[
     status: 'pending',
     case_kind: 'standard',
     attention_state: 'review_required',
+    case_revision: 0,
   };
   let verificationCount = 0;
   let storedSource: unknown;
@@ -333,3 +335,114 @@ test.each([
     else expect(result).toEqual({ kind: 'denied', code: 'permission_denied' });
   }
 );
+
+describe('inactivity policy close', () => {
+  const automation = {
+    reason: 'inactivity',
+    inactivityDays: 30,
+    lastActivityAt: '2026-11-01T00:00:00.000Z',
+  } as const;
+  const close = {
+    kind: 'close_case_no_action',
+    caseId: 'case-1',
+    targetUserId: 'target-1',
+    automation,
+  } as const;
+  const system: ActionContext = {
+    guildId: 'guild-1',
+    requestId: 'claim-1',
+    source: 'stale_case_dismissal',
+    actor: { kind: 'system', purpose: 'stale_case_dismissal' },
+  };
+
+  test('closes as the automated actor without confirmation and forwards the automation record', async () => {
+    // Arrange
+    const fixture = arrange('0');
+    const closeNoAction = jest.fn(async () => 1);
+    fixture.deps.workflows.closeNoAction = closeNoAction;
+    fixture.deps.confirmations.verify = async (): Promise<boolean> => false;
+
+    // Act
+    const result = await createCaseActions(fixture.deps).execute(system, close, {
+      caseId: 'case-1',
+      revision: 0,
+    });
+
+    // Assert
+    expect(result).toEqual({
+      kind: 'outcome',
+      outcome: { kind: 'close_case_no_action', count: 1 },
+    });
+    expect(closeNoAction).toHaveBeenCalledWith(
+      expect.objectContaining({ actorId: 'drasil:stale-case', caseId: 'case-1', automation })
+    );
+  });
+
+  test('marks the role gate unconfirmed when its preview fails', async () => {
+    // Arrange
+    const fixture = arrange('0');
+    fixture.deps.workflows.closeNoAction = async (): Promise<number> => 1;
+    const apply = jest.fn();
+    const deps: CaseDependencies = {
+      ...fixture.deps,
+      roleGate: {
+        preview: async (): Promise<never> => Promise.reject(new Error('member unavailable')),
+        apply,
+      },
+    };
+
+    // Act
+    const result = await createCaseActions(deps).execute(system, close, {
+      caseId: 'case-1',
+      revision: 0,
+    });
+
+    // Assert
+    expect(result).toEqual({
+      kind: 'outcome',
+      outcome: { kind: 'close_case_no_action', count: 1, roleGateUnconfirmed: true },
+    });
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  test('refuses other commands, other purposes and missing automation for system actors', async () => {
+    const fixture = arrange();
+    const denied = { kind: 'denied', code: 'permission_denied' };
+    expect(await fixture.actions.execute(system, verify)).toEqual(denied);
+    expect(
+      await fixture.actions.execute(
+        { ...system, actor: { kind: 'system', purpose: 'captcha_pass' } },
+        close
+      )
+    ).toEqual(denied);
+    expect(
+      await fixture.actions.execute(system, {
+        kind: 'close_case_no_action',
+        caseId: 'case-1',
+        targetUserId: 'target-1',
+      })
+    ).toEqual(denied);
+  });
+
+  test('rejects automation supplied by a user actor', async () => {
+    const fixture = arrange();
+    expect(await fixture.actions.execute(context, close)).toEqual({
+      kind: 'denied',
+      code: 'binding_mismatch',
+    });
+  });
+
+  test('rechecks the expected revision for the automated close', async () => {
+    const fixture = arrange();
+    expect(await fixture.actions.execute(system, close, { caseId: 'case-1', revision: 2 })).toEqual(
+      { kind: 'denied', code: 'stale_state' }
+    );
+  });
+
+  test('parses the automation record only in its strict shape', () => {
+    expect(caseCommandSchema.parse(close)).toEqual(close);
+    expect(() =>
+      caseCommandSchema.parse({ ...close, automation: { ...automation, extra: true } })
+    ).toThrow();
+  });
+});

@@ -19,6 +19,7 @@ Initial capabilities:
   gates, auto-kick policy, heuristic detection thresholds and watch terms,
   report policy, role-gate, role-quarantine, manual intake, lockdown
   allow-lists, case responder staff routing, case review reminder cadence,
+  [inactive case closing](workflow.md#inactive-case-closing),
   verification prompt/context and reply analysis policy, analytics consent, and
   report evidence analysis authority.
   Setup can also queue bot-owned core setup completion and report instructions

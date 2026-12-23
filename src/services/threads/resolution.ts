@@ -1,4 +1,4 @@
-import type { ResolvedThreadClosureResult } from '@drasil/application';
+import { systemActorLabel, type ResolvedThreadClosureResult } from '@drasil/application';
 import { ThreadChannel } from 'discord.js';
 import { VerificationStatus, VerificationEvent } from '../../repositories/types';
 import { isTrapCheckResolution } from '../../utils/verificationResolution';
@@ -301,7 +301,8 @@ function getUserSnapshot(metadata: VerificationEvent['metadata']): UserSnapshotM
 }
 
 function formatResolvedBy(resolvedBy: string): string {
-  return /^\d{17,20}$/.test(resolvedBy) ? `<@${resolvedBy}>` : resolvedBy;
+  if (/^\d{17,20}$/.test(resolvedBy)) return `<@${resolvedBy}>`;
+  return systemActorLabel(resolvedBy) ?? resolvedBy;
 }
 
 function formatDiscordTimestamp(value: Date | string): string {

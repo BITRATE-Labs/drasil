@@ -1,5 +1,6 @@
 import type { CaseDetail, ReportDetail } from '@drasil/contracts';
 import { Timestamp } from '@/components/workspace/Timestamp';
+import { actorLabel } from '@/lib/recordLabel';
 import { caseRequestLabel, type CaseRequestState } from './caseReview';
 import { recordLabel } from '../caseRecordLabel';
 import styles from './CaseWorkspace.module.css';
@@ -47,7 +48,7 @@ export function CaseActivity({
       label: recordLabel(item.outcomeType),
       at: item.occurredAt,
       source: recordLabel(item.source),
-      actor: item.actorId,
+      actor: item.actorId && actorLabel(item.actorId),
       body: item.reason,
     })),
   ].sort((a, b) => (b.at ? Date.parse(b.at) : -Infinity) - (a.at ? Date.parse(a.at) : -Infinity));

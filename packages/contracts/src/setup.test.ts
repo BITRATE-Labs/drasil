@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   AUTO_KICK_MAX_CONFIDENCE_THRESHOLD,
   AUTO_KICK_MIN_CONFIDENCE_THRESHOLD,
+  CASE_AUTO_DISMISS_MAX_INACTIVITY_DAYS,
+  CASE_AUTO_DISMISS_MIN_INACTIVITY_DAYS,
   CASE_RESPONDER_MAX_THREAD_MEMBER_CAP,
   CASE_RESPONDER_MIN_THREAD_MEMBER_CAP,
   CASE_REVIEW_REMINDER_MAX_HOURS,
@@ -221,6 +223,8 @@ describe('setup contracts', () => {
       caseReviewReminderStaleHours: CASE_REVIEW_REMINDER_MIN_HOURS,
       caseReviewReminderRepeatHours: CASE_REVIEW_REMINDER_MAX_HOURS,
       caseReviewVeryStaleDays: CASE_REVIEW_REMINDER_MAX_VERY_STALE_DAYS,
+      caseAutoDismissEnabled: false,
+      caseAutoDismissInactivityDays: CASE_AUTO_DISMISS_MAX_INACTIVITY_DAYS,
     });
 
     expect(parsed).toMatchObject({
@@ -228,6 +232,8 @@ describe('setup contracts', () => {
       caseReviewReminderStaleHours: CASE_REVIEW_REMINDER_MIN_HOURS,
       caseReviewReminderRepeatHours: CASE_REVIEW_REMINDER_MAX_HOURS,
       caseReviewVeryStaleDays: CASE_REVIEW_REMINDER_MAX_VERY_STALE_DAYS,
+      caseAutoDismissEnabled: false,
+      caseAutoDismissInactivityDays: CASE_AUTO_DISMISS_MAX_INACTIVITY_DAYS,
     });
   });
 
@@ -240,6 +246,17 @@ describe('setup contracts', () => {
     });
 
     expect(parsed.success).toBe(false);
+  });
+
+  it.each([
+    CASE_AUTO_DISMISS_MIN_INACTIVITY_DAYS - 1,
+    CASE_AUTO_DISMISS_MAX_INACTIVITY_DAYS + 1,
+    20.5,
+  ])('rejects case auto-dismiss inactivity days of %s', (days) => {
+    expect(
+      guildSetupUpdateSchema.safeParse({ guildId: '123', caseAutoDismissInactivityDays: days })
+        .success
+    ).toBe(false);
   });
 
   it('accepts bounded case responder staff settings', () => {

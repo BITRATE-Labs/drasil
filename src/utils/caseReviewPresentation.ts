@@ -9,7 +9,7 @@ import { trapReview, type CaseReviews, type PendingReview } from './caseReviewQu
 import { buildAdminCaseDetailUrl, buildAdminModerationInboxUrl } from './publicWebLinks';
 
 const MAX_VISIBLE_CASES = 3;
-const MESSAGE_LIMIT = 1900;
+export const MESSAGE_LIMIT = 1900;
 
 const TRAP_REVIEW_INSTRUCTION = 'Review the trap role and linked evidence before deciding access.';
 const reviewCopy: Record<CaseReviewReason, [string, string]> = {
@@ -108,24 +108,39 @@ interface ReviewDestination {
   readonly kind: 'reply' | 'evidence' | 'case' | 'fallback';
 }
 
-function reviewDestination(
-  review: PendingReview,
+/** The staff notification first, then a case thread, then the web case page. */
+function caseDestination(
+  event: VerificationEvent,
   adminChannelId: string | null
 ): ReviewDestination {
-  const event: VerificationEvent = review.item.event;
   const guild = event.server_id;
-  const thread = discordUrl(guild, event.thread_id);
-  const evidence = discordUrl(guild, event.private_evidence_thread_id);
   const admin = discordUrl(
     guild,
     event.notification_channel_id ?? adminChannelId,
     event.notification_message_id
   );
+  const fallback =
+    discordUrl(guild, event.private_evidence_thread_id) ?? discordUrl(guild, event.thread_id);
+  if (admin) return { url: admin, kind: 'case' };
+  if (fallback) return { url: fallback, kind: 'fallback' };
+  return { url: buildAdminCaseDetailUrl(guild, event.id), kind: 'case' };
+}
+
+export function caseLink(event: VerificationEvent, adminChannelId: string | null): string | null {
+  const { url } = caseDestination(event, adminChannelId);
+  return url ? `[Open case](<${url}>)` : null;
+}
+
+function reviewDestination(
+  review: PendingReview,
+  adminChannelId: string | null
+): ReviewDestination {
+  const event: VerificationEvent = review.item.event;
+  const thread = discordUrl(event.server_id, event.thread_id);
+  const evidence = discordUrl(event.server_id, event.private_evidence_thread_id);
   if (review.reason === 'reply' && thread) return { url: thread, kind: 'reply' };
   if (review.reason === 'evidence' && evidence) return { url: evidence, kind: 'evidence' };
-  if (admin) return { url: admin, kind: 'case' };
-  if (evidence || thread) return { url: evidence ?? thread, kind: 'fallback' };
-  return { url: buildAdminCaseDetailUrl(guild, event.id), kind: 'case' };
+  return caseDestination(event, adminChannelId);
 }
 
 export function reviewLink(review: PendingReview, adminChannelId: string | null): string | null {

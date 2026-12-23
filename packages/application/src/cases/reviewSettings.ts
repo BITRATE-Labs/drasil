@@ -57,3 +57,32 @@ export function getCaseReviewReminderSettings(input: unknown = {}): CaseReviewRe
     ),
   };
 }
+
+export const CASE_AUTO_DISMISS_ENABLED_SETTING_KEY = 'case_auto_dismiss_enabled';
+export const CASE_AUTO_DISMISS_INACTIVITY_DAYS_SETTING_KEY = 'case_auto_dismiss_inactivity_days';
+
+export const DEFAULT_CASE_AUTO_DISMISS_INACTIVITY_DAYS = 30;
+// The minimum stays above the warning lead so a case is never warned on the day it opens.
+export const MIN_CASE_AUTO_DISMISS_INACTIVITY_DAYS = 14;
+export const MAX_CASE_AUTO_DISMISS_INACTIVITY_DAYS = 365;
+export const CASE_AUTO_DISMISS_WARNING_DAYS = 7;
+
+export interface CaseAutoDismissSettings {
+  readonly enabled: boolean;
+  readonly inactivityDays: number;
+}
+
+export function getCaseAutoDismissSettings(input: unknown = {}): CaseAutoDismissSettings {
+  const settings = input && typeof input === 'object' ? (input as Record<string, unknown>) : {};
+  const days = settings[CASE_AUTO_DISMISS_INACTIVITY_DAYS_SETTING_KEY];
+  return {
+    enabled: settings[CASE_AUTO_DISMISS_ENABLED_SETTING_KEY] !== false,
+    inactivityDays:
+      typeof days === 'number' && Number.isInteger(days)
+        ? Math.min(
+            Math.max(days, MIN_CASE_AUTO_DISMISS_INACTIVITY_DAYS),
+            MAX_CASE_AUTO_DISMISS_INACTIVITY_DAYS
+          )
+        : DEFAULT_CASE_AUTO_DISMISS_INACTIVITY_DAYS,
+  };
+}

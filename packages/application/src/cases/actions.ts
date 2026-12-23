@@ -7,7 +7,7 @@ import {
 } from '../authorization';
 import { evaluateCasePolicy } from './policy';
 import type { RoleGateResolutionResult } from './roleGate';
-import type { ActionContext } from '../context';
+import { STALE_CASE_ACTOR_ID, type ActionContext } from '../context';
 import type { ActionResult, ActionDenialCode } from '../results';
 import type { BoundCaseCommand, CaseCommand } from './commands';
 import type {
@@ -15,6 +15,7 @@ import type {
   CaseState,
   ExpectedCaseRevision,
   CaseWorkflowInput,
+  CaseWorkflows,
   CaseOpenResult,
   CaseRepairResult,
   CaseRefreshResult,
@@ -49,6 +50,8 @@ export type CaseOutcome =
       readonly kind: 'close_case_no_action';
       readonly count: number;
       readonly roleGateResult?: RoleGateResolutionResult;
+      /** The case closed but the role gate could not be previewed, so it was not applied. */
+      readonly roleGateUnconfirmed?: true;
     }
   | { readonly kind: 'sync_existing_ban'; readonly count: number }
   | BooleanCaseOutcome;
@@ -85,7 +88,8 @@ async function authorizeCase(
   context: ActionContext,
   command: CaseCommand
 ): Promise<ActionDenialCode | null> {
-  if (context.actor.kind !== 'user') return 'permission_denied';
+  if (context.actor.kind !== 'user') return authorizeSystemCase(context, command);
+  if (command.kind === 'close_case_no_action' && command.automation) return 'binding_mismatch';
   const actor = await deps.authority.loadFresh(context.guildId, context.actor.userId);
   if (!actor || !actor.present) return 'actor_unavailable';
   if (actor.guildId !== context.guildId || actor.userId !== context.actor.userId)
@@ -98,6 +102,20 @@ async function authorizeCase(
     return 'permission_denied';
 
   return null;
+}
+
+// The inactivity policy may only close a case, and only with its automation record.
+function authorizeSystemCase(
+  context: ActionContext,
+  command: CaseCommand
+): ActionDenialCode | null {
+  const allowed =
+    context.actor.kind === 'system' &&
+    context.actor.purpose === 'stale_case_dismissal' &&
+    command.kind === 'close_case_no_action' &&
+    command.automation !== undefined;
+  if (allowed) return null;
+  return 'permission_denied';
 }
 
 function matchesExpectedCase(state: CaseState, expected?: ExpectedCaseRevision): boolean {
@@ -250,6 +268,28 @@ async function executeMemberWorkflow(
   }
 }
 
+function closeInput(
+  input: CaseWorkflowInput,
+  command: Extract<CaseCommand, { kind: 'close_case_no_action' }>
+): Parameters<CaseWorkflows['closeNoAction']>[0] {
+  const bound = { ...input, caseId: command.caseId };
+  return command.automation ? { ...bound, automation: command.automation } : bound;
+}
+
+// System actors carry no per-attempt confirmation; their authority is the purpose itself.
+async function confirmationVerified(
+  deps: CaseDependencies,
+  context: ActionContext,
+  command: CaseCommand
+): Promise<boolean> {
+  if (context.actor.kind === 'system' || !caseNeedsConfirmation(command)) return true;
+  return deps.confirmations.verify(context, command);
+}
+
+function workflowActorId(context: ActionContext): string {
+  return context.actor.kind === 'user' ? context.actor.userId : STALE_CASE_ACTOR_ID;
+}
+
 async function executeCaseWorkflow(
   deps: CaseDependencies,
   input: CaseWorkflowInput,
@@ -268,7 +308,7 @@ async function executeCaseWorkflow(
     case 'close_case_no_action':
       return {
         kind: command.kind,
-        count: await deps.workflows.closeNoAction({ ...input, caseId: command.caseId }),
+        count: await deps.workflows.closeNoAction(closeInput(input, command)),
       };
     case 'sync_existing_ban':
       return {
@@ -336,15 +376,20 @@ function trimmedReason(command: CaseCommand): string | undefined {
   return 'reason' in command ? command.reason?.trim() || undefined : undefined;
 }
 
+// Reached only when the role gate was not applied after a workflow.
+function markUnconfirmedRoleGate(outcome: CaseOutcome, roleGateConfigured: boolean): CaseOutcome {
+  return roleGateConfigured && outcome.kind === 'close_case_no_action' && outcome.count > 0
+    ? { ...outcome, roleGateUnconfirmed: true }
+    : outcome;
+}
+
 export function createCaseActions(deps: CaseDependencies): CaseActions {
   return {
     async execute(context, command, expectedCase): Promise<ActionResult<CaseOutcome>> {
       // Consume per-attempt evidence even when fresh policy or authority later denies execution.
-      const confirmationVerified =
-        !caseNeedsConfirmation(command) || (await deps.confirmations.verify(context, command));
+      const confirmed = await confirmationVerified(deps, context, command);
       const authorityDenial = await authorizeCase(deps, context, command);
       if (authorityDenial) return { kind: 'denied', code: authorityDenial };
-      if (context.actor.kind !== 'user') return { kind: 'denied', code: 'permission_denied' };
       const stateDenial = await validateCaseState(deps, context, command, expectedCase);
       if (stateDenial) return { kind: 'denied', code: stateDenial };
       const referenceDenial = await validateCaseReferences(deps, context, command);
@@ -355,10 +400,10 @@ export function createCaseActions(deps: CaseDependencies): CaseActions {
 
       const policyDenial = evaluateCasePolicy(command, policy);
       if (policyDenial) return { kind: 'denied', code: policyDenial };
-      if (!confirmationVerified) return { kind: 'denied', code: 'confirmation_required' };
+      if (!confirmed) return { kind: 'denied', code: 'confirmation_required' };
       const input = {
         guildId: context.guildId,
-        actorId: context.actor.userId,
+        actorId: workflowActorId(context),
         targetUserId: command.targetUserId,
         sourceSurface: context.source,
       };
@@ -376,7 +421,7 @@ export function createCaseActions(deps: CaseDependencies): CaseActions {
 
         return { kind: 'outcome', outcome: { ...resolution.outcome, roleGateResult } };
       }
-      return { kind: 'outcome', outcome };
+      return { kind: 'outcome', outcome: markUnconfirmedRoleGate(outcome, Boolean(deps.roleGate)) };
     },
   };
 }

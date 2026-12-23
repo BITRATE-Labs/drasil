@@ -46,6 +46,7 @@ import {
   getThreadAnalysisMetadata,
   storedFlaggedMessage,
 } from './verificationThreadReview';
+import { staffActivityPatch } from './staleCaseDismissal/policy';
 
 export interface IVerificationThreadAnalysisService {
   handleThreadMessage(message: Message): Promise<boolean>;
@@ -82,6 +83,7 @@ export class VerificationThreadAnalysisService implements IVerificationThreadAna
     }
 
     if (verificationEvent.user_id !== message.author.id) {
+      if (!message.author.bot) await this.recordStaffActivity(verificationEvent, message);
       return true;
     }
 
@@ -90,6 +92,26 @@ export class VerificationThreadAnalysisService implements IVerificationThreadAna
     });
 
     return true;
+  }
+
+  /** A moderator posting in the case thread keeps the case open under the inactivity policy. */
+  private async recordStaffActivity(
+    verificationEvent: VerificationEvent,
+    message: Message
+  ): Promise<void> {
+    const patch = staffActivityPatch(verificationEvent.metadata, new Date());
+    if (!patch) return;
+    await this.verificationEventRepository
+      .patchMetadata(verificationEvent.id, patch, {
+        touchUpdatedAt: false,
+        expectedPendingThreadId: message.channelId,
+      })
+      .catch((error) => {
+        console.warn(
+          `[VerificationThreadAnalysis] Failed to record staff activity for verification event ${verificationEvent.id}:`,
+          error
+        );
+      });
   }
 
   private async deliverParkedAttention(

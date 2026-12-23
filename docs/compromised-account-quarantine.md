@@ -184,6 +184,9 @@ attention state is `review_required`. Use it for:
 Support-thread attention remains independent. A parked case can therefore generate a temporary
 attention item after a recovery reply without returning the entire case to routine review.
 
+[Inactive case closing](workflow.md#inactive-case-closing) never warns or closes a
+compromised-account case, an account quarantine or a parked case.
+
 ## Containment and Breach Handling
 
 While a compromised-account quarantine is active:

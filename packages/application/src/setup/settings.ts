@@ -77,6 +77,11 @@ export const CASE_REVIEW_REMINDER_MIN_HOURS = 1;
 export const CASE_REVIEW_REMINDER_MAX_HOURS = 168;
 export const CASE_REVIEW_REMINDER_MIN_VERY_STALE_DAYS = 1;
 export const CASE_REVIEW_REMINDER_MAX_VERY_STALE_DAYS = 30;
+// Mirrors cases/reviewSettings; this browser-safe leaf cannot import it.
+export const CASE_AUTO_DISMISS_DEFAULT_INACTIVITY_DAYS = 30;
+export const CASE_AUTO_DISMISS_MIN_INACTIVITY_DAYS = 14;
+export const CASE_AUTO_DISMISS_MAX_INACTIVITY_DAYS = 365;
+export const CASE_AUTO_DISMISS_WARNING_LEAD_DAYS = 7;
 export const CASE_RESPONDER_DEFAULT_THREAD_MEMBER_CAP = 25;
 export const CASE_RESPONDER_MIN_THREAD_MEMBER_CAP = 1;
 export const CASE_RESPONDER_MAX_THREAD_MEMBER_CAP = 100;
@@ -225,6 +230,13 @@ export const serverSettingsSchema = z
       .int()
       .min(CASE_REVIEW_REMINDER_MIN_VERY_STALE_DAYS)
       .max(CASE_REVIEW_REMINDER_MAX_VERY_STALE_DAYS)
+      .optional(),
+    case_auto_dismiss_enabled: z.boolean().optional(),
+    case_auto_dismiss_inactivity_days: z
+      .number()
+      .int()
+      .min(CASE_AUTO_DISMISS_MIN_INACTIVITY_DAYS)
+      .max(CASE_AUTO_DISMISS_MAX_INACTIVITY_DAYS)
       .optional(),
     case_responder_role_ids: z.array(z.string()).optional(),
     case_responder_routing_mode: caseResponderRoutingModeSchema.optional(),
@@ -473,6 +485,13 @@ export const guildSetupUpdateSchema = z
       .min(CASE_REVIEW_REMINDER_MIN_VERY_STALE_DAYS)
       .max(CASE_REVIEW_REMINDER_MAX_VERY_STALE_DAYS)
       .optional(),
+    caseAutoDismissEnabled: z.boolean().optional(),
+    caseAutoDismissInactivityDays: z
+      .number()
+      .int()
+      .min(CASE_AUTO_DISMISS_MIN_INACTIVITY_DAYS)
+      .max(CASE_AUTO_DISMISS_MAX_INACTIVITY_DAYS)
+      .optional(),
     reportAiTriageEnabled: z.boolean().optional(),
     reportAiAnalyzeText: z.boolean().optional(),
     reportAiAnalyzeImages: z.boolean().optional(),
@@ -641,6 +660,8 @@ export const settingsSectionSchemas = {
       case_review_reminder_stale_hours: true,
       case_review_reminder_repeat_hours: true,
       case_review_very_stale_days: true,
+      case_auto_dismiss_enabled: true,
+      case_auto_dismiss_inactivity_days: true,
     })
     .strict(),
   report: serverSettingsSchema
@@ -774,6 +795,8 @@ export function buildSetupSettingsPatch(update: GuildSetupUpdate): SettingsChang
       case_review_reminder_stale_hours: update.caseReviewReminderStaleHours,
       case_review_reminder_repeat_hours: update.caseReviewReminderRepeatHours,
       case_review_very_stale_days: update.caseReviewVeryStaleDays,
+      case_auto_dismiss_enabled: update.caseAutoDismissEnabled,
+      case_auto_dismiss_inactivity_days: update.caseAutoDismissInactivityDays,
       report_ai_triage_enabled: update.reportAiTriageEnabled,
       report_ai_analyze_text: update.reportAiAnalyzeText,
       report_ai_analyze_images: update.reportAiAnalyzeImages,

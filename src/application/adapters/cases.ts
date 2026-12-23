@@ -4,6 +4,8 @@ import {
   ActionDeniedError,
   readCasePolicy,
   createCaseActions,
+  systemActorLabel,
+  type CaseCloseAutomation,
   type ActionDenialCode,
   type CaseActions,
   type CaseDependencies,
@@ -48,7 +50,9 @@ export function createBotCaseDependencies(deps: BotCaseDependencies): CaseDepend
   const guild = (guildId: string): Promise<Guild> => deps.client.guilds.fetch(guildId);
   const member = async (guildId: string, userId: string): Promise<GuildMember> =>
     (await guild(guildId)).members.fetch(userId);
-  const moderator = (userId: string): Promise<User> => deps.client.users.fetch(userId);
+  // Automated actors have no Discord user. Downstream code reads only the actor id.
+  const moderator = async (userId: string): Promise<User> =>
+    systemActorLabel(userId) ? ({ id: userId } as User) : deps.client.users.fetch(userId);
   const enforcementOptions = (
     input: CaseEnforcementInput
   ): [
@@ -188,6 +192,14 @@ export function createBotCaseDependencies(deps: BotCaseDependencies): CaseDepend
         );
       },
       async closeNoAction(input): ReturnType<CaseWorkflows['closeNoAction']> {
+        if (input.automation)
+          return deps.userModerationService.closeCaseNoAction(
+            await guild(input.guildId),
+            input.targetUserId,
+            await moderator(input.actorId),
+            `Closed automatically after ${input.automation.inactivityDays} days without activity.`,
+            automatedCloseMetadata(input.actorId, input.automation)
+          );
         return deps.userModerationService.closeCaseNoAction(
           await guild(input.guildId),
           input.targetUserId,
@@ -284,6 +296,18 @@ export function createBotCaseDependencies(deps: BotCaseDependencies): CaseDepend
         );
       },
     },
+  };
+}
+function automatedCloseMetadata(
+  actorId: string,
+  automation: CaseCloseAutomation
+): Record<string, unknown> {
+  return {
+    actor_kind: 'system',
+    actor_label: systemActorLabel(actorId),
+    reason: automation.reason,
+    inactivity_days: automation.inactivityDays,
+    last_activity_at: automation.lastActivityAt,
   };
 }
 export class CaseActionDeniedError extends ActionDeniedError {

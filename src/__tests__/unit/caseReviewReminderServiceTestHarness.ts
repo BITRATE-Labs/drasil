@@ -12,6 +12,7 @@ import {
 } from '../../repositories/types';
 import { CaseReviewReminderService } from '../../services/CaseReviewReminderService';
 import type { IModerationQueueService } from '../../services/ModerationQueueService';
+import type { IStaleCaseDismissalService } from '../../services/StaleCaseDismissalService';
 import { capturePublicWebUrls } from '../fakes/publicWebUrls';
 
 export const buildServer = (settings: Server['settings']): Server => ({
@@ -117,6 +118,7 @@ export function buildService(input: {
   pendingScreeningDigestMembers?: ServerMember[];
   adminSend?: jest.Mock;
   threadSend?: jest.Mock;
+  staleCaseDismissalService?: IStaleCaseDismissalService;
 }): {
   service: CaseReviewReminderService;
   configService: jest.Mocked<IConfigService>;
@@ -177,7 +179,8 @@ export function buildService(input: {
       configService,
       client,
       serverMemberRepository,
-      moderationQueueService
+      moderationQueueService,
+      input.staleCaseDismissalService
     ),
     configService,
     verificationEventRepository,

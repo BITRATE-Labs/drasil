@@ -1,6 +1,8 @@
 import { type SlashCommandSubcommandGroupBuilder, ChannelType } from 'discord.js';
 import { MAX_CASE_RESPONDER_THREAD_MEMBER_CAP } from '../../utils/caseResponderSettings';
 import {
+  MAX_CASE_AUTO_DISMISS_INACTIVITY_DAYS,
+  MIN_CASE_AUTO_DISMISS_INACTIVITY_DAYS,
   MAX_CASE_REVIEW_REMINDER_HOURS,
   MAX_CASE_REVIEW_VERY_STALE_DAYS,
   MIN_CASE_REVIEW_REMINDER_HOURS,
@@ -127,6 +129,27 @@ export function configureCaseReview(
             .setRequired(true)
             .setMinValue(MIN_CASE_REVIEW_VERY_STALE_DAYS)
             .setMaxValue(MAX_CASE_REVIEW_VERY_STALE_DAYS)
+        )
+    )
+    .addSubcommand((subcommand) =>
+      subcommand.setName('enable-auto-close').setDescription('Close inactive cases automatically')
+    )
+    .addSubcommand((subcommand) =>
+      subcommand
+        .setName('disable-auto-close')
+        .setDescription('Stop closing inactive cases automatically')
+    )
+    .addSubcommand((subcommand) =>
+      subcommand
+        .setName('set-auto-close-days')
+        .setDescription('Set days without activity before a case closes')
+        .addIntegerOption((option) =>
+          option
+            .setName('days')
+            .setDescription('Days without activity before a case closes')
+            .setRequired(true)
+            .setMinValue(MIN_CASE_AUTO_DISMISS_INACTIVITY_DAYS)
+            .setMaxValue(MAX_CASE_AUTO_DISMISS_INACTIVITY_DAYS)
         )
     );
 }

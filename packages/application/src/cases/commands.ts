@@ -5,6 +5,14 @@ const target = { targetUserId: id };
 const bound = { ...target, caseId: id };
 const reason = z.string().nullable().default(null);
 export const selectedMessageSchema = z.object({ channelId: id, messageId: id }).strict();
+export const caseCloseAutomationSchema = z
+  .object({
+    reason: z.literal('inactivity'),
+    inactivityDays: z.number().int().positive(),
+    lastActivityAt: z.string().datetime(),
+  })
+  .strict();
+export type CaseCloseAutomation = z.infer<typeof caseCloseAutomationSchema>;
 export const caseCommandSchema = z.discriminatedUnion('kind', [
   z
     .object({
@@ -50,7 +58,14 @@ export const caseCommandSchema = z.discriminatedUnion('kind', [
     .strict(),
   z.object({ kind: z.literal('manual_flag_user'), ...target, reason }).strict(),
   z.object({ kind: z.literal('verify_case_user'), ...bound }).strict(),
-  z.object({ kind: z.literal('close_case_no_action'), ...bound }).strict(),
+  z
+    .object({
+      kind: z.literal('close_case_no_action'),
+      ...bound,
+      // Only the inactivity policy's system actor may supply this; user actors are rejected.
+      automation: caseCloseAutomationSchema.optional(),
+    })
+    .strict(),
   z
     .object({
       kind: z.literal('kick_case_user'),

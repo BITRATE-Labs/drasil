@@ -35,6 +35,12 @@ For a real-server walkthrough, use `docs/manual-qa.md`.
 - Ban button: member banned, verification status set to BANNED (if present), thread resolved, admin action logged.
 - Reopen button: verification returns to PENDING, thread reopened, case role reapplied.
 - Stale case digest: groups pending cases into fresh, stale, and very stale; very stale users remain pending for moderator review.
+- Inactive case closing: a pending standard case with no activity for the configured days is
+  warned in the daily reminder, then closed without action seven days after the delivered warning.
+  The member regains access through the normal close-no-action cleanup, the record shows
+  **Drasil inactivity policy**, and the daily report lists the case with its outcome. Excluded
+  cases, a server without an admin channel, and cases with new activity after the warning stay
+  open. See [Inactive case closing](workflow.md#inactive-case-closing).
 - User-facing support reminder: pings only the target user in their verification thread, not admins, and stops after the target replies or reaches the very-stale day threshold.
 - Manual browser security check: a moderator can challenge a pending standard case, the exact user
   confirms their Discord account and completes Turnstile, `Security check completed.` appears, and
@@ -85,6 +91,22 @@ For a real-server walkthrough, use `docs/manual-qa.md`.
   - Moves user reminders to the end of the admin review window when they collide with a
     batch that includes case review.
   - Stops user reminders after target response or the very-stale reminder limit.
+- Inactive case closing
+  - Settings default to enabled and 30 days, honor an explicit off, clamp to 14 to 365 days and
+    fall back to the default for non-integer values.
+  - Activity sources reset the timer; automated reminders, housekeeping and system actors do not.
+  - Closes only after a delivered warning plus seven full days. A policy toggle or day-count change
+    restarts the warning, and no admin channel means no warning and no close.
+  - Skips compromised-account, parked, not-yet-due scheduled, trap-check-hold and in-flight cases,
+    and members with another open case that does not qualify.
+  - Rechecks policy, revision and eligibility before claiming. One claim per case revision
+    prevents duplicate closes across instances.
+  - Records access restored, already unrestricted, departed, partial, failed or unknown. Failures
+    are never retried and appear under **Needs staff review**.
+  - The daily report lists every close since the last successful report, continues across
+    messages and does not repeat entries already delivered after a failed send. A delivery
+    that could not be marked is retried as a mark only; after a restart it is listed once
+    more, labelled as a possible repeat, then never again.
 - `RoleGateService`
   - Supports honeypot-only, member-access-only, and combined role-gate setups.
   - Removes/keeps removed the honeypot role during verify and close-no-action.

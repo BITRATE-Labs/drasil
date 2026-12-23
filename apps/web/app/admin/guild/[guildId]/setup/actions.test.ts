@@ -157,6 +157,24 @@ it('rejects a member method selection before saving', async () => {
   await expect(saveGuildSetup('guild-1', form)).rejects.toThrow(/actor_unavailable|Administrator/);
 });
 
+it('saves the inactive case closing policy from the case review form', async () => {
+  vi.stubEnv('NODE_ENV', 'test');
+  vi.stubEnv('DRASIL_WEB_E2E_FIXTURE_MODE', 'true');
+  signedInAdmin();
+  const form = new FormData();
+  form.set('caseAutoDismissInactivityDays', '45');
+  await saveGuildSetup('guild-1', form);
+  const { fixtureServerRecord } = await import('@/lib/e2eFixtures');
+  expect(fixtureServerRecord().settings).toMatchObject({
+    case_auto_dismiss_enabled: false,
+    case_auto_dismiss_inactivity_days: 45,
+  });
+  form.set('caseAutoDismissEnabled', 'on');
+  form.set('caseAutoDismissInactivityDays', '13');
+  await expect(saveGuildSetup('guild-1', form)).rejects.toThrow();
+  expect(fixtureServerRecord().settings.case_auto_dismiss_enabled).toBe(false);
+});
+
 function signedInAdmin() {
   mocks.session.mockResolvedValue({ userId: 'fixture-admin' });
   mocks.token.mockResolvedValue({ accessToken: 'token' });

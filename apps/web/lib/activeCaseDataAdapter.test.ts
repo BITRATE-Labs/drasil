@@ -29,6 +29,14 @@ describe('activeCaseDataAdapter', () => {
       expect(summary.verificationSource).toBe(source);
     }
   );
+  it.each([
+    ['closed_no_action', 'drasil:stale-case', 'inactivity_policy'],
+    ['closed_no_action', '910000000000000003', undefined],
+    ['pending', 'drasil:stale-case', undefined],
+  ] as const)('attributes %s closed by %s to %s', (status, resolver, source) => {
+    const summary = parseCaseSummaryRow({ ...baseRow, status, resolved_by: resolver });
+    expect(summary.closureSource).toBe(source);
+  });
   it('preserves failed queue receipts for inline action feedback', () => {
     expect(resolveCaseActionQueueStatus('queued')).toBe('queued');
     expect(resolveCaseActionQueueStatus('processing')).toBe('queued');

@@ -183,7 +183,8 @@ honeypot role, a member access role, or both.
   was removed by role quarantine, and adds the member access role if needed.
 
 Role gate cleanup is shown in the existing verify/close confirmation copy. It is
-not a second follow-up prompt. When role quarantine restores roles, configured
+not a second follow-up prompt. [Inactive case closing](#inactive-case-closing)
+applies the same close-no-action cleanup. When role quarantine restores roles, configured
 honeypot roles are treated as policy-managed and are not restored.
 
 When role quarantine is on, Drasil also enforces it while a case is active. If a
@@ -257,7 +258,11 @@ moderation workflow by default.
 - The digest lists up to three next steps. Failed protection or delivery comes first,
   then recent member replies and evidence, then due decisions. Waiting cases and older
   access reviews appear in the totals. The default age for an older review is three
-  days. No expiry or reminder resolves a case.
+  days. Reminders never resolve a case. Only the
+  [inactive case policy](#inactive-case-closing) closes a case without a moderator.
+- The digest warns about cases that the inactive case policy will close within seven days
+  and lists every case it closed since the last successful report. See
+  [Inactive case closing](#inactive-case-closing).
 - Each new reply records its own review time without resetting the first reply
   that stopped member reminders. After the stale interval an unanswered reply
   stays due even if an unrelated update changes the case. Reopening starts a
@@ -288,6 +293,73 @@ moderation workflow by default.
 - User reminders do not post inside the one-hour admin review window after a batch that
   includes case review. If a reminder would collide with that window, it is moved to
   the end of the window. Screening-only posts do not start this review window.
+
+## Inactive case closing
+
+A pending standard case with no activity for the configured number of days is closed
+automatically, the same as **Close Without Action**. Drasil never verifies or bans on
+this path. The default is 30 days. Servers can choose 14 to 365 days or turn the policy
+off with `/config case-review` or the web case review settings.
+
+- **Activity** is the newest of: case creation, a linked detection or evidence, a member
+  reply or staff message in the case thread, a human moderator case action, or a
+  scheduled review time. Automated reminders, housekeeping and system actors do not
+  count.
+- **Warning first.** The daily moderation reminder warns staff seven days before a case
+  closes. Drasil closes a case only after that warning was delivered and seven full days
+  have passed. Cases already overdue when the policy starts therefore get seven days.
+  Turning the policy off and on, or changing the day count, starts a new warning, even
+  when both changes land between two reminder runs or while the bot is offline. A
+  server without an admin channel receives no warning, so nothing closes there.
+- **Excluded:** compromised-account cases and quarantines, parked cases, scheduled reviews
+  that are not due, trap-check holds, and cases with a claim or operation in flight
+  (queued or processing action requests, message deletion jobs, report-ban enforcement,
+  or an unexpired security check). If a member has several open cases, all of them
+  must qualify.
+- **Execution.** Before closing, Drasil checks the policy, the case revision and
+  eligibility again and reads the member's current roles. If Discord cannot return the
+  member, nothing is claimed and the case is checked again on the next run. Drasil then
+  claims the case in the database. A claim is unique per case revision and activity
+  period, so several bot instances cannot close it twice. The claim also fails if any
+  staff message, member reply, moderator action or new evidence arrived after the case
+  was selected, if the delivered warning changed, if moderation work was queued for the
+  case, or if the policy was turned off or changed. A present member regains
+  access through the normal case-role removal, [role gate](#role-gate) cleanup and role
+  restoration. Drasil reads the member's roles again afterwards and checks for a role
+  snapshot that is still active, then records one outcome: access restored, already
+  unrestricted, departed, partial, failed or unknown. A role gate that could not run
+  gives unknown, and a role gate configuration warning gives partial.
+- **Record.** The case, admin action and outcome use the actor `drasil:stale-case`,
+  shown as **Drasil inactivity policy**. The case notes read **Closed automatically after
+  N days without activity.** Evidence and history are kept. Reopen works as usual, and a reopened
+  case can close again later after new inactivity.
+- **Failures are not retried.** Failed, partial and unknown outcomes are listed for staff
+  under **Automatic closures need staff review** in the daily report. An attempt for the
+  same case revision and activity period never runs again. Drasil only tries again after
+  new activity, which needs a new warning, or after the case is reopened. An attempt that
+  is still marked started after 60 minutes was interrupted. The next run records it as
+  **Access not confirmed** and reports it once; it is not re-executed.
+
+The daily report lists every automatically closed case since the last successful report,
+even when nothing else is due. Warnings and closures have their own daily window, so a
+report with only that content never delays a case-review or screening reminder. When a
+review reminder is due, the inactivity content goes out with it. A report lists at most
+30 new warnings, longest idle first; the rest follow in later reports and get their full
+7 days from then. Each entry shows the member, a case link and the outcome,
+with summary counts. Long reports continue across several messages, and each entry is
+marked delivered only after the message that lists it is sent. If a later message fails,
+delivered entries are not repeated. The remaining closures are resent on the next run in
+a continuation message that contains only closures. Remaining warnings wait for the next
+regular report, and their seven days start only once a warning is delivered.
+
+Drasil records that it is about to send a closure before each message, and nothing is sent
+if that record fails. If the message is delivered but cannot then be marked delivered, the
+running bot retries the mark and does not send the entry again. If the bot restarts first,
+the entry is listed one more time, labelled **May repeat an earlier report**, and never
+after that, unless it needs staff review: those stay listed until they are marked
+delivered. If the record before sending fails, the rest of the reminder is still sent and
+the closures follow on a later run. A send that is known to have failed is not counted. Reports are scoped to one
+server.
 
 ## Manual resolved-thread sweep
 
@@ -357,7 +429,9 @@ recommended future direction for report-only cases.
 ## Failure handling (current)
 
 We fail fast and let errors bubble up. There is no retry or compensation layer
-yet. The most likely future hardening points are:
+yet. [Inactive case closing](#inactive-case-closing) records failed, partial and
+unknown outcomes for staff instead of retrying. The most likely future hardening
+points are:
 
 - Case role assignment/removal
 - Thread creation/reopen/resolve

@@ -10,17 +10,19 @@ import {
   normalizeCaseResponderRoleIds,
 } from '../../utils/caseResponderSettings';
 import {
+  CASE_AUTO_DISMISS_ENABLED_SETTING_KEY,
+  CASE_AUTO_DISMISS_INACTIVITY_DAYS_SETTING_KEY,
   CASE_REVIEW_REMINDER_REPEAT_HOURS_SETTING_KEY,
   CASE_REVIEW_REMINDER_STALE_HOURS_SETTING_KEY,
   CASE_REVIEW_REMINDERS_ENABLED_SETTING_KEY,
   CASE_REVIEW_VERY_STALE_DAYS_SETTING_KEY,
-  getCaseReviewReminderSettings,
 } from '../../utils/caseReviewReminderSettings';
+import type { ServerSettings } from '../../repositories/types';
 import {
   getModerationQueueSettings,
   MODERATION_QUEUE_CHANNEL_ID_SETTING_KEY,
 } from '../../utils/moderationQueueSettings';
-import { configurationCommand, settingsFailure } from './commands';
+import { configurationCommand, settingsFailure, type ConfigurationCommand } from './commands';
 import {
   formatCaseQueueSettings,
   formatCaseResponderSettings,
@@ -189,16 +191,27 @@ export const handleCaseStaffConfigCommand = configurationCommand(async (context)
       });
   }
 }, settingsFailure('case staff'));
+async function saveCaseReviewSetting(
+  { deps, interaction, guildId }: ConfigurationCommand,
+  changes: ServerSettings,
+  message: string
+): Promise<void> {
+  const updated = await updateSettings(deps, interaction, guildId, 'caseReview', changes);
+  await replyToConfiguration(interaction, {
+    content: `${message}\n\n${formatCaseReviewReminderSettings(updated.settings)}`,
+    flags: MessageFlags.Ephemeral,
+  });
+}
+
 export const handleCaseReviewConfigCommand = configurationCommand(async (context) => {
   const { deps, interaction, guildId, subcommand } = context;
   switch (subcommand) {
     case 'view': {
       const serverConfig = await deps.configService.getServerConfig(guildId);
-      const settings = getCaseReviewReminderSettings(serverConfig.settings);
       await interaction.reply({
         content:
           'Current case review and admin reminder settings:\n\n' +
-          formatCaseReviewReminderSettings(settings),
+          formatCaseReviewReminderSettings(serverConfig.settings),
         flags: MessageFlags.Ephemeral,
       });
       return;
@@ -207,61 +220,73 @@ export const handleCaseReviewConfigCommand = configurationCommand(async (context
     case 'enable':
     case 'disable': {
       const enabled = subcommand === 'enable';
-      const updated = await updateSettings(deps, interaction, guildId, 'caseReview', {
-        [CASE_REVIEW_REMINDERS_ENABLED_SETTING_KEY]: enabled,
-      });
-      const settings = getCaseReviewReminderSettings(updated.settings);
-      await replyToConfiguration(interaction, {
-        content:
-          `${enabled ? 'Enabled' : 'Disabled'} stale case review reminders.\n\n` +
-          formatCaseReviewReminderSettings(settings),
-        flags: MessageFlags.Ephemeral,
-      });
+      await saveCaseReviewSetting(
+        context,
+        { [CASE_REVIEW_REMINDERS_ENABLED_SETTING_KEY]: enabled },
+        `${enabled ? 'Enabled' : 'Disabled'} stale case review reminders.`
+      );
       return;
     }
 
-    case 'set-stale-hours': {
-      const hours = interaction.options.getInteger('hours', true);
-      const updated = await updateSettings(deps, interaction, guildId, 'caseReview', {
-        [CASE_REVIEW_REMINDER_STALE_HOURS_SETTING_KEY]: hours,
-      });
-      const settings = getCaseReviewReminderSettings(updated.settings);
-      await replyToConfiguration(interaction, {
-        content:
-          'Updated stale case reminder threshold.\n\n' + formatCaseReviewReminderSettings(settings),
-        flags: MessageFlags.Ephemeral,
-      });
+    case 'set-stale-hours':
+      await saveCaseReviewSetting(
+        context,
+        {
+          [CASE_REVIEW_REMINDER_STALE_HOURS_SETTING_KEY]: interaction.options.getInteger(
+            'hours',
+            true
+          ),
+        },
+        'Updated stale case reminder threshold.'
+      );
+      return;
+
+    case 'set-repeat-hours':
+      await saveCaseReviewSetting(
+        context,
+        {
+          [CASE_REVIEW_REMINDER_REPEAT_HOURS_SETTING_KEY]: interaction.options.getInteger(
+            'hours',
+            true
+          ),
+        },
+        'Updated shared admin reminder repeat interval.'
+      );
+      return;
+
+    case 'set-very-stale-days':
+      await saveCaseReviewSetting(
+        context,
+        { [CASE_REVIEW_VERY_STALE_DAYS_SETTING_KEY]: interaction.options.getInteger('days', true) },
+        'Updated very stale case threshold.'
+      );
+      return;
+
+    case 'enable-auto-close':
+    case 'disable-auto-close': {
+      const enabled = subcommand === 'enable-auto-close';
+      await saveCaseReviewSetting(
+        context,
+        { [CASE_AUTO_DISMISS_ENABLED_SETTING_KEY]: enabled },
+        enabled
+          ? 'Inactive cases now close automatically.'
+          : 'Inactive cases no longer close automatically.'
+      );
       return;
     }
 
-    case 'set-repeat-hours': {
-      const hours = interaction.options.getInteger('hours', true);
-      const updated = await updateSettings(deps, interaction, guildId, 'caseReview', {
-        [CASE_REVIEW_REMINDER_REPEAT_HOURS_SETTING_KEY]: hours,
-      });
-      const settings = getCaseReviewReminderSettings(updated.settings);
-      await replyToConfiguration(interaction, {
-        content:
-          'Updated shared admin reminder repeat interval.\n\n' +
-          formatCaseReviewReminderSettings(settings),
-        flags: MessageFlags.Ephemeral,
-      });
+    case 'set-auto-close-days':
+      await saveCaseReviewSetting(
+        context,
+        {
+          [CASE_AUTO_DISMISS_INACTIVITY_DAYS_SETTING_KEY]: interaction.options.getInteger(
+            'days',
+            true
+          ),
+        },
+        'Updated days without activity before a case closes.'
+      );
       return;
-    }
-
-    case 'set-very-stale-days': {
-      const days = interaction.options.getInteger('days', true);
-      const updated = await updateSettings(deps, interaction, guildId, 'caseReview', {
-        [CASE_REVIEW_VERY_STALE_DAYS_SETTING_KEY]: days,
-      });
-      const settings = getCaseReviewReminderSettings(updated.settings);
-      await replyToConfiguration(interaction, {
-        content:
-          'Updated very stale case threshold.\n\n' + formatCaseReviewReminderSettings(settings),
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
 
     default:
       await replyToConfiguration(interaction, {

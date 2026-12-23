@@ -103,6 +103,12 @@ export interface ServerSettings {
   case_review_reminder_stale_hours?: number;
   case_review_reminder_repeat_hours?: number;
   case_review_very_stale_days?: number;
+  case_auto_dismiss_enabled?: boolean;
+  case_auto_dismiss_inactivity_days?: number;
+  // Bot-written policy stamps; not editable through setup sections.
+  case_auto_dismiss_policy_seen?: string;
+  case_auto_dismiss_policy_since?: string;
+  case_auto_dismiss_report_last_sent_at?: string;
   case_review_digest_last_sent_at?: string | null;
   admin_reminder_digest_last_sent_at?: string | null;
   pending_screening_alerts_enabled?: boolean;

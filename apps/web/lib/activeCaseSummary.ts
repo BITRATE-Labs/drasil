@@ -25,7 +25,12 @@ import {
   readString,
 } from './activeCaseRows';
 import { resolvePresenceState, resolveAllowedActions } from './activeCaseActions';
-import { verificationSource, resolveUserIdentity, buildSurfaces } from './activeCaseSurfaces';
+import {
+  closureSource,
+  verificationSource,
+  resolveUserIdentity,
+  buildSurfaces,
+} from './activeCaseSurfaces';
 
 const DEFAULT_STALE_HOURS = 24;
 
@@ -50,6 +55,7 @@ export function parseCaseSummaryRow(row: CaseSummaryRow, now = new Date()): Case
     id: row.id,
     status: row.status,
     verificationSource: verificationSource(row),
+    closureSource: closureSource(row),
     guildId: row.server_id,
     userId: row.user_id,
     userIdentity: resolveUserIdentity(row),

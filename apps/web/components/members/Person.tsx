@@ -8,6 +8,7 @@ import {
   type MemberCard,
 } from '@/lib/memberCard';
 import { formatDetectionType, memberHeading } from '@/lib/casePresentation';
+import { actorLabel } from '@/lib/recordLabel';
 import { DiscordAvatar } from '@/components/DiscordAvatar';
 import { IconAction } from '@/components/workspace/IconAction';
 import { Timestamp } from '@/components/workspace/Timestamp';
@@ -51,7 +52,7 @@ export function PersonLink({
 }) {
   const context = useContext(Context);
   const server = guildId ?? context?.guildId;
-  const name = memberHeading(label && !parseMemberId(label) ? label : userId, userId);
+  const name = memberHeading(label && !parseMemberId(label) ? label : actorLabel(userId), userId);
   const text = children ?? <bdi>{name}</bdi>;
   if (!server || !parseMemberId(userId) || !/^\d+$/.test(userId)) return text;
   const panel = context?.guildId === server;

@@ -1,3 +1,4 @@
+import { systemActorLabel } from '@drasil/application';
 import { EmbedBuilder } from 'discord.js';
 
 export const EMBED_FIELD_VALUE_MAX_LENGTH = 1024;
@@ -75,7 +76,7 @@ export function upsertField(
 }
 
 export function formatActorReference(actorId: string): string {
-  return actorId === 'drasil:captcha' ? 'Drasil security check' : `<@${actorId}>`;
+  return systemActorLabel(actorId) ?? `<@${actorId}>`;
 }
 
 export function formatConfidenceLabel(confidence: number): string {

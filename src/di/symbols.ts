@@ -36,6 +36,8 @@ export const TYPES = {
   ReportIntakeHandoffService: Symbol.for('ReportIntakeHandoffService'),
   ReportIntakeAnalysisWorker: Symbol.for('ReportIntakeAnalysisWorker'),
   CaseReviewReminderService: Symbol.for('CaseReviewReminderService'),
+  StaleCaseDismissalService: Symbol.for('StaleCaseDismissalService'),
+  CaseAutoDismissalRepository: Symbol.for('CaseAutoDismissalRepository'),
   ModerationOutcomeService: Symbol.for('ModerationOutcomeService'),
   ModerationQueueService: Symbol.for('ModerationQueueService'),
   ModerationActionRequestService: Symbol.for('ModerationActionRequestService'),

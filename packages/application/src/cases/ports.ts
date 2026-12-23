@@ -5,6 +5,7 @@ import type {
 } from './roleGate';
 import type { AuthorityPort } from '../authorization';
 import type { ConfirmationPort } from '../confirmation';
+import type { CaseCloseAutomation } from './commands';
 
 export interface CaseState {
   readonly case_revision?: number;
@@ -81,7 +82,9 @@ export interface CaseWorkflows {
   openObserved(input: CaseWorkflowInput & { readonly detectionEventId: string }): Promise<boolean>;
   manualFlag(input: CaseWorkflowInput & { readonly reason: string | undefined }): Promise<boolean>;
   verify(input: BoundCaseWorkflowInput): Promise<boolean>;
-  closeNoAction(input: BoundCaseWorkflowInput): Promise<number>;
+  closeNoAction(
+    input: BoundCaseWorkflowInput & { readonly automation?: CaseCloseAutomation }
+  ): Promise<number>;
   kick(input: CaseEnforcementInput): Promise<boolean>;
   ban(input: CaseEnforcementInput): Promise<boolean>;
   banById(input: CaseEnforcementInput & BoundCaseWorkflowInput): Promise<boolean>;

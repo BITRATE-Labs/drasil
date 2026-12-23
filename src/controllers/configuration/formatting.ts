@@ -1,7 +1,11 @@
 import { HeuristicSettings } from '../../config/ConfigService';
 import { ANALYTICS_CONSENT_LEVELS, getAnalyticsSettings } from '../../utils/analyticsSettings';
 import { getCaseResponderSettings } from '../../utils/caseResponderSettings';
-import { getCaseReviewReminderSettings } from '../../utils/caseReviewReminderSettings';
+import {
+  CASE_AUTO_DISMISS_WARNING_DAYS,
+  getCaseAutoDismissSettings,
+  getCaseReviewReminderSettings,
+} from '../../utils/caseReviewReminderSettings';
 import { getDetectionResponseSettings } from '../../utils/detectionResponseSettings';
 import { getReportAiSettings } from '../../utils/reportAiSettings';
 import { getReportIntakeSettings } from '../../utils/reportIntakeSettings';
@@ -13,6 +17,7 @@ import { getServerContextSettings, hasServerContext } from '../../utils/serverCo
 import { truncatePreview } from '../../utils/textPreview';
 import { getUserReportSettings } from '../../utils/userReportSettings';
 import { getVerificationThreadAnalysisSettings } from '../../utils/verificationThreadAnalysisSettings';
+import type { ServerSettings } from '../../repositories/types';
 import type { ConfigurationDependencies } from './dependencies';
 
 export function formatKeywordSummary(keywords: readonly string[]): string {
@@ -228,9 +233,9 @@ export function formatVerificationAnalysisSettings(
   ].join('\n');
 }
 
-export function formatCaseReviewReminderSettings(
-  settings: ReturnType<typeof getCaseReviewReminderSettings>
-): string {
+export function formatCaseReviewReminderSettings(serverSettings: ServerSettings): string {
+  const settings = getCaseReviewReminderSettings(serverSettings);
+  const autoDismiss = getCaseAutoDismissSettings(serverSettings);
   return [
     `Case review enabled: \`${settings.enabled ? 'yes' : 'no'}\``,
     `Stale threshold: \`${settings.staleHours}h\``,
@@ -240,5 +245,8 @@ export function formatCaseReviewReminderSettings(
     'Review next opens the highest priority case. Open queue includes scheduled reviews and their owners.',
     'Membership screening has its own enable setting and shares the admin post.',
     'Member reminders repeat every 24h until a reply or the very-stale threshold.',
+    `Close inactive cases automatically: \`${autoDismiss.enabled ? 'yes' : 'no'}\``,
+    `Days without activity before a case closes: \`${autoDismiss.inactivityDays}d\``,
+    `Staff are warned ${CASE_AUTO_DISMISS_WARNING_DAYS} days before in the daily moderation reminder. A reply in the case thread or any case action keeps the case open.`,
   ].join('\n');
 }

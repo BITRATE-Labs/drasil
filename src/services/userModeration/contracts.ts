@@ -107,7 +107,8 @@ export interface IUserModerationService {
     guild: Guild,
     userId: string,
     moderator: User,
-    notes?: string | null
+    notes?: string | null,
+    actionMetadata?: Record<string, unknown>
   ): Promise<number>;
 
   /**

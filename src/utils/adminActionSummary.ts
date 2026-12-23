@@ -1,3 +1,4 @@
+import { systemActorLabel } from '@drasil/application';
 import { AdminActionType, type AdminAction } from '../repositories/types';
 
 const CAPTCHA_SYSTEM_ACTOR_ID = 'drasil:captcha';
@@ -39,12 +40,12 @@ export function formatAdminActionSummary(
   includeMarkdown = true
 ): string {
   const timestamp = new Date(action.action_at).toLocaleString();
-  const adminMention =
+  const systemLabel =
     action.admin_id === CAPTCHA_SYSTEM_ACTOR_ID
       ? CAPTCHA_SYSTEM_ACTOR_LABEL
-      : includeMarkdown
-        ? `<@${action.admin_id}>`
-        : `@${action.admin_id}`;
+      : systemActorLabel(action.admin_id);
+  const adminMention =
+    systemLabel ?? (includeMarkdown ? `<@${action.admin_id}>` : `@${action.admin_id}`);
   const indent = display === 'history' ? '  ' : '';
   let summary = `${actionLabel(action.action_type, display)} by ${adminMention} at ${timestamp}`;
   if (action.previous_status && action.new_status && action.previous_status !== action.new_status) {
