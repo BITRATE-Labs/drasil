@@ -82,6 +82,12 @@ const notRetried = {
     ...unreachable,
     stderr: unreachable.stderr + 'Error: P3009\n\nmigrate found failed migrations\n',
   },
+  'P1001 without the datasource line': { ...unreachable, stdout: '' },
+  'P1001 without the closing guidance': {
+    ...unreachable,
+    stderr: LOADED + "Error: P1001: Can't reach database server at `db.example.test:5432`\n",
+  },
+  'P1001 without the startup lines': { ...unreachable, stderr: P1001 },
   'P1001 reported twice': { ...unreachable, stderr: unreachable.stderr + P1001 },
   'an unrecognized line': {
     ...unreachable,
@@ -121,6 +127,21 @@ for (const [name, result] of Object.entries(notRetried)) {
 
 test('migrating without DATABASE_URL is refused before anything runs', async () => {
   await assert.rejects(migrate({ env: {}, run: assert.fail }), /DATABASE_URL is required/);
+});
+
+test('a malformed DATABASE_URL exits nonzero without printing it or retrying', () => {
+  const result = spawnSync(process.execPath, [join(__dirname, 'prisma-migrate-session.js')], {
+    cwd: root,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      DATABASE_URL: 'postgresql://app:not-a-real-secret@db.example.test:port/db',
+    },
+  });
+  const output = result.stdout + result.stderr;
+
+  assert.equal(result.status, 1);
+  assert.equal(output.trim(), 'DATABASE_URL is not a valid URL.');
 });
 
 test('the pinned Prisma CLI output for a closed loopback port is recognized as retryable', () => {

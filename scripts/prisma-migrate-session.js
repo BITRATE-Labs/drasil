@@ -4,18 +4,17 @@ const { spawn } = require('node:child_process');
 const MIGRATE_ARGS = [require.resolve('prisma/build/index.js'), 'migrate', 'deploy'];
 const RETRY_DELAYS_MS = [5_000, 15_000];
 const MAX_ATTEMPTS = RETRY_DELAYS_MS.length + 1;
-const UNREACHABLE = /^Error: P1001: Can't reach database server at `[^`]*`$/;
 
-// A retry is only safe when Prisma never connected. These are the only lines the pinned CLI
-// prints in that case; any other line (migration progress, another error, a notice) means the
-// run cannot be proven untouched, so it fails without a retry.
+// A retry is only safe when Prisma never connected. In that case the pinned CLI prints exactly
+// these lines in this order. A missing, extra or different line (migration progress, another
+// error, truncated output) means the run cannot be proven untouched, so it fails without a retry.
 const STDOUT_BEFORE_CONNECTING = [
   /^Datasource "db": PostgreSQL database "[^"]*", schema "[^"]*" at "[^"]*"$/,
 ];
 const STDERR_WHEN_UNREACHABLE = [
   /^Loaded Prisma config from \S+\.$/,
   /^Prisma schema loaded from \S+\.$/,
-  UNREACHABLE,
+  /^Error: P1001: Can't reach database server at `[^`]*`$/,
   /^Please make sure your database server is running at `[^`]*`\.$/,
 ];
 
@@ -26,8 +25,11 @@ function lines(output) {
     .filter(Boolean);
 }
 
-function onlyLinesFrom(output, allowed) {
-  return lines(output).every((line) => allowed.some((pattern) => pattern.test(line)));
+function isExactly(output, expected) {
+  const actual = lines(output);
+  return (
+    actual.length === expected.length && expected.every((pattern, i) => pattern.test(actual[i]))
+  );
 }
 
 function isUnreachableBeforeMigrating({ error, signal, code, stdout, stderr }) {
@@ -35,9 +37,8 @@ function isUnreachableBeforeMigrating({ error, signal, code, stdout, stderr }) {
     !error &&
     !signal &&
     code === 1 &&
-    lines(stderr).filter((line) => UNREACHABLE.test(line)).length === 1 &&
-    onlyLinesFrom(stdout, STDOUT_BEFORE_CONNECTING) &&
-    onlyLinesFrom(stderr, STDERR_WHEN_UNREACHABLE)
+    isExactly(stdout, STDOUT_BEFORE_CONNECTING) &&
+    isExactly(stderr, STDERR_WHEN_UNREACHABLE)
   );
 }
 
@@ -47,7 +48,13 @@ function sessionUrl(databaseUrl) {
     throw new Error('DATABASE_URL is required for Prisma migrations.');
   }
 
-  const migrationUrl = new URL(databaseUrl);
+  let migrationUrl;
+  try {
+    migrationUrl = new URL(databaseUrl);
+  } catch {
+    // The parser's own error carries the full input, password included, so it is not passed on.
+    throw new Error('DATABASE_URL is not a valid URL.');
+  }
 
   if (migrationUrl.port === '6543') {
     migrationUrl.port = '5432';
