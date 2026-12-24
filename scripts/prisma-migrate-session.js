@@ -82,6 +82,12 @@ function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function describeFailure({ error, signal, code }) {
+  if (error) return `could not start (${error.code ?? 'spawn error'})`;
+  if (signal) return `was stopped by ${signal}`;
+  return `exited with code ${code}`;
+}
+
 async function migrate({
   env = process.env,
   run = runMigrate,
@@ -98,12 +104,7 @@ async function migrate({
     }
 
     if (!isUnreachableBeforeMigrating(result)) {
-      const how = result.error
-        ? `could not start (${result.error.code ?? 'spawn error'})`
-        : result.signal
-          ? `was stopped by ${result.signal}`
-          : `exited with code ${result.code}`;
-      log(`Prisma migrate ${how} on attempt ${attempt}. Not retrying.`);
+      log(`Prisma migrate ${describeFailure(result)} on attempt ${attempt}. Not retrying.`);
       return result.code || 1;
     }
 
