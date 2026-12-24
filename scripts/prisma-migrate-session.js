@@ -1,6 +1,7 @@
 const { spawn } = require('node:child_process');
 
-const MIGRATE_COMMAND = 'npm run prisma:migrate:deploy';
+// Prisma runs directly so only its own output, fixed by the pinned dependency, is matched below.
+const MIGRATE_ARGS = [require.resolve('prisma/build/index.js'), 'migrate', 'deploy'];
 const RETRY_DELAYS_MS = [5_000, 15_000];
 const MAX_ATTEMPTS = RETRY_DELAYS_MS.length + 1;
 const UNREACHABLE = /^Error: P1001: Can't reach database server at `[^`]*`$/;
@@ -9,8 +10,6 @@ const UNREACHABLE = /^Error: P1001: Can't reach database server at `[^`]*`$/;
 // prints in that case; any other line (migration progress, another error, a notice) means the
 // run cannot be proven untouched, so it fails without a retry.
 const STDOUT_BEFORE_CONNECTING = [
-  /^> \S+ prisma:migrate:deploy$/,
-  /^> prisma migrate deploy$/,
   /^Datasource "db": PostgreSQL database "[^"]*", schema "[^"]*" at "[^"]*"$/,
 ];
 const STDERR_WHEN_UNREACHABLE = [
@@ -63,7 +62,10 @@ function runMigrate(env) {
   return new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
-    const child = spawn(MIGRATE_COMMAND, { shell: true, env, stdio: ['inherit', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, MIGRATE_ARGS, {
+      env,
+      stdio: ['inherit', 'pipe', 'pipe'],
+    });
 
     child.stdout.on('data', (chunk) => {
       stdout += chunk;
@@ -121,10 +123,16 @@ async function migrate({
   }
 }
 
-module.exports = { MIGRATE_COMMAND, RETRY_DELAYS_MS, isUnreachableBeforeMigrating, migrate };
+module.exports = { MIGRATE_ARGS, RETRY_DELAYS_MS, isUnreachableBeforeMigrating, migrate };
 
 if (require.main === module) {
-  migrate().then((code) => {
-    process.exitCode = code;
-  });
+  migrate().then(
+    (code) => {
+      process.exitCode = code;
+    },
+    (error) => {
+      console.error(error.message);
+      process.exitCode = 1;
+    }
+  );
 }

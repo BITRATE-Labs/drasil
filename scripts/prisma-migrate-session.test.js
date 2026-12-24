@@ -4,7 +4,7 @@ const { spawnSync } = require('node:child_process');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const {
-  MIGRATE_COMMAND,
+  MIGRATE_ARGS,
   RETRY_DELAYS_MS,
   isUnreachableBeforeMigrating,
   migrate,
@@ -14,8 +14,7 @@ const root = join(__dirname, '..');
 const POOLED_URL =
   'postgresql://app:not-a-real-secret@db.example.test:6543/postgres?pgbouncer=true';
 
-// Captured from the pinned Prisma CLI through `npm run prisma:migrate:deploy`.
-const BANNER = '\n> drasil@1.0.0 prisma:migrate:deploy\n> prisma migrate deploy\n\n';
+// Captured from the pinned Prisma CLI.
 const DATASOURCE =
   'Datasource "db": PostgreSQL database "postgres", schema "public" at "db.example.test:5432"\n\n';
 const LOADED =
@@ -25,8 +24,8 @@ const P1001 =
   'Please make sure your database server is running at `db.example.test:5432`.\n';
 const PROGRESS = '55 migrations found in prisma/migrations\n\n';
 
-const unreachable = { code: 1, signal: null, stdout: BANNER + DATASOURCE, stderr: LOADED + P1001 };
-const applied = { code: 0, signal: null, stdout: BANNER + DATASOURCE + PROGRESS, stderr: LOADED };
+const unreachable = { code: 1, signal: null, stdout: DATASOURCE, stderr: LOADED + P1001 };
+const applied = { code: 0, signal: null, stdout: DATASOURCE + PROGRESS, stderr: LOADED };
 
 async function runWith(results) {
   const envs = [];
@@ -84,15 +83,14 @@ const notRetried = {
     stderr: unreachable.stderr + 'Error: P3009\n\nmigrate found failed migrations\n',
   },
   'P1001 reported twice': { ...unreachable, stderr: unreachable.stderr + P1001 },
-  'an unrecognized line': { ...unreachable, stderr: unreachable.stderr + 'npm error code 1\n' },
+  'an unrecognized line': {
+    ...unreachable,
+    stderr: unreachable.stderr + 'warn something unexpected\n',
+  },
   'a failed migration (P3018)': {
     code: 1,
     signal: null,
-    stdout:
-      BANNER +
-      DATASOURCE +
-      PROGRESS +
-      'Applying migration `20250403144712_initial_prisma_schema`\n',
+    stdout: DATASOURCE + PROGRESS + 'Applying migration `20250403144712_initial_prisma_schema`\n',
     stderr: LOADED + 'Error: P3018\n\nA migration failed to apply.\nDatabase error code: 3F000\n',
   },
   'an authentication failure (P1000)': {
@@ -127,9 +125,8 @@ test('migrating without DATABASE_URL is refused before anything runs', async () 
 
 test('the pinned Prisma CLI output for a closed loopback port is recognized as retryable', () => {
   // Nothing listens on loopback port 1, so the real CLI reports P1001 without reaching anything.
-  const result = spawnSync(MIGRATE_COMMAND, {
+  const result = spawnSync(process.execPath, MIGRATE_ARGS, {
     cwd: root,
-    shell: true,
     encoding: 'utf8',
     env: { ...process.env, DATABASE_URL: 'postgresql://app:unused@127.0.0.1:1/postgres' },
   });
@@ -146,11 +143,13 @@ test('the pinned Prisma CLI output for a closed loopback port is recognized as r
   );
 });
 
-test('production runs this script with the command it retries', () => {
+test('production runs this script as the migration task command', () => {
   const workflow = readFileSync(join(root, '.github/workflows/deploy-prod.yml'), 'utf8');
-  const scripts = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts;
+  const overrides = JSON.parse(workflow.match(/MIGRATION_OVERRIDES_JSON='(.+)'/)[1]);
 
-  assert.ok(workflow.includes('"command":["node","scripts/prisma-migrate-session.js"]'));
-  assert.equal(MIGRATE_COMMAND, 'npm run prisma:migrate:deploy');
-  assert.equal(scripts['prisma:migrate:deploy'], 'prisma migrate deploy');
+  assert.deepEqual(overrides.containerOverrides[0].command, [
+    'node',
+    'scripts/prisma-migrate-session.js',
+  ]);
+  assert.deepEqual(MIGRATE_ARGS.slice(1), ['migrate', 'deploy']);
 });
