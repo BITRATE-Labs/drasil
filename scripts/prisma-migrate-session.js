@@ -103,7 +103,13 @@ async function migrate({
   sleep = wait,
   log = console.error,
 } = {}) {
-  const childEnv = { ...env, DATABASE_URL: sessionUrl(env.DATABASE_URL) };
+  // No update notice or color codes: the output matched above must not depend on the environment.
+  const childEnv = {
+    ...env,
+    DATABASE_URL: sessionUrl(env.DATABASE_URL),
+    CHECKPOINT_DISABLE: '1',
+    NO_COLOR: '1',
+  };
 
   for (let attempt = 1; ; attempt++) {
     const result = await run(childEnv);

@@ -52,6 +52,8 @@ test('a successful first run migrates once on the session connection', async () 
     {
       DATABASE_URL: 'postgresql://app:not-a-real-secret@db.example.test:5432/postgres',
       KEEP: 'yes',
+      CHECKPOINT_DISABLE: '1',
+      NO_COLOR: '1',
     },
   ]);
 });
@@ -141,7 +143,9 @@ test('a malformed DATABASE_URL exits nonzero without printing it or retrying', (
   const output = result.stdout + result.stderr;
 
   assert.equal(result.status, 1);
-  assert.equal(output.trim(), 'DATABASE_URL is not a valid URL.');
+  assert.match(output, /^DATABASE_URL is not a valid URL\.$/m);
+  assert.ok(!output.includes('not-a-real-secret'));
+  assert.ok(!output.includes('Retrying'));
 });
 
 test('the pinned Prisma CLI output for a closed loopback port is recognized as retryable', () => {
