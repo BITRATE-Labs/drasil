@@ -321,6 +321,12 @@ Before deploying a ref with production-impacting database migrations or data rep
 database backup gate in `docs/deploy/database-backups.md`. Do not proceed on a red backup gate; a
 yellow gate requires an explicit owner waiver.
 
+The migration task (`scripts/prisma-migrate-session.js`) makes up to three attempts, waiting 5 and
+then 15 seconds, only when Prisma reports `P1001` (database unreachable) and printed nothing else:
+no migration had started. Every other failure stops on the first attempt, including a failed
+migration, any second error, a signal and unrecognized output. The task log states which case
+occurred.
+
 Run the workflow:
 
 - GitHub -> Actions -> "Deploy (prod)" -> Run workflow
