@@ -81,7 +81,7 @@
     "web:e2e:workspace": "npm --workspace apps/web run test:e2e:workspace --",
     "web:check:graph": "node scripts/check-workspace-production-graph.mjs",
     "ci:prepared": "npm run ci:static:prepared && npm run ci:database:prepared && npm run ci:browsers:prepared",
-    "ci:static:prepared": "npm run format:check && node --test scripts/run-integration-tests.test.js scripts/check-ci-results.test.mjs scripts/visual-preview.test.mjs scripts/sandbox.test.js && npm run application:lint && npm run application:typecheck && npm run application:test:coverage && npm run action:boundary && npm run lint && npm test && npm run contracts:lint && npm run contracts:typecheck && npm run contracts:test:coverage && npm run web:lint && npm run web:typecheck",
+    "ci:static:prepared": "npm run format:check && node --test scripts/run-integration-tests.test.js scripts/check-ci-results.test.mjs scripts/visual-preview.test.mjs scripts/sandbox.test.js scripts/prisma-migrate-session.test.js && npm run application:lint && npm run application:typecheck && npm run application:test:coverage && npm run action:boundary && npm run lint && npm test && npm run contracts:lint && npm run contracts:typecheck && npm run contracts:test:coverage && npm run web:lint && npm run web:typecheck",
     "ci:database:prepared": "npm run ci:native-database:prepared && npm run ci:workspace:prepared && npm run ci:mcp:prepared",
     "ci:browsers:prepared": "npm run test:db:prepare && npm run web:test:coverage && npm run web:e2e -- smoke.spec.ts",
     "sandbox": "node scripts/sandbox.js",

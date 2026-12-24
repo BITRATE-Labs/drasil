@@ -1,23 +1,129 @@
-const { execSync } = require('child_process');
+const { spawn } = require('node:child_process');
 
-const databaseUrl = process.env.DATABASE_URL;
+const MIGRATE_COMMAND = 'npm run prisma:migrate:deploy';
+const RETRY_DELAYS_MS = [5_000, 15_000];
+const MAX_ATTEMPTS = RETRY_DELAYS_MS.length + 1;
+const UNREACHABLE = /^Error: P1001: Can't reach database server at `[^`]*`$/;
 
-if (!databaseUrl) {
-  throw new Error('DATABASE_URL is required for Prisma migrations.');
+// A retry is only safe when Prisma never connected. These are the only lines the pinned CLI
+// prints in that case; any other line (migration progress, another error, a notice) means the
+// run cannot be proven untouched, so it fails without a retry.
+const STDOUT_BEFORE_CONNECTING = [
+  /^> \S+ prisma:migrate:deploy$/,
+  /^> prisma migrate deploy$/,
+  /^Datasource "db": PostgreSQL database "[^"]*", schema "[^"]*" at "[^"]*"$/,
+];
+const STDERR_WHEN_UNREACHABLE = [
+  /^Loaded Prisma config from \S+\.$/,
+  /^Prisma schema loaded from \S+\.$/,
+  UNREACHABLE,
+  /^Please make sure your database server is running at `[^`]*`\.$/,
+];
+
+function lines(output) {
+  return output
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
 }
 
-const migrationUrl = new URL(databaseUrl);
-
-if (migrationUrl.port === '6543') {
-  migrationUrl.port = '5432';
+function onlyLinesFrom(output, allowed) {
+  return lines(output).every((line) => allowed.some((pattern) => pattern.test(line)));
 }
 
-migrationUrl.searchParams.delete('pgbouncer');
+function isUnreachableBeforeMigrating({ error, signal, code, stdout, stderr }) {
+  return (
+    !error &&
+    !signal &&
+    code === 1 &&
+    lines(stderr).filter((line) => UNREACHABLE.test(line)).length === 1 &&
+    onlyLinesFrom(stdout, STDOUT_BEFORE_CONNECTING) &&
+    onlyLinesFrom(stderr, STDERR_WHEN_UNREACHABLE)
+  );
+}
 
-execSync('npm run prisma:migrate:deploy', {
-  stdio: 'inherit',
-  env: {
-    ...process.env,
-    DATABASE_URL: migrationUrl.toString(),
-  },
-});
+// Migrations need a session connection: the transaction pooler port and flag do not support them.
+function sessionUrl(databaseUrl) {
+  if (!databaseUrl) {
+    throw new Error('DATABASE_URL is required for Prisma migrations.');
+  }
+
+  const migrationUrl = new URL(databaseUrl);
+
+  if (migrationUrl.port === '6543') {
+    migrationUrl.port = '5432';
+  }
+
+  migrationUrl.searchParams.delete('pgbouncer');
+
+  return migrationUrl.toString();
+}
+
+function runMigrate(env) {
+  return new Promise((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    const child = spawn(MIGRATE_COMMAND, { shell: true, env, stdio: ['inherit', 'pipe', 'pipe'] });
+
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk;
+      process.stdout.write(chunk);
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk;
+      process.stderr.write(chunk);
+    });
+    child.on('error', (error) => resolve({ error, stdout, stderr }));
+    child.on('close', (code, signal) => resolve({ code, signal, stdout, stderr }));
+  });
+}
+
+function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function migrate({
+  env = process.env,
+  run = runMigrate,
+  sleep = wait,
+  log = console.error,
+} = {}) {
+  const childEnv = { ...env, DATABASE_URL: sessionUrl(env.DATABASE_URL) };
+
+  for (let attempt = 1; ; attempt++) {
+    const result = await run(childEnv);
+
+    if (!result.error && !result.signal && result.code === 0) {
+      return 0;
+    }
+
+    if (!isUnreachableBeforeMigrating(result)) {
+      const how = result.error
+        ? `could not start (${result.error.code ?? 'spawn error'})`
+        : result.signal
+          ? `was stopped by ${result.signal}`
+          : `exited with code ${result.code}`;
+      log(`Prisma migrate ${how} on attempt ${attempt}. Not retrying.`);
+      return result.code || 1;
+    }
+
+    if (attempt === MAX_ATTEMPTS) {
+      log(`Database still unreachable (P1001) after ${MAX_ATTEMPTS} attempts. No migration ran.`);
+      return 1;
+    }
+
+    const delayMs = RETRY_DELAYS_MS[attempt - 1];
+    log(
+      `Database unreachable (P1001) before any migration ran. Retrying in ${delayMs / 1000}s (attempt ${attempt + 1} of ${MAX_ATTEMPTS}).`
+    );
+    await sleep(delayMs);
+  }
+}
+
+module.exports = { MIGRATE_COMMAND, RETRY_DELAYS_MS, isUnreachableBeforeMigrating, migrate };
+
+if (require.main === module) {
+  migrate().then((code) => {
+    process.exitCode = code;
+  });
+}
