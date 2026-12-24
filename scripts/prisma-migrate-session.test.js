@@ -124,6 +124,10 @@ for (const [name, result] of Object.entries(notRetried)) {
     assert.equal(envs.length, 1);
     assert.deepEqual(sleeps, []);
     assert.match(logs[0], /Not retrying/);
+    assert.equal(
+      logs[0].includes('not the exact form'),
+      (result.stderr ?? '').includes('Error: P1001')
+    );
     assert.equal(isUnreachableBeforeMigrating(result), false);
   });
 }

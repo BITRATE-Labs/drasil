@@ -107,6 +107,13 @@ function describeFailure({ error, signal, code }) {
   return `exited with code ${code}`;
 }
 
+// Tells a database that stayed unreachable apart from a migration failure in the task log.
+function whyNotRetried({ stderr = '' }) {
+  return stderr.includes('Error: P1001')
+    ? 'P1001 was reported, but the output was not the exact form Prisma prints before connecting, so a retry is not proven safe.'
+    : 'Only a P1001 before connecting is retried.';
+}
+
 async function migrate({
   env = process.env,
   run = runMigrate,
@@ -123,7 +130,9 @@ async function migrate({
     }
 
     if (!isUnreachableBeforeMigrating(result)) {
-      log(`Prisma migrate ${describeFailure(result)} on attempt ${attempt}. Not retrying.`);
+      log(
+        `Prisma migrate ${describeFailure(result)} on attempt ${attempt}. Not retrying: ${whyNotRetried(result)}`
+      );
       return result.code || 1;
     }
 
