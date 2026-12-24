@@ -8,6 +8,7 @@ const {
   RETRY_DELAYS_MS,
   isUnreachableBeforeMigrating,
   migrate,
+  migrateEnv,
 } = require('./prisma-migrate-session.js');
 
 const root = join(__dirname, '..');
@@ -153,7 +154,10 @@ test('the pinned Prisma CLI output for a closed loopback port is recognized as r
   const result = spawnSync(process.execPath, MIGRATE_ARGS, {
     cwd: root,
     encoding: 'utf8',
-    env: { ...process.env, DATABASE_URL: 'postgresql://app:unused@127.0.0.1:1/postgres' },
+    env: migrateEnv({
+      ...process.env,
+      DATABASE_URL: 'postgresql://app:unused@127.0.0.1:1/postgres',
+    }),
   });
 
   assert.equal(

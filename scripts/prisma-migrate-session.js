@@ -65,6 +65,16 @@ function sessionUrl(databaseUrl) {
   return migrationUrl.toString();
 }
 
+// No update notice or color codes: the output matched above must not depend on the environment.
+function migrateEnv(env) {
+  return {
+    ...env,
+    DATABASE_URL: sessionUrl(env.DATABASE_URL),
+    CHECKPOINT_DISABLE: '1',
+    NO_COLOR: '1',
+  };
+}
+
 function runMigrate(env) {
   return new Promise((resolve) => {
     let stdout = '';
@@ -103,13 +113,7 @@ async function migrate({
   sleep = wait,
   log = console.error,
 } = {}) {
-  // No update notice or color codes: the output matched above must not depend on the environment.
-  const childEnv = {
-    ...env,
-    DATABASE_URL: sessionUrl(env.DATABASE_URL),
-    CHECKPOINT_DISABLE: '1',
-    NO_COLOR: '1',
-  };
+  const childEnv = migrateEnv(env);
 
   for (let attempt = 1; ; attempt++) {
     const result = await run(childEnv);
@@ -136,7 +140,13 @@ async function migrate({
   }
 }
 
-module.exports = { MIGRATE_ARGS, RETRY_DELAYS_MS, isUnreachableBeforeMigrating, migrate };
+module.exports = {
+  MIGRATE_ARGS,
+  migrateEnv,
+  RETRY_DELAYS_MS,
+  isUnreachableBeforeMigrating,
+  migrate,
+};
 
 if (require.main === module) {
   migrate().then(
