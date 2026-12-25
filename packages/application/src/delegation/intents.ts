@@ -150,6 +150,16 @@ function authorizeDelivery(
   return delivery;
 }
 
+/** Temporary resolver failures remain retryable; authoritative denials consume approval. */
+function consumesApproval(error: unknown): boolean {
+  return (
+    (error instanceof IntentError || error instanceof ActionDeniedError) &&
+    error.code !== 'unavailable' &&
+    // Another runtime may support the workflow, so its confirmation stays usable there.
+    error.code !== 'unsupported_workflow'
+  );
+}
+
 export interface IntentService {
   prepareIntent(principal: DelegatedPrincipal, invocation: IntentInvocation): Promise<IntentRecord>;
   acceptIntent(
@@ -275,14 +285,7 @@ export function createIntentService(deps: {
       )
         throw new IntentError('stale_state');
     } catch (error) {
-      // Temporary resolver failures remain retryable; authoritative denials consume approval.
-      if (
-        (error instanceof IntentError || error instanceof ActionDeniedError) &&
-        error.code !== 'unavailable' &&
-        // Another runtime may support the workflow, so its confirmation stays usable there.
-        error.code !== 'unsupported_workflow'
-      )
-        await deps.store.denyIntent(principal, confirmationId);
+      if (consumesApproval(error)) await deps.store.denyIntent(principal, confirmationId);
       throw error;
     }
     return deps.store.acceptIntent(principal, confirmationId, method, encodeIntentDelivery(intent));
