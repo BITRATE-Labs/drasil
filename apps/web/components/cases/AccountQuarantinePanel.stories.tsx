@@ -178,6 +178,7 @@ function Interaction({
         receipt: { id: request.id, status: 'queued', messageDeletionJobId: null },
       };
     },
+    staffReviewAction: async () => ({ message: null, requestId: null, status: 'idle' }),
     attentionAction: async (input, form) => {
       setCount((value) => value + 1);
       setPayload(JSON.stringify({ ...input, fields: Object.fromEntries(form.entries()) }));

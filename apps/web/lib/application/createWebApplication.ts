@@ -6,6 +6,8 @@ import type { CaptchaBrowserDependencies, CaptchaBrowserActions } from '@drasil/
 import {
   createAttentionActions,
   createReportReviewActions,
+  createStaffReviewActions,
+  type StaffReviewActions,
   type ReportReviewActions,
   type AttentionActions,
 } from '@drasil/application';
@@ -21,12 +23,14 @@ import {
   PostgresQueuedReportCaseOpener,
   createReportReviewMessageDeleter,
 } from './adapters/reportReview';
+import { PostgresStaffReviewPort } from '../staffReviewDataAdapter';
 import { createWebStaffRoles } from './adapters/staffRoles';
 
 export interface WebApplication {
   readonly setup: SetupUpdateActions;
   readonly reportReview: ReportReviewActions;
   readonly attention: AttentionActions;
+  readonly staffReview: StaffReviewActions;
 }
 export function createWebApplication(): WebApplication {
   const authority = createWebAuthority();
@@ -46,6 +50,7 @@ export function createWebApplication(): WebApplication {
       authority,
       messageDeleter: createWebAttentionMessageDeleter(),
     }),
+    staffReview: createStaffReviewActions({ authority, port: new PostgresStaffReviewPort() }),
   };
 }
 

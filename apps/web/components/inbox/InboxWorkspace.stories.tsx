@@ -292,6 +292,7 @@ function Runnable({
       return { kind: 'request', receipt: { id: 'case-result', status: 'queued' } };
     },
     reportAction: async () => ({ kind: 'failed', message: 'Story report response unavailable' }),
+    staffReviewAction: async () => ({ message: null, requestId: null, status: 'idle' }),
     attentionAction: async ({ queueItemId }) => ({
       kind: 'attention',
       result: {

@@ -15,6 +15,7 @@ import {
 import { createDelegationStore } from '@drasil/application/postgres';
 import { createWebDelegationDatabase } from './adapters/database';
 import { createWebDelegatedAccess } from './access';
+import { PostgresStaffReviewPort } from '../staffReviewDataAdapter';
 import { createWebApplication } from '../application/createWebApplication';
 
 export { createDelegatedDirectExecutor as createMcpDirectExecutor } from '@drasil/application';
@@ -58,7 +59,7 @@ export function createMcpActionDelivery(
     access: createWebDelegatedAccess(),
     resolver,
     direct: createDelegatedDirectExecutor(
-      createWebApplication(),
+      { ...createWebApplication(), staffReviewPort: new PostgresStaffReviewPort() },
       options.setup ?? createApprovedSetupExecutor()
     ),
     waitForExecution: (work, pending) => withinMcpDeadline(work, pending, options.clock),

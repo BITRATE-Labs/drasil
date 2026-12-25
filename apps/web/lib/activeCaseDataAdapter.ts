@@ -20,6 +20,7 @@ import {
   resolveCaseActionQueueStatus,
 } from './activeCaseRows';
 import {
+  parseCaseStaffReview,
   parseCaseSummaryRow,
   resolveReportIntakeId,
   parseEvidenceRow,
@@ -209,6 +210,15 @@ export class PostgresActiveCaseDataAdapter implements ActiveCaseDataAdapter {
     return result.rows.map((row) => parseCaseSummaryRow(row));
   }
 
+  public async listCasesById(guildId: string, caseIds: readonly string[]): Promise<CaseSummary[]> {
+    const result = await getPostgresPool().query<CaseSummaryRow>(
+      `${SUMMARY_QUERY}
+       where ve.server_id = $1 and ve.id = any($2::uuid[]) and ve.user_id is not null`,
+      [guildId, caseIds]
+    );
+    return result.rows.map((row) => parseCaseSummaryRow(row));
+  }
+
   public async listResolvedCases(guildId: string, limit = 50): Promise<CaseSummary[]> {
     const result = await getPostgresPool().query<CaseSummaryRow>(
       `${SUMMARY_QUERY}
@@ -332,7 +342,11 @@ export class PostgresActiveCaseDataAdapter implements ActiveCaseDataAdapter {
       detectionHistory: detectionHistoryResult.rows.map(parseDetectionHistoryRow),
       moderationOutcomes: outcomesResult.rows.map(parseModerationOutcomeRow),
     });
-    return { ...detail, caseRevision: row.case_revision };
+    return {
+      ...detail,
+      caseRevision: row.case_revision,
+      staffReview: parseCaseStaffReview(row),
+    };
   }
 
   public async queueCaseAction(input: QueueCaseActionInput): Promise<CaseActionQueueResult> {

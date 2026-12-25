@@ -20,6 +20,7 @@ export * from './cases/reviewPriority';
 export * from './cases/reviewFacts';
 export * from './cases/reviewSettings';
 export * from './cases/reviewMetadata';
+export * from './cases/staffReview';
 
 export * from './detections/commands';
 export * from './detections/ports';

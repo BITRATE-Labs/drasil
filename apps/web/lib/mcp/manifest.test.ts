@@ -11,8 +11,8 @@ it('binds every workflow to an object-root tool with complete coverage metadata'
   expect(new Set(mcpWorkflowManifest.map((entry) => entry.toolName)).size).toBe(
     mcpWorkflowManifest.length
   );
-  expect(mcpWorkflowManifest.map((entry) => entry.toolName)).toContain(
-    'drasil_acknowledge_attention'
+  expect(mcpWorkflowManifest.map((entry) => entry.toolName)).toEqual(
+    expect.arrayContaining(['drasil_acknowledge_attention', 'drasil_request_staff_review'])
   );
   expect(mcpWorkflowManifest.map((entry) => entry.id)).toEqual(
     workflowDefinitions.map((entry) => entry.id)

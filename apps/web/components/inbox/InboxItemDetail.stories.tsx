@@ -72,6 +72,7 @@ function MixedResponse() {
   const actions: WorkspaceActions = {
     caseAction: async () => ({ kind: 'failed', message: 'Unexpected case action' }),
     reportAction: async () => ({ kind: 'failed', message: 'Unexpected report action' }),
+    staffReviewAction: async () => ({ message: null, requestId: null, status: 'idle' }),
     attentionAction: async ({ queueItemId }, form) => {
       if (form.get('confirmedRecordId') !== queueItemId) throw new Error('Wrong attention binding');
       setSubmitted(`ack:${queueItemId}`);

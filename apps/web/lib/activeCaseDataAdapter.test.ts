@@ -7,6 +7,7 @@ import {
   resolveCaseActionQueueStatus,
   resolveReportIntakeId,
 } from './activeCaseDataAdapter';
+import { parseCaseStaffReview } from './activeCaseSummary';
 
 describe('activeCaseDataAdapter', () => {
   it.each([
@@ -36,6 +37,29 @@ describe('activeCaseDataAdapter', () => {
   ] as const)('attributes %s closed by %s to %s', (status, resolver, source) => {
     const summary = parseCaseSummaryRow({ ...baseRow, status, resolved_by: resolver });
     expect(summary.closureSource).toBe(source);
+  });
+  it.each([
+    ['open', 'closed_no_action', 'drasil:stale-case', {}, { reviewedAt: null, reviewedBy: null }],
+    ['reopened', 'pending', null, {}, undefined],
+    ['closed again by a moderator', 'closed_no_action', '910000000000000003', {}, undefined],
+    [
+      'reviewed',
+      'closed_no_action',
+      'drasil:stale-case',
+      { reviewed_at: '2026-12-24T12:00:00.000Z', reviewed_by: '910000000000000003' },
+      { reviewedAt: '2026-12-24T12:00:00.000Z', reviewedBy: '910000000000000003' },
+    ],
+  ])('reads a staff review on a case that is %s', (_name, status, resolver, review, expected) => {
+    const row = { ...baseRow, status, resolved_by: resolver };
+    const marker = {
+      requested_at: '2026-12-24T00:00:00.000Z',
+      requested_by: '910000000000000003',
+      reason: 'rollout_closure_access_restored',
+      dismissal_id: 'dismissal-1',
+      ...review,
+    };
+    expect(parseCaseStaffReview({ ...row, metadata: { staff_review: marker } })).toEqual(expected);
+    expect(parseCaseStaffReview({ ...row, metadata: {} })).toBeUndefined();
   });
   it('preserves failed queue receipts for inline action feedback', () => {
     expect(resolveCaseActionQueueStatus('queued')).toBe('queued');

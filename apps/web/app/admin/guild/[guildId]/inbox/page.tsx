@@ -4,6 +4,7 @@ import { ModerationInboxRoute } from '@/components/workspace/ModerationWorkspace
 import { WorkspaceShell } from '@/components/workspace/WorkspaceShell';
 import { parseInboxLocation, unifiedReviewHref } from '@/lib/inboxLocation';
 import { createModerationInboxDataAdapter } from '@/lib/moderationInboxDataAdapter';
+import { loadStaffReviews } from '@/lib/staffReviewInbox';
 import { loadWorkspaceRoute } from '@/lib/workspaceRouteData';
 
 export default async function ModerationInboxPage({
@@ -27,9 +28,10 @@ export default async function ModerationInboxPage({
   const access = await loadWorkspaceRoute(guildId, resume);
   if (access.kind !== 'ready') return <WorkspaceAccessFailure code={access.kind} />;
   const { guild, session } = access;
-  const [items, parkedCases] = await Promise.all([
+  const [items, parkedCases, staffReviews] = await Promise.all([
     createModerationInboxDataAdapter().listInboxItems(guildId),
     createActiveCaseDataAdapter().listParkedCases(guildId),
+    loadStaffReviews(guildId),
   ]);
   return (
     <WorkspaceShell
@@ -45,6 +47,7 @@ export default async function ModerationInboxPage({
         guildName={guild.name}
         items={items}
         parkedCases={parkedCases}
+        staffReviews={staffReviews}
         initialLocation={location}
       />
     </WorkspaceShell>

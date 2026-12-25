@@ -1,5 +1,6 @@
 import { ActionDeniedError } from '../results';
 import type { AttentionActions } from '../operations/attention';
+import type { StaffReviewPort } from '../cases/staffReview';
 import type { ReportReviewActions } from '../reports/review';
 import type { ActionContext } from '../context';
 import type { HumanCommand } from './commands';
@@ -16,6 +17,8 @@ export function createDelegatedDirectExecutor(
   app: {
     attention: Pick<AttentionActions, 'acknowledge'>;
     reportReview: Pick<ReportReviewActions, 'close'>;
+    /** Web only; without it the workflow is unsupported. */
+    staffReviewPort?: Pick<StaffReviewPort, 'request'>;
   },
   setup?: ApprovedSetupExecutor
 ): DirectActionExecutor {
@@ -39,11 +42,42 @@ export function createDelegatedDirectExecutor(
     return { kind: 'attention_batch', items };
   }
 
+  async function requestStaffReview(
+    context: ActionContext,
+    command: Extract<HumanCommand, { kind: 'request_staff_review' }>
+  ): Promise<HumanOutcome> {
+    if (!app.staffReviewPort) throw new ActionDeniedError('unsupported_direct_workflow');
+    if (context.actor.kind !== 'user') throw new ActionDeniedError('permission_denied');
+    const results = await app.staffReviewPort.request(
+      context.guildId,
+      command.selection,
+      context.actor.userId,
+      new Date()
+    );
+    return {
+      kind: 'staff_review_batch',
+      items: [
+        ...results.map(({ caseId, state }) => ({
+          itemId: caseId,
+          state: state === 'marked' ? ('completed' as const) : ('denied' as const),
+          status: state,
+        })),
+        ...command.skipped.map(({ caseId, reason }) => ({
+          itemId: caseId,
+          state: 'denied' as const,
+          status: reason,
+        })),
+      ],
+    };
+  }
+
   return {
     async execute(context, command, preconditions): Promise<HumanOutcome> {
       switch (command.kind) {
         case 'acknowledge_attention':
           return acknowledgeBatch(context, command);
+        case 'request_staff_review':
+          return requestStaffReview(context, command);
 
         case 'close_submitted_report': {
           const result = await app.reportReview.close(context, {

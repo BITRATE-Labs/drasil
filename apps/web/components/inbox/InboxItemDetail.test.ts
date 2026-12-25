@@ -59,6 +59,7 @@ function inboxFixture() {
           observedAction: submit,
           reportAction: submit,
           attentionAction: submit,
+          staffReviewAction: submit,
         },
       })
     );
@@ -608,5 +609,44 @@ it.each([
       expect(html).toContain('Acknowledge response');
     else expect(html).not.toContain('Acknowledge response');
     expect(html).not.toMatch(/Kick member|Ban member|Open case|Create case/);
+  }
+);
+
+it.each([
+  ['open', { reviewedAt: null, reviewedBy: null }, true, false],
+  [
+    'completed',
+    { reviewedAt: '2026-12-24T12:00:00.000Z', reviewedBy: '910000000000000003' },
+    false,
+    true,
+  ],
+  ['absent', undefined, false, false],
+] as const)(
+  'presents an %s staff review apart from Reopen',
+  (_name, staffReview, open, reviewed) => {
+    const { item, detail } = caseFixture();
+    const policy = policyFixture({ allowedActions: ['reopen_case'], canQueueCaseActions: true });
+    const model = workspaceItemDetailSchema.parse({
+      kind: 'case',
+      item: { ...item, allowedActions: ['reopen_case'] },
+      policy,
+      data: {
+        detail: { ...detail, status: 'closed_no_action', allowedActions: ['reopen_case'] },
+        staffReview,
+        policy,
+        report: null,
+        membership: null,
+        cleanup: null,
+        loadedAt: '2026-12-25T12:00:00Z',
+        requests: [],
+      },
+    });
+    const html = inboxFixture().renderDetail({ detail: model });
+    expect(html).toContain('data-action="reopen_case"');
+    expect(html.includes('Closed automatically, marked for staff review')).toBe(open);
+    expect(html.includes('Mark reviewed')).toBe(open);
+    expect(html.includes('does not reopen the case or restrict the member')).toBe(open);
+    expect(html.includes('Staff review completed')).toBe(reviewed);
+    expect(html.includes('dateTime="2026-12-24T12:00:00.000Z"')).toBe(reviewed);
   }
 );

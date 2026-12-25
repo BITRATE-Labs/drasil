@@ -4,6 +4,7 @@ import {
   evaluateCasePolicy,
   readAutomaticModerationResponse,
   readCasePolicy,
+  readStaffReview,
 } from '@drasil/application';
 import {
   caseSummarySchema,
@@ -15,6 +16,7 @@ import {
 } from '@drasil/contracts';
 import { discordMessageUrl } from './discordUrls';
 import {
+  type CaseStaffReview,
   type CaseSummaryRow,
   readNestedRecord,
   readArrayLength,
@@ -111,6 +113,15 @@ export function parseCaseSummaryRow(row: CaseSummaryRow, now = new Date()): Case
         }
       : null,
   });
+}
+
+/** Matches the inbox list: a case resolved again after a reopen has no open review. */
+export function parseCaseStaffReview(row: CaseSummaryRow): CaseStaffReview | undefined {
+  const marker = readStaffReview(row.metadata);
+  if (!marker) return;
+  if (marker.reviewed_at)
+    return { reviewedAt: marker.reviewed_at, reviewedBy: marker.reviewed_by ?? null };
+  return closureSource(row) ? { reviewedAt: null, reviewedBy: null } : undefined;
 }
 
 export function parseDetectionHistoryRow(row: DetectionHistoryRow): CaseDetectionHistoryItem {

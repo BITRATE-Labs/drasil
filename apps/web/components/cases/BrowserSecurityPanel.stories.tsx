@@ -177,6 +177,7 @@ function Interaction({ mode = 'failed' }: { readonly mode?: Mode }) {
     },
     observedAction: async () => ({ kind: 'failed', message: 'unused' }),
     reportAction: async () => ({ kind: 'failed', message: 'unused' }),
+    staffReviewAction: async () => ({ message: null, requestId: null, status: 'idle' }),
     attentionAction: async () => ({ kind: 'failed', message: 'unused' }),
   };
   return (

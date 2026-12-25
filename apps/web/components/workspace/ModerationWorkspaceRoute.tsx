@@ -9,6 +9,7 @@ import {
 import {
   submitWorkspaceAttentionAction,
   submitWorkspaceObservedAction,
+  submitWorkspaceStaffReviewAction,
 } from '@/app/admin/guild/[guildId]/inbox/actions';
 import { submitWorkspaceReportAction } from '@/app/admin/guild/[guildId]/reports/actions';
 import { InboxActionRequestPollingProvider } from '@/components/inbox/InboxActionRequestPoller';
@@ -21,6 +22,7 @@ import {
 } from '@/lib/moderationWorkspaceTypes';
 import type { CaseSummary, ModerationInboxItem } from '@drasil/contracts';
 import { useCallback } from 'react';
+import type { StaffReviewEntry } from '@/lib/staffReviewInbox';
 import { workspaceResponseError } from '@/lib/workspaceReadFailure';
 
 const actions = {
@@ -28,6 +30,7 @@ const actions = {
   reportAction: submitWorkspaceReportAction,
   attentionAction: submitWorkspaceAttentionAction,
   observedAction: submitWorkspaceObservedAction,
+  staffReviewAction: submitWorkspaceStaffReviewAction,
 };
 const cleanupActions = {
   preview: previewCaseMessageCleanup,
@@ -40,12 +43,14 @@ export function ModerationInboxRoute({
   guildName,
   items,
   parkedCases,
+  staffReviews,
   initialLocation,
 }: {
   readonly guildId: string;
   readonly guildName: string;
   readonly items: readonly ModerationInboxItem[];
   readonly parkedCases: readonly CaseSummary[];
+  readonly staffReviews: readonly StaffReviewEntry[];
   readonly initialLocation: InboxLocation;
 }) {
   const loadDetail = useCallback(
@@ -65,6 +70,7 @@ export function ModerationInboxRoute({
       guildName={guildName}
       items={items}
       parkedCases={parkedCases}
+      staffReviews={staffReviews}
       initialLocation={initialLocation}
       loadDetail={loadDetail}
       actions={actions}

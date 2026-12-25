@@ -356,6 +356,16 @@ off with `/config case-review` or the web case review settings.
   new activity, which needs a new warning, or after the case is reopened. An attempt that
   is still marked started after 60 minutes was interrupted. The next run records it as
   **Access not confirmed** and reports it once; it is not re-executed.
+- **Staff review does not reopen.** An automatically closed case can be marked for staff
+  review. The case stays closed and member access, roles, threads and reminders are unchanged.
+  The server's web inbox lists marked cases under **Staff review**, with replies recorded
+  before closing first, then recorded evidence, then the rest; a row without a label makes no
+  claim about the member's activity. **Mark reviewed** records who reviewed the case and when,
+  and removes it from the list. The marker and both timestamps stay on the case record.
+  Reopen is a separate action and still restricts the member again.
+- **Marking is requested explicitly.** Nothing is marked on deploy. An authorized MCP client
+  runs `drasil_request_staff_review` for one server; see
+  [Staff review request](dev/mcp.md#staff-review-request).
 
 The daily report lists every automatically closed case since the last successful report,
 even when nothing else is due. Warnings and closures have their own daily window, so a

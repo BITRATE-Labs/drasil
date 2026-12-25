@@ -38,6 +38,43 @@ Exhausted known temporary failures return `kind: denied`, `reason: unavailable`,
 
 Correlate sanitized `read_dependency` events by `correlationId` and logical `operation`. Each actual Discord GET attempt records its attempt number, status, category and latency at `discord_get`; authority, visibility and query events identify higher-level failures. Multiple helpers can each have attempt 1 under the same correlation ID. These identifiers describe one logical request, not a durable authorization decision. Never add provider response bodies, message/evidence text, credentials, raw SQL or connection strings to diagnostic logs.
 
+## Staff review request
+
+`drasil_request_staff_review` marks automatically closed cases for staff review without reopening
+them. Input is `guildId`, `idempotencyKey` and `cohort: "rollout_closures_access_restored"`; the
+caller supplies no case IDs. It needs `drasil:moderate` and Manage Server or Moderate Members, runs
+directly in the web process, and never queues bot work.
+
+The cohort is the server's completed automatic closures from the overdue-backlog rollout whose
+recorded outcome is access restored. Preparing the request selects up to 50 eligible cases and
+freezes that exact selection in the command: case, member, revision and dismissal record. Confirmation is always required, and the summary gives
+counts only. Confirming selects again and returns `stale_state` if the selection or the skipped set
+changed. Each write then repeats the eligibility check for its case.
+
+A cohort case is skipped, with one reason, when:
+
+- `case_changed`: it is no longer closed by that automatic close at the closed revision.
+- `already_requested`: it already has a marker, reviewed or not.
+- `newer_case`: the member has a pending case or one opened after this case closed.
+- `later_moderation`: any admin action for the member follows the automatic close. The close's own
+  records do not count: its close record, the one role cleanup record that names the same role
+  snapshot as the close record, and a close record for another of the member's cases only when it
+  names that same snapshot and that case was closed by the automatic actor at the same instant. A
+  missing or different snapshot, a second cleanup and a second close record all count.
+- `on_hold`: the case is parked, has a review date or parking time set after the close, or has
+  containment in progress.
+
+The result lists each selected case as `marked`, each case that stopped qualifying between
+confirmation and the write as `skipped`, and each skipped case with its reason. It is `completed`
+when every selected case was marked and `partial` otherwise. A repeat with a new idempotency key
+finds marked cases `already_requested` and writes nothing. To run it once after deployment, call
+the tool for the server, read the counts in the confirmation, confirm, then check the result.
+Confirm in the MCP client or on the website; the bot does not run this workflow, and an approval
+attempted in Discord is refused without using up the confirmation.
+
+These are the web app's first updates to `verification_events`. Before the first request in an
+environment, confirm that the web app's database role may update that table.
+
 ## Queue outcomes and audit
 
 The worker normally polls about every five seconds; MCP waits at most five seconds within the request budget. A queued receipt is normal. Poll `get_action_status` with its execution ID. Public outcomes distinguish queued, running, completed, denied, failed, partial and uncertain. There is no exactly-once promise for external Discord effects.

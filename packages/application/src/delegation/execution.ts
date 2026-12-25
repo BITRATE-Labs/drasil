@@ -90,8 +90,8 @@ function delegatedAdmission(
   return undefined;
 }
 
-function attentionBatch(raw: Record<string, unknown>): ActionCompletion {
-  const items: PublicItemOutcome[] = Array.isArray(raw.items)
+function batchItems(raw: Record<string, unknown>): PublicItemOutcome[] {
+  return Array.isArray(raw.items)
     ? raw.items.map((value) => {
         const item = record(value);
         const state =
@@ -105,10 +105,17 @@ function attentionBatch(raw: Record<string, unknown>): ActionCompletion {
         };
       })
     : [];
-  return {
-    state: items.some((item) => item.state !== 'completed') ? 'partial' : 'completed',
-    outcome: { items },
-  };
+}
+function batchCompletion(raw: Record<string, unknown>): ActionCompletion | undefined {
+  if (raw.kind !== 'attention_batch' && raw.kind !== 'staff_review_batch') return undefined;
+  const items = batchItems(raw);
+  // Cases left out before confirmation were in the approved summary; only a case that stopped
+  // qualifying between confirmation and the write makes a staff review request partial.
+  const incomplete =
+    raw.kind === 'staff_review_batch'
+      ? items.some((item) => item.status === 'skipped' || item.state === 'uncertain')
+      : items.some((item) => item.state !== 'completed');
+  return { state: incomplete ? 'partial' : 'completed', outcome: { items } };
 }
 
 function publicStatus(
@@ -198,6 +205,7 @@ const detailKeysByFamily: Record<string, readonly string[]> = {
   ],
   reportReview: ['opened'],
   attention: [],
+  staffReview: [],
   setup: [
     'action',
     'completed',
@@ -291,9 +299,9 @@ export function projectHumanOutcome(command: HumanCommand, value: unknown): Acti
   const raw = record(value);
   const nested = record(raw.result);
 
-  const terminal = restrictionCompletion(command, raw) ?? delegatedAdmission(command, raw);
+  const terminal =
+    restrictionCompletion(command, raw) ?? delegatedAdmission(command, raw) ?? batchCompletion(raw);
   if (terminal) return terminal;
-  if (raw.kind === 'attention_batch') return attentionBatch(raw);
   const status = publicStatus(raw, nested);
 
   const outcome: {

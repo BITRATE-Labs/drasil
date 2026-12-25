@@ -5,9 +5,14 @@ import { ServerIcon } from '@/components/workspace/ServerIcon';
 import type { ServerIdentity } from '@/components/workspace/serverDirectory';
 import { Timestamp, TimestampClock, useTimestampNow } from '@/components/workspace/Timestamp';
 import { WorkspaceIcon } from '@/components/workspace/WorkspaceIcon';
-import { unifiedInboxHref } from '@/lib/inboxLocation';
+import { unifiedInboxHref, unifiedReviewHref } from '@/lib/inboxLocation';
 import type { ReviewRow } from '@/lib/unifiedInbox';
 import styles from './inbox.module.css';
+
+interface StaffReviewCount {
+  readonly guild: ServerIdentity;
+  readonly count: number;
+}
 
 interface ReviewQueueProps {
   readonly servers: readonly ServerIdentity[];
@@ -16,6 +21,7 @@ interface ReviewQueueProps {
   readonly nextStart?: number;
   readonly actionable: readonly ReviewRow[];
   readonly waiting: readonly ReviewRow[];
+  readonly staffReviews: readonly StaffReviewCount[];
 }
 
 function Item({ row }: { readonly row: ReviewRow }) {
@@ -110,10 +116,33 @@ function ReviewRows({ rows, showWaiting }: { rows: readonly ReviewRow[]; showWai
   );
 }
 
+function StaffReviewLinks({
+  reviews,
+  start,
+}: {
+  readonly reviews: readonly StaffReviewCount[];
+  readonly start: number;
+}) {
+  if (!reviews.length) return null;
+  return (
+    <ul className={styles.staffReviews} aria-label="Staff review">
+      {reviews.map(({ guild, count }) => (
+        <li key={guild.id}>
+          <a href={unifiedReviewHref(guild.id, null, start)}>
+            <bdi>{guild.name}</bdi>: {count} closed {count === 1 ? 'case' : 'cases'} for staff
+            review
+          </a>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function ReviewQueue({
   servers,
   actionable,
   waiting,
+  staffReviews,
   unavailable,
   start,
   nextStart,
@@ -133,7 +162,7 @@ export function ReviewQueue({
     return () => window.removeEventListener('pageshow', recheck);
   }, []);
 
-  const inScope = (row: ReviewRow) => !guild || row.guild.id === guild;
+  const inScope = (row: { readonly guild: ServerIdentity }) => !guild || row.guild.id === guild;
   const ready = actionable.filter(inScope);
   const later = waiting.filter(inScope);
   const rows = showWaiting ? later : [...ready.slice(skipped), ...ready.slice(0, skipped)];
@@ -210,6 +239,7 @@ export function ReviewQueue({
           )}
 
           <ReviewRows rows={rows} showWaiting={showWaiting} />
+          <StaffReviewLinks reviews={staffReviews.filter(inScope)} start={start} />
         </>
       )}
     </TimestampClock>

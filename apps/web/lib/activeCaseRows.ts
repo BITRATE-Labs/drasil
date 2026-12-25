@@ -40,7 +40,16 @@ export interface CaseActionQueueResult {
   readonly status: CaseActionQueueStatus;
 }
 
-export type WebCaseDetail = CaseDetail & { readonly caseRevision?: number };
+/** An open review has no reviewer yet. */
+export interface CaseStaffReview {
+  readonly reviewedAt: string | null;
+  readonly reviewedBy: string | null;
+}
+
+export type WebCaseDetail = CaseDetail & {
+  readonly caseRevision?: number;
+  readonly staffReview?: CaseStaffReview;
+};
 
 export interface QueueCaseActionInput {
   readonly expectedCaseRevision?: number;
@@ -64,6 +73,7 @@ export interface ActiveCaseDataAdapter {
   canQueueCaseActions(): boolean;
   listActiveCases(guildId: string): Promise<CaseSummary[]>;
   listParkedCases(guildId: string): Promise<CaseSummary[]>;
+  listCasesById(guildId: string, caseIds: readonly string[]): Promise<CaseSummary[]>;
   listResolvedCases(guildId: string, limit?: number): Promise<CaseSummary[]>;
   listCasesForMember(guildId: string, userId: string, limit?: number): Promise<CaseSummary[]>;
   countResolvedCases(guildId: string): Promise<number>;
