@@ -38,7 +38,9 @@ test('marking an automatically closed case reviewed changes only its marker', as
 
   await section.getByRole('link', { name: /Case member/ }).click();
   await expect(page).toHaveURL(new RegExp(closedCase));
-  await expect(section).toContainText('does not reopen the case or restrict the member');
+  await expect(page.getByRole('region', { name: 'Staff review for this case' })).toContainText(
+    'does not reopen the case or restrict the member'
+  );
   await page.getByRole('button', { name: 'Case tools', exact: true }).click();
   await expect(page.getByRole('button', { name: /^Reopen/ })).toBeVisible();
   await page.getByRole('link', { name: /Back to inbox/ }).click();
