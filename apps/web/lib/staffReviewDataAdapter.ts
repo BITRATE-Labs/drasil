@@ -14,7 +14,8 @@ import { getPostgresPool } from './setupDataAdapter';
 
 // Conditions on the case row itself. The guarded update repeats them on the locked row.
 const CLOSED_BY_DISMISSAL = `ve.server_id = d.server_id and ve.user_id = d.user_id
-  and ve.status = 'closed_no_action' and ve.case_revision = d.case_revision and ve.resolved_by = $2`;
+  and ve.status = 'closed_no_action' and ve.case_revision = d.case_revision and ve.resolved_by = $2
+  and ve.resolved_at is not null`;
 const MARKED = `coalesce(ve.metadata, '{}'::jsonb) ? '${STAFF_REVIEW_METADATA_KEY}'`;
 // Inactivity closing never closes a held case, so only a hold dated after the close is new. An
 // expired review date from before it stays on the row and is not a hold.

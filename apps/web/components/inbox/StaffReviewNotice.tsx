@@ -4,7 +4,7 @@ import styles from './StaffReview.module.css';
 
 export function StaffReviewNotice(props: ComponentProps<typeof StaffReviewAction>) {
   return (
-    <section aria-label="Staff review" className={styles.notice}>
+    <section aria-label="Staff review for this case" className={styles.notice}>
       <div>
         <strong>Closed automatically, marked for staff review</strong>
         <p>

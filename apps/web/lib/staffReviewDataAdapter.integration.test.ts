@@ -324,6 +324,7 @@ describe('cohort', () => {
   it.each<[string, Seed]>([
     ['case_changed', { event: { case_revision: 1 } }],
     ['case_changed', { event: { status: 'verified' } }],
+    ['case_changed', { event: { resolved_at: null } }],
     ['case_changed', { event: { resolved_by: moderator } }],
     ['case_changed', { close: null }],
     ['case_changed', { close: { admin_id: moderator } }],

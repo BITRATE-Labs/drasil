@@ -194,7 +194,11 @@ export async function submitWorkspaceStaffReviewAction({
       { caseId }
     );
     if (result.kind === 'denied')
-      throw new Error('You need moderation permissions to mark a case reviewed.');
+      throw new Error(
+        result.code === 'permission_denied'
+          ? 'You need moderation permissions to mark a case reviewed.'
+          : `The case was not marked reviewed (${result.code}). Refresh and try again.`
+      );
     // A case that is no longer open also needs a fresh list.
     revalidatePath(`/admin/guild/${guildId}/inbox`);
     revalidatePath(`/admin/guild/${guildId}/cases/${caseId}`);

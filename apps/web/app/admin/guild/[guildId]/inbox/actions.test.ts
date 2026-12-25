@@ -269,6 +269,15 @@ describe('staff review', () => {
       false,
     ],
     [
+      'denied for another reason',
+      { kind: 'denied', code: 'actor_unavailable' },
+      {
+        status: 'failed',
+        message: 'The case was not marked reviewed (actor_unavailable). Refresh and try again.',
+      },
+      false,
+    ],
+    [
       'not open',
       outcome('not_open'),
       { status: 'failed', message: 'Already reviewed or reopened. Refresh the record.' },
