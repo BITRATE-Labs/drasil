@@ -121,6 +121,7 @@ async function reasonFor(target: Closure): Promise<string | undefined> {
 }
 const chosen = (target: Closure, revision = 0) => ({
   caseId: target.caseId,
+  userId: target.userId,
   revision,
   dismissalId: target.dismissalId,
 });
@@ -428,18 +429,25 @@ describe('writes', () => {
       ])
     );
     const other = await closure();
-    for (const wrong of [chosen(other, 1), { ...chosen(other), dismissalId: stays.dismissalId }])
+    for (const wrong of [
+      chosen(other, 1),
+      { ...chosen(other), dismissalId: stays.dismissalId },
+      { ...chosen(other), userId: stays.userId },
+    ])
       expect(await port.request(guildId, [wrong], moderator, at(0))).toEqual([
         { caseId: other.caseId, state: 'skipped' },
       ]);
   });
 
-  it('does not review or list a case that was reopened', async () => {
+  it.each([
+    ['reopened', "status = 'pending', resolved_at = null, resolved_by = null"],
+    ['reopened and verified', "status = 'verified', resolved_by = '900000000000000003'"],
+    ['reopened and closed by a moderator', "resolved_by = '900000000000000003'"],
+    ['left without a closing time', 'resolved_at = null'],
+  ])('does not review or list a case that was %s', async (_name, change) => {
     const target = await closure();
     await markCase(target);
-    await pool.query("update verification_events set status = 'pending' where id = $1", [
-      target.caseId,
-    ]);
+    await pool.query(`update verification_events set ${change} where id = $1`, [target.caseId]);
     expect(await port.markReviewed(guildId, target.caseId, moderator, reviewedAt)).toBe('not_open');
     expect(await port.listOpen(guildId)).toEqual([]);
   });

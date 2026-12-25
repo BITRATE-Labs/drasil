@@ -169,7 +169,7 @@ describe('request command', () => {
       expect(workflow.inputSchema.safeParse({ cohort: COHORT, ...extra }).success).toBe(false);
     expect(() => workflow.parseCommand({ cohort: COHORT })).toThrow();
     const staffReview = {
-      selection: [{ caseId: 'one', revision: 0, dismissalId: 'dismissal' }],
+      selection: [{ caseId: 'one', userId: 'member', revision: 0, dismissalId: 'dismissal' }],
       skipped: [{ caseId: 'two', reason: 'on_hold' as const }],
     };
     expect(workflow.parseCommand({ cohort: COHORT }, { staffReview })).toEqual({
@@ -306,7 +306,7 @@ describe('confirmed request', () => {
     expect(h.request).toHaveBeenCalledTimes(1);
     expect(h.request).toHaveBeenCalledWith(
       'guild',
-      eligible(2).map(({ caseId, revision, dismissalId }) => ({ caseId, revision, dismissalId })),
+      eligible(2),
       principal.userId,
       expect.any(Date)
     );
@@ -316,6 +316,10 @@ describe('confirmed request', () => {
     ['selection', { eligible: eligible(1), skipped: [] }],
     ['skipped set', { eligible: eligible(2), skipped: [{ caseId: 'x', reason: 'newer_case' }] }],
     ['revision', { eligible: eligible(2).map((item) => ({ ...item, revision: 1 })), skipped: [] }],
+    [
+      'member',
+      { eligible: eligible(2).map((item) => ({ ...item, userId: 'another-member' })), skipped: [] },
+    ],
   ])('rejects a confirmation as stale when the %s changed', async (_name, next) => {
     const h = flow({ eligible: eligible(2), skipped: [] });
     const { confirmationId } = await h.service.submit(principal, invocation);

@@ -47,7 +47,13 @@ export type StaffReviewSkipReason = (typeof staffReviewSkipReasons)[number];
 
 const id = z.string().min(1);
 export const staffReviewSelectionSchema = z
-  .object({ caseId: id, revision: z.number().int().nonnegative(), dismissalId: id })
+  .object({
+    caseId: id,
+    // The member is frozen with the case so a write can never follow a case to another member.
+    userId: id,
+    revision: z.number().int().nonnegative(),
+    dismissalId: id,
+  })
   .strict();
 export const staffReviewSkippedSchema = z
   .object({ caseId: id, reason: z.enum(staffReviewSkipReasons) })
@@ -66,7 +72,7 @@ export const staffReviewCommandSchema = z
   .strict();
 
 export interface StaffReviewCohort {
-  readonly eligible: readonly (StaffReviewSelection & { readonly userId: string })[];
+  readonly eligible: readonly StaffReviewSelection[];
   readonly skipped: readonly StaffReviewSkipped[];
 }
 export interface StaffReviewRequestResult {
@@ -229,7 +235,12 @@ export function createStaffReviewIntentResolver(
       const staffReview = {
         selection: cohort.eligible
           .slice(0, STAFF_REVIEW_SELECTION_LIMIT)
-          .map(({ caseId, revision, dismissalId }) => ({ caseId, revision, dismissalId })),
+          .map(({ caseId, userId, revision, dismissalId }) => ({
+            caseId,
+            userId,
+            revision,
+            dismissalId,
+          })),
         skipped: cohort.skipped.slice(0, STAFF_REVIEW_SKIPPED_LIMIT),
       };
       return {

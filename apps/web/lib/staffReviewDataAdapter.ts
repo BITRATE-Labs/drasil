@@ -131,9 +131,10 @@ export class PostgresStaffReviewPort implements StaffReviewPort {
        set metadata = coalesce(ve.metadata, '{}'::jsonb) || jsonb_build_object(
          '${STAFF_REVIEW_METADATA_KEY}', $6::jsonb || jsonb_build_object('dismissal_id', d.dismissal_id))
        from (${COHORT}) d
-       join unnest($3::uuid[], $4::int[], $5::uuid[]) as chosen(case_id, revision, dismissal_id)
+       join unnest($3::uuid[], $4::int[], $5::uuid[], $7::text[])
+         as chosen(case_id, revision, dismissal_id, user_id)
          on chosen.case_id = d.case_id and chosen.revision = d.case_revision
-           and chosen.dismissal_id = d.dismissal_id
+           and chosen.dismissal_id = d.dismissal_id and chosen.user_id = d.user_id
        where ve.id = d.case_id and d.reason is null
          and ${CLOSED_BY_DISMISSAL} and not ${MARKED} and not ${ON_HOLD}
        returning ve.id`,
@@ -144,6 +145,7 @@ export class PostgresStaffReviewPort implements StaffReviewPort {
         selection.map((item) => item.revision),
         selection.map((item) => item.dismissalId),
         JSON.stringify(marker),
+        selection.map((item) => item.userId),
       ]
     );
     const marked = new Set(rows.map((row) => row.id));
@@ -163,10 +165,16 @@ export class PostgresStaffReviewPort implements StaffReviewPort {
       `update verification_events
        set metadata = jsonb_set(metadata, '{${STAFF_REVIEW_METADATA_KEY}}',
          metadata->'${STAFF_REVIEW_METADATA_KEY}' || $3::jsonb)
-       where id = $1::uuid and server_id = $2 and status <> 'pending'
+       where id = $1::uuid and server_id = $2 and status = 'closed_no_action'
+         and resolved_by = $4 and resolved_at is not null
          and metadata->'${STAFF_REVIEW_METADATA_KEY}' ? 'requested_at'
          and not metadata->'${STAFF_REVIEW_METADATA_KEY}' ? 'reviewed_at'`,
-      [caseId, guildId, JSON.stringify({ reviewed_at: at.toISOString(), reviewed_by: reviewedBy })]
+      [
+        caseId,
+        guildId,
+        JSON.stringify({ reviewed_at: at.toISOString(), reviewed_by: reviewedBy }),
+        STALE_CASE_ACTOR_ID,
+      ]
     );
     return rowCount ? 'reviewed' : 'not_open';
   }

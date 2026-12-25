@@ -47,7 +47,7 @@ directly in the web process, and never queues bot work.
 
 The cohort is the server's completed automatic closures from the overdue-backlog rollout whose
 recorded outcome is access restored. Preparing the request selects up to 50 eligible cases and
-freezes that exact selection in the command. Confirmation is always required, and the summary gives
+freezes that exact selection in the command: case, member, revision and dismissal record. Confirmation is always required, and the summary gives
 counts only. Confirming selects again and returns `stale_state` if the selection or the skipped set
 changed. Each write then repeats the eligibility check for its case.
 
