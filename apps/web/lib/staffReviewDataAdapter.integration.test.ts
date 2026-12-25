@@ -248,13 +248,8 @@ describe('later moderation', () => {
     expect(await reasonFor(await closure(seed))).toBe(expected);
   });
 
-  it.each<[string, Row, string]>([
-    ['the same automatic close', {}, 'eligible'],
-    ['a moderator', { admin_id: moderator }, 'later_moderation'],
-    ['a later automatic close', { action_at: at(61 * MINUTE) }, 'later_moderation'],
-    ['an ordinary automatic close', { metadata: { reason: 'inactivity' } }, 'later_moderation'],
-  ])('checks a close record on another case of the member: %s', async (_name, row, expected) => {
-    const target = await closure();
+  /** Another case of the member and its close record, as one automatic close leaves them. */
+  async function siblingClose(target: Closure, event: Row, row: Row): Promise<void> {
     const otherCase = randomUUID();
     await insert('verification_events', {
       id: otherCase,
@@ -262,14 +257,58 @@ describe('later moderation', () => {
       user_id: target.userId,
       status: 'closed_no_action',
       created_at: at(-90 * 24 * 60 * MINUTE),
+      resolved_at: at(1000),
+      resolved_by: system,
+      ...event,
     });
     await action(target, 2500, {
       verification_event_id: otherCase,
       action_type: 'close_no_action',
-      metadata: { warning_exception: 'rollout_backlog' },
       ...row,
     });
-    expect(await reasonFor(target)).toBe(expected);
+  }
+  const shared = {
+    warning_exception: 'rollout_backlog',
+    role_quarantine: { snapshot_id: 'snapshot-1' },
+  };
+  it.each<[string, Row, Row, string]>([
+    ['the same automatic close', {}, {}, 'eligible'],
+    [
+      'an unrelated close in the same hour under another snapshot',
+      {},
+      { metadata: { ...shared, role_quarantine: { snapshot_id: 'snapshot-2' } } },
+      'later_moderation',
+    ],
+    [
+      'a close without a snapshot',
+      {},
+      { metadata: { warning_exception: 'rollout_backlog' } },
+      'later_moderation',
+    ],
+    ['a case closed at another time', { resolved_at: at(1500) }, {}, 'later_moderation'],
+    ['a case closed by a moderator', { resolved_by: moderator }, {}, 'later_moderation'],
+    ['a case with another status', { status: 'verified' }, {}, 'later_moderation'],
+    ['a record written by a moderator', {}, { admin_id: moderator }, 'later_moderation'],
+    [
+      'an ordinary automatic close',
+      {},
+      { metadata: { reason: 'inactivity', role_quarantine: shared.role_quarantine } },
+      'later_moderation',
+    ],
+  ])(
+    'checks a close record on another case of the member: %s',
+    async (_name, event, row, expected) => {
+      const target = await closure();
+      await siblingClose(target, event, { metadata: shared, ...row });
+      expect(await reasonFor(target)).toBe(expected);
+    }
+  );
+
+  it('counts a sibling close when the case close has no snapshot', async () => {
+    const unlinked = { metadata: { warning_exception: 'rollout_backlog' } };
+    const target = await closure({ gate: null, close: unlinked });
+    await siblingClose(target, {}, unlinked);
+    expect(await reasonFor(target)).toBe('later_moderation');
   });
 });
 

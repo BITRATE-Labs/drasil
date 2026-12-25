@@ -29,9 +29,10 @@ const ON_HOLD = `((ve.attention_state = 'parked' or ve.parked_at > ve.resolved_a
  * belongs to the close only when both name the same role snapshot. Role results are not compared:
  * they can be empty or repeat under another snapshot. A missing or different snapshot, a second
  * cleanup for the snapshot and a second close record for the case all count as later moderation.
- * One close also closes the member's other pending cases, so their close records from the same
- * hour belong to it too, and a case counts as newer only if it is pending or was opened after this
- * one closed. Every other later action counts.
+ * One close also closes the member's other pending cases. A close record for another case belongs
+ * to it only with proof of the shared operation: the same role snapshot, and a case of this member
+ * closed by the automatic actor at the same instant. A case counts as newer only if it is pending
+ * or was opened after this one closed. Every other later action counts.
  */
 const COHORT = `
   select distinct on (ve.id) ve.id as case_id, ve.resolved_at, d.id as dismissal_id,
@@ -47,9 +48,13 @@ const COHORT = `
           and a.action_at >= closure.action_at
           and a.id <> closure.id and a.id is distinct from cleanup.id
           and (a.admin_id = $2 and a.action_type = 'close_no_action'
-            and a.verification_event_id <> ve.id
             and a.metadata->>'warning_exception' = 'rollout_backlog'
-            and a.action_at <= d.started_at + interval '1 hour') is not true) then 'later_moderation'
+            and a.metadata->'role_quarantine'->>'snapshot_id' = closure.snapshot_id
+            and exists (select 1 from verification_events sibling
+              where sibling.id = a.verification_event_id and sibling.id <> ve.id
+                and sibling.server_id = d.server_id and sibling.user_id = d.user_id
+                and sibling.status = 'closed_no_action' and sibling.resolved_by = $2
+                and sibling.resolved_at = ve.resolved_at)) is not true) then 'later_moderation'
       when ${ON_HOLD} then 'on_hold'
     end as reason
   from case_auto_dismissals d

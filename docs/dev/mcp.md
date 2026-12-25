@@ -57,10 +57,10 @@ A cohort case is skipped, with one reason, when:
 - `already_requested`: it already has a marker, reviewed or not.
 - `newer_case`: the member has a pending case or one opened after this case closed.
 - `later_moderation`: any admin action for the member follows the automatic close. The close's own
-  records do not count: its close record, close records for the member's other cases closed by the
-  same run, and the one role cleanup record that names the same role snapshot as the close record.
-  A cleanup with a missing or different snapshot, a second cleanup and a second close record all
-  count.
+  records do not count: its close record, the one role cleanup record that names the same role
+  snapshot as the close record, and a close record for another of the member's cases only when it
+  names that same snapshot and that case was closed by the automatic actor at the same instant. A
+  missing or different snapshot, a second cleanup and a second close record all count.
 - `on_hold`: the case is parked, has a review date or parking time set after the close, or has
   containment in progress.
 
