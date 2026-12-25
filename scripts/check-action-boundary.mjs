@@ -10,6 +10,7 @@ export const mutationMethods = {
     'approveMcpConfirmation',
     'cancelMcpConfirmation',
   ],
+  'apps/web/app/admin/guild/[guildId]/inbox/actions.ts': ['submitWorkspaceStaffReviewAction'],
   'src/controllers/McpCommandHandler.ts': ['handleSlashCommand', 'handleButtonInteraction'],
   'apps/web/lib/mcp/server.ts': ['createMcpHandler'],
   'apps/web/lib/mcp/tools/bindings.ts': ['createWorkflowTools'],

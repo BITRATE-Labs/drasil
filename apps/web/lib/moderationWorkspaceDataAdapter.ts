@@ -281,6 +281,7 @@ export function createModerationWorkspaceDataAdapter(
     return caseWorkspaceDataSchema.parse({
       opening: caseOpening(linkage.rows, matchingReport),
       protocolSource: caseProtocolSource(linked),
+      staffReview: detail.staffReview,
 
       securityCheckConfiguration: configured
         ? {

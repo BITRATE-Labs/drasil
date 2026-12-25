@@ -46,9 +46,10 @@ interface Seed {
   readonly close?: Row | null;
   readonly gate?: Row | null;
 }
-const roleGate = (status = 'added'): Row => ({
+const roleGate = (status = 'added', snapshot: string | null = 'snapshot-1'): Row => ({
   role_gate: {
     resolution_action: 'close_no_action',
+    active_snapshot_id: snapshot,
     results: [{ roleId: 'access-role', roleName: null, operation: 'add_member_access', status }],
     warnings: [],
   },
@@ -95,6 +96,7 @@ async function closure(seed: Seed = {}): Promise<Closure> {
         actor_kind: 'system',
         reason: 'inactivity',
         warning_exception: 'rollout_backlog',
+        role_quarantine: { snapshot_id: 'snapshot-1' },
       },
       ...seed.close,
     });
@@ -186,6 +188,16 @@ describe('later moderation', () => {
     ],
     ['a second identical cleanup', (t) => action(t, MINUTE), 'later_moderation'],
     [
+      'a second close record for the case',
+      (t) =>
+        action(t, MINUTE, {
+          action_type: 'close_no_action',
+          verification_event_id: t.caseId,
+          metadata: { warning_exception: 'rollout_backlog' },
+        }),
+      'later_moderation',
+    ],
+    [
       'a second cleanup with other results',
       (t) => action(t, MINUTE, { metadata: roleGate('already_present') }),
       'later_moderation',
@@ -196,20 +208,29 @@ describe('later moderation', () => {
     expect(await reasonFor(target)).toBe(expected);
   });
 
+  const closeWith = (snapshot: Row): Row => ({
+    metadata: { warning_exception: 'rollout_backlog', ...snapshot },
+  });
   it.each<[string, Seed, string]>([
+    ['no cleanup', { gate: null }, 'eligible'],
+    ['a cleanup long after the close', { gate: { action_at: at(61 * MINUTE) } }, 'eligible'],
     [
-      'no role gate results and no cleanup',
-      { gate: null, dismissal: { detail: { role_gate: [] } } },
-      'eligible',
-    ],
-    [
-      'a cleanup the closure did not report',
-      { dismissal: { detail: { role_gate: [] } } },
+      'identical role results under another snapshot',
+      { gate: { metadata: roleGate('added', 'snapshot-2') } },
       'later_moderation',
     ],
     [
-      'a cleanup long after the close',
-      { gate: { action_at: at(61 * MINUTE) } },
+      'a cleanup without a snapshot',
+      { gate: { metadata: roleGate('added', null) } },
+      'later_moderation',
+    ],
+    ['a close without a snapshot', { close: closeWith({}) }, 'later_moderation'],
+    [
+      'empty snapshots on both records',
+      {
+        close: closeWith({ role_quarantine: { snapshot_id: '' } }),
+        gate: { metadata: roleGate('added', '') },
+      },
       'later_moderation',
     ],
     [
@@ -223,7 +244,7 @@ describe('later moderation', () => {
       },
       'later_moderation',
     ],
-  ])('compares the cleanup with the dismissal: %s', async (_name, seed, expected) => {
+  ])('links the cleanup to the close by snapshot: %s', async (_name, seed, expected) => {
     expect(await reasonFor(await closure(seed))).toBe(expected);
   });
 

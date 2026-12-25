@@ -27,6 +27,10 @@ export class FixtureActiveCaseDataAdapter implements ActiveCaseDataAdapter {
     return fixtureParkedActiveCaseSummaries();
   }
 
+  public async listCasesById(_guildId: string, caseIds: readonly string[]): Promise<CaseSummary[]> {
+    return fixtureResolvedCaseSummariesForHistory().filter((item) => caseIds.includes(item.id));
+  }
+
   public async listResolvedCases(_guildId: string): Promise<CaseSummary[]> {
     return sortCaseSummariesForHistory(fixtureResolvedCaseSummariesForHistory());
   }

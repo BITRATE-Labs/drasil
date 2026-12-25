@@ -1,5 +1,5 @@
 import type { InboxStateAction } from '@/components/inbox/InboxActionForm';
-import { initialInboxActionState } from './inboxActionState';
+import { initialInboxActionState, type InboxActionState } from './inboxActionState';
 import type {
   MessageCleanupCommand,
   CloseSubmittedReportResult,
@@ -39,6 +39,7 @@ export interface WorkspaceActions {
     input: { guildId: string; queueItemId: string },
     formData: FormData
   ): Promise<WorkspaceMutationResult>;
+  staffReviewAction(input: { guildId: string; caseId: string }): Promise<InboxActionState>;
 }
 
 /** Adapt the returned durable receipt; submission itself does not imply queueing. */

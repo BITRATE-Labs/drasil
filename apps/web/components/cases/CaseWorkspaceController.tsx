@@ -4,6 +4,7 @@ import type { EvidenceSourceGroup } from '@/lib/evidenceSources';
 import type { CaseWorkspaceData } from '@/lib/moderationWorkspaceTypes';
 import type { WorkspaceActions } from '@/lib/workspaceActionTypes';
 import { useRef, useState, type ReactNode } from 'react';
+import { StaffReviewNotice } from '@/components/inbox/StaffReviewNotice';
 import { CaseTools } from './CaseTools';
 import { CaseWorkspaceView } from './CaseWorkspaceView';
 import { ChannelConversation } from './ChannelConversation';
@@ -96,6 +97,15 @@ export function CaseWorkspaceController({
       embedded={embedded}
       data={data}
       returnHref={returnHref}
+      notice={
+        data.staffReview?.reviewedAt === null ? (
+          <StaffReviewNotice
+            guildId={data.detail.guildId}
+            caseId={data.detail.id}
+            action={actions.staffReviewAction}
+          />
+        ) : null
+      }
       actionArea={actionArea}
       tools={
         <CaseTools

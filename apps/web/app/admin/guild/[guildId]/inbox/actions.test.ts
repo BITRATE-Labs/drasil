@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 const m = vi.hoisted(() => ({
   session: vi.fn(),
   guild: vi.fn(),
@@ -6,10 +6,14 @@ const m = vi.hoisted(() => ({
   attentionDetail: vi.fn(),
   queue: vi.fn(),
   acknowledge: vi.fn(),
+  markReviewed: vi.fn(),
   server: vi.fn(),
   resources: vi.fn(),
 }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+vi.mock('@/lib/application/createWebApplication', () => ({
+  createWebApplication: () => ({ staffReview: { markReviewed: m.markReviewed } }),
+}));
 vi.mock('next/navigation', () => ({
   redirect: (path: string) => {
     throw Object.assign(new Error(path), { digest: 'NEXT_REDIRECT' });
@@ -53,7 +57,12 @@ vi.mock('@/lib/observedAlertActionQueue', async (original) => ({
 vi.mock('@/lib/queueAttentionActionAdapter', () => ({
   createQueueAttentionActionAdapter: () => ({ acknowledgeAttentionItem: m.acknowledge }),
 }));
-import { submitWorkspaceObservedAction, submitWorkspaceAttentionAction } from './actions';
+import { revalidatePath } from 'next/cache';
+import {
+  submitWorkspaceObservedAction,
+  submitWorkspaceAttentionAction,
+  submitWorkspaceStaffReviewAction,
+} from './actions';
 function form(recordId = 'detection-1') {
   const data = new FormData();
   data.set('confirmAction', 'on');
@@ -221,4 +230,65 @@ it('blocks stale attention and preserves structured acknowledgement', async () =
     await submitWorkspaceAttentionAction({ guildId: 'guild-1', queueItemId: 'queue-1' }, data)
   ).toMatchObject({ kind: 'failed' });
   expect(m.acknowledge).not.toHaveBeenCalled();
+});
+
+describe('staff review', () => {
+  const review = { guildId: 'guild-1', caseId: '92000000-0000-4000-8000-000000000001' };
+  const outcome = (status: string) => ({
+    kind: 'outcome',
+    outcome: { caseId: review.caseId, status },
+  });
+  function expectNoOtherWork() {
+    for (const other of [m.queue, m.acknowledge, m.resources, m.detail, m.attentionDetail])
+      expect(other).not.toHaveBeenCalled();
+  }
+
+  it('sends a signed-out moderator to sign in', async () => {
+    m.session.mockResolvedValue(null);
+    await expect(submitWorkspaceStaffReviewAction(review)).rejects.toMatchObject({
+      digest: 'NEXT_REDIRECT',
+    });
+    expect(m.markReviewed).not.toHaveBeenCalled();
+  });
+
+  it('stops without access to the server', async () => {
+    m.guild.mockRejectedValue(new Error('Server access required'));
+    expect(await submitWorkspaceStaffReviewAction(review)).toMatchObject({
+      status: 'failed',
+      message: 'Server access required',
+    });
+    expect(m.markReviewed).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'denied',
+      { kind: 'denied', code: 'permission_denied' },
+      { status: 'failed', message: 'You need moderation permissions to mark a case reviewed.' },
+      false,
+    ],
+    [
+      'not open',
+      outcome('not_open'),
+      { status: 'failed', message: 'Already reviewed or reopened. Refresh the record.' },
+      true,
+    ],
+    ['reviewed', outcome('reviewed'), { status: 'completed', message: 'Reviewed.' }, true],
+  ])('reports a %s review and does nothing else', async (_name, result, state, refreshed) => {
+    m.markReviewed.mockResolvedValue(result);
+    expect(await submitWorkspaceStaffReviewAction(review)).toEqual({ requestId: null, ...state });
+    expect(m.guild).toHaveBeenCalledWith('guild-1', 'token');
+    expect(m.markReviewed).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        guildId: 'guild-1',
+        actor: expect.objectContaining({ kind: 'user', userId: 'admin-1' }),
+      }),
+      { caseId: review.caseId }
+    );
+    expect(vi.mocked(revalidatePath).mock.calls.flat()).toEqual(
+      refreshed ? ['/admin/guild/guild-1/inbox', `/admin/guild/guild-1/cases/${review.caseId}`] : []
+    );
+    expectNoOtherWork();
+  });
 });

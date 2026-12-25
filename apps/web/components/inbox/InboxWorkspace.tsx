@@ -4,6 +4,8 @@ import type { CaseCleanupActions } from '@/components/cases/CaseWorkspaceControl
 import { WorkspaceReadFailure } from '@/components/workspace/WorkspaceReadFailure';
 import { WorkspaceReadError, type WorkspaceReadFailureCode } from '@/lib/workspaceReadFailure';
 import { ParkedRecoveryList } from './ParkedRecoveryList';
+import { StaffReviewList } from './StaffReviewList';
+import type { StaffReviewEntry } from '@/lib/staffReviewInbox';
 import { IconAction } from '@/components/workspace/IconAction';
 import { WorkspaceIcon } from '@/components/workspace/WorkspaceIcon';
 import { PersonMatch } from '@/components/members/Person';
@@ -35,6 +37,7 @@ export interface InboxWorkspaceProps {
   readonly guildName?: string;
   readonly items: readonly ModerationInboxItem[];
   readonly parkedCases?: readonly CaseSummary[];
+  readonly staffReviews?: readonly StaffReviewEntry[];
   readonly initialLocation: InboxLocation;
   readonly loadDetail: (itemId: string, signal: AbortSignal) => Promise<WorkspaceItemDetail>;
   readonly actions: WorkspaceActions;
@@ -195,6 +198,7 @@ function GuildInboxWorkspace({
   guildName,
   items,
   parkedCases = [],
+  staffReviews = [],
   initialLocation,
   loadDetail,
   actions,
@@ -555,6 +559,12 @@ function GuildInboxWorkspace({
           Show all items
         </button>
       ) : null}
+      <StaffReviewList
+        guildId={guildId}
+        reviews={staffReviews}
+        returnHref={returnHref}
+        action={actions.staffReviewAction}
+      />
       <ParkedRecoveryList guildId={guildId} cases={parkedCases} returnHref={returnHref} />
     </div>
   );

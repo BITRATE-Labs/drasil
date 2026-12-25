@@ -13,6 +13,7 @@ import {
   type AdminSession,
   type DiscordTokenSession,
 } from '@/lib/session';
+import { PostgresStaffReviewPort } from '@/lib/staffReviewDataAdapter';
 import { rankInboxes } from '@/lib/unifiedInbox';
 import { directorySignIn } from '../ServerDirectory';
 import { ReviewQueue } from './ReviewQueue';
@@ -34,11 +35,12 @@ async function Inboxes({
     session,
     token,
     async (guildId) => {
-      const [items, cases] = await Promise.all([
+      const [items, cases, staffReviews] = await Promise.all([
         adapter.listInboxItems(guildId),
         loadInboxCaseFacts(guildId, now),
+        new PostgresStaffReviewPort().listOpen(guildId),
       ]);
-      return { items, cases };
+      return { items, cases, staffReviewCount: staffReviews.length };
     },
     start
   );
@@ -60,6 +62,9 @@ async function Inboxes({
       unavailable={unavailable}
       start={start}
       nextStart={result.nextStart}
+      staffReviews={servers.flatMap(({ guild, data }) =>
+        data.staffReviewCount ? [{ guild, count: data.staffReviewCount }] : []
+      )}
       {...rankInboxes(servers, now, start)}
     />
   );

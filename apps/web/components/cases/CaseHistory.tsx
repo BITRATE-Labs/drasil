@@ -2,17 +2,20 @@ import type { ReactNode } from 'react';
 import { DiscordText, PersonLink } from '@/components/members/Person';
 import type { CaseDetail } from '@drasil/contracts';
 import { Timestamp } from '@/components/workspace/Timestamp';
+import type { CaseWorkspaceData } from '@/lib/moderationWorkspaceTypes';
 import { recordLabel } from './caseRecordLabel';
 import styles from './CaseHistory.module.css';
 
 export function CaseHistory({
   detail,
   actorUserId,
+  staffReview,
   headingId,
   contextLink,
 }: {
   readonly detail: CaseDetail;
   readonly actorUserId?: string | null;
+  readonly staffReview?: CaseWorkspaceData['staffReview'];
   readonly headingId?: string;
   readonly contextLink?: ReactNode;
 }) {
@@ -64,6 +67,22 @@ export function CaseHistory({
         </ol>
       ) : (
         <p>No moderation actions recorded.</p>
+      )}
+      {staffReview?.reviewedAt && (
+        <p>
+          <Timestamp prefix="Staff review completed" value={staffReview.reviewedAt} />
+          {staffReview.reviewedBy && (
+            <>
+              {' '}
+              by{' '}
+              <PersonLink
+                guildId={detail.guildId}
+                userId={staffReview.reviewedBy}
+                label={staffReview.reviewedBy === actorUserId ? 'You' : null}
+              />
+            </>
+          )}
+        </p>
       )}
     </section>
   );

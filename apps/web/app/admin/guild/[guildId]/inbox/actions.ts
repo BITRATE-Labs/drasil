@@ -16,7 +16,8 @@ import {
   hasPermission,
   parsePermissions,
 } from '@/lib/discordPermissions';
-import { failedInboxActionState } from '@/lib/inboxActionState';
+import { createWebApplication } from '@/lib/application/createWebApplication';
+import { completedInboxActionState, failedInboxActionState } from '@/lib/inboxActionState';
 import type { ModerationActionRequestReceipt } from '@/lib/moderationActionRequestQueue';
 import {
   isObservedAlertWebAction,
@@ -172,6 +173,37 @@ async function performAcknowledgeQueueAttentionItem(
 
   revalidatePath(`/admin/guild/${guildId}/inbox`);
   return result;
+}
+
+/** Records the review on the closed case only. It never queues a request or reaches Discord. */
+export async function submitWorkspaceStaffReviewAction({
+  guildId,
+  caseId,
+}: Parameters<WorkspaceActions['staffReviewAction']>[0]): ReturnType<
+  WorkspaceActions['staffReviewAction']
+> {
+  try {
+    const [session, token] = await Promise.all([
+      getCurrentAdminSession(),
+      getCurrentDiscordToken(),
+    ]);
+    if (!session || !token) redirect(`/api/auth/discord?returnTo=/admin/guild/${guildId}/inbox`);
+    await createSetupDashboardService().assertCanManageGuild(guildId, token.accessToken);
+    const result = await createWebApplication().staffReview.markReviewed(
+      createWebActionContext({ guildId, userId: session.userId }),
+      { caseId }
+    );
+    if (result.kind === 'denied')
+      throw new Error('You need moderation permissions to mark a case reviewed.');
+    // A case that is no longer open also needs a fresh list.
+    revalidatePath(`/admin/guild/${guildId}/inbox`);
+    revalidatePath(`/admin/guild/${guildId}/cases/${caseId}`);
+    return result.outcome.status === 'reviewed'
+      ? completedInboxActionState('Reviewed.')
+      : failedInboxActionState('Already reviewed or reopened. Refresh the record.');
+  } catch (error) {
+    return failedInboxActionState(error);
+  }
 }
 
 async function performQueueObservedAlertAction(

@@ -25,13 +25,13 @@ const ON_HOLD = `((ve.attention_state = 'parked' or ve.parked_at > ve.resolved_a
  * $1 is the server, $2 the automatic closing actor. A null reason means the case is eligible.
  *
  * One automatic close writes two admin actions after its own start: the case's close record, then,
- * if the role gate changed anything, a role_gate_cleanup record without a case id. The dismissal
- * keeps the same role gate results, so only a cleanup that repeats them exactly belongs to it. It
- * must also fall within an hour of the start: a close still running then is recorded as unknown
- * (STALE_DISMISSAL_IN_FLIGHT_MS), never as access_restored. One close also closes the member's
- * other pending cases, so their close records from the same hour belong to it too, and a case
- * counts as newer only if it is pending or was opened after this one closed. Every other later
- * action counts.
+ * if the role gate changed anything, a role_gate_cleanup record without a case id. The cleanup
+ * belongs to the close only when both name the same role snapshot. Role results are not compared:
+ * they can be empty or repeat under another snapshot. A missing or different snapshot, a second
+ * cleanup for the snapshot and a second close record for the case all count as later moderation.
+ * One close also closes the member's other pending cases, so their close records from the same
+ * hour belong to it too, and a case counts as newer only if it is pending or was opened after this
+ * one closed. Every other later action counts.
  */
 const COHORT = `
   select distinct on (ve.id) ve.id as case_id, ve.resolved_at, d.id as dismissal_id,
@@ -55,7 +55,9 @@ const COHORT = `
   from case_auto_dismissals d
   join verification_events ve on ve.id = d.verification_event_id
   left join lateral (
-    select a.id, a.action_at from admin_actions a
+    select a.id, a.action_at,
+      nullif(a.metadata->'role_quarantine'->>'snapshot_id', '') as snapshot_id
+    from admin_actions a
     where a.verification_event_id = ve.id and a.server_id = d.server_id and a.user_id = d.user_id
       and a.action_type = 'close_no_action' and a.admin_id = $2
       and a.metadata->>'warning_exception' = 'rollout_backlog'
@@ -66,13 +68,7 @@ const COHORT = `
     where a.server_id = d.server_id and a.user_id = d.user_id and a.admin_id = $2
       and a.action_type = 'role_gate_cleanup' and a.verification_event_id is null
       and a.metadata->'role_gate'->>'resolution_action' = 'close_no_action'
-      and a.action_at >= closure.action_at and a.action_at <= d.started_at + interval '1 hour'
-      and jsonb_path_query_array(a.metadata, '$.role_gate.results[*].roleId')
-        = jsonb_path_query_array(d.detail, '$.role_gate[*].role_id')
-      and jsonb_path_query_array(a.metadata, '$.role_gate.results[*].operation')
-        = jsonb_path_query_array(d.detail, '$.role_gate[*].operation')
-      and jsonb_path_query_array(a.metadata, '$.role_gate.results[*].status')
-        = jsonb_path_query_array(d.detail, '$.role_gate[*].status')
+      and a.metadata->'role_gate'->>'active_snapshot_id' = closure.snapshot_id
     order by a.action_at, a.id limit 1
   ) cleanup on true
   where d.server_id = $1 and d.status = 'completed' and d.warning_exception = 'rollout_backlog'

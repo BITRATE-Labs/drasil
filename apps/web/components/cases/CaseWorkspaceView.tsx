@@ -23,6 +23,7 @@ import styles from './CaseWorkspaceView.module.css';
 export interface CaseWorkspaceViewProps {
   readonly embedded?: boolean;
   readonly data: CaseWorkspaceData;
+  readonly notice?: ReactNode;
   readonly actionArea: ReactNode;
   readonly tools: ReactNode;
   readonly conversation: ReactNode;
@@ -39,6 +40,7 @@ const ruleGuidance = {
 export function CaseWorkspaceView({
   embedded,
   data,
+  notice,
   actionArea,
   tools,
   conversation,
@@ -254,6 +256,7 @@ export function CaseWorkspaceView({
       <CaseHistory
         detail={detail}
         actorUserId={data.actorUserId}
+        staffReview={data.staffReview}
         headingId={`${id}-history`}
         contextLink={contextJump?.headingId === `${id}-history` && backToSource}
       />
@@ -273,6 +276,7 @@ export function CaseWorkspaceView({
     <article ref={root} className={styles.main}>
       {!embedded && <BackToInbox guildId={detail.guildId} returnHref={returnHref} />}
       {renderHeader()}
+      {notice}
       <div ref={bar} className={styles.actionBar}>
         {identityOutside ? (
           <p className={styles.actionIdentity} aria-label="Member for these actions">

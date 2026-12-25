@@ -64,6 +64,11 @@ closes as `closed_no_action` after a seven-day warning in the daily moderation r
 Compromised-account cases, parked cases and cases with work in flight are excluded.
 Reopening works as usual. See [Inactive case closing](workflow.md#inactive-case-closing).
 
+An automatically closed case can also be marked for staff review without reopening it. The
+marker is `metadata.staff_review` on the case (`requested_at`, `requested_by`, `reason`,
+`dismissal_id`, then `reviewed_at` and `reviewed_by`). It is never removed, needs no schema
+change, and no pending-case automation reads closed cases.
+
 ## Role-Gate Resolution Cleanup
 
 When role gate is enabled, verify and close-no-action confirmations include the

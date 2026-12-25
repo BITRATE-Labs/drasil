@@ -143,6 +143,7 @@ export const caseWorkspaceDataSchema = z.object({
       reason: z.string().nullable(),
     })
     .optional(),
+  staffReview: z.object({ reviewedAt: nullableString, reviewedBy: nullableString }).optional(),
   protocolSource: z.enum(['report', 'trap', 'advertising']).optional(),
   securityCheckConfiguration: securityCheckConfigurationSchema.nullable().default(null),
   actorUserId: z.string().nullable().default(null),

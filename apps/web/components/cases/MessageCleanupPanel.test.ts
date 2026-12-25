@@ -1,3 +1,4 @@
+import { initialInboxActionState } from '@/lib/inboxActionState';
 import { CaseTools } from './CaseTools';
 import { fixtureCaseDetails } from '@/lib/caseFixtures';
 import { createElement } from 'react';
@@ -187,6 +188,7 @@ it('CaseTools retains finalization-only review with no ordinary actions on a ban
         reportAction: mutation,
         observedAction: mutation,
         attentionAction: mutation,
+        staffReviewAction: async () => initialInboxActionState,
       },
       returnHref: integration.returnHref,
       cleanup: integration,
