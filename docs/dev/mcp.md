@@ -69,6 +69,11 @@ confirmation and the write as `skipped`, and each skipped case with its reason. 
 when every selected case was marked and `partial` otherwise. A repeat with a new idempotency key
 finds marked cases `already_requested` and writes nothing. To run it once after deployment, call
 the tool for the server, read the counts in the confirmation, confirm, then check the result.
+Confirm in the MCP client or on the website; the bot does not run this workflow, and an approval
+attempted in Discord is refused without using up the confirmation.
+
+These are the web app's first updates to `verification_events`. Before the first request in an
+environment, confirm that the web app's database role may update that table.
 
 ## Queue outcomes and audit
 

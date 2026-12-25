@@ -38,7 +38,8 @@ async function Inboxes({
       const [items, cases, staffReviews] = await Promise.all([
         adapter.listInboxItems(guildId),
         loadInboxCaseFacts(guildId, now),
-        new PostgresStaffReviewPort().listOpen(guildId),
+        // A failed count must not hide the server's moderation rows.
+        new PostgresStaffReviewPort().listOpen(guildId).catch(() => []),
       ]);
       return { items, cases, staffReviewCount: staffReviews.length };
     },

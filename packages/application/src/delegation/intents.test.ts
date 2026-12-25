@@ -407,6 +407,7 @@ it.each([new IntentError('policy_disabled'), new ActionDeniedError('policy_disab
 it.each([
   new IntentError('unavailable'),
   new ActionDeniedError('unavailable'),
+  new ActionDeniedError('unsupported_workflow'),
   new Error('transport interrupted'),
 ])(
   'keeps temporary revalidation failure %p pending for successful same-ID retry',

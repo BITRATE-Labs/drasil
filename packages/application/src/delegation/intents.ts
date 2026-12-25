@@ -278,7 +278,9 @@ export function createIntentService(deps: {
       // Temporary resolver failures remain retryable; authoritative denials consume approval.
       if (
         (error instanceof IntentError || error instanceof ActionDeniedError) &&
-        error.code !== 'unavailable'
+        error.code !== 'unavailable' &&
+        // Another runtime may support the workflow, so its confirmation stays usable there.
+        error.code !== 'unsupported_workflow'
       )
         await deps.store.denyIntent(principal, confirmationId);
       throw error;
