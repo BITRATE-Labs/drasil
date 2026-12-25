@@ -38,6 +38,7 @@ it('covers every canonical human command and the independent caller inventory', 
       'close_submitted_report',
       'open_submitted_report_case',
       'acknowledge_attention',
+      'request_staff_review',
     ])
   );
   // Independent checklist from docs/dev/action-boundary-inventory.md and the approved MCP coverage table.
@@ -74,6 +75,7 @@ it('covers every canonical human command and the independent caller inventory', 
     'close_submitted_report',
     'open_submitted_report_case',
     'acknowledge_attention',
+    'request_staff_review',
     'request_captcha_challenge',
     'retry_captcha_challenge',
     'bypass_captcha_challenge',

@@ -91,6 +91,7 @@ const policies: ConfirmationPolicies = {
   retry_captcha_challenge: confirm,
   bypass_captcha_challenge: confirm,
   open_submitted_report_case: confirm,
+  request_staff_review: confirm,
   preview_account_quarantine: none,
   close_submitted_report: none,
   acknowledge_attention: none,

@@ -1,5 +1,10 @@
 import { z } from 'zod';
 import { caseCommandSchema } from '../cases/commands';
+import {
+  staffReviewCommandSchema,
+  type StaffReviewSelection,
+  type StaffReviewSkipped,
+} from '../cases/staffReview';
 import { detectionCommandSchema } from '../detections/commands';
 import { operationCommandSchema } from '../operations/commands';
 import { reportCommandSchema } from '../reports/commands';
@@ -27,6 +32,7 @@ const wrapperSchema = z.discriminatedUnion('kind', [
   z
     .object({ kind: z.literal('acknowledge_attention'), itemIds: z.array(id).min(1).max(100) })
     .strict(),
+  staffReviewCommandSchema,
 ]);
 export const humanCommandSchema = z.union([
   caseCommandSchema,
@@ -78,7 +84,8 @@ export type WorkflowFamily =
   | 'quarantine'
   | 'captcha'
   | 'reportReview'
-  | 'attention';
+  | 'attention'
+  | 'staffReview';
 export type WorkflowConfirmationRule = 'shared_policy' | 'exact_settings_diff' | 'not_required';
 
 /** These values come from connection-bound resource resolution, never public tool arguments. */
@@ -95,6 +102,10 @@ export interface WorkflowCommandBindings {
     readonly expectedMessageId: string | null;
     readonly expectedChannelId: string | null;
     readonly submissionId: string;
+  };
+  readonly staffReview?: {
+    readonly selection: readonly StaffReviewSelection[];
+    readonly skipped: readonly StaffReviewSkipped[];
   };
 }
 /** Canonical fields used by family authority predicates; frozen by the workflow definition. */
@@ -169,6 +180,8 @@ function workflowInputs(
     'threadId',
     'expectedMessageId',
     'expectedChannelId',
+    'selection',
+    'skipped',
     ...Object.keys(fixed),
   ];
   const publicShape = Object.fromEntries(
@@ -212,6 +225,7 @@ function actionBindings(
   variant: Variant,
   bindings: WorkflowCommandBindings
 ): Record<string, unknown> | undefined {
+  if (family === 'staffReview') return bindings.staffReview;
   if (family === 'cleanup')
     return { jobId: bindings.cleanup?.jobId, previewReference: bindings.cleanup };
   if (kind === 'confirm_intake_candidate')
@@ -235,6 +249,7 @@ function publicMethods(
   kind: HumanCommand['kind']
 ): WorkflowDefinition['publicMethods'] {
   if (family === 'attention') return ['attention.acknowledge', 'attention.acknowledgeBatch'];
+  if (family === 'staffReview') return ['staffReview.request'];
   if (family === 'reportReview')
     return [kind === 'close_submitted_report' ? 'reportReview.close' : 'reportReview.openCase'];
   return [
@@ -257,6 +272,7 @@ function define(
       : 'drasil:moderate';
   const delivery =
     family === 'attention' ||
+    family === 'staffReview' ||
     kind === 'close_submitted_report' ||
     (family === 'setup' && kind === 'update_setup')
       ? 'direct'
@@ -431,6 +447,7 @@ export const workflowDefinitions: readonly WorkflowDefinition[] = [
   define('reportReview', 'close_submitted_report'),
   define('reportReview', 'open_submitted_report_case'),
   define('attention', 'acknowledge_attention'),
+  define('staffReview', 'request_staff_review'),
 ];
 
 export const internalWorkflowExclusions = [

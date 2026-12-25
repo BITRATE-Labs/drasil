@@ -33,7 +33,8 @@ export function hasStaffAuthority(facts: AuthorityFacts, roleIds: readonly strin
 
 export async function authorizeAttention(
   context: ActionContext,
-  authority: AuthorityPort
+  authority: AuthorityPort,
+  permissions: bigint = MODERATION_PERMISSIONS
 ): Promise<ActionDenialCode | null> {
   if (context.actor.kind !== 'user') return 'permission_denied';
   const facts = await authority.loadFresh(context.guildId, context.actor.userId);
@@ -41,5 +42,5 @@ export async function authorizeAttention(
   if (facts.guildId !== context.guildId || facts.userId !== context.actor.userId) {
     return 'binding_mismatch';
   }
-  return hasAuthority(facts, MODERATION_PERMISSIONS) ? null : 'permission_denied';
+  return hasAuthority(facts, permissions) ? null : 'permission_denied';
 }

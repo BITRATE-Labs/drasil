@@ -25,7 +25,9 @@ export const mcpWorkflowManifest: readonly McpWorkflowManifestEntry[] = workflow
     annotations: {
       // Workflow-specific read/preview hints are refined by the owning tool family.
       readOnlyHint: false,
-      destructiveHint: !/^(?:preview_|prepare_|audit_|refresh_)/.test(definition.id),
+      destructiveHint: !/^(?:preview_|prepare_|audit_|refresh_|request_staff_review$)/.test(
+        definition.id
+      ),
       idempotentHint: true,
       openWorldHint: true,
     },

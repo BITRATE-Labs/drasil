@@ -637,3 +637,14 @@ it.each([
     });
   }
 );
+
+it.each([
+  [(1n << 40n).toString(), 'allowed'],
+  ['32', 'allowed'],
+  ['6', 'denied'],
+])('authorizes a staff review request with permissions %s as %s', async (permissions, kind) => {
+  const f = fixture();
+  f.setFacts({ permissions });
+  const decision = await f.access.authorizeWorkflowId(principal, guildId, 'request_staff_review');
+  expect(decision).toMatchObject({ kind });
+});

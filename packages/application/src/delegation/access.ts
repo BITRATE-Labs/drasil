@@ -9,6 +9,7 @@ import {
   type AuthorityPort,
 } from '../authorization';
 import { caseRequiredPermissions } from '../cases/actions';
+import { STAFF_REVIEW_PERMISSIONS } from '../cases/staffReview';
 import { caseCommandSchema } from '../cases/commands';
 import { detectionRequiredPermissions } from '../detections/actions';
 import { detectionCommandSchema, queuedDetectionCommandSchema } from '../detections/commands';
@@ -294,6 +295,8 @@ function permitsWorkflow(binding: AccessBinding, command: WorkflowAuthorityComma
     case 'captcha':
     case 'quarantine':
       return hasAuthority(binding.facts, MODERATION_PERMISSIONS);
+    case 'staffReview':
+      return hasAuthority(binding.facts, STAFF_REVIEW_PERMISSIONS);
     case 'reportReview':
       return command.kind === 'close_submitted_report'
         ? hasStaffAuthority(binding.facts, binding.staffRoleIds)

@@ -36,7 +36,7 @@ it('registers every case workflow with a handler and canonical optional native r
   const service = { submit: vi.fn(async () => ({ state: 'queued' as const })) };
   const tools = createCaseTools({ service });
   expect(tools.map((t) => t.id)).toEqual(
-    workflowDefinitions.filter((w) => w.family === 'cases').map((w) => w.id)
+    workflowDefinitions.filter((w) => ['cases', 'staffReview'].includes(w.family)).map((w) => w.id)
   );
   const tool = tools.find((t) => t.id === 'ban_user')!;
   await tool.handler(principal, {

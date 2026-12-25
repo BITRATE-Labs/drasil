@@ -154,7 +154,7 @@ function failureFor(
   return trap === 'trap_review' ? undefined : trap;
 }
 
-function outstandingActivity(
+export function outstandingActivity(
   metadata: Record<string, unknown>
 ): { kind: 'reply' | 'evidence'; at: number } | undefined {
   const activity = metadata.review_activity;

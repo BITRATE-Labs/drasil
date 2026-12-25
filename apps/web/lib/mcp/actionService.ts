@@ -1,4 +1,5 @@
-import { createHumanIntentResolver } from '@drasil/application';
+import { createHumanIntentResolver, createStaffReviewIntentResolver } from '@drasil/application';
+import { PostgresStaffReviewPort } from '../staffReviewDataAdapter';
 import { createMcpActionDelivery } from './delivery';
 import { createWebCaseIntentResolver } from './adapters/cases';
 import { createWebReportResolution } from './adapters/reports';
@@ -14,6 +15,7 @@ export function createWebMcpActionService() {
       reports: createWebReportResolution(config.cursorSecret).resolver,
       setup: createWebSetupIntentResolver(),
       containment: createWebContainmentResolution().resolver,
+      staffReview: createStaffReviewIntentResolver(new PostgresStaffReviewPort()),
     })
   );
 }

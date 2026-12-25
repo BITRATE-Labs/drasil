@@ -5,6 +5,8 @@ const statusLabels: Readonly<Record<string, string>> = {
   already_handled: 'Already handled: no new action was taken',
   closed: 'Report closed',
   acknowledged: 'Acknowledged',
+  marked: 'Marked for staff review',
+  skipped: 'Changed after confirmation: not marked',
   case_exists: 'A case already exists: no new case was opened',
   missing_target: 'Target unavailable: no case was opened',
   missing_detection: 'Detection unavailable: no case was opened',

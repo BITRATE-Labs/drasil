@@ -104,7 +104,10 @@ export type HumanOutcome =
   | OpenSubmittedReportCaseResult
   | AttentionOutcome
   | readonly AttentionOutcome[]
-  | { readonly kind: 'attention_batch'; readonly items: readonly PublicItemOutcome[] };
+  | {
+      readonly kind: 'attention_batch' | 'staff_review_batch';
+      readonly items: readonly PublicItemOutcome[];
+    };
 export interface DirectActionExecutor {
   execute(
     context: ActionContext,

@@ -66,9 +66,10 @@ const expected = {
   close_submitted_report: 'none',
   open_submitted_report_case: 'confirm',
   acknowledge_attention: 'none',
+  request_staff_review: 'confirm',
 } as const;
-it('covers all 63 workflows and their existing confirmation requirements', () => {
-  expect(Object.keys(expected)).toHaveLength(63);
+it('covers all 64 workflows and their existing confirmation requirements', () => {
+  expect(Object.keys(expected)).toHaveLength(64);
   for (const workflow of workflowDefinitions) {
     const command = {
       ...workflow.authorityCommand,
