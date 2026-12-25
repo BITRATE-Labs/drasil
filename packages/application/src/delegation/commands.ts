@@ -180,8 +180,8 @@ function workflowInputs(
     'threadId',
     'expectedMessageId',
     'expectedChannelId',
-    'selection',
-    'skipped',
+    // The resolver freezes the staff review selection; other families may use these names.
+    ...(family === 'staffReview' ? ['selection', 'skipped'] : []),
     ...Object.keys(fixed),
   ];
   const publicShape = Object.fromEntries(
