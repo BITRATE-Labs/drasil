@@ -19,6 +19,7 @@ test('marking an automatically closed case reviewed changes only its marker', as
       JSON.stringify({
         kept: true,
         subject_evidence_message_ids: [id.message],
+        review_activity: { kind: 'evidence', at: '2026-11-01T00:00:00Z' },
         staff_review: {
           requested_at: '2026-12-24T00:00:00.000Z',
           requested_by: id.actor,

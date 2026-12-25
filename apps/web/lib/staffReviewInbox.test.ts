@@ -36,3 +36,10 @@ it('reads no case records when nothing is marked', async () => {
   expect(await loadStaffReviews('guild-1')).toEqual([]);
   expect(m.cases).not.toHaveBeenCalled();
 });
+
+it('returns no rows when the list cannot be read, so the inbox still loads', async () => {
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+  m.open.mockRejectedValue(new Error('unavailable'));
+  expect(await loadStaffReviews('guild-1')).toEqual([]);
+  expect(logged).toHaveBeenCalled();
+});

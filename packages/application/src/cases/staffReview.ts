@@ -114,16 +114,10 @@ export function readPriorActivity(value: unknown): PriorActivity {
   const latest = outstandingActivity(metadata);
   const firstReply = outstandingActivity({ ...metadata, review_activity: undefined });
   const activity = latest?.kind === 'reply' ? latest : (firstReply ?? latest);
-  if (activity)
-    return {
-      priorActivity: activity.kind,
-      priorActivityAt: new Date(activity.at).toISOString(),
-    };
-  const evidenceIds = metadata.subject_evidence_message_ids;
-  return {
-    priorActivity: Array.isArray(evidenceIds) && evidenceIds.length > 0 ? 'evidence' : null,
-    priorActivityAt: null,
-  };
+  // Evidence ids without a date may be from when the case opened, so they support no label.
+  return activity
+    ? { priorActivity: activity.kind, priorActivityAt: new Date(activity.at).toISOString() }
+    : { priorActivity: null, priorActivityAt: null };
 }
 
 export interface StaffReviewCaseRecord {

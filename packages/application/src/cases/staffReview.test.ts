@@ -81,7 +81,7 @@ describe('recorded activity', () => {
     ['a first reply', replied, 'reply', day(1)],
     ['a reply before later evidence', { ...replied, ...activity('evidence', 3) }, 'reply', day(1)],
     ['a reply staff acknowledged', { ...replied, review_activity: null }, 'reply', day(1)],
-    ['undated evidence', { subject_evidence_message_ids: ['message'] }, 'evidence', null],
+    ['undated evidence', { subject_evidence_message_ids: ['message'] }, null, null],
     ['an empty evidence list', { subject_evidence_message_ids: [] }, null, null],
   ])('reads %s', (_name, metadata, priorActivity, priorActivityAt) => {
     expect(readPriorActivity(metadata)).toEqual({ priorActivity, priorActivityAt });
